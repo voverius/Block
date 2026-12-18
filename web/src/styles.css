@@ -180,8 +180,8 @@ fieldset { border: 0; padding: 0; margin: 0; }
 .chip { background: #222; border-radius: 10px; padding: 2px 8px; display: inline-flex; gap: 4px;
   align-items: center; }
 .stars { display: flex; }
-.star { background: none; border: 0; font-size: 18px; color: #444; padding: 0 2px; }
-.star.on { color: #ffc53d; }
+.star { background: none; border: 0; font-size: 18px; color: #444; padding: 0 2px; opacity: 0.35; }
+.star.on { color: #ffc53d; opacity: 1; }
 .addline { display: flex; gap: 6px; margin: 6px 0; flex-wrap: wrap; }
 .addline input { flex: 1; min-width: 140px; }
 .checklist { border: 1px solid var(--line); border-radius: 8px; padding: 8px; margin-bottom: 8px; }

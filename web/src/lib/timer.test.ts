@@ -42,4 +42,8 @@ describe('timer', () => {
     expect(remainingLabel(item, 18 * h + 10 * 60_000)).toBe('10m over')
     expect(remainingLabel({ start_at: null, due_at: 5 } as Item, 1)).toBeNull()
   })
+  it('shows no countdown on a completed task', () => {
+    const done = { start_at: 1, due_at: 2, status: 'complete' } as Item
+    expect(remainingLabel(done, 10)).toBeNull()
+  })
 })

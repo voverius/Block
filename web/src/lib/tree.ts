@@ -48,7 +48,7 @@ export interface ContainerNode {
 }
 
 const byOrder = (a: Container, b: Container) =>
-  a.position - b.position || a.name.localeCompare(b.name)
+  a.position - b.position || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
 
 export function buildContainerTree(containers: Container[], showArchived: boolean): ContainerNode[] {
   const visible = containers.filter((c) => live(c) && (showArchived || !c.archived))

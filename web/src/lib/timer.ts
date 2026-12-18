@@ -30,8 +30,10 @@ export function planStart(
   }
 }
 
-export function remainingLabel(item: Pick<Item, 'start_at' | 'due_at'>, now: number): string | null {
-  if (item.start_at === null || item.due_at === null) return null
+export function remainingLabel(
+  item: Pick<Item, 'start_at' | 'due_at'> & { status?: Item['status'] }, now: number,
+): string | null {
+  if (item.start_at === null || item.due_at === null || item.status === 'complete') return null
   const left = item.due_at - Math.max(now, item.start_at)
   return left >= 0 ? `${formatDuration(left)} left` : `${formatDuration(-left)} over`
 }

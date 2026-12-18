@@ -27,7 +27,16 @@ describe('container tree', () => {
   it('builds the path', () => {
     expect(containerPath(all, 'l')).toEqual(['w', 'f', 'l'])
   })
-  it('nests, sorts by position then name, hides archived and deleted', () => {
+  it('keeps the import order when positions tie, whatever the names', () => {
+    const list = [
+      c('0192-b', null, { name: 'Sabbath' }), c('0192-a', null, { name: 'Work' }),
+      c('0192-c', null, { name: 'Personal' }),
+    ]
+    expect(buildContainerTree(list, false).map((n) => n.container.name)).toEqual([
+      'Work', 'Sabbath', 'Personal',
+    ])
+  })
+  it('nests, sorts by position then id, hides archived and deleted', () => {
     const list = [
       c('b', null, { position: 2 }), c('a', null, { position: 2 }), c('z', null, { position: 1 }),
       c('a1', 'a', { archived: 1 }), c('a2', 'a'), c('gone', 'a', { deleted_at: 5 }),

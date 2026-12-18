@@ -1,4 +1,6 @@
-import { dropDownOptions, labelOptions, ratingMax, toBool, toNumber } from '../lib/fields'
+import {
+  dropDownOptions, emojiGlyph, labelOptions, ratingMax, toBool, toNumber,
+} from '../lib/fields'
 import type { FieldDef } from '../lib/types'
 
 interface Props {
@@ -48,6 +50,7 @@ export function FieldEditor({ def, value, onChange }: Props) {
             key={String(value)}
             onBlur={(e) => onChange(e.target.value === '' ? null : Number(e.target.value))} />
         )
+      case 'emoji':
       case 'rating': {
         const cur = toNumber(value) ?? 0
         return (
@@ -55,7 +58,7 @@ export function FieldEditor({ def, value, onChange }: Props) {
             {Array.from({ length: ratingMax(def) }, (_, i) => i + 1).map((n) => (
               <button key={n} type="button" className={`star${n <= cur ? ' on' : ''}`}
                 aria-label={`${n} of ${ratingMax(def)}`} aria-pressed={n <= cur}
-                onClick={() => onChange(n === cur ? null : n)}>★</button>
+                onClick={() => onChange(n === cur ? null : n)}>{emojiGlyph(def)}</button>
             ))}
           </div>
         )

@@ -5,6 +5,7 @@ import { store } from '../data/store'
 import { useContainers, useNow } from '../app'
 import { formatClock, formatDuration, fromLocalInput, toLocalInput } from '../lib/format'
 import { containerPath } from '../lib/tree'
+import { relevantDefs } from '../lib/fields'
 import { remainingLabel } from '../lib/timer'
 import type { ChecklistItem, Item, Status } from '../lib/types'
 import { Draft } from './Draft'
@@ -40,7 +41,10 @@ export function TaskPanel({ itemId, onClose, onOpen }: Props) {
       db.comments.where('item_id').equals(itemId).toArray(),
       db.attachments.where('item_id').equals(itemId).toArray(),
     ])
-    return { item, all, entries, links, tags, lists, listItems, defs, values, comments, atts }
+    const siblings = await db.items.where('container_id').equals(item.container_id).primaryKeys()
+    const used = await db.field_values.where('item_id').anyOf(siblings).toArray()
+    const usedInList = new Set(used.filter((v) => v.deleted_at === null).map((v) => v.field_def_id))
+    return { item, all, entries, links, tags, lists, listItems, defs, values, comments, atts, usedInList }
   }, [itemId])
   const running = useLiveQuery(
     async () => (await db.time_entries.toArray()).filter((e) => e.end_at === null &&
@@ -55,11 +59,11 @@ export function TaskPanel({ itemId, onClose, onOpen }: Props) {
       </Modal>
     )
   }
-  const { item, all, entries, links, tags, lists, listItems, defs, values, comments, atts } = data
+  const { item, all, entries, links, tags, lists, listItems, defs, values, comments, atts, usedInList } = data
   const path = containerPath(containers, item.container_id)
     .map((id) => containers.find((c) => c.id === id)?.name ?? '?')
   const isRunning = running.some((e) => e.item_id === item.id)
-  const own = (patch: Partial<Item>) => store.update('items', item.id, patch)
+  const update = (patch: Partial<Item>) => store.update('items', item.id, patch)
   const subtasks = all.filter((i) => i.parent_item_id === item.id)
   const blocked = new Set([item.id])
   for (let grew = true; grew;) {
@@ -73,8 +77,8 @@ export function TaskPanel({ itemId, onClose, onOpen }: Props) {
   }
   const parent = all.find((i) => i.id === item.parent_item_id)
   const scope = new Set([item.container_id, ...containerPath(containers, item.container_id)])
-  const myDefs = live(defs).filter((d) => d.container_id === null || scope.has(d.container_id) ||
-    values.some((v) => v.field_def_id === d.id && v.deleted_at === null))
+  const ownValues = new Set(live(values).map((v) => v.field_def_id))
+  const myDefs = relevantDefs(live(defs), scope, ownValues, usedInList)
   const tagById = new Map(tags.map((t) => [t.id, t]))
   const itemTags = live(links).map((l) => tagById.get(l.tag_id)).filter((t) => t && !t.deleted_at)
   const left = remainingLabel(item, now)
@@ -98,7 +102,7 @@ export function TaskPanel({ itemId, onClose, onOpen }: Props) {
           </button>
         )}
         <Draft className="title-input" label="Name" value={item.name}
-          onCommit={(v) => v.trim() && void own({ name: v.trim() })} />
+          onCommit={(v) => v.trim() && void update({ name: v.trim() })} />
 
         <div className="props">
           <label>Status
@@ -109,7 +113,7 @@ export function TaskPanel({ itemId, onClose, onOpen }: Props) {
           </label>
           <label>Container
             <select value={item.container_id}
-              onChange={(e) => void own({ container_id: e.target.value })}>
+              onChange={(e) => void update({ container_id: e.target.value })}>
               {containers.map((c) => (
                 <option key={c.id} value={c.id}>
                   {containerPath(containers, c.id)
@@ -120,7 +124,7 @@ export function TaskPanel({ itemId, onClose, onOpen }: Props) {
           </label>
           <label>Parent task
             <select value={item.parent_item_id ?? ''}
-              onChange={(e) => void own({ parent_item_id: e.target.value || null })}>
+              onChange={(e) => void update({ parent_item_id: e.target.value || null })}>
               <option value="">None</option>
               {all.filter((i) => i.container_id === item.container_id && !blocked.has(i.id))
                 .map((i) => <option key={i.id} value={i.id}>{i.name}</option>)}
@@ -128,11 +132,11 @@ export function TaskPanel({ itemId, onClose, onOpen }: Props) {
           </label>
           <label>Start
             <Draft type="datetime-local" label="Start" value={toLocalInput(item.start_at)}
-              onCommit={(v) => void own({ start_at: fromLocalInput(v) })} />
+              onCommit={(v) => void update({ start_at: fromLocalInput(v) })} />
           </label>
           <label>Due
             <Draft type="datetime-local" label="Due" value={toLocalInput(item.due_at)}
-              onCommit={(v) => void own({ due_at: fromLocalInput(v) })} />
+              onCommit={(v) => void update({ due_at: fromLocalInput(v) })} />
           </label>
           {left && <div className={`left${left.endsWith("over") ? " over" : ""}`}>{left}</div>}
         </div>
@@ -140,7 +144,7 @@ export function TaskPanel({ itemId, onClose, onOpen }: Props) {
         <h3>Description</h3>
         <Draft multiline label="Description (markdown)" className="desc" placeholder="Markdown"
           value={item.description_md ?? item.description ?? ''}
-          onCommit={(v) => void own({ description_md: v })} />
+          onCommit={(v) => void update({ description_md: v })} />
 
         <h3>Tags</h3>
         <div className="chips">

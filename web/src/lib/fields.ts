@@ -40,8 +40,8 @@ export function labelOptions(def: { config: unknown }): LabelOption[] {
 
 export function ratingMax(def: { config: unknown }): number {
   const cfg = obj(def.config)
-  const end = cfg.end ?? obj(cfg.type_config).end
-  const n = toNumber(end)
+  const inner = obj(cfg.type_config)
+  const n = toNumber(cfg.end ?? inner.end ?? cfg.count ?? inner.count)
   return n && n > 0 ? n : 5
 }
 
@@ -53,4 +53,23 @@ export function toNumber(v: unknown): number | null {
 
 export function toBool(v: unknown): boolean {
   return v === true || v === 'true' || v === 1
+}
+
+/** Glyph of an emoji (rating) field; a star when the config has no code point. */
+export function emojiGlyph(def: { config: unknown }): string {
+  const cfg = obj(def.config)
+  const point = cfg.code_point ?? obj(cfg.type_config).code_point
+  const code = typeof point === 'string' ? Number.parseInt(point, 16) : NaN
+  return Number.isInteger(code) && code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : '\u2605'
+}
+
+/**
+ * Field definitions worth showing on a task. Defs scoped to a container show inside its
+ * scope; global ones only when this task has a value or another task of its list does.
+ */
+export function relevantDefs<T extends { id: string; container_id: string | null }>(
+  defs: T[], scope: Set<string>, own: Set<string>, usedInList: Set<string>,
+): T[] {
+  return defs.filter((d) => (d.container_id === null
+    ? own.has(d.id) || usedInList.has(d.id) : scope.has(d.container_id)) || own.has(d.id))
 }
