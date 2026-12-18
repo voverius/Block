@@ -8,6 +8,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 ### Added
+- `push` - Web Push reminders: migration 0005 (server-only VAPID key and subscriptions),
+  `GET /api/push/key`, `POST /api/push/subscribe` and `/unsubscribe`, and a 30 s scheduler
+  (`BLOCK_PUSH_INTERVAL`, `BLOCK_PUSH_SUBJECT`) that pushes due rows of the synced `reminders`
+  table and marks them fired; the service worker shows the notification and opens the task
 - `web` - offline-first PWA: dark ClickUp-style week and day calendar with drag to create, move
   and resize time blocks, space tree sidebar, task panel (checklists, tags, custom field values,
   subtasks, time entries), single-running timer pill, unscheduled strip, list view, drill-down

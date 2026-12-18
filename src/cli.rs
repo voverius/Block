@@ -8,7 +8,7 @@ use clap::{Args, Parser, Subcommand};
 use crate::clickup::client::{Client, ClientConfig};
 use crate::clickup::import::{self, ImportOptions, Summary};
 use crate::clickup::parse::parse_date;
-use crate::{backup, db, server};
+use crate::{backup, db, push, server};
 
 #[derive(Debug, Parser)]
 #[command(
@@ -45,6 +45,16 @@ pub struct ServeArgs {
     /// Built web app to serve; skipped when the directory does not exist
     #[arg(long, default_value = "web/dist")]
     pub static_dir: PathBuf,
+    /// Contact sent to push services with each Web Push (mailto: or https: URL)
+    #[arg(
+        long,
+        env = "BLOCK_PUSH_SUBJECT",
+        default_value = "mailto:block@localhost"
+    )]
+    pub push_subject: String,
+    /// Seconds between checks for due reminders to push
+    #[arg(long, env = "BLOCK_PUSH_INTERVAL", default_value_t = 30)]
+    pub push_interval: u64,
 }
 
 #[derive(Debug, Args)]
@@ -106,6 +116,10 @@ pub async fn run(cli: Cli) -> anyhow::Result<()> {
         }
         Command::Serve(args) => {
             let pool = db::open(&args.db).await?;
+            let (key, _) = push::vapid(&pool, push::now_ms()).await?;
+            let sender = push::WebPushSender::new(key, args.push_subject);
+            let every = std::time::Duration::from_secs(args.push_interval.max(1));
+            tokio::spawn(push::run(pool.clone(), sender, every));
             let app = server::router(pool, Some(args.static_dir));
             let listener = tokio::net::TcpListener::bind(args.addr).await?;
             tracing::info!("listening on {}", listener.local_addr()?);

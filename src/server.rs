@@ -12,6 +12,7 @@ use serde_json::{Value, json};
 use sqlx::SqlitePool;
 use tower_http::services::{ServeDir, ServeFile};
 
+use crate::push;
 use crate::sync::{self, SyncError};
 
 const MAX_BODY_BYTES: usize = 256 * 1024 * 1024;
@@ -42,6 +43,7 @@ pub fn router(pool: SqlitePool, static_dir: Option<PathBuf>) -> Router {
     let api = Router::new()
         .route("/api/health", get(health))
         .route("/api/sync", get(pull).post(push))
+        .merge(push::routes())
         .route("/api/{*rest}", any(not_found))
         .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
         .with_state(pool);
