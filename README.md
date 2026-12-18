@@ -98,6 +98,8 @@ ssh media 'cd /srv/docker/block && docker compose up -d'
 - Data: `/srv/docker/block/data/block.db`. To use an existing database, stop the stack and copy it
   there, owned by uid 1000. Backups: `/srv/docker/block/backups/` (`BLOCK_BACKUP_DIR`). Run one by
   hand with `docker compose exec backup block backup --dir /backups`.
+- LAN: the app is also published on media's port `BLOCK_LAN_PORT` (default 8080), plain HTTP.
+  Installing the PWA and offline use need the HTTPS tailnet address.
 - Check: `curl https://block.<tailnet>.ts.net/api/health` returns `{"ok":true}`.
 
 [//]: # (---)

@@ -13,13 +13,17 @@ services:
     volumes:
       - ./tailscale:/var/lib/tailscale
       - ./deploy/tailscale-serve.json:/config/tailscale-serve.json:ro
+    ports:
+      - "${BLOCK_LAN_PORT:-8080}:8080"
     restart: unless-stopped
 
   block:
     image: block:beta
     network_mode: service:tailscale
     depends_on:
-      - tailscale
+      tailscale:
+        condition: service_started
+        restart: true
     volumes:
       - ./data:/data
     restart: unless-stopped
