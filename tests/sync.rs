@@ -276,3 +276,32 @@ async fn unknown_api_paths_are_json_404() {
     assert_eq!(status, StatusCode::NOT_FOUND);
     assert!(body["error"].is_string());
 }
+
+#[tokio::test]
+async fn recurrences_and_reminders_sync_with_their_rule_as_json() {
+    let app = app().await;
+    let item = json!({"id": "i", "container_id": "a", "name": "Gym", "created_at": 1,
+        "updated_at": 1});
+    let series = json!({"id": "s", "item_id": "i", "anchor_at": 10, "generated": 0,
+        "created_at": 1, "updated_at": 1, "rule": {"every": 1, "unit": "week"}});
+    let reminder = json!({"id": "r", "item_id": "i", "kind": "before_start", "offset_ms": 600000,
+        "title": "Gym", "created_at": 1, "updated_at": 1});
+    let (status, body) = app
+        .push(json!({"containers": [container("a", "A", 1)], "items": [item],
+            "recurrences": [series], "reminders": [reminder]}))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let pulled = app.pull(0).await;
+    let rule = &pulled["changes"]["recurrences"][0]["rule"];
+    assert_eq!(rule, &json!({"every": 1, "unit": "week"}));
+    assert_eq!(pulled["changes"]["reminders"][0]["offset_ms"], 600000);
+    assert!(pulled["changes"]["reminders"][0]["rev"].as_i64().unwrap() > 1);
+}
+
+#[tokio::test]
+async fn a_reminder_with_an_unknown_kind_is_rejected() {
+    let app = app().await;
+    let bad = json!({"id": "r", "kind": "whenever", "created_at": 1, "updated_at": 1});
+    let (status, _) = app.push(json!({"reminders": [bad]})).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+}
