@@ -114,13 +114,12 @@ export type CompletionPlan =
     due_at: number | null
     generated: number
     status: 'todo' | 'in_progress'
+    /** Deterministic id of the new task when the rule creates one. */
+    id?: string
   }
-  | { kind: 'create'; id: string }
-
-type Plan = Exclude<CompletionPlan, { kind: 'create'; id: string }> & { id?: string }
 
 /** What completing a recurring task does: the next dates and whether to reopen or create. */
-export function planCompletion(a: CompletionArgs): Plan {
+export function planCompletion(a: CompletionArgs): CompletionPlan {
   const { rule, item } = a
   let anchor: number
   let after: number
@@ -137,13 +136,13 @@ export function planCompletion(a: CompletionArgs): Plan {
   const length = item.start_at !== null && item.due_at !== null ? item.due_at - item.start_at : 0
   const hasStart = item.start_at !== null
   const hasDue = item.due_at !== null
-  const plan = {
+  const plan: Extract<CompletionPlan, { kind: 'reopen' | 'create' }> = {
     kind: rule.action,
     start_at: hasStart ? t : null,
     due_at: hasStart && hasDue ? t + length : hasStart ? null : t,
     generated: a.generated + 1,
     status: rule.reopenStatus,
-  } as Plan
+  }
   if (rule.action === 'create') {
     plan.status = 'todo'
     plan.id = occurrenceId(a.seriesId ?? '', t)

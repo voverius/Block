@@ -1,9 +1,11 @@
-import { beforeAll, describe, expect, it } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import {
   dueReminders, parseReminderWhen, triggerTime, type Reminder, type ReminderItem,
 } from './reminders'
 
-beforeAll(() => { process.env.TZ = 'Europe/Madrid' })
+// Node re-reads TZ when it is assigned, so the tests run in Madrid wherever they start.
+;(globalThis as unknown as { process: { env: Record<string, string> } }).process.env.TZ =
+  'Europe/Madrid'
 
 const at = (y: number, m: number, d: number, h = 0, min = 0) =>
   new Date(y, m - 1, d, h, min).getTime()

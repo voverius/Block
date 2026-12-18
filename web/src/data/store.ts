@@ -5,8 +5,8 @@ import { rowKey } from '../lib/merge'
 import { statusStamps } from '../lib/status'
 import { uuidv7 } from '../lib/uuid'
 import {
-  KEY_COLUMNS, type Container, type Item, type Status, type TableMap, type TableName,
-  type TimeEntry,
+  KEY_COLUMNS, type Container, type FieldDef, type Item, type Status, type TableMap,
+  type TableName, type TimeEntry,
 } from '../lib/types'
 
 export type Store = ReturnType<typeof makeStore>
@@ -95,9 +95,18 @@ export function makeStore(
 
   async function setStatus(id: string, status: Status) {
     const t = now()
-    return update('items', id, {
+    const next = await update('items', id, {
       status, ...statusStamps(status, t),
     })
+    if (next && status === 'complete') for (const h of hooks.complete) await h(next)
+    return next
+  }
+
+  /** Extension points owned by other modules, e.g. recurrence applies on completion. */
+  const hooks = { complete: [] as ((item: Item) => Promise<void>)[] }
+
+  async function put<T extends TableName>(table: T, rows: TableMap[T][]) {
+    await tx(() => writeRows(table, rows))
   }
 
   async function addTag(itemId: string, rawName: string) {
@@ -137,6 +146,19 @@ export function makeStore(
         item_id: itemId, field_def_id: defId, value, created_at: old?.created_at ?? t,
         updated_at: t, deleted_at: null,
       }])
+    })
+  }
+
+  async function createFieldDef(p: {
+    container_id: string | null; name: string; type: string; config: unknown
+  }): Promise<FieldDef> {
+    return tx(async () => {
+      const t = now()
+      const def: FieldDef = {
+        id: newId(), ...p, created_at: t, updated_at: t, deleted_at: null,
+      }
+      await writeRows('field_defs', [def])
+      return def
     })
   }
 
@@ -198,8 +220,9 @@ export function makeStore(
 
   return {
     db, now, subscribe: (fn: () => void) => { listeners.add(fn); return () => listeners.delete(fn) },
-    update, remove, createContainer, createItem, setStatus, addTag, removeTag, setFieldValue,
-    createChecklist, createChecklistItem, addManualEntry, editEntry, startTimer, stopTimer,
+    hooks, put, update, remove, createContainer, createItem, setStatus, addTag, removeTag, setFieldValue,
+    createFieldDef, createChecklist, createChecklistItem, addManualEntry, editEntry, startTimer,
+    stopTimer,
   }
 }
 

@@ -1,10 +1,12 @@
-import { beforeAll, describe, expect, it } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import {
   DEFAULT_RULE, describeRule, futureOccurrences, nextOccurrence, occurrenceId, occurrenceKey,
   planCompletion, type RecurrenceRule,
 } from './recurrence'
 
-beforeAll(() => { process.env.TZ = 'Europe/Madrid' })
+// Node re-reads TZ when it is assigned, so the tests run in Madrid wherever they start.
+;(globalThis as unknown as { process: { env: Record<string, string> } }).process.env.TZ =
+  'Europe/Madrid'
 
 const rule = (p: Partial<RecurrenceRule>): RecurrenceRule => ({ ...DEFAULT_RULE, ...p })
 const at = (y: number, m: number, d: number, h = 10, min = 0) =>

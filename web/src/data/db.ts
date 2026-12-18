@@ -30,6 +30,8 @@ export class BlockDB extends Dexie {
   declare field_values: Tables['field_values']
   declare comments: Tables['comments']
   declare attachments: Tables['attachments']
+  declare recurrences: Tables['recurrences']
+  declare reminders: Tables['reminders']
 
   constructor(name = 'block') {
     super(name)
@@ -48,6 +50,10 @@ export class BlockDB extends Dexie {
       attachments: 'id, item_id',
       outbox: 'k',
       meta: 'key',
+    })
+    this.version(4).stores({
+      recurrences: 'id, item_id',
+      reminders: 'id, item_id',
     })
   }
 
