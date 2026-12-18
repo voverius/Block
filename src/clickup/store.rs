@@ -21,6 +21,8 @@ pub struct ContainerRow<'a> {
     pub position: f64,
     pub archived: bool,
     pub source_kind: &'a str,
+    pub description: Option<&'a str>,
+    pub hidden: bool,
 }
 
 pub struct ItemRow<'a> {
@@ -39,6 +41,28 @@ pub struct ItemRow<'a> {
     pub closed_at: Option<i64>,
     pub done_at: Option<i64>,
     pub created_at: i64,
+    pub priority: Option<i64>,
+    pub start_has_time: bool,
+    pub due_has_time: bool,
+    pub points: Option<f64>,
+    pub url: Option<&'a str>,
+    pub creator: Option<&'a str>,
+    /// JSON array of usernames.
+    pub assignees: Option<&'a str>,
+    pub source_updated_at: Option<i64>,
+    pub custom_item_id: Option<i64>,
+}
+
+pub struct StatusRow<'a> {
+    /// Block id of the space, folder or list the status belongs to.
+    pub container_id: &'a str,
+    pub name: &'a str,
+    pub color: Option<&'a str>,
+    pub kind: Option<&'a str>,
+    pub position: f64,
+    pub clickup_id: Option<&'a str>,
+    /// False for a status only seen on a task: it never replaces a declared definition.
+    pub declared: bool,
 }
 
 pub struct AttachmentRow<'a> {
@@ -73,6 +97,8 @@ pub struct EntryRow<'a> {
     pub billable: bool,
     pub source: Option<&'a str>,
     pub created_at: i64,
+    pub source_task_id: Option<&'a str>,
+    pub source_task_name: Option<&'a str>,
 }
 
 impl Store {
@@ -94,16 +120,19 @@ impl Store {
     pub async fn container(&self, row: &ContainerRow<'_>) -> sqlx::Result<String> {
         sqlx::query(
             "INSERT INTO containers \
-             (id, name, color, position, archived, source_kind, clickup_id, created_at, \
-              updated_at) \
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) \
+             (id, name, color, position, archived, source_kind, description, hidden, clickup_id, \
+              created_at, updated_at) \
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) \
              ON CONFLICT (clickup_id) DO UPDATE SET \
              name = excluded.name, color = excluded.color, position = excluded.position, \
              archived = excluded.archived, source_kind = excluded.source_kind, \
+             description = excluded.description, hidden = excluded.hidden, \
              updated_at = excluded.updated_at, deleted_at = NULL \
              WHERE name IS NOT excluded.name OR color IS NOT excluded.color \
              OR position IS NOT excluded.position OR archived IS NOT excluded.archived \
-             OR source_kind IS NOT excluded.source_kind OR deleted_at IS NOT NULL",
+             OR source_kind IS NOT excluded.source_kind \
+             OR description IS NOT excluded.description OR hidden IS NOT excluded.hidden \
+             OR deleted_at IS NOT NULL",
         )
         .bind(new_id())
         .bind(row.name)
@@ -111,12 +140,19 @@ impl Store {
         .bind(row.position)
         .bind(row.archived)
         .bind(row.source_kind)
+        .bind(row.description)
+        .bind(row.hidden)
         .bind(row.clickup_id)
         .bind(self.now_ms)
         .bind(self.now_ms)
         .execute(&self.pool)
         .await?;
         self.id_of("containers", row.clickup_id).await
+    }
+
+    /// Block id of the container imported from `clickup_id`.
+    pub async fn container_id(&self, clickup_id: &str) -> sqlx::Result<String> {
+        self.id_of("containers", clickup_id).await
     }
 
     /// Block id of the row imported from `clickup_id`.
@@ -147,8 +183,9 @@ impl Store {
             "INSERT INTO items \
              (id, container_id, name, description, description_md, status, source_status, \
               start_at, due_at, time_estimate_ms, position, archived, closed_at, done_at, \
-              clickup_id, created_at, updated_at) \
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) \
+              priority, start_has_time, due_has_time, points, url, creator, assignees, \
+              source_updated_at, custom_item_id, clickup_id, created_at, updated_at) \
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) \
              ON CONFLICT (clickup_id) DO UPDATE SET \
              container_id = excluded.container_id, name = excluded.name, \
              description = excluded.description, description_md = excluded.description_md, \
@@ -156,7 +193,12 @@ impl Store {
              start_at = excluded.start_at, due_at = excluded.due_at, \
              time_estimate_ms = excluded.time_estimate_ms, position = excluded.position, \
              archived = excluded.archived, closed_at = excluded.closed_at, \
-             done_at = excluded.done_at, updated_at = excluded.updated_at, deleted_at = NULL \
+             done_at = excluded.done_at, priority = excluded.priority, \
+             start_has_time = excluded.start_has_time, due_has_time = excluded.due_has_time, \
+             points = excluded.points, url = excluded.url, creator = excluded.creator, \
+             assignees = excluded.assignees, source_updated_at = excluded.source_updated_at, \
+             custom_item_id = excluded.custom_item_id, \
+             updated_at = excluded.updated_at, deleted_at = NULL \
              WHERE container_id IS NOT excluded.container_id OR name IS NOT excluded.name \
              OR description IS NOT excluded.description \
              OR description_md IS NOT excluded.description_md \
@@ -165,7 +207,13 @@ impl Store {
              OR time_estimate_ms IS NOT excluded.time_estimate_ms \
              OR position IS NOT excluded.position OR archived IS NOT excluded.archived \
              OR closed_at IS NOT excluded.closed_at OR done_at IS NOT excluded.done_at \
-             OR deleted_at IS NOT NULL",
+             OR priority IS NOT excluded.priority \
+             OR start_has_time IS NOT excluded.start_has_time \
+             OR due_has_time IS NOT excluded.due_has_time OR points IS NOT excluded.points \
+             OR url IS NOT excluded.url OR creator IS NOT excluded.creator \
+             OR assignees IS NOT excluded.assignees \
+             OR source_updated_at IS NOT excluded.source_updated_at \
+             OR custom_item_id IS NOT excluded.custom_item_id OR deleted_at IS NOT NULL",
         )
         .bind(new_id())
         .bind(row.container_id)
@@ -181,6 +229,15 @@ impl Store {
         .bind(row.archived)
         .bind(row.closed_at)
         .bind(row.done_at)
+        .bind(row.priority)
+        .bind(row.start_has_time)
+        .bind(row.due_has_time)
+        .bind(row.points)
+        .bind(row.url)
+        .bind(row.creator)
+        .bind(row.assignees)
+        .bind(row.source_updated_at)
+        .bind(row.custom_item_id)
         .bind(row.clickup_id)
         .bind(row.created_at)
         .bind(self.now_ms)
@@ -294,37 +351,149 @@ impl Store {
         Ok(())
     }
 
-    /// `authoritative` overwrites name, type and config; otherwise an existing row is kept.
+    /// `authoritative` overwrites name, type, config and container; otherwise an existing row is
+    /// kept. `container_clickup_id` is where the field is defined (NULL: the whole workspace).
     pub async fn field_def(
         &self,
         clickup_id: &str,
         name: &str,
         kind: &str,
         config: Option<&Value>,
+        container_clickup_id: Option<&str>,
         authoritative: bool,
     ) -> sqlx::Result<String> {
         let conflict = if authoritative {
             "DO UPDATE SET name = excluded.name, type = excluded.type, config = excluded.config, \
+             container_id = excluded.container_id, \
              updated_at = excluded.updated_at, deleted_at = NULL \
              WHERE name IS NOT excluded.name OR type IS NOT excluded.type \
-             OR config IS NOT excluded.config OR deleted_at IS NOT NULL"
+             OR config IS NOT excluded.config OR container_id IS NOT excluded.container_id \
+             OR deleted_at IS NOT NULL"
         } else {
             "DO NOTHING"
         };
         sqlx::query(sqlx::AssertSqlSafe(format!(
-            "INSERT INTO field_defs (id, name, type, config, clickup_id, created_at, updated_at) \
-             VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (clickup_id) {conflict}"
+            "INSERT INTO field_defs \
+             (id, name, type, config, container_id, clickup_id, created_at, updated_at) \
+             VALUES (?, ?, ?, ?, (SELECT id FROM containers WHERE clickup_id = ?), ?, ?, ?) \
+             ON CONFLICT (clickup_id) {conflict}"
         )))
         .bind(new_id())
         .bind(name)
         .bind(kind)
         .bind(config.map(Value::to_string))
+        .bind(container_clickup_id)
         .bind(clickup_id)
         .bind(self.now_ms)
         .bind(self.now_ms)
         .execute(&self.pool)
         .await?;
         self.id_of("field_defs", clickup_id).await
+    }
+
+    /// Makes the field's locations exactly `containers` (ClickUp ids); others are soft deleted.
+    pub async fn replace_field_locations(
+        &self,
+        field_clickup_id: &str,
+        containers: &[String],
+    ) -> sqlx::Result<()> {
+        let field_id = self.id_of("field_defs", field_clickup_id).await?;
+        let mut kept = Vec::new();
+        for container in containers {
+            let container_id = self.id_of("containers", container).await?;
+            sqlx::query(
+                "INSERT INTO field_locations \
+                 (field_def_id, container_id, created_at, updated_at) VALUES (?, ?, ?, ?) \
+                 ON CONFLICT (field_def_id, container_id) DO UPDATE SET \
+                 deleted_at = NULL, updated_at = excluded.updated_at \
+                 WHERE field_locations.deleted_at IS NOT NULL",
+            )
+            .bind(&field_id)
+            .bind(&container_id)
+            .bind(self.now_ms)
+            .bind(self.now_ms)
+            .execute(&self.pool)
+            .await?;
+            kept.push(container_id);
+        }
+        self.soft_delete_missing(
+            "field_locations",
+            "field_def_id",
+            "container_id",
+            &field_id,
+            &kept,
+        )
+        .await
+    }
+
+    /// Upserts a status definition of a container, keyed by (container, name).
+    pub async fn status(&self, row: &StatusRow<'_>) -> sqlx::Result<()> {
+        let conflict = if row.declared {
+            "DO UPDATE SET color = excluded.color, type = excluded.type, \
+             position = excluded.position, clickup_id = excluded.clickup_id, \
+             updated_at = excluded.updated_at, deleted_at = NULL \
+             WHERE color IS NOT excluded.color OR type IS NOT excluded.type \
+             OR position IS NOT excluded.position OR clickup_id IS NOT excluded.clickup_id \
+             OR deleted_at IS NOT NULL"
+        } else {
+            "DO NOTHING"
+        };
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            "INSERT INTO statuses \
+             (id, container_id, name, color, type, position, clickup_id, created_at, updated_at) \
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (container_id, name) {conflict}"
+        )))
+        .bind(new_id())
+        .bind(row.container_id)
+        .bind(row.name)
+        .bind(row.color)
+        .bind(row.kind)
+        .bind(row.position)
+        .bind(row.clickup_id)
+        .bind(self.now_ms)
+        .bind(self.now_ms)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    /// Stores a link between two imported tasks; returns false when either is unknown.
+    pub async fn item_link(&self, item: &str, other: &str, kind: &str) -> sqlx::Result<bool> {
+        sqlx::query(
+            "INSERT INTO item_links (item_id, other_item_id, kind, created_at, updated_at) \
+             SELECT a.id, b.id, ?3, ?4, ?4 FROM items a, items b \
+             WHERE a.clickup_id = ?1 AND b.clickup_id = ?2 \
+             ON CONFLICT (item_id, other_item_id, kind) DO UPDATE SET \
+             deleted_at = NULL, updated_at = excluded.updated_at \
+             WHERE item_links.deleted_at IS NOT NULL",
+        )
+        .bind(item)
+        .bind(other)
+        .bind(kind)
+        .bind(self.now_ms)
+        .execute(&self.pool)
+        .await?;
+        let known: i64 =
+            sqlx::query_scalar("SELECT COUNT(DISTINCT id) FROM items WHERE clickup_id IN (?1, ?2)")
+                .bind(item)
+                .bind(other)
+                .fetch_one(&self.pool)
+                .await?;
+        Ok(known == if item == other { 1 } else { 2 })
+    }
+
+    /// Points an entry at a task imported after the entry was stored.
+    pub async fn link_entry_task(&self, entry: &str, task: &str) -> sqlx::Result<()> {
+        sqlx::query(
+            "UPDATE time_entries SET item_id = (SELECT id FROM items WHERE clickup_id = ?1) \
+             WHERE clickup_id = ?2 \
+             AND item_id IS NOT (SELECT id FROM items WHERE clickup_id = ?1)",
+        )
+        .bind(task)
+        .bind(entry)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
     }
 
     /// Makes the item's custom field values exactly `values` (raw JSON per field def id);
@@ -530,17 +699,23 @@ impl Store {
     pub async fn time_entry(&self, row: &EntryRow<'_>) -> sqlx::Result<String> {
         sqlx::query(
             "INSERT INTO time_entries (id, item_id, start_at, end_at, duration_ms, description, \
-             billable, source, clickup_id, created_at, updated_at) \
-             VALUES (?, (SELECT id FROM items WHERE clickup_id = ?), ?, ?, ?, ?, ?, ?, ?, ?, ?) \
+             billable, source, source_task_id, source_task_name, clickup_id, created_at, \
+             updated_at) \
+             VALUES (?, (SELECT id FROM items WHERE clickup_id = ?), ?, ?, ?, ?, ?, ?, ?, ?, ?, \
+             ?, ?) \
              ON CONFLICT (clickup_id) DO UPDATE SET item_id = excluded.item_id, \
              start_at = excluded.start_at, end_at = excluded.end_at, \
              duration_ms = excluded.duration_ms, description = excluded.description, \
              billable = excluded.billable, source = excluded.source, \
+             source_task_id = excluded.source_task_id, \
+             source_task_name = excluded.source_task_name, \
              updated_at = excluded.updated_at, deleted_at = NULL \
              WHERE item_id IS NOT excluded.item_id OR start_at IS NOT excluded.start_at \
              OR end_at IS NOT excluded.end_at OR duration_ms IS NOT excluded.duration_ms \
              OR description IS NOT excluded.description OR billable IS NOT excluded.billable \
-             OR source IS NOT excluded.source OR deleted_at IS NOT NULL",
+             OR source IS NOT excluded.source \
+             OR source_task_id IS NOT excluded.source_task_id \
+             OR source_task_name IS NOT excluded.source_task_name OR deleted_at IS NOT NULL",
         )
         .bind(new_id())
         .bind(row.task_clickup_id)
@@ -550,6 +725,8 @@ impl Store {
         .bind(row.description)
         .bind(row.billable)
         .bind(row.source)
+        .bind(row.source_task_id)
+        .bind(row.source_task_name)
         .bind(row.clickup_id)
         .bind(row.created_at)
         .bind(self.now_ms)

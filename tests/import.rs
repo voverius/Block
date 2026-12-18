@@ -392,6 +392,8 @@ fn rich_task() -> serde_json::Value {
         {"name": "deep", "tag_fg": "#ffffff", "tag_bg": "#000000"},
         {"name": "gym", "tag_fg": "#111111", "tag_bg": "#222222"}
     ]);
+    rich["dependencies"] = json!([{"task_id": "t_rich", "depends_on": "t_parent", "type": 1}]);
+    rich["linked_tasks"] = json!([{"task_id": "t_rich", "link_id": "t_grand"}]);
     rich["checklists"] = json!([{
         "id": "cl1", "task_id": "t_rich", "name": "Warmup", "orderindex": 0,
         "items": [
@@ -476,7 +478,10 @@ async fn imports_tags_checklists_and_custom_fields() {
     .await
     .unwrap();
     assert_eq!(kind, "drop_down");
-    assert_eq!(container, None);
+    assert!(
+        container.is_some(),
+        "defined on the one list that returns it"
+    );
     let config: serde_json::Value = serde_json::from_str(&config).unwrap();
     assert_eq!(
         config["options"].as_array().unwrap().len(),
@@ -753,7 +758,7 @@ async fn entry_requests(env: &Env) -> Vec<(String, String)> {
 }
 
 #[tokio::test]
-async fn default_since_is_the_earliest_task_creation() {
+async fn default_since_ignores_task_creation_and_starts_in_2015() {
     let env = env().await;
     mount_hierarchy(&env).await;
     mount_task_pages(&env).await;
@@ -764,26 +769,33 @@ async fn default_since_is_the_earliest_task_creation() {
         .unwrap();
 
     let requests = entry_requests(&env).await;
-    assert_eq!(requests.len(), 31);
-    assert_eq!(requests[0].0, "1717200000000");
-    assert_eq!(requests[30].1, NOW_MS.to_string());
+    assert_eq!(requests.len(), 146);
+    assert_eq!(requests[0].0, "1420070400000");
+    assert_eq!(requests[145].1, NOW_MS.to_string());
 }
 
 #[tokio::test]
-async fn default_since_without_tasks_is_2018() {
+async fn default_since_without_tasks_is_2015() {
     let env = env().await;
     let mut chosen = options();
     chosen.since = None;
     block::clickup::import::run(&client(&env), &env.pool, &chosen)
         .await
         .unwrap();
-    assert_eq!(entry_requests(&env).await[0].0, "1514764800000");
+    assert_eq!(entry_requests(&env).await[0].0, "1420070400000");
 }
 
 async fn mount_everything(env: &Env) {
     mount_hierarchy(env).await;
     mount_task_pages(env).await;
     mount_tasks(env, "l4", "false", 0, json!([rich_task()]), true).await;
+    mount(
+        env,
+        "/v2/list/l4/field",
+        &[],
+        json!({"fields": [{"id": "f_cal", "name": "Calories", "type": "number"}]}),
+    )
+    .await;
     mount(
         env,
         "/v2/task/t_rich",

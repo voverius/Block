@@ -8,6 +8,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 ### Fixed
+- `import` - lists in hidden folders (the archived space "Work - CyCy" has three, 707 tasks, 341
+  time entries) were missed because ClickUp's listings omit them; they are now found through the
+  workspace task query per space and fetched by id. Time entries are fetched from 2015-01-01,
+  and entries of tasks that no longer exist keep `source_task_id` and `source_task_name`
 - `schema` - migration 0003 maps items imported as `complete` with a `cancelled`/`canceled`
   `source_status` to status `cancelled` (rev bumped, so synced clients pull the change)
 - `web` - reports list time entries without a task under a "No task" root, so totals match
@@ -21,6 +25,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   shortcuts
 
 ### Added
+- `import` - every ClickUp field now has a column or table instead of living only in
+  `clickup_raw`: task `priority`, `start_has_time`, `due_has_time`, `points`, `url`, `creator`,
+  `assignees`, `source_updated_at`, `custom_item_id`; container `description` and `hidden`;
+  `statuses` (colour, type, order per space, folder and list), `item_links` (dependencies and
+  linked tasks) and `field_locations` (where a custom field is defined). Migration 0006; the
+  three tables sync. Views, goals, templates, docs and the user stay as raw history
 - `serve` - gzip and brotli response compression (tower-http `CompressionLayer`); the full sync
   payload of the imported workspace drops from 6.4 MB to 0.73 MB (gzip) or 0.63 MB (br)
 - `push` - Web Push reminders: migration 0005 (server-only VAPID key and subscriptions),

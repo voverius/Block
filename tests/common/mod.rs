@@ -27,7 +27,7 @@ pub struct Env {
 /// mounts the data it is about.
 pub async fn env() -> Env {
     let server = MockServer::start().await;
-    let fallbacks: [(&str, Value); 8] = [
+    let fallbacks: [(&str, Value); 9] = [
         (
             "^/v2/team$",
             json!({"teams": [{"id": TEAM, "name": "Nemo Notus"}]}),
@@ -41,6 +41,10 @@ pub async fn env() -> Env {
         ("^/v2/(space|folder)/[^/]+/list$", json!({"lists": []})),
         (
             "^/v2/list/[^/]+/task$",
+            json!({"tasks": [], "last_page": true}),
+        ),
+        (
+            "^/v2/team/[^/]+/task$",
             json!({"tasks": [], "last_page": true}),
         ),
         ("^/v2/list/[^/]+/field$", json!({"fields": []})),

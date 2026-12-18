@@ -54,6 +54,16 @@ pub fn id(value: Option<&Value>) -> Option<String> {
     }
 }
 
+/// Username list of a task's `assignees`, as a JSON array; `None` when nobody is assigned.
+pub fn usernames(people: Option<&Value>) -> Option<String> {
+    let names: Vec<&str> = people?
+        .as_array()?
+        .iter()
+        .filter_map(|person| person.get("username").and_then(Value::as_str))
+        .collect();
+    (!names.is_empty()).then(|| serde_json::to_string(&names).unwrap_or_default())
+}
+
 /// Parses `YYYY-MM-DD` to milliseconds at midnight UTC.
 pub fn parse_date(text: &str) -> Option<i64> {
     let mut parts = text.trim().splitn(3, '-');
