@@ -1,0 +1,18 @@
+# Changelog
+
+All notable changes to this project will be documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+
+## [Unreleased]
+### Added
+- `schema` - SQLite data model as an embedded sqlx migration: containers, items, time entries,
+  tags, checklists, custom fields, comments, attachments and the `clickup_raw` layer
+- `import` - `block import clickup`, a re-runnable ClickUp importer: hierarchy including archived
+  spaces, tasks and subtasks, custom fields, tags, checklists, attachments, comments with replies
+  and time entries in 30-day windows
+- `client` - ClickUp client with a request throttle, 429 wait until `X-RateLimit-Reset` and
+  bounded retries with backoff
+- `docker-compose.dev.yml` - `dev` service that runs every cargo command in the Rust image
