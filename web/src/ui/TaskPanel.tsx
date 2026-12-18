@@ -111,7 +111,7 @@ export function TaskPanel({ itemId, onClose, onOpen }: Props) {
       else if (e.code === 'KeyD') open('date')
       else if (e.code === 'KeyL') open('tag')
       else if (e.code === 'KeyT') { claim(); setAddingSub(true) }
-      else if (e.code === 'Period') {
+      else if (e.code === 'Period' || e.key === '.' || e.key === '>') {
         claim()
         void toggleTaskTimer(item.id)
       }

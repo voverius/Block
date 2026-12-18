@@ -18,10 +18,10 @@ export function useTimerShortcuts(): void {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (!e.altKey || !e.shiftKey || e.ctrlKey || e.metaKey) return
-      if (e.code === 'Period') {
+      if (e.code === 'Period' || e.key === '.' || e.key === '>') {
         e.preventDefault()
         void tracking.toggleTimer()
-      } else if (e.code === 'Comma') {
+      } else if (e.code === 'Comma' || e.key === ',' || e.key === '<') {
         e.preventDefault()
         void tracking.resumeLast()
       }

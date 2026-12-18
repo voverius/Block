@@ -40,13 +40,7 @@ export function TagPicker({ itemId, tags, attached, open, onOpenChange }: Props)
     <span className="tag-picker">
       <button type="button" className="prop-btn" aria-label="Tags" aria-haspopup="dialog"
         aria-expanded={open} onClick={() => onOpenChange(!open)}>
-        {attached.size === 0 ? <span className="muted">Empty</span> : (
-          <span className="chips">
-            {tags.filter((t) => attached.has(t.id)).map((t) => (
-              <span key={t.id} className="chip" style={tagStyle(t)}>{t.name}</span>
-            ))}
-          </span>
-        )}
+        <span className="muted">{attached.size === 0 ? 'Empty' : '+'}</span>
       </button>
       {open && (
         <Popover label="Choose tags" className="tag-pop" onClose={() => onOpenChange(false)}>

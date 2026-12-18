@@ -402,6 +402,10 @@ function LayoutMenu({ o, set, onClose }: {
   o: Opts; set: (p: Partial<Opts>) => void; onClose: () => void
 }) {
   const box = useRef<HTMLDivElement>(null)
+  const [at] = useState(() => {
+    const r = document.querySelector('[aria-label="Calendar settings"]')?.getBoundingClientRect()
+    return r ? { left: Math.max(4, r.right - 220), top: r.bottom + 4 } : { left: 4, top: 4 }
+  })
   useEffect(() => {
     const down = (e: MouseEvent) => {
       const t = e.target as HTMLElement
@@ -421,7 +425,7 @@ function LayoutMenu({ o, set, onClose }: {
     </label>
   )
   return (
-    <div ref={box} className="cm lm" role="dialog" aria-label="Layout options">
+    <div ref={box} className="cm lm" role="dialog" aria-label="Layout options" style={at}>
       <label className="lm-row">
         <span>Color tasks by</span>
         <select value={o.colorBy} onChange={(e) => set({ colorBy: e.target.value as ColorBy })}>

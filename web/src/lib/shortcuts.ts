@@ -59,4 +59,8 @@ export const SHORTCUT_HELP: [string, string][] = [
   ['M', 'Calendar: month'], ['J / Right', 'Next period'], ['K / Left', 'Previous period'],
   ['.', 'Jump to today'], ['C', 'Calendar view'], ['L', 'List view'], ['-', 'Clear sidebar scope'],
   ['Ctrl Z', 'Undo move, resize, delete'], ['Ctrl \\', 'Show or hide sidebar'], ['Esc', 'Close'],
+  ['Shift S', 'Task: status'], ['Shift D', 'Task: dates'], ['Shift L', 'Task: tags'],
+  ['Shift T', 'Task: add subtask'], ['Shift .', 'Task: start or stop timer'],
+  ['Ctrl Shift Up / Down', 'Task: previous or next task'],
+  ['Alt Shift .', 'Start or stop the timer'], ['Alt Shift ,', 'Resume the last timer entry'],
 ]
