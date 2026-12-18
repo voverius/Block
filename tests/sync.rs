@@ -307,3 +307,38 @@ async fn a_reminder_with_an_unknown_kind_is_rejected() {
     let (status, _) = app.push(json!({"reminders": [bad]})).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
 }
+
+#[tokio::test]
+async fn compresses_responses_when_the_client_accepts_it() {
+    let app = app().await;
+    for n in 0..50 {
+        sqlx::query(
+            "INSERT INTO containers (id, name, created_at, updated_at) VALUES (?, ?, 1, 1)",
+        )
+        .bind(format!("c{n}"))
+        .bind(format!("A reasonably long container name number {n}"))
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    }
+    for (accept, expected) in [
+        ("gzip", Some("gzip")),
+        ("br", Some("br")),
+        ("identity", None),
+    ] {
+        let response = app
+            .router
+            .clone()
+            .oneshot(
+                Request::get("/api/sync?since=0")
+                    .header("accept-encoding", accept)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let encoding = response.headers().get("content-encoding");
+        assert_eq!(encoding.map(|v| v.to_str().unwrap()), expected, "{accept}");
+    }
+}

@@ -10,6 +10,7 @@ use axum::{Json, Router};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sqlx::SqlitePool;
+use tower_http::compression::CompressionLayer;
 use tower_http::services::{ServeDir, ServeFile};
 
 use crate::push;
@@ -47,13 +48,14 @@ pub fn router(pool: SqlitePool, static_dir: Option<PathBuf>) -> Router {
         .route("/api/{*rest}", any(not_found))
         .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
         .with_state(pool);
-    match static_dir.filter(|dir| dir.is_dir()) {
+    let app = match static_dir.filter(|dir| dir.is_dir()) {
         Some(dir) => {
             let index = ServeFile::new(dir.join("index.html"));
             api.fallback_service(ServeDir::new(dir).fallback(index))
         }
         None => api.fallback(not_found),
-    }
+    };
+    app.layer(CompressionLayer::new().gzip(true).br(true))
 }
 
 async fn health() -> Json<Value> {
