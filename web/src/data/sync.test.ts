@@ -8,7 +8,7 @@ type Rows = Record<string, Record<string, unknown>[]>
 
 /** In-memory stand-in for the Block server contract. */
 function mockServer() {
-  const state = { rev: 0, rows: new Map<string, Record<string, unknown>>(), online: true,
+  const state = { rev: 0, dbId: 'db-1' as string | undefined, rows: new Map<string, Record<string, unknown>>(), online: true,
     posts: [] as Rows[], gets: [] as number[], onPost: undefined as undefined | (() => Promise<void>) }
   const keyOf = (t: string, r: Record<string, unknown>) =>
     `${t}|${r.id ?? `${r.item_id}|${r.tag_id ?? r.field_def_id}`}`
@@ -29,7 +29,7 @@ function mockServer() {
           state.rows.set(k, { ...r, rev: ++state.rev, __t: t })
         }
       }
-      return new Response(JSON.stringify({ rev: state.rev }))
+      return new Response(JSON.stringify({ rev: state.rev, db_id: state.dbId }))
     }
     const since = Number(u.searchParams.get('since'))
     state.gets.push(since)
@@ -40,7 +40,7 @@ function mockServer() {
         ;(changes[__t as string] ??= []).push(row)
       }
     }
-    return new Response(JSON.stringify({ rev: state.rev, changes }))
+    return new Response(JSON.stringify({ rev: state.rev, db_id: state.dbId, changes }))
   }
   const seed = (t: string, row: Record<string, unknown>) =>
     state.rows.set(keyOf(t, row), { ...row, rev: ++state.rev, __t: t })
@@ -168,6 +168,43 @@ describe('pull', () => {
     await sync.pull()
     expect((await db.containers.toArray()).map((c) => c.id)).toEqual(['fresh'])
     expect((await db.meta.get('rev'))?.value).toBe(1)
+  })
+  it('stores the database id and pulls incrementally while it stays the same', async () => {
+    server.seed('containers', remoteContainer('a', 10))
+    await sync.pull()
+    expect((await db.meta.get('dbId'))?.value).toBe('db-1')
+    await sync.pull()
+    expect(server.state.gets).toEqual([0, 1])
+  })
+  it('rebuilds the mirror when the database was replaced, even with a higher rev', async () => {
+    server.seed('containers', remoteContainer('old', 10))
+    await sync.pull()
+    server.state.dbId = 'db-2'
+    server.state.rows.clear()
+    server.state.rev = 700
+    server.seed('containers', remoteContainer('fresh', 20))
+    server.state.gets.length = 0
+    await sync.pull()
+    expect((await db.containers.toArray()).map((c) => c.id)).toEqual(['fresh'])
+    expect(server.state.gets).toEqual([1, 0])
+    expect((await db.meta.get('dbId'))?.value).toBe('db-2')
+    expect((await db.meta.get('rev'))?.value).toBe(701)
+  })
+  it('resyncs once when a local copy predates the database id', async () => {
+    await db.containers.put(remoteContainer('stale', 1) as never)
+    await db.setMeta('rev', 5)
+    server.seed('containers', remoteContainer('fresh', 20))
+    await sync.pull()
+    expect((await db.containers.toArray()).map((c) => c.id)).toEqual(['fresh'])
+    expect((await db.meta.get('dbId'))?.value).toBe('db-1')
+  })
+  it('works against a server that sends no database id', async () => {
+    server.state.dbId = undefined
+    server.seed('containers', remoteContainer('a', 10))
+    await sync.pull()
+    await sync.pull()
+    expect(server.state.gets).toEqual([0, 1])
+    expect(await db.meta.get('dbId')).toBeUndefined()
   })
   it('lets a newer remote soft delete win over an older local row', async () => {
     const a = await space()

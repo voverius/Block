@@ -34,6 +34,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   shortcuts
 
 ### Added
+- `sync` - every database has a random `db_id` (migration 0007), returned by `GET` and `POST
+  /api/sync`; the client stores it and wipes and fully pulls when it changes (a replaced database
+  with a higher rev, or a local copy from before ids existed)
 - `web` - ClickUp look: green icon rail, two-row top bar (search pill, Track Time, pinned views),
   framed workspace, location header and view tabs with icons, slim dark scrollbars, dark
   tooltips and one SVG icon set (lucide-react) instead of Unicode glyphs

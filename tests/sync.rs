@@ -342,3 +342,34 @@ async fn compresses_responses_when_the_client_accepts_it() {
         assert_eq!(encoding.map(|v| v.to_str().unwrap()), expected, "{accept}");
     }
 }
+
+#[tokio::test]
+async fn pull_and_push_return_a_stable_db_id() {
+    let app = app().await;
+    let first = app.pull(0).await;
+    let id = first["db_id"].as_str().expect("db_id in pull");
+    assert_eq!(id.len(), 32);
+    assert!(id.chars().all(|c| c.is_ascii_hexdigit()));
+    let (_, pushed) = app
+        .push(json!({"containers": [container("a", "A", 10)]}))
+        .await;
+    assert_eq!(pushed["db_id"], first["db_id"]);
+    assert_eq!(app.pull(0).await["db_id"], first["db_id"]);
+}
+
+#[tokio::test]
+async fn every_new_database_gets_its_own_db_id() {
+    let (one, two) = (app().await, app().await);
+    assert_ne!(one.pull(0).await["db_id"], two.pull(0).await["db_id"]);
+}
+
+#[tokio::test]
+async fn db_id_survives_reopening_the_database() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("block.db");
+    let before = block::db::open(&path).await.unwrap();
+    let first = block::sync::pull(&before, 0).await.unwrap()["db_id"].clone();
+    before.close().await;
+    let after = block::db::open(&path).await.unwrap();
+    assert_eq!(block::sync::pull(&after, 0).await.unwrap()["db_id"], first);
+}

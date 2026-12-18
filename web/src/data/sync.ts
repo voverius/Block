@@ -40,7 +40,7 @@ export function createSync({ db, fetch: fetchFn, now = Date.now, onStatus }: Opt
   async function request(url: string, init?: RequestInit) {
     const res = await doFetch(url, init)
     if (!res.ok) throw new HttpError(`HTTP ${res.status}`)
-    return (await res.json()) as { rev: number; changes?: Changes }
+    return (await res.json()) as { rev: number; db_id?: string; changes?: Changes }
   }
 
   /** Send every queued row; rows edited during the request stay queued. */
@@ -82,8 +82,12 @@ export function createSync({ db, fetch: fetchFn, now = Date.now, onStatus }: Opt
   async function pull(): Promise<void> {
     let since = (await db.getMeta<number>('rev')) ?? 0
     let res = await request(`/api/sync?since=${since}`)
-    if (res.rev < since && !(await db.outbox.count())) {
-      // The server's rev went back (reset or restored database): this mirror no longer matches.
+    const known = await db.getMeta<string>('dbId')
+    // A different database id (or a copy from before ids existed) means the mirror may belong to
+    // another database, whatever its rev says; the rev check also catches an older server.
+    const replaced = !!res.db_id && since > 0 && res.db_id !== known
+    const rewound = res.rev < since && !(await db.outbox.count())
+    if (replaced || rewound) {
       await clearMirror()
       since = 0
       res = await request('/api/sync?since=0')
@@ -103,6 +107,7 @@ export function createSync({ db, fetch: fetchFn, now = Date.now, onStatus }: Opt
         }
       }
       await db.setMeta('rev', Math.max(since, res.rev))
+      if (res.db_id) await db.setMeta('dbId', res.db_id)
       await db.setMeta('lastSync', now())
     })
   }

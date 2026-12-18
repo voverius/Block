@@ -111,6 +111,6 @@ struct PushBody {
 async fn push(State(pool): State<SqlitePool>, body: Bytes) -> Result<Json<Value>, ApiError> {
     let body: PushBody = serde_json::from_slice(&body)
         .map_err(|error| ApiError(StatusCode::BAD_REQUEST, format!("invalid body: {error}")))?;
-    let rev = sync::push(&pool, body.changes).await?;
-    Ok(Json(json!({"rev": rev})))
+    let (rev, db_id) = sync::push(&pool, body.changes).await?;
+    Ok(Json(json!({"rev": rev, "db_id": db_id})))
 }

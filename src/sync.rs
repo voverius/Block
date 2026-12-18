@@ -97,10 +97,19 @@ async fn current_rev(conn: &mut SqliteConnection) -> Result<i64, SyncError> {
         .await?)
 }
 
+async fn db_id(conn: &mut SqliteConnection) -> Result<String, SyncError> {
+    Ok(
+        sqlx::query_scalar("SELECT value FROM db_meta WHERE key = 'db_id'")
+            .fetch_one(conn)
+            .await?,
+    )
+}
+
 /// Every row of every synced table with `rev > since`, soft-deleted rows included.
 pub async fn pull(pool: &SqlitePool, since: i64) -> Result<Value, SyncError> {
     let mut tx = pool.begin().await?;
     let rev = current_rev(&mut tx).await?;
+    let db_id = db_id(&mut tx).await?;
     let mut changes = Map::new();
     for table in &TABLES {
         let pairs: Vec<String> = columns(&mut tx, table.name)
@@ -134,15 +143,18 @@ pub async fn pull(pool: &SqlitePool, since: i64) -> Result<Value, SyncError> {
         changes.insert(table.name.to_string(), Value::Array(parsed));
     }
     tx.commit().await?;
-    Ok(serde_json::json!({"rev": rev, "changes": changes}))
+    Ok(serde_json::json!({"rev": rev, "db_id": db_id, "changes": changes}))
 }
 
 fn bad<T>(message: String) -> Result<T, SyncError> {
     Err(SyncError::BadRequest(message))
 }
 
-/// Applies a client push in one transaction and returns the new global rev.
-pub async fn push(pool: &SqlitePool, changes: BTreeMap<String, Value>) -> Result<i64, SyncError> {
+/// Applies a client push in one transaction and returns the new global rev and the database id.
+pub async fn push(
+    pool: &SqlitePool,
+    changes: BTreeMap<String, Value>,
+) -> Result<(i64, String), SyncError> {
     for name in changes.keys() {
         if !TABLES.iter().any(|table| table.name == name) {
             return bad(format!("table {name:?} is not syncable"));
@@ -165,8 +177,9 @@ pub async fn push(pool: &SqlitePool, changes: BTreeMap<String, Value>) -> Result
         }
     }
     let rev = current_rev(&mut tx).await?;
+    let db_id = db_id(&mut tx).await?;
     tx.commit().await?;
-    Ok(rev)
+    Ok((rev, db_id))
 }
 
 async fn upsert(
