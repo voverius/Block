@@ -2,8 +2,9 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 
 use axum::body::Bytes;
-use axum::extract::{DefaultBodyLimit, Query, State};
-use axum::http::StatusCode;
+use axum::extract::{DefaultBodyLimit, Query, Request, State};
+use axum::http::{HeaderValue, StatusCode, header};
+use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{any, get};
 use axum::{Json, Router};
@@ -52,10 +53,30 @@ pub fn router(pool: SqlitePool, static_dir: Option<PathBuf>) -> Router {
         Some(dir) => {
             let index = ServeFile::new(dir.join("index.html"));
             api.fallback_service(ServeDir::new(dir).fallback(index))
+                .layer(middleware::from_fn(cache_headers))
         }
         None => api.fallback(not_found),
     };
     app.layer(CompressionLayer::new().gzip(true).br(true))
+}
+
+/// Hashed bundles are immutable; everything else (the shell, the service worker, the manifest)
+/// must revalidate so a deploy shows on the next load.
+async fn cache_headers(request: Request, next: Next) -> Response {
+    let immutable = request.uri().path().starts_with("/assets/");
+    let api = request.uri().path().starts_with("/api/");
+    let mut response = next.run(request).await;
+    if !api && response.status().is_success() {
+        let value = if immutable {
+            "public, max-age=31536000, immutable"
+        } else {
+            "no-cache"
+        };
+        response
+            .headers_mut()
+            .insert(header::CACHE_CONTROL, HeaderValue::from_static(value));
+    }
+    response
 }
 
 async fn health() -> Json<Value> {

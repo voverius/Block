@@ -49,3 +49,36 @@ async fn a_missing_static_dir_serves_no_site() {
     let (status, _) = fetch(Some(gone), "/anything").await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 }
+
+async fn cache_control(dir: &std::path::Path, uri: &str) -> Option<String> {
+    let db = tempfile::tempdir().unwrap();
+    let pool = block::db::open(&db.path().join("block.db")).await.unwrap();
+    let response = block::server::router(pool, Some(dir.into()))
+        .oneshot(Request::get(uri).body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    response
+        .headers()
+        .get("cache-control")
+        .map(|v| v.to_str().unwrap().to_owned())
+}
+
+#[tokio::test]
+async fn the_shell_and_service_worker_are_never_cached() {
+    let dir = site();
+    std::fs::write(dir.path().join("sw.js"), "self").unwrap();
+    for uri in ["/", "/index.html", "/calendar/2026-12-18", "/sw.js"] {
+        assert_eq!(cache_control(dir.path(), uri).await.as_deref(), Some("no-cache"), "{uri}");
+    }
+}
+
+#[tokio::test]
+async fn hashed_assets_are_cached_for_a_year() {
+    let dir = site();
+    std::fs::create_dir(dir.path().join("assets")).unwrap();
+    std::fs::write(dir.path().join("assets/index-abc123.js"), "1").unwrap();
+    assert_eq!(
+        cache_control(dir.path(), "/assets/index-abc123.js").await.as_deref(),
+        Some("public, max-age=31536000, immutable")
+    );
+}

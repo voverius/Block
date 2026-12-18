@@ -80,8 +80,14 @@ export function createSync({ db, fetch: fetchFn, now = Date.now, onStatus }: Opt
   }
 
   async function pull(): Promise<void> {
-    const since = (await db.getMeta<number>('rev')) ?? 0
-    const res = await request(`/api/sync?since=${since}`)
+    let since = (await db.getMeta<number>('rev')) ?? 0
+    let res = await request(`/api/sync?since=${since}`)
+    if (res.rev < since && !(await db.outbox.count())) {
+      // The server's rev went back (reset or restored database): this mirror no longer matches.
+      await clearMirror()
+      since = 0
+      res = await request('/api/sync?since=0')
+    }
     await db.transaction('rw', db.allTables(), async () => {
       for (const table of TABLES) {
         const rows = res.changes?.[table]
@@ -98,6 +104,14 @@ export function createSync({ db, fetch: fetchFn, now = Date.now, onStatus }: Opt
       }
       await db.setMeta('rev', Math.max(since, res.rev))
       await db.setMeta('lastSync', now())
+    })
+  }
+
+  function clearMirror() {
+    return db.transaction('rw', db.allTables(), async () => {
+      for (const t of TABLES) await db.table(t).clear()
+      await db.outbox.clear()
+      await db.setMeta('rev', 0)
     })
   }
 
@@ -140,11 +154,7 @@ export function createSync({ db, fetch: fetchFn, now = Date.now, onStatus }: Opt
     await set({ state: 'syncing' })
     try {
       await push()
-      await db.transaction('rw', db.allTables(), async () => {
-        for (const t of TABLES) await db.table(t).clear()
-        await db.outbox.clear()
-        await db.setMeta('rev', 0)
-      })
+      await clearMirror()
       await pull()
       return await set({ state: 'synced', error: undefined })
     } catch (e) {

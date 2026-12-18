@@ -150,6 +150,17 @@ describe('pull', () => {
     expect((await db.containers.get(b.id))?.name).toBe('Remote')
     expect((await db.outbox.toArray()).map((o) => o.k)).toEqual([`containers|${a.id}`])
   })
+  it('rebuilds the mirror when the server rev went back (a reset or restored server)', async () => {
+    server.seed('containers', remoteContainer('old', 10))
+    await sync.pull()
+    await db.setMeta('rev', 500)
+    server.state.rows.clear()
+    server.state.rev = 0
+    server.seed('containers', remoteContainer('fresh', 20))
+    await sync.pull()
+    expect((await db.containers.toArray()).map((c) => c.id)).toEqual(['fresh'])
+    expect((await db.meta.get('rev'))?.value).toBe(1)
+  })
   it('lets a newer remote soft delete win over an older local row', async () => {
     const a = await space()
     await db.outbox.clear()
