@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
-  buildReport, entryTrackedMs, flattenReport, overlapMs, plannedMs, rangeFor,
+  buildReport, entryTrackedMs, flattenReport, NO_TASK_ID, overlapMs, plannedMs, rangeFor,
 } from './report'
 import type { Container, Item, TimeEntry } from './types'
 
@@ -44,6 +44,11 @@ describe('overlap maths', () => {
   it('measures planned time as block overlap', () => {
     expect(plannedMs(item('i', 'c', { start_at: 9 * H, due_at: 11 * H }), range)).toBe(H)
     expect(plannedMs(item('i', 'c', { start_at: 9 * H }), range)).toBe(0)
+    const day = new Date(2026, 5, 1).getTime()
+    const week = { from: day, to: day + 30 * 24 * H }
+    expect(plannedMs(item('i', 'c', { start_at: day, due_at: day + 10 * 24 * H }), week)).toBe(0)
+    expect(plannedMs(item('i', 'c', { start_at: day + 4 * H, due_at: day + 30 * 24 * H }), week))
+      .toBe(0)
     expect(plannedMs(item('i', 'c', { start_at: 11 * H, due_at: 13 * H, deleted_at: 1 }), range))
       .toBe(0)
   })
@@ -77,15 +82,21 @@ describe('report rollup', () => {
     expect(t1.children[0]).toMatchObject({ id: 'sub', trackedMs: 2 * H })
   })
   it('orders by tracked time, drops empty nodes and computes shares of the parent', () => {
-    expect(tree.map((n) => n.id)).toEqual(['work', 'life'])
-    const life = tree[1]!
+    expect(tree.map((n) => n.id)).toEqual(['work', NO_TASK_ID, 'life'])
+    const life = tree[2]!
     expect(life.children.map((n) => n.id)).toEqual(['t2'])
-    expect(tree[0]!.pct).toBeCloseTo(3 / 3.5)
+    expect(tree[0]!.pct).toBeCloseTo(3 / 4.5)
     expect(tree[0]!.children[0]!.pct).toBeCloseTo(1)
   })
   it('flattens only expanded nodes with depth', () => {
     const flat = flattenReport(tree, new Set(['work']))
-    expect(flat.map((n) => [n.id, n.depth])).toEqual([['work', 0], ['proj', 1], ['life', 0]])
+    expect(flat.map((n) => [n.id, n.depth]))
+      .toEqual([['work', 0], ['proj', 1], [NO_TASK_ID, 0], ['life', 0]])
+  })
+  it('reports entries without a task under a No task root', () => {
+    const none = tree.find((n) => n.id === NO_TASK_ID)!
+    expect(none).toMatchObject({ name: 'No task', trackedMs: H, children: [] })
+    expect(tree.reduce((a, n) => a + n.trackedMs, 0)).toBe(4.5 * H)
   })
 })
 

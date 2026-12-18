@@ -1,4 +1,7 @@
+import { itemSpan } from './calendar'
 import type { Container, Item, TimeEntry } from './types'
+
+export const NO_TASK_ID = 'no-task'
 
 export interface Range {
   from: number
@@ -16,6 +19,8 @@ export function entryTrackedMs(entry: TimeEntry, range: Range, now: number): num
 
 export function plannedMs(item: Item, range: Range): number {
   if (item.deleted_at !== null || item.start_at === null || item.due_at === null) return 0
+  const span = itemSpan(item)
+  if (!span || span.allDay) return 0
   return overlapMs(item.start_at, item.due_at, range.from, range.to)
 }
 
@@ -59,8 +64,12 @@ export function buildReport(data: Data, range: Range, now: number): ReportNode[]
   const iIds = new Set(items.map((i) => i.id))
 
   const tracked = new Map<string, number>()
+  let noTaskMs = 0
   for (const e of data.entries) {
-    if (e.item_id === null || !iIds.has(e.item_id)) continue
+    if (e.item_id === null || !iIds.has(e.item_id)) {
+      noTaskMs += entryTrackedMs(e, range, now)
+      continue
+    }
     tracked.set(e.item_id, (tracked.get(e.item_id) ?? 0) + entryTrackedMs(e, range, now))
   }
 
@@ -104,6 +113,10 @@ export function buildReport(data: Data, range: Range, now: number): ReportNode[]
   }
 
   const roots = (subContainers.get(null) ?? []).map((c) => containerNode(c, 0, new Set()))
+  roots.push({
+    id: NO_TASK_ID, kind: 'container', name: 'No task', depth: 0, ownTrackedMs: 0,
+    trackedMs: noTaskMs, plannedMs: 0, pct: 0, children: [],
+  })
   return finish({
     id: '', kind: 'container', name: '', depth: -1, ownTrackedMs: 0,
     trackedMs: sum(roots, 'trackedMs'), plannedMs: sum(roots, 'plannedMs'), pct: 0,
