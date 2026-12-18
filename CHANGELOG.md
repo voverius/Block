@@ -19,6 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `backup` - `block backup --dir`: `VACUUM INTO` snapshots, newest 30 days plus the first of each
   month kept
 - `deploy` - `Dockerfile`, `docker-compose.yml` with Tailscale serve, the app and a nightly backup
+  at 02:30 Europe/Madrid, bind mounts under `/srv/docker/block/` and the prebuilt `block:beta` image
 - `schema` - SQLite data model as an embedded sqlx migration: containers, items, time entries,
   tags, checklists, custom fields, comments, attachments and the `clickup_raw` layer
 - `import` - `block import clickup`, a re-runnable ClickUp importer: hierarchy including archived

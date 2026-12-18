@@ -1,43 +1,46 @@
+# Production stack. Lives in /srv/docker/block on the media VM; the image is built elsewhere and
+# loaded with `docker load`, so there is no build section.
 services:
   tailscale:
     image: tailscale/tailscale
     hostname: block
     environment:
+      TS_HOSTNAME: block
       TS_AUTHKEY: ${TS_AUTHKEY:-}
       TS_STATE_DIR: /var/lib/tailscale
       TS_SERVE_CONFIG: /config/tailscale-serve.json
       TS_USERSPACE: "true"
     volumes:
-      - tailscale:/var/lib/tailscale
+      - ./tailscale:/var/lib/tailscale
       - ./deploy/tailscale-serve.json:/config/tailscale-serve.json:ro
     restart: unless-stopped
 
   block:
-    build: .
-    image: block:latest
+    image: block:beta
     network_mode: service:tailscale
     depends_on:
       - tailscale
     volumes:
-      - data:/data
+      - ./data:/data
     restart: unless-stopped
 
   backup:
-    image: block:latest
+    image: block:beta
     depends_on:
       - block
+    environment:
+      TZ: Europe/Madrid
     volumes:
-      - data:/data
-      - ${BLOCK_BACKUP_DIR:?set BLOCK_BACKUP_DIR in .env}:/backups
+      - ./data:/data
+      - ${BLOCK_BACKUP_DIR:-/srv/docker/block/backups}:/backups
     entrypoint: ["sh", "-c"]
     command:
       - |
         while true; do
+          now=$$(date +%s)
+          next=$$(date -d "today 02:30" +%s)
+          [ "$$next" -gt "$$now" ] || next=$$(date -d "tomorrow 02:30" +%s)
+          sleep $$((next - now))
           block backup --dir /backups || echo "backup failed" >&2
-          sleep 86400
         done
     restart: unless-stopped
-
-volumes:
-  data:
-  tailscale:

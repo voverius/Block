@@ -75,14 +75,30 @@ first backup of every month.
 ## Deploy
 `docker-compose.yml` runs three services: `tailscale` (hostname `block`, HTTPS 443 proxied to the
 app through `deploy/tailscale-serve.json`), `block` (shares the Tailscale network) and `backup`
-(runs `block backup` every 24 hours).
+(runs `block backup` once a night at 02:30 Europe/Madrid, before the 03:00 restic run).
+
+The beta runs on the `media` VM in `/srv/docker/block/`, which the nightly restic job already
+covers. The image is built on the dev machine and loaded over SSH, so media never builds.
 ```bash
-cp .env.example .env   # set TS_AUTHKEY on the first start and BLOCK_BACKUP_DIR
-docker compose up -d --build
+docker build -t block:beta .
+docker save block:beta | ssh media docker load
+ssh media mkdir -p /srv/docker/block/{data,tailscale,backups,deploy}
+scp docker-compose.yml media:/srv/docker/block/compose.yaml
+scp deploy/tailscale-serve.json media:/srv/docker/block/deploy/
+scp .env media:/srv/docker/block/.env    # then chmod 600; set BLOCK_DB=/data/block.db
+ssh media 'cd /srv/docker/block && docker compose up -d'
 ```
-`BLOCK_BACKUP_DIR` is a host directory and must be writable by uid 1000, the image user. The
-database lives in the `data` volume at `/data/block.db`. To use an existing database, copy it
-there before the first start. The image builds `web/` when `web/package.json` exists.
+- First boot: `TS_AUTHKEY` in `.env` joins the tailnet as `block`. The identity is kept in
+  `tailscale/`, so the key is only read once; remove it from `.env` afterwards. Then disable key
+  expiry for `block` in the Tailscale admin console.
+- HTTPS certificates must be enabled for the tailnet (admin console, DNS, HTTPS Certificates),
+  otherwise `tailscale serve` cannot publish `https://block.<tailnet>.ts.net`.
+- Update: rebuild, `docker save | ssh media docker load`, then `docker compose up -d` on media
+  (recreates only changed containers). Compose file changes are copied the same way.
+- Data: `/srv/docker/block/data/block.db`. To use an existing database, stop the stack and copy it
+  there, owned by uid 1000. Backups: `/srv/docker/block/backups/` (`BLOCK_BACKUP_DIR`). Run one by
+  hand with `docker compose exec backup block backup --dir /backups`.
+- Check: `curl https://block.<tailnet>.ts.net/api/health` returns `{"ok":true}`.
 
 [//]: # (---)
 
