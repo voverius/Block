@@ -13,3 +13,26 @@ describe('format', () => {
     expect(formatClock(3_725_000)).toBe('1:02:05')
   })
 })
+
+import {
+  formatDayHeader, formatTimeOfDay, fromDateInput, slotTimes, toDateInput,
+} from './format'
+
+describe('day and time formats', () => {
+  const t = new Date(2026, 11, 9, 16, 58).getTime()
+  it('formats the history day header and clock time', () => {
+    expect(formatDayHeader(t)).toBe('Wed, Dec 9')
+    expect(formatTimeOfDay(t)).toBe('16:58')
+  })
+  it('round-trips a date input', () => {
+    expect(toDateInput(t)).toBe('2026-12-09')
+    expect(fromDateInput('2026-12-09')).toBe(new Date(2026, 11, 9).getTime())
+    expect(fromDateInput('')).toBeNull()
+  })
+  it('offers 15-minute slots for a whole day', () => {
+    const s = slotTimes()
+    expect(s).toHaveLength(96)
+    expect(s.slice(0, 3)).toEqual(['00:00', '00:15', '00:30'])
+    expect(s.at(-1)).toBe('23:45')
+  })
+})

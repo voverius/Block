@@ -29,3 +29,35 @@ export function fromLocalInput(v: string): number | null {
   const t = new Date(v).getTime()
   return Number.isNaN(t) ? null : t
 }
+
+const DAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
+const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+
+/** "Wed, Dec 9" in local time. */
+export function formatDayHeader(ms: number): string {
+  const d = new Date(ms)
+  return `${DAY_NAMES[d.getDay()]}, ${MONTH_NAMES[d.getMonth()]} ${d.getDate()}`
+}
+
+/** "16:58" in local time. */
+export function formatTimeOfDay(ms: number): string {
+  const d = new Date(ms)
+  return `${pad2(d.getHours())}:${pad2(d.getMinutes())}`
+}
+
+/** Value for <input type="date"> in local time. */
+export function toDateInput(ms: number): string {
+  const d = new Date(ms)
+  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`
+}
+
+/** Local midnight of an <input type="date"> value. */
+export function fromDateInput(v: string): number | null {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(v)
+  return m ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])).getTime() : null
+}
+
+/** "00:00" ... "23:45" for time pickers. */
+export function slotTimes(): string[] {
+  return Array.from({ length: 96 }, (_, i) => `${pad2(Math.floor(i / 4))}:${pad2((i % 4) * 15)}`)
+}

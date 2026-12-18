@@ -1,27 +1,57 @@
+import { useEffect, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db } from '../data/db'
-import { store } from '../data/store'
+import { tracking } from '../data/tracking'
+import { TrackTimePanel } from './TrackTimePanel'
 import { useNow, useSyncStatus } from '../app'
 import { formatClock } from '../lib/format'
 import { remainingLabel } from '../lib/timer'
 
+/** Opens the Track Time panel from anywhere (menus, shortcuts). */
+export const openTrackTime = () => window.dispatchEvent(new Event('block:track-time'))
+
 export function TimerPill({ onOpen }: { onOpen: (id: string) => void }) {
+  const [panel, setPanel] = useState(false)
   const run = useLiveQuery(async () => {
     const e = (await db.time_entries.toArray()).find((x) => x.end_at === null && x.deleted_at === null)
     return e ? { entry: e, item: e.item_id ? await db.items.get(e.item_id) : undefined } : null
   }, [], null)
   const now = useNow(1000, run !== null)
-  if (!run) return <div className="timer idle" aria-label="No timer running">No timer</div>
-  const left = run.item ? remainingLabel(run.item, now) : null
+  useEffect(() => {
+    const open = () => setPanel(true)
+    window.addEventListener('block:track-time', open)
+    return () => window.removeEventListener('block:track-time', open)
+  }, [])
+  const elapsed = run ? formatClock(now - run.entry.start_at) : null
+  useEffect(() => {
+    document.title = run && elapsed ? `${elapsed} ${run.item?.name ?? 'Timer'}` : 'Block'
+    return () => { document.title = 'Block' }
+  }, [run, elapsed])
+  const left = run?.item ? remainingLabel(run.item, now) : null
   return (
-    <div className="timer" role="status">
-      <button className="link name" onClick={() => run.item && onOpen(run.item.id)}>
-        {run.item?.name ?? 'Timer'}
-      </button>
-      <span className="elapsed">{formatClock(now - run.entry.start_at)}</span>
-      {left && <span className={`left${left.endsWith("over") ? " over" : ""}`}>{left}</span>}
-      <button className="stop" aria-label="Stop timer" onClick={() => void store.stopTimer()}>■</button>
-    </div>
+    <>
+      {run ? (
+        <div className="timer" role="status">
+          <button className="link name" onClick={() => run.item ? onOpen(run.item.id) : setPanel(true)}>
+            {run.item?.name ?? 'Timer'}
+          </button>
+          <button className="link elapsed" aria-label="Open Track Time" onClick={() => setPanel(true)}>
+            {elapsed}
+          </button>
+          {left && <span className={`left${left.endsWith("over") ? " over" : ""}`}>{left}</span>}
+          <button className="stop" aria-label="Stop timer" onClick={() => void tracking.stopTimer()}>■</button>
+        </div>
+      ) : (
+        <div className="timer idle" aria-label="No timer running">
+          <button className="link elapsed muted" aria-label="Open Track Time" onClick={() => setPanel(true)}>
+            0:00:00
+          </button>
+          <button className="play" aria-label="Start timer" title="Start timer"
+            onClick={() => void tracking.startTimer(null)}>▶</button>
+        </div>
+      )}
+      {panel && <TrackTimePanel onClose={() => setPanel(false)} />}
+    </>
   )
 }
 

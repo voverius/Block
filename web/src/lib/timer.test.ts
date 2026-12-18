@@ -121,3 +121,17 @@ describe('applyEntryText', () => {
     expect(applyEntryText('later', form, day)).toBeNull()
   })
 })
+
+import { subtaskIds, trackedWithSubtasks } from './timer'
+
+describe('subtask roll-up', () => {
+  const it2 = (id: string, parent: string | null) => ({ id, parent_item_id: parent, deleted_at: null })
+  const items = [it2('a', null), it2('b', 'a'), it2('c', 'b'), it2('x', null)]
+  it('finds all nested subtasks', () => {
+    expect([...subtaskIds(items, 'a')].sort()).toEqual(['b', 'c'])
+  })
+  it('splits tracked time into own and rolled-up subtask time', () => {
+    const list = [e('1', 'a', 0, H), e('2', 'b', 0, 2 * H), e('3', 'c', 0, H), e('4', 'x', 0, 9 * H)]
+    expect(trackedWithSubtasks(list, items, 'a', 99 * H)).toEqual({ own: H, subtasks: 3 * H })
+  })
+})

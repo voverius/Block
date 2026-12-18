@@ -8,6 +8,8 @@ import { Sidebar } from './ui/Sidebar'
 import { TaskPanel } from './ui/TaskPanel'
 import { SyncIndicator, TimerPill } from './ui/TopBar'
 
+import { useTimerShortcuts } from './lib/timerShortcuts'
+import { useReminderScheduler } from './lib/useReminders'
 type View = 'calendar' | 'list' | 'reports' | 'settings'
 const TABS: [View, string][] = [
   ['calendar', 'Calendar'], ['list', 'List'], ['reports', 'Reports'], ['settings', 'Settings'],
@@ -23,6 +25,8 @@ export function App() {
   const closePanel = useCallback(() => setOpenId(null), [])
 
   useEffect(() => {
+  useTimerShortcuts()
+  useReminderScheduler(setNotice)
     if (!notice) return
     const t = setTimeout(() => setNotice(null), 4000)
     return () => clearTimeout(t)

@@ -114,3 +114,36 @@ export function remainingLabel(
   const left = item.due_at - Math.max(now, item.start_at)
   return left >= 0 ? `${formatDuration(left)} left` : `${formatDuration(-left)} over`
 }
+
+interface Node {
+  id: string
+  parent_item_id: string | null
+  deleted_at: number | null
+}
+
+/** Ids of every nested subtask under `rootId`. */
+export function subtaskIds(items: Node[], rootId: string): Set<string> {
+  const out = new Set<string>()
+  const queue = [rootId]
+  while (queue.length) {
+    const cur = queue.pop()!
+    for (const i of items) {
+      if (i.parent_item_id === cur && i.deleted_at === null && !out.has(i.id)) {
+        out.add(i.id)
+        queue.push(i.id)
+      }
+    }
+  }
+  return out
+}
+
+/** Time tracked on the task itself and, rolled up, on all its subtasks. */
+export function trackedWithSubtasks(
+  entries: TimeEntry[], items: Node[], itemId: string, now: number,
+): { own: number; subtasks: number } {
+  const subs = subtaskIds(items, itemId)
+  return {
+    own: trackedMs(entries.filter((e) => e.item_id === itemId), now),
+    subtasks: trackedMs(entries.filter((e) => e.item_id !== null && subs.has(e.item_id)), now),
+  }
+}

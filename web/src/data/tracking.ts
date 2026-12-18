@@ -32,9 +32,10 @@ export interface Ghost {
 export function makeTracking(store: Store, newId: () => string = uuidv7) {
   const { db, now, put } = store
 
-  async function apply(plan: StartPlan) {
+  async function apply(plan: StartPlan): Promise<string | null> {
     const rows = [...plan.stop, ...(plan.start ? [plan.start] : [])]
     if (rows.length) await put('time_entries', rows)
+    return plan.start?.id ?? null
   }
 
   async function allEntries(): Promise<TimeEntry[]> {
@@ -42,8 +43,8 @@ export function makeTracking(store: Store, newId: () => string = uuidv7) {
   }
 
   /** Starts a timer (on a task or none); a running one on another task is stopped first. */
-  async function startTimer(itemId: string | null, opts: StartOpts = {}) {
-    await apply(planStart(await allEntries(), itemId, now(), newId(), opts))
+  async function startTimer(itemId: string | null, opts: StartOpts = {}): Promise<string | null> {
+    return apply(planStart(await allEntries(), itemId, now(), newId(), opts))
   }
 
   async function stopTimer() {
@@ -275,7 +276,7 @@ export function makeTracking(store: Store, newId: () => string = uuidv7) {
   }
 
   return {
-    startTimer, stopTimer, toggleTimer, resumeLast, resumeEntry, addEntry, editEntry, deleteEntry,
+    startTimer, stopTimer, toggleTimer, setEntryTags: setTags, resumeLast, resumeEntry, addEntry, editEntry, deleteEntry,
     setRunningStart, entryTags, setRecurrence, clearRecurrence, recurrenceOf, readRule, ghosts,
     materialise, createReminder, deleteReminder, takeDueReminders, onComplete, register,
   }
