@@ -46,7 +46,7 @@ async fn open_twice_is_a_noop() {
 }
 
 #[tokio::test]
-async fn item_status_is_limited_to_three_values() {
+async fn item_status_is_limited_to_four_values() {
     let (_dir, pool) = open_temp().await;
     sqlx::query(
         "INSERT INTO containers (id, name, created_at, updated_at) VALUES ('c', 'n', 0, 0)",
@@ -68,6 +68,7 @@ async fn item_status_is_limited_to_three_values() {
         }
     };
     assert!(insert("in_progress").await.is_ok());
+    assert!(insert("cancelled").await.is_ok());
     assert!(insert("blocked").await.is_err());
 }
 
@@ -91,4 +92,97 @@ async fn clickup_id_is_unique_but_native_rows_may_omit_it() {
     assert!(insert("b", None).await.is_ok());
     assert!(insert("c", Some("x")).await.is_ok());
     assert!(insert("d", Some("x")).await.is_err());
+}
+
+#[tokio::test]
+async fn migration_0003_keeps_items_children_indexes_and_rev_triggers() {
+    let dir = tempfile::tempdir().unwrap();
+    let options = sqlx::sqlite::SqliteConnectOptions::new()
+        .filename(dir.path().join("old.db"))
+        .create_if_missing(true)
+        .foreign_keys(true);
+    let pool = sqlx::sqlite::SqlitePoolOptions::new()
+        .max_connections(1)
+        .connect_with(options)
+        .await
+        .unwrap();
+    let mut old = sqlx::migrate!("./migrations");
+    old.migrations = old
+        .migrations
+        .iter()
+        .filter(|m| m.version <= 2)
+        .cloned()
+        .collect();
+    old.run(&pool).await.unwrap();
+    for sql in [
+        "INSERT INTO containers (id, name, created_at, updated_at) VALUES ('c', 'n', 1, 1)",
+        "INSERT INTO items (id, container_id, name, status, clickup_id, created_at, updated_at) \
+         VALUES ('p', 'c', 'parent', 'complete', 'cu1', 1, 1)",
+        "INSERT INTO items (id, container_id, parent_item_id, name, created_at, updated_at) \
+         VALUES ('k', 'c', 'p', 'kid', 2, 2)",
+        "INSERT INTO time_entries (id, item_id, start_at, created_at, updated_at) \
+         VALUES ('t', 'p', 1, 1, 1)",
+        "INSERT INTO checklists (id, item_id, name, created_at, updated_at) \
+         VALUES ('cl', 'k', 'x', 1, 1)",
+    ] {
+        sqlx::query(sql).execute(&pool).await.unwrap();
+    }
+    let before: Vec<(String, i64)> = sqlx::query_as("SELECT id, rev FROM items ORDER BY id")
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+    sqlx::migrate!("./migrations").run(&pool).await.unwrap();
+
+    let after: Vec<(String, i64)> = sqlx::query_as("SELECT id, rev FROM items ORDER BY id")
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+    assert_eq!(before, after);
+    let broken = sqlx::query("PRAGMA foreign_key_check")
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+    assert!(broken.is_empty());
+    let kids: i64 = sqlx::query_scalar("SELECT count(*) FROM items WHERE parent_item_id = 'p'")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(kids, 1);
+    let objects: Vec<String> = sqlx::query_scalar(
+        "SELECT name FROM sqlite_master WHERE tbl_name = 'items' AND name LIKE 'items_%' \
+         ORDER BY name",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    for name in [
+        "items_container",
+        "items_parent",
+        "items_rev",
+        "items_rev_ins",
+        "items_rev_upd",
+        "items_start",
+    ] {
+        assert!(objects.contains(&name.to_string()), "missing {name}");
+    }
+    let counter: i64 = sqlx::query_scalar("SELECT value FROM rev_counter")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE items SET name = 'renamed' WHERE id = 'k'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let rev: i64 = sqlx::query_scalar("SELECT rev FROM items WHERE id = 'k'")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(rev, counter + 1);
+    let dup = sqlx::query(
+        "INSERT INTO items (id, container_id, name, clickup_id, created_at, updated_at) \
+         VALUES ('d', 'c', 'dup', 'cu1', 1, 1)",
+    )
+    .execute(&pool)
+    .await;
+    assert!(dup.is_err());
 }

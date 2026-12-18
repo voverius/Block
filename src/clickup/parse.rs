@@ -1,7 +1,11 @@
 use serde_json::Value;
 
-/// Maps a ClickUp status (name and type) onto Block's three statuses.
+/// Maps a ClickUp status (name and type) onto Block's four statuses.
 pub fn map_status(name: &str, kind: &str) -> &'static str {
+    let name_lower = name.trim().to_ascii_lowercase();
+    if name_lower == "cancelled" || name_lower == "canceled" {
+        return "cancelled";
+    }
     if kind == "done" || kind == "closed" {
         return "complete";
     }
@@ -91,6 +95,13 @@ mod tests {
     fn status_otherwise_todo() {
         assert_eq!(map_status("TO DO", "open"), "todo");
         assert_eq!(map_status("", ""), "todo");
+    }
+
+    #[test]
+    fn cancelled_by_name_wins_over_the_type() {
+        assert_eq!(map_status("Cancelled", "custom"), "cancelled");
+        assert_eq!(map_status(" canceled ", "closed"), "cancelled");
+        assert_eq!(map_status("CANCELLED", "open"), "cancelled");
     }
 
     #[test]
