@@ -113,6 +113,25 @@ export interface Attachment extends Stamped {
   url: string | null
 }
 
+export interface Recurrence extends Stamped {
+  /** Series id; the head task carrying the rule is `item_id`. */
+  id: string
+  item_id: string
+  rule: unknown
+  anchor_at: number
+  generated: number
+}
+
+export interface Reminder extends Stamped {
+  id: string
+  item_id: string | null
+  title: string
+  kind: 'at' | 'before_start' | 'before_due'
+  at_ms: number | null
+  offset_ms: number
+  fired_at: number | null
+}
+
 export interface TableMap {
   containers: Container
   items: Item
@@ -126,12 +145,15 @@ export interface TableMap {
   field_values: FieldValue
   comments: Comment
   attachments: Attachment
+  recurrences: Recurrence
+  reminders: Reminder
 }
 export type TableName = keyof TableMap
 
 export const TABLES: TableName[] = [
   'containers', 'items', 'time_entries', 'tags', 'item_tags', 'time_entry_tags',
   'checklists', 'checklist_items', 'field_defs', 'field_values', 'comments', 'attachments',
+  'recurrences', 'reminders',
 ]
 
 // Primary key columns per table; junction tables use a composite key.
@@ -140,7 +162,7 @@ export const KEY_COLUMNS: Record<TableName, string[]> = {
   item_tags: ['item_id', 'tag_id'], time_entry_tags: ['time_entry_id', 'tag_id'],
   checklists: ['id'], checklist_items: ['id'],
   field_defs: ['id'], field_values: ['item_id', 'field_def_id'],
-  comments: ['id'], attachments: ['id'],
+  comments: ['id'], attachments: ['id'], recurrences: ['id'], reminders: ['id'],
 }
 
 export type AnyRow = Stamped & Record<string, unknown>

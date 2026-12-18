@@ -68,6 +68,12 @@ function toMinutes(c: Clock, meridiem: 'am' | 'pm' | null): number {
   return h * 60 + c.min
 }
 
+/** "3pm", "15:30", "9:05 am" as minutes after midnight, or null. */
+export function parseTimeOfDay(text: string): number | null {
+  const c = parseClock(text.trim().toLowerCase())
+  return c ? toMinutes(c, c.meridiem) : null
+}
+
 /** "3:30pm-5pm", "15:30-17:00", "9 to 11", "11-1pm"; a range that does not advance wraps a day. */
 export function parseTimeRange(text: string): TimeRange | null {
   const parts = text.trim().toLowerCase().split(/\s*(?:-|–|—|\bto\b)\s*/)
