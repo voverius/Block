@@ -1,4 +1,4 @@
-import { Suspense, lazy, useEffect, useMemo, useState, type ComponentType } from 'react'
+import { Suspense, lazy, useEffect, useMemo, useState, type ComponentType, type ReactNode } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db } from '../data/db'
 import { store } from '../data/store'
@@ -22,6 +22,13 @@ import { Modal } from './Modal'
 import { StatusPicker } from './StatusPicker'
 import { Subtasks } from './Subtasks'
 import { TagPicker, tagStyle } from './TagPicker'
+import { Popover } from './Popover'
+import { SpaceAvatar } from './Sidebar'
+import {
+  ChevronDown, ChevronUp, CircleUser, Clock, Folder, Hourglass, ListChecks, Maximize2, Minimize2,
+  Play, PriorityFlag, PRIORITIES, priorityInfo, SquareCheckBig, Square, StatusIcon, SubtaskIcon, Tag,
+  Timer, X, Calendar, Caret, Plus, Paperclip, Sigma, Repeat, CircleDot,
+} from './icons'
 
 // Optional components owned by other areas: rendered only when their file exists.
 const named = <P,>(mods: Record<string, () => Promise<Record<string, unknown>>>, key: string) => {
@@ -37,7 +44,7 @@ const TimeEntries = named<{ itemId: string }>(
   import.meta.glob('./TimeEntries.tsx') as Record<string, () => Promise<Record<string, unknown>>>,
   'TimeEntries')
 
-type Pop = 'status' | 'date' | 'tag' | null
+type Pop = 'status' | 'date' | 'tag' | 'priority' | null
 
 const live = <T extends { deleted_at: number | null }>(rows: T[]) =>
   rows.filter((r) => r.deleted_at === null)
@@ -54,8 +61,9 @@ export function TaskPanel({ itemId, onClose, onOpen }: Props) {
   const [full, setFull] = useState(false)
   const [addingSub, setAddingSub] = useState(false)
   const [preview, setPreview] = useState(true)
-  const [showEmpty, setShowEmpty] = useState(false)
+  const [fieldsOpen, setFieldsOpen] = useState(true)
   const [managing, setManaging] = useState(false)
+  const [comment, setComment] = useState('')
   const data = useLiveQuery(async () => {
     const item = await db.items.get(itemId)
     if (!item) return null
@@ -148,12 +156,7 @@ export function TaskPanel({ itemId, onClose, onOpen }: Props) {
   const myDefs = relevantDefs(live(defs), scope, ownValues, usedInList)
   const valueOf = (defId: string) =>
     values.find((v) => v.field_def_id === defId && v.deleted_at === null)?.value
-  const filled = (defId: string) => {
-    const v = valueOf(defId)
-    return v !== undefined && v !== null && v !== '' && !(Array.isArray(v) && v.length === 0)
-  }
-  const shownDefs = showEmpty ? myDefs : myDefs.filter((d) => filled(d.id))
-  const hiddenCount = myDefs.length - shownDefs.length
+  const shownDefs = [...myDefs].sort((a, b) => a.name.localeCompare(b.name))
   const tagById = new Map(live(tags).map((t) => [t.id, t]))
   const attached = new Set(live(links).map((l) => l.tag_id))
   const itemTags = [...attached].map((id) => tagById.get(id)).filter((t) => !!t)
@@ -163,189 +166,259 @@ export function TaskPanel({ itemId, onClose, onOpen }: Props) {
   const hist = [
     ...live(comments).map((c) => ({ id: c.id, at: c.created_at, who: c.author, text: c.text })),
   ].sort((a, b) => a.at - b.at)
+  const remaining = item.time_estimate_ms === null ? null : item.time_estimate_ms - tracked
+  const pathRows = path.map((p) => containers.find((c) => c.id === p.id)).filter((c) => !!c)
+  const space = pathRows[0]
   const pick = (p: Exclude<Pop, null>) => ({
     open: pop === p, onOpenChange: (o: boolean) => setPop(o ? p : null),
   })
+
+  const prop = (icon: ReactNode, name: string, body: ReactNode) => (
+    <div className="prop">
+      <span className="prop-name">{icon}{name}</span>
+      <span className="prop-val">{body}</span>
+    </div>
+  )
+  const empty = <span className="empty">Empty</span>
 
   return (
     <Modal title={item.name} onClose={onClose} wide full={full}>
       <div className="panel">
         <header className="panel-head">
+          <button className="hbtn" aria-label="Previous task" disabled={!neighbours.prev}
+            title="Previous task (Ctrl+Shift+Up)"
+            onClick={() => neighbours.prev && onOpen(neighbours.prev.id)}><ChevronUp size={16} /></button>
+          <button className="hbtn" aria-label="Next task" disabled={!neighbours.next}
+            title="Next task (Ctrl+Shift+Down)"
+            onClick={() => neighbours.next && onOpen(neighbours.next.id)}><ChevronDown size={16} /></button>
           <nav className="crumbs" aria-label="Location">
-            {path.map((p, i) => (
-              <span key={p.id}>{i > 0 && ' / '}{p.name}</span>
+            {pathRows.map((c, i) => (
+              <span key={c.id} className="crumb">
+                {i > 0 && <span className="crumb-sep">/</span>}
+                {i === 0 ? <SpaceAvatar space={c} size={16} />
+                  : c.source_kind === 'folder' ? <Folder size={14} />
+                    : <ListChecks size={14} style={{ color: space?.color ?? undefined }} />}
+                <span>{c.name}</span>
+              </span>
             ))}
           </nav>
           <span className="spacer" />
-          <button className="btn icon" aria-label="Previous task" disabled={!neighbours.prev}
-            title="Previous task (Ctrl+Shift+Up)"
-            onClick={() => neighbours.prev && onOpen(neighbours.prev.id)}>↑</button>
-          <button className="btn icon" aria-label="Next task" disabled={!neighbours.next}
-            title="Next task (Ctrl+Shift+Down)"
-            onClick={() => neighbours.next && onOpen(neighbours.next.id)}>↓</button>
-          <button className="btn icon" aria-label={full ? 'Collapse task' : 'Expand task'}
-            aria-pressed={full} onClick={() => setFull(!full)}>{full ? '⤡' : '⤢'}</button>
-          <button className="btn icon" aria-label="Close" onClick={onClose}>✕</button>
+          <button className="hbtn" aria-label={full ? 'Collapse task' : 'Expand task'}
+            aria-pressed={full} title={full ? 'Exit full screen' : 'Full screen'}
+            onClick={() => setFull(!full)}>{full ? <Minimize2 size={15} /> : <Maximize2 size={15} />}</button>
+          <button className="hbtn" aria-label="Close" title="Close (Esc)" onClick={onClose}><X size={18} /></button>
         </header>
 
         <div className="panel-body">
           <div className="panel-main">
-            {parent && (
-              <button className="link small" onClick={() => onOpen(parent.id)}>
-                Subtask of {parent.name}
-              </button>
-            )}
-            <Draft className="title-input" label="Name" value={item.name}
-              onCommit={(v) => v.trim() && void update({ name: v.trim() })} />
-
-            <div className="prop-grid">
-              <div className="prop"><span className="prop-name">Status</span>
-                <StatusPicker status={item.status} {...pick('status')}
-                  onChange={(s) => void store.setStatus(item.id, s)} />
+            <div className="panel-col">
+              <div className="type-row">
+                <span className="type-chip"><StatusIcon status="todo" size={12} /> Task</span>
               </div>
-              <div className="prop"><span className="prop-name">Dates</span>
-                <DatePicker value={{ start_at: item.start_at, due_at: item.due_at }} now={now}
-                  {...pick('date')} onChange={(p) => void update(p)}
-                  recurrence={RecurrenceEditor ? (
-                    <Suspense fallback={null}><RecurrenceEditor itemId={item.id} /></Suspense>
-                  ) : undefined} />
-                {left && <span className={`left${left.endsWith('over') ? ' over' : ''}`}>{left}</span>}
-              </div>
-              <div className="prop"><span className="prop-name">Time estimate</span>
-                <EstimateInput ms={item.time_estimate_ms}
-                  onCommit={(ms) => void update({ time_estimate_ms: ms })} />
-              </div>
-              <div className="prop"><span className="prop-name">Track time</span>
-                <button className={`btn${isRunning ? ' danger' : ''}`}
-                  title="Start or stop (Shift+.)"
-                  onClick={() => void (isRunning ? store.stopTimer() : store.startTimer(item.id))}>
-                  {isRunning ? '■ Stop' : '▶ Start'}
+              {parent && (
+                <button className="parent-link" onClick={() => onOpen(parent.id)}>
+                  <span className="muted">Subtask of</span>
+                  <StatusIcon status={parent.status} size={12} />
+                  <span>{parent.name}</span>
                 </button>
-                <span className="muted small">{formatDuration(tracked)} tracked</span>
+              )}
+              <div className="title-row">
+                {item.parent_item_id && <SubtaskIcon size={18} className="title-sub" />}
+                <Draft className="title-input" label="Name" value={item.name}
+                  onCommit={(v) => v.trim() && void update({ name: v.trim() })} />
               </div>
-              <div className="prop"><span className="prop-name">Tags</span>
-                <span className="chips">
-                  {itemTags.map((t) => (
-                    <span key={t.id} className="chip" style={tagStyle(t)}>{t.name}
-                      <button className="icon-btn" aria-label={`Remove tag ${t.name}`}
-                        onClick={() => void store.removeTag(item.id, t.id)}>×</button>
+
+              <div className="prop-grid">
+                <div className="prop-col">
+                  {prop(<CircleDot size={15} className="pi" />, 'Status',
+                    <StatusPicker status={item.status} {...pick('status')}
+                      onChange={(s) => void store.setStatus(item.id, s)} />)}
+                  {prop(<Calendar size={15} className="pi" />, 'Dates', (
+                    <>
+                      <DatePicker value={{ start_at: item.start_at, due_at: item.due_at }} now={now}
+                        {...pick('date')} onChange={(p) => void update(p)}
+                        recurrence={RecurrenceEditor ? (
+                          <Suspense fallback={null}><RecurrenceEditor itemId={item.id} /></Suspense>
+                        ) : undefined} />
+                      {left && <span className={`left${left.endsWith('over') ? ' over' : ''}`}>{left}</span>}
+                    </>
+                  ))}
+                  {prop(<Hourglass size={15} className="pi" />, 'Time estimate',
+                    <EstimateInput ms={item.time_estimate_ms}
+                      onCommit={(ms) => void update({ time_estimate_ms: ms })} />)}
+                  {prop(<Clock size={15} className="pi" />, 'Time remaining', remaining === null ? empty : (
+                    <span className={remaining < 0 ? 'red' : ''}>
+                      {remaining < 0 ? `${formatDuration(-remaining)} over` : formatDuration(remaining)}
                     </span>
                   ))}
-                  <TagPicker itemId={item.id} tags={live(tags)} attached={attached} {...pick('tag')} />
-                </span>
+                </div>
+                <div className="prop-col">
+                  {prop(<CircleUser size={15} className="pi" />, 'Assignees',
+                    <span className="assignee"><span className="me">N</span>Me</span>)}
+                  {prop(<PriorityFlag priority={null} size={15} className="pi" />, 'Priority',
+                    <PriorityPicker value={item.priority ?? null} {...pick('priority')}
+                      onChange={(v) => void update({ priority: v })} />)}
+                  {prop(<Timer size={15} className="pi" />, 'Track time', (
+                    <button className={`track${isRunning ? ' on' : ''}`} title="Start or stop (Shift+.)"
+                      onClick={() => void (isRunning ? store.stopTimer() : store.startTimer(item.id))}>
+                      {isRunning ? <Square size={9} fill="currentColor" /> : <Play size={9} fill="currentColor" />}
+                      <span>{isRunning ? 'Stop' : tracked > 0 ? formatDuration(tracked) : 'Start'}</span>
+                    </button>
+                  ))}
+                  {prop(<Tag size={15} className="pi" />, 'Tags', (
+                    <span className="chips">
+                      {itemTags.map((t) => (
+                        <span key={t.id} className="chip" style={tagStyle(t)}>{t.name}
+                          <button className="icon-btn" aria-label={`Remove tag ${t.name}`}
+                            onClick={() => void store.removeTag(item.id, t.id)}><X size={11} /></button>
+                        </span>
+                      ))}
+                      <TagPicker itemId={item.id} tags={live(tags)} attached={attached} {...pick('tag')} />
+                    </span>
+                  ))}
+                </div>
               </div>
-            </div>
 
-            <h3>Description</h3>
-            <div className="seg" role="tablist" aria-label="Description mode">
-              <button role="tab" aria-selected={preview} className={preview ? 'on' : ''}
-                onClick={() => setPreview(true)}>Preview</button>
-              <button role="tab" aria-selected={!preview} className={!preview ? 'on' : ''}
-                onClick={() => setPreview(false)}>Edit</button>
-            </div>
-            {preview ? (
-              <div className="md" aria-label="Description preview" onDoubleClick={() => setPreview(false)}
-                dangerouslySetInnerHTML={{ __html: desc ? renderMarkdown(desc)
-                  : '<p class="muted">No description. Double-click to write one.</p>' }} />
-            ) : (
-              <Draft multiline label="Description (markdown)" className="desc" placeholder="Markdown"
-                value={desc} onCommit={(v) => void update({ description_md: v })} />
-            )}
+              <section className="desc-block" aria-label="Description">
+                {preview ? (
+                  <div className={`md${desc ? '' : ' placeholder'}`} role="button" tabIndex={0}
+                    aria-label="Edit description" onClick={(e) => {
+                      if (!(e.target as HTMLElement).closest('a')) setPreview(false)
+                    }}
+                    onKeyDown={(e) => e.key === 'Enter' && setPreview(false)}
+                    dangerouslySetInnerHTML={{ __html: desc ? renderMarkdown(desc)
+                      : '<p>Add description</p>' }} />
+                ) : (
+                  <Draft multiline autoFocus label="Description (markdown)" className="desc"
+                    placeholder="Write in markdown" value={desc}
+                    onCommit={(v) => { void update({ description_md: v }); setPreview(true) }} />
+                )}
+              </section>
 
-            <div className="section-head">
-              <h3>Custom fields</h3>
-              <span className="spacer" />
-              {hiddenCount > 0 && !showEmpty && (
-                <button className="link small" onClick={() => setShowEmpty(true)}>
-                  Show {hiddenCount} empty
-                </button>
-              )}
-              {showEmpty && myDefs.length > 0 && (
-                <button className="link small" onClick={() => setShowEmpty(false)}>Hide empty</button>
-              )}
-              <button className="link small" onClick={() => setManaging(true)}>Manage fields</button>
-            </div>
-            {shownDefs.length > 0 && (
-              <div className="fields">
-                {shownDefs.map((d) => (
-                  <FieldEditor key={d.id} def={d} value={valueOf(d.id)}
-                    onChange={(v) => void store.setFieldValue(item.id, d.id, v)} />
-                ))}
-              </div>
-            )}
-            {managing && <FieldManager containerId={item.container_id}
-              onClose={() => setManaging(false)} />}
-
-            <h3>Subtasks</h3>
-            <Subtasks parent={item} all={all} onOpen={onOpen} adding={addingSub}
-              onAddingChange={setAddingSub} />
-            {!addingSub && (
-              <button className="link small" onClick={() => setAddingSub(true)}>+ Add subtask</button>
-            )}
-
-            <h3>Checklists</h3>
-            {live(lists).sort((a, b) => a.position - b.position).map((l) => (
-              <Checklist key={l.id} id={l.id} name={l.name}
-                items={live(listItems).filter((i) => i.checklist_id === l.id)} />
-            ))}
-            <AddLine label="New checklist" button="Add checklist"
-              onAdd={(n) => store.createChecklist(item.id, n)} />
-
-            <h3>Time entries</h3>
-            {TimeEntries ? (
-              <Suspense fallback={null}><TimeEntries itemId={item.id} /></Suspense>
-            ) : <Entries itemId={item.id} entries={live(entries)} now={now} />}
-
-            <details className="move">
-              <summary>Move</summary>
-              <div className="props">
-                <label>Container
-                  <select value={item.container_id}
-                    onChange={(e) => void update({ container_id: e.target.value })}>
-                    {containers.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {containerPath(containers, c.id)
-                          .map((id) => containers.find((x) => x.id === id)?.name).join(' / ')}
-                      </option>
+              <section className="fields-block" aria-label="Fields">
+                <div className="block-head">
+                  <button className="block-toggle" aria-expanded={fieldsOpen}
+                    onClick={() => setFieldsOpen(!fieldsOpen)}>
+                    <Caret open={fieldsOpen} size={9} /> Fields
+                  </button>
+                  <span className="spacer" />
+                  <button className="hbtn" aria-label="Manage fields" title="Manage fields"
+                    onClick={() => setManaging(true)}><Plus size={15} /></button>
+                </div>
+                {fieldsOpen && (
+                  <div className="fields">
+                    {shownDefs.map((d) => (
+                      <FieldEditor key={d.id} def={d} value={valueOf(d.id)}
+                        onChange={(v) => void store.setFieldValue(item.id, d.id, v)} />
                     ))}
-                  </select>
-                </label>
-                <label>Parent task
-                  <select value={item.parent_item_id ?? ''}
-                    onChange={(e) => void update({ parent_item_id: e.target.value || null })}>
-                    <option value="">None</option>
-                    {all.filter((i) => i.container_id === item.container_id && !blocked.has(i.id))
-                      .map((i) => <option key={i.id} value={i.id}>{i.name}</option>)}
-                  </select>
-                </label>
-              </div>
-            </details>
+                    {shownDefs.length === 0 && <p className="empty pad-l">No fields on this list.</p>}
+                  </div>
+                )}
+              </section>
+              {managing && <FieldManager containerId={item.container_id}
+                onClose={() => setManaging(false)} />}
+
+              <section className="action-block" aria-label="Subtasks">
+                <Subtasks parent={item} all={all} onOpen={onOpen} adding={addingSub}
+                  onAddingChange={setAddingSub} />
+                {!addingSub && (
+                  <button className="action-row" onClick={() => setAddingSub(true)}>
+                    <SubtaskIcon size={15} /> Add subtask
+                  </button>
+                )}
+              </section>
+              <section className="action-block" aria-label="Checklists">
+                {live(lists).sort((a, b) => a.position - b.position).map((l) => (
+                  <Checklist key={l.id} id={l.id} name={l.name}
+                    items={live(listItems).filter((i) => i.checklist_id === l.id)} />
+                ))}
+                <AddLine label="Create checklist" button="Add checklist" icon={<SquareCheckBig size={15} />}
+                  onAdd={(n) => store.createChecklist(item.id, n)} />
+              </section>
+              <section className="action-block" aria-label="Time entries">
+                <div className="block-head"><span className="block-title"><Sigma size={15} /> Time tracked</span></div>
+                {TimeEntries ? (
+                  <Suspense fallback={null}><TimeEntries itemId={item.id} /></Suspense>
+                ) : <Entries itemId={item.id} entries={live(entries)} now={now} />}
+              </section>
+              {live(atts).length > 0 && (
+                <section className="action-block" aria-label="Attachments">
+                  <div className="block-head"><span className="block-title"><Paperclip size={15} /> Attachments</span></div>
+                  <ul className="atts">
+                    {live(atts).map((a) => (
+                      <li key={a.id}>
+                        {a.url ? <a href={a.url} target="_blank" rel="noreferrer">{a.title ?? a.url}</a>
+                          : (a.title ?? 'Attachment')}
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              )}
+              <details className="move">
+                <summary><Repeat size={14} /> Move to another list or parent</summary>
+                <div className="props">
+                  <label>List
+                    <select value={item.container_id}
+                      onChange={(e) => void update({ container_id: e.target.value })}>
+                      {containers.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {containerPath(containers, c.id)
+                            .map((id) => containers.find((x) => x.id === id)?.name).join(' / ')}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label>Parent task
+                    <select value={item.parent_item_id ?? ''}
+                      onChange={(e) => void update({ parent_item_id: e.target.value || null })}>
+                      <option value="">None</option>
+                      {all.filter((i) => i.container_id === item.container_id && !blocked.has(i.id))
+                        .map((i) => <option key={i.id} value={i.id}>{i.name}</option>)}
+                    </select>
+                  </label>
+                </div>
+              </details>
+            </div>
           </div>
 
           <aside className="panel-side" aria-label="Activity">
-            <h3>Activity</h3>
-            <p className="muted small">Read-only history from ClickUp.</p>
-            {hist.length === 0 && live(atts).length === 0 && <p className="muted small">None.</p>}
-            {hist.map((c) => (
-              <div key={c.id} className="comment">
-                <span className="muted small">
-                  {c.who ?? 'Unknown'} · {new Date(c.at).toLocaleString('en-GB')}
-                </span>
-                <p>{c.text}</p>
+            <header className="side-title">
+              <strong>Activity</strong>
+              <span className="muted">Created {new Date(item.created_at)
+                .toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}</span>
+            </header>
+            <div className="feed">
+              {isClosed(item.status) && item.done_at && (
+                <p className="feed-row"><span><b>You</b> closed this task</span>
+                  <time>{feedTime(item.done_at)}</time></p>
+              )}
+              {hist.map((c) => (
+                <div key={c.id} className="comment">
+                  <div className="comment-head">
+                    <span className="me">{(c.who ?? '?').slice(0, 1).toUpperCase()}</span>
+                    <b>{c.who ?? 'Unknown'}</b>
+                    <time>{feedTime(c.at)}</time>
+                  </div>
+                  <p>{c.text}</p>
+                </div>
+              ))}
+              {hist.length === 0 && !item.done_at && <p className="feed-empty">No activity yet.</p>}
+            </div>
+            <form className="composer" onSubmit={(e) => {
+              e.preventDefault()
+              void store.addComment(item.id, comment)
+              setComment('')
+            }}>
+              <textarea aria-label="Write a comment" placeholder="Write a comment..." value={comment}
+                rows={2} onChange={(e) => setComment(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) e.currentTarget.form?.requestSubmit()
+                }} />
+              <div className="composer-bar">
+                <span className="muted small">Ctrl+Enter to send</span>
+                <button type="submit" className="btn save" disabled={!comment.trim()}>Comment</button>
               </div>
-            ))}
-            {live(atts).length > 0 && (
-              <ul className="plain">
-                {live(atts).map((a) => (
-                  <li key={a.id}>
-                    {a.url ? <a href={a.url} target="_blank" rel="noreferrer">{a.title ?? a.url}</a>
-                      : (a.title ?? 'Attachment')}
-                  </li>
-                ))}
-              </ul>
-            )}
-            <p className="muted small">{isClosed(item.status) && item.done_at
-              ? `Closed ${new Date(item.done_at).toLocaleDateString('en-GB')}` : ''}</p>
+            </form>
           </aside>
         </div>
       </div>
@@ -353,10 +426,49 @@ export function TaskPanel({ itemId, onClose, onOpen }: Props) {
   )
 }
 
+const feedTime = (ms: number) => {
+  const d = new Date(ms)
+  const today = new Date().toDateString() === d.toDateString()
+  return today ? d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })
+    : d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
+}
+
+function PriorityPicker({ value, onChange, open, onOpenChange }: {
+  value: number | null; onChange: (v: number | null) => void; open: boolean
+  onOpenChange: (o: boolean) => void
+}) {
+  const info = priorityInfo(value)
+  return (
+    <span className="date-picker">
+      <button type="button" className="prop-btn" aria-haspopup="listbox" aria-expanded={open}
+        aria-label={`Priority: ${info?.label ?? 'none'}`} onClick={() => onOpenChange(!open)}>
+        {info ? <><PriorityFlag priority={value} size={14} /> {info.label}</> : <span className="empty">Empty</span>}
+      </button>
+      {open && (
+        <Popover label="Choose priority" onClose={() => onOpenChange(false)}>
+          <div role="listbox" aria-label="Priority">
+            {PRIORITIES.map((p) => (
+              <button key={p.value} type="button" className="pop-row" role="option"
+                aria-selected={p.value === value}
+                onClick={() => { onChange(p.value); onOpenChange(false) }}>
+                <PriorityFlag priority={p.value} size={14} /> {p.label}
+              </button>
+            ))}
+            <button type="button" className="pop-row" role="option" aria-selected={value === null}
+              onClick={() => { onChange(null); onOpenChange(false) }}>
+              <X size={14} /> Clear
+            </button>
+          </div>
+        </Popover>
+      )}
+    </span>
+  )
+}
+
 function EstimateInput({ ms, onCommit }: { ms: number | null; onCommit: (ms: number | null) => void }) {
   const [bad, setBad] = useState(false)
   return (
-    <Draft label="Time estimate" className={bad ? 'invalid' : ''} placeholder="e.g. 1d 4h"
+    <Draft label="Time estimate" className={bad ? 'invalid' : ''} placeholder="Empty"
       value={formatEstimate(ms)}
       onCommit={(v) => {
         const parsed = parseEstimate(v)

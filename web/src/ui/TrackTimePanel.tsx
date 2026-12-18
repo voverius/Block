@@ -14,7 +14,7 @@ import { StatusIcon, Play, Trash2, Timer, CalendarDays, ChartColumn } from './ic
 
 /** "CET (UTC+1)" for the entry's local time zone. */
 function zone(ms: number): string {
-  const name = new Intl.DateTimeFormat('en-US', { timeZoneName: 'short' }).formatToParts(ms)
+  const name = new Intl.DateTimeFormat('en-GB', { timeZoneName: 'short' }).formatToParts(ms)
     .find((p) => p.type === 'timeZoneName')?.value ?? ''
   const off = -new Date(ms).getTimezoneOffset()
   const h = Math.floor(Math.abs(off) / 60)

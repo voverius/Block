@@ -77,6 +77,14 @@ describe('local edits', () => {
     expect(await db.outbox.count()).toBe(1)
     expect((await db.containers.get(c.id))?.updated_at).toBe(2000)
   })
+  it('adds a comment as the owner and queues it', async () => {
+    const c = await space()
+    const item = await store.createItem({ container_id: c.id, name: 'T' })
+    await store.addComment(item.id, '  Looks good  ')
+    const rows = await db.comments.where('item_id').equals(item.id).toArray()
+    expect(rows).toMatchObject([{ text: 'Looks good', author: 'You', resolved: 0, deleted_at: null }])
+    expect((await db.outbox.toArray()).some((o) => o.k === `comments|${rows[0]!.id}`)).toBe(true)
+  })
   it('soft delete sets deleted_at and queues the row', async () => {
     const c = await space()
     await db.outbox.clear()

@@ -172,6 +172,18 @@ export function makeStore(
     })
   }
 
+  async function addComment(itemId: string, text: string) {
+    const body = text.trim()
+    if (!body) return
+    await tx(async () => {
+      const t = now()
+      await writeRows('comments', [{
+        id: newId(), item_id: itemId, parent_comment_id: null, author: 'You', text: body,
+        rich: null, resolved: 0, created_at: t, updated_at: t, deleted_at: null,
+      }])
+    })
+  }
+
   async function createChecklistItem(checklistId: string, name: string, parentId: string | null) {
     await tx(async () => {
       const t = now()
@@ -221,7 +233,7 @@ export function makeStore(
   return {
     db, now, subscribe: (fn: () => void) => { listeners.add(fn); return () => listeners.delete(fn) },
     hooks, put, update, remove, createContainer, createItem, setStatus, addTag, removeTag, setFieldValue,
-    createFieldDef, createChecklist, createChecklistItem, addManualEntry, editEntry, startTimer,
+    createFieldDef, createChecklist, createChecklistItem, addComment, addManualEntry, editEntry, startTimer,
     stopTimer,
   }
 }

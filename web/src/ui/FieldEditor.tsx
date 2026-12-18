@@ -7,6 +7,11 @@ import { fromLocalInput, toLocalInput } from '../lib/format'
 import type { FieldDef } from '../lib/types'
 import { Draft } from './Draft'
 import { Popover } from './Popover'
+import {
+  AtSign, Calendar, CircleChevronDown, DollarSign, Hash, Link, Phone, Settings, Sigma,
+  SquareCheckBig, Star, Tag, Type, Check,
+} from 'lucide-react'
+import type { ReactNode } from 'react'
 
 interface Props {
   def: FieldDef
@@ -16,10 +21,12 @@ interface Props {
 }
 
 const TEXT_TYPES = new Set(['text', 'short_text', 'url', 'email', 'phone'])
-const ICONS: Record<string, string> = {
-  formula: 'ƒ', number: '#', currency: '$', rating: '★', emoji: '★', checkbox: '☑',
-  drop_down: '▾', labels: '⚑', text: 'T', short_text: 'T', date: '▦', url: '↗', email: '@',
-  phone: '☎',
+const ICONS: Record<string, ReactNode> = {
+  formula: <Sigma size={14} />, number: <Hash size={14} />, currency: <DollarSign size={14} />,
+  rating: <Star size={14} />, emoji: <Star size={14} />, checkbox: <SquareCheckBig size={14} />,
+  drop_down: <CircleChevronDown size={14} />, labels: <Tag size={14} />, text: <Type size={14} />,
+  short_text: <Type size={14} />, date: <Calendar size={14} />, url: <Link size={14} />,
+  email: <AtSign size={14} />, phone: <Phone size={14} />,
 }
 
 export function FieldEditor({ def, value, onChange, onSettings }: Props) {
@@ -34,8 +41,8 @@ export function FieldEditor({ def, value, onChange, onSettings }: Props) {
           <span className="date-picker">
             <button type="button" className="prop-btn" aria-label={def.name} aria-haspopup="listbox"
               aria-expanded={menu} onClick={() => setMenu(!menu)}>
-              {sel ? <span className="chip" style={sel.color ? { background: sel.color, color: '#fff' } : undefined}>
-                {sel.name}</span> : <span className="muted">-</span>}
+              {sel ? <span className="chip label" style={sel.color ? { background: sel.color } : undefined}>
+                {sel.name}</span> : <span className="empty">–</span>}
             </button>
             {menu && (
               <Popover label={`Choose ${def.name}`} onClose={() => setMenu(false)}>
@@ -48,7 +55,7 @@ export function FieldEditor({ def, value, onChange, onSettings }: Props) {
                       onClick={() => { onChange(encodeDropDown(def, o.id)); setMenu(false) }}>
                       {o.color && <span className="dot" style={{ background: o.color }} />}
                       {o.name}
-                      {sel?.id === o.id && <span className="spacer check">✓</span>}
+                      {sel?.id === o.id && <Check size={14} className="spacer check" />}
                     </button>
                   ))}
                 </div>
@@ -59,24 +66,40 @@ export function FieldEditor({ def, value, onChange, onSettings }: Props) {
       }
       case 'labels': {
         const sel = new Set(Array.isArray(value) ? value.map(String) : [])
+        const opts = labelOptions(def)
+        const chosen = opts.filter((o) => sel.has(o.id))
         return (
-          <div className="chips" role="group" aria-label={def.name}>
-            {labelOptions(def).map((o) => (
-              <button key={o.id} type="button" aria-pressed={sel.has(o.id)}
-                className={`chip pick${sel.has(o.id) ? ' on' : ''}`}
-                style={sel.has(o.id) && o.color ? { background: o.color, color: '#fff' } : undefined}
-                onClick={() => onChange(toggleLabel(value, o.id))}>
-                {o.label}
-              </button>
-            ))}
-          </div>
+          <span className="date-picker">
+            <button type="button" className="prop-btn chips" aria-label={def.name}
+              aria-haspopup="listbox" aria-expanded={menu} onClick={() => setMenu(!menu)}>
+              {chosen.length ? chosen.map((o) => (
+                <span key={o.id} className="chip label" style={o.color ? { background: o.color } : undefined}>
+                  {o.label}
+                </span>
+              )) : <span className="empty">–</span>}
+            </button>
+            {menu && (
+              <Popover label={`Choose ${def.name}`} onClose={() => setMenu(false)}>
+                <div role="listbox" aria-label={def.name} aria-multiselectable>
+                  {opts.map((o) => (
+                    <button key={o.id} type="button" className="pop-row" role="option"
+                      aria-selected={sel.has(o.id)} onClick={() => onChange(toggleLabel(value, o.id))}>
+                      <span className="dot" style={{ background: o.color ?? '#555' }} />
+                      {o.label}
+                      {sel.has(o.id) && <Check size={14} className="spacer check" />}
+                    </button>
+                  ))}
+                </div>
+              </Popover>
+            )}
+          </span>
         )
       }
       case 'number':
       case 'currency':
         return (
           <input type="number" aria-label={def.name} defaultValue={toNumber(value) ?? ''}
-            key={String(value)} placeholder="-"
+            key={String(value)} placeholder="–"
             onBlur={(e) => {
               const n = e.target.value === '' ? null : Number(e.target.value)
               if (n !== toNumber(value)) onChange(n)
@@ -109,32 +132,32 @@ export function FieldEditor({ def, value, onChange, onSettings }: Props) {
       case 'formula':
         return (
           <span aria-label={def.name} className="muted" title="Calculated, read-only">
-            {empty ? '-' : String(value)}
+            {empty ? '–' : String(value)}
           </span>
         )
       default:
         if (TEXT_TYPES.has(def.type) && (empty || typeof value === 'string')) {
           return (
             <input aria-label={def.name} defaultValue={(value as string | null) ?? ''}
-              key={String(value)} placeholder="-" onBlur={(e) => {
+              key={String(value)} placeholder="–" onBlur={(e) => {
                 if ((e.target.value || null) !== (value ?? null)) onChange(e.target.value || null)
               }} />
           )
         }
-        return <span aria-label={def.name}>{empty ? '-' : JSON.stringify(value)}</span>
+        return <span aria-label={def.name}>{empty ? '–' : JSON.stringify(value)}</span>
     }
   }
   return (
     <div className="field">
       <span className="field-name">
-        <span className="ficon" aria-hidden="true">{ICONS[def.type] ?? '•'}</span>
-        {def.name}
+        <span className="ficon" aria-hidden="true">{ICONS[def.type] ?? <Type size={14} />}</span>
+        <span className="field-label">{def.name}</span>
         {onSettings && (
           <button type="button" className="icon-btn field-gear" aria-label={`Edit field ${def.name}`}
-            onClick={onSettings}>⚙</button>
+            onClick={onSettings}><Settings size={13} /></button>
         )}
       </span>
-      {body()}
+      <span className="field-val">{body()}</span>
     </div>
   )
 }

@@ -1,28 +1,84 @@
-import { useMemo, useState } from 'react'
-import { useContainers, useEntries, useItems } from '../app'
+import { useMemo, useState, type ReactNode } from 'react'
+import { useLiveQuery } from 'dexie-react-hooks'
+import { db } from '../data/db'
+import { useContainers, useEntries, useItems, useNow, usePersisted } from '../app'
 import { store } from '../data/store'
-import { formatDuration } from '../lib/format'
-import { descendantIds } from '../lib/tree'
-import type { Item } from '../lib/types'
+import { formatDuration, toDateInput } from '../lib/format'
+import {
+  dropDownSelection, emojiGlyph, labelOptions, ratingMax, toBool, toNumber,
+} from '../lib/fields'
+import { groupByStatus, type ListNode } from '../lib/list'
+import { STATUSES, isClosed, statusLabel, statusPillColor } from '../lib/status'
+import { descendantIds, liveContainerIds } from '../lib/tree'
+import type { FieldDef, Status } from '../lib/types'
 import { runningEntries } from '../lib/timer'
-import { useNow } from '../app'
-import { isClosed } from '../lib/status'
+import {
+  Calendar, Caret, CircleCheck, Layers, Play, Plus, PriorityFlag, Square, StatusIcon, SubtaskIcon,
+} from './icons'
 
 interface Props {
   selected: string | null
   onOpen: (id: string) => void
 }
 
-const fmt = (ms: number | null) =>
-  ms === null ? '' : new Date(ms).toLocaleString('en-GB', {
-    day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit',
-  })
+const MAX_FIELDS = 5
+const OPEN: Status[] = ['todo', 'in_progress']
+
+/** A custom field value in a table cell, ClickUp style. */
+function FieldCell({ def, value }: { def: FieldDef; value: unknown }) {
+  if (value === null || value === undefined || value === '') return <span className="empty">–</span>
+  switch (def.type) {
+    case 'labels': {
+      const sel = new Set(Array.isArray(value) ? value.map(String) : [])
+      const opts = labelOptions(def).filter((o) => sel.has(o.id))
+      return (
+        <span className="cell-chips">
+          {opts.map((o) => (
+            <span key={o.id} className="chip label" style={o.color ? { background: o.color } : undefined}>
+              {o.label}
+            </span>
+          ))}
+        </span>
+      )
+    }
+    case 'drop_down': {
+      const o = dropDownSelection(def, value)
+      return o ? (
+        <span className="chip label wide" style={o.color ? { background: o.color } : undefined}>{o.name}</span>
+      ) : <span className="empty">–</span>
+    }
+    case 'checkbox':
+      return <input type="checkbox" checked={toBool(value)} readOnly aria-label={def.name} />
+    case 'rating':
+    case 'emoji': {
+      const n = toNumber(value) ?? 0
+      return <span className="cell-rating">{emojiGlyph(def).repeat(Math.min(n, ratingMax(def)))}</span>
+    }
+    case 'number':
+    case 'currency':
+    case 'formula': {
+      const n = toNumber(value)
+      return <span className="num">{n === null ? String(value) : n.toLocaleString('en-US')}</span>
+    }
+    case 'date': {
+      const n = toNumber(value)
+      return <span>{n === null ? '–' : toDateInput(n)}</span>
+    }
+    default:
+      return <span className="cell-text">{typeof value === 'string' ? value : JSON.stringify(value)}</span>
+  }
+}
 
 export function ListView({ selected, onOpen }: Props) {
   const containers = useContainers()
   const items = useItems()
   const entries = useEntries()
-  const [showDone, setShowDone] = useState(false)
+  const defs = useLiveQuery(() => db.field_defs.toArray(), [], [])
+  const [showClosed, setShowClosed] = usePersisted('block.list.showClosed', false)
+  const [folded, setFolded] = usePersisted<string[]>('block.list.folded', ['cancelled', 'complete'])
+  const [openTrees, setOpenTrees] = useState<Set<string>>(new Set())
+  const [expandAll, setExpandAll] = usePersisted('block.list.expanded', true)
+  const [adding, setAdding] = useState<Status | null>(null)
   const [name, setName] = useState('')
   const running = runningEntries(entries)
   const now = useNow(1000, running.length > 0)
@@ -38,66 +94,200 @@ export function ListView({ selected, onOpen }: Props) {
     return m
   }, [entries, now])
 
-  const scope = useMemo(
-    () => (selected ? descendantIds(containers, selected).add(selected) : new Set<string>()),
-    [containers, selected],
-  )
-  const rows = items.filter((i) => i.deleted_at === null && !i.archived && scope.has(i.container_id) &&
-    (showDone || !isClosed(i.status)))
-  const ids = new Set(rows.map((r) => r.id))
-  const render = (parent: string | null, depth: number): Item[] =>
-    rows.filter((r) => (parent === null ? !r.parent_item_id || !ids.has(r.parent_item_id)
-      : r.parent_item_id === parent))
-      .sort((a, b) => (a.start_at ?? Infinity) - (b.start_at ?? Infinity) || a.position - b.position)
-      .flatMap((r) => [Object.assign({}, r, { depth }), ...render(r.id, depth + 1)]) as Item[]
-  const flat = render(null, 0) as (Item & { depth: number })[]
+  const scope = useMemo(() => {
+    const live = liveContainerIds(containers)
+    if (!selected) return live
+    return new Set([...descendantIds(containers, selected).add(selected)].filter((id) => live.has(id)))
+  }, [containers, selected])
+  const rows = useMemo(() => items.filter((i) => i.deleted_at === null && !i.archived &&
+    scope.has(i.container_id) && (showClosed || !isClosed(i.status))), [items, scope, showClosed])
+  const groups = useMemo(() => groupByStatus(rows), [rows])
 
-  if (!container) return <p className="pad muted">Select a space, folder or list in the sidebar.</p>
+  const values = useLiveQuery(async () => {
+    const ids = rows.map((r) => r.id)
+    return ids.length ? db.field_values.where('item_id').anyOf(ids).toArray() : []
+  }, [rows], [])
+  const valueMap = useMemo(() => {
+    const m = new Map<string, unknown>()
+    for (const v of values) if (v.deleted_at === null) m.set(`${v.item_id}|${v.field_def_id}`, v.value)
+    return m
+  }, [values])
+  const columns = useMemo(() => {
+    const used = new Map<string, number>()
+    for (const v of values) {
+      if (v.deleted_at === null && v.value !== null) {
+        used.set(v.field_def_id, (used.get(v.field_def_id) ?? 0) + 1)
+      }
+    }
+    return defs.filter((d) => d.deleted_at === null && used.has(d.id))
+      .sort((a, b) => (used.get(b.id) ?? 0) - (used.get(a.id) ?? 0) || a.name.localeCompare(b.name))
+      .slice(0, MAX_FIELDS).sort((a, b) => a.name.localeCompare(b.name))
+  }, [defs, values])
+
   const runningIds = new Set(running.map((e) => e.item_id))
+  const listId = container && containers.every((c) => c.parent_id !== container.id) ? container.id : null
+  const order = (s: Status) => STATUSES.findIndex((x) => x.key === s)
+  const shownGroups = [
+    ...OPEN.filter((s) => listId && !groups.some((g) => g.status === s))
+      .map((s) => ({ status: s, roots: [] as ListNode[] })),
+    ...groups,
+  ].sort((a, b) => order(a.status) - order(b.status))
+
+  const toggleFold = (k: string) =>
+    setFolded(folded.includes(k) ? folded.filter((f) => f !== k) : [...folded, k])
+  const treeOpen = (id: string) => (expandAll ? !openTrees.has(id) : openTrees.has(id))
+  const toggleTree = (id: string) => {
+    const next = new Set(openTrees)
+    if (next.has(id)) next.delete(id)
+    else next.add(id)
+    setOpenTrees(next)
+  }
+  const cols = columns.length + 4
+
+  const row = (n: ListNode, depth: number): ReactNode[] => {
+    const i = n.item
+    const open = treeOpen(i.id)
+    const sum = (x: ListNode): number => (tracked.get(x.item.id) ?? 0) + x.children.reduce((a, c) => a + sum(c), 0)
+    const t = sum(n)
+    const on = runningIds.has(i.id)
+    return [
+      <tr key={i.id} className="lv-row">
+        <td className="lv-name" style={{ paddingLeft: 12 + depth * 22 }}>
+          <span className="lv-name-in">
+            {n.children.length > 0 ? (
+              <button className="lv-caret" aria-label={open ? 'Collapse subtasks' : 'Expand subtasks'}
+                aria-expanded={open} onClick={() => toggleTree(i.id)}><Caret open={open} size={9} /></button>
+            ) : <span className="lv-caret-pad" />}
+            <button className="lv-status" title={statusLabel(i.status)}
+              aria-label={isClosed(i.status) ? `Reopen ${i.name}` : `Complete ${i.name}`}
+              onClick={() => void store.setStatus(i.id, isClosed(i.status) ? 'todo' : 'complete')}>
+              <StatusIcon status={i.status} size={14} />
+            </button>
+            <button className={`lv-title${depth === 0 ? ' top' : ''}`} onClick={() => onOpen(i.id)}>
+              {i.name}
+            </button>
+            {n.count > 0 && (
+              <span className="lv-subcount" title={`${n.count} subtasks`}>
+                <SubtaskIcon size={11} />{n.count}
+              </span>
+            )}
+            {i.priority ? <PriorityFlag priority={i.priority} size={13} /> : null}
+          </span>
+        </td>
+        {columns.map((d) => (
+          <td key={d.id} className="lv-cell">
+            <FieldCell def={d} value={valueMap.get(`${i.id}|${d.id}`)} />
+          </td>
+        ))}
+        <td className="lv-cell lv-date">{i.start_at === null
+          ? <Calendar size={14} className="lv-ghost" /> : toDateInput(i.start_at)}</td>
+        <td className="lv-cell">
+          <button className={`lv-track${on ? ' on' : ''}`}
+            aria-label={on ? 'Stop timer' : `Start timer on ${i.name}`}
+            onClick={() => void (on ? store.stopTimer() : store.startTimer(i.id))}>
+            {on ? <Square size={8} fill="currentColor" /> : <Play size={8} fill="currentColor" />}
+            <span>{t ? formatDuration(t) : 'Add time'}</span>
+          </button>
+        </td>
+        <td className="lv-cell lv-date">{i.due_at === null
+          ? <Calendar size={14} className="lv-ghost" /> : toDateInput(i.due_at)}</td>
+      </tr>,
+      ...(open ? n.children.flatMap((c) => row(c, depth + 1)) : []),
+    ]
+  }
 
   return (
     <div className="list-view">
-      <div className="cal-toolbar">
-        <strong>{container.name}</strong>
+      <div className="lv-toolbar">
+        <span className="lv-chip"><Layers size={13} /> Status</span>
+        <button className={`lv-chip${expandAll ? ' on' : ''}`} aria-pressed={expandAll}
+          onClick={() => { setExpandAll(!expandAll); setOpenTrees(new Set()) }}>
+          <SubtaskIcon size={13} /> {expandAll ? 'Expanded' : 'Collapsed'}
+        </button>
         <span className="spacer" />
-        <label className="muted check">
-          <input type="checkbox" checked={showDone} onChange={(e) => setShowDone(e.target.checked)} />
-          Show completed
-        </label>
+        <button className={`tbtn icon${showClosed ? ' on' : ''}`} aria-pressed={showClosed}
+          aria-label="Show closed tasks" title={showClosed ? 'Hide closed tasks' : 'Show closed tasks'}
+          onClick={() => setShowClosed(!showClosed)}><CircleCheck size={16} /></button>
       </div>
-      <form className="addline pad" onSubmit={(e) => {
-        e.preventDefault()
-        if (name.trim()) void store.createItem({ container_id: container.id, name: name.trim() })
-          .then(() => setName(''))
-      }}>
-        <input aria-label="New task" placeholder="New task" value={name}
-          onChange={(e) => setName(e.target.value)} />
-        <button className="btn primary" type="submit">Add task</button>
-      </form>
-      <table className="list">
-        <thead><tr><th>Done</th><th>Task</th><th>Start</th><th>Due</th><th>Tracked</th><th /></tr></thead>
-        <tbody>
-          {flat.map((i) => (
-            <tr key={i.id}>
-              <td><input type="checkbox" aria-label={`Complete ${i.name}`} checked={i.status === 'complete'}
-                onChange={(e) => void store.setStatus(i.id, e.target.checked ? 'complete' : 'todo')} /></td>
-              <td style={{ paddingLeft: 8 + i.depth * 18 }}>
-                <button className="link" onClick={() => onOpen(i.id)}>{i.name}</button>
-              </td>
-              <td className="muted">{fmt(i.start_at)}</td>
-              <td className="muted">{fmt(i.due_at)}</td>
-              <td className="num">{tracked.has(i.id) ? formatDuration(tracked.get(i.id)!) : ''}</td>
-              <td>
-                <button className="btn icon" aria-label={runningIds.has(i.id) ? 'Stop timer' : `Start timer on ${i.name}`}
-                  onClick={() => void (runningIds.has(i.id) ? store.stopTimer() : store.startTimer(i.id))}>
-                  {runningIds.has(i.id) ? '■' : '▶'}
-                </button>
-              </td>
+      <div className="lv-scroll">
+        <table className="lv">
+          <thead>
+            <tr>
+              <th className="lv-name">Name</th>
+              {columns.map((d) => <th key={d.id}>{d.name}</th>)}
+              <th>Start date</th>
+              <th>Time tracked</th>
+              <th>Due date</th>
             </tr>
-          ))}
-        </tbody>
-      </table>
-      {!flat.length && <p className="pad muted">No tasks here.</p>}
+          </thead>
+          {shownGroups.map((g) => {
+            const isFolded = folded.includes(g.status)
+            const label = statusLabel(g.status)
+            return (
+              <tbody key={g.status}>
+                <tr className="lv-group">
+                  <td colSpan={cols}>
+                    <span className="lv-group-in">
+                      <button className="lv-caret" aria-expanded={!isFolded}
+                        aria-label={isFolded ? `Expand ${label}` : `Collapse ${label}`}
+                        onClick={() => toggleFold(g.status)}><Caret open={!isFolded} size={9} /></button>
+                      <span className="lv-badge" style={{ background: g.status === 'todo' ? '#2e2e2e'
+                        : statusPillColor(g.status) }}>
+                        <StatusIcon status={g.status} size={12} />{label}
+                      </span>
+                      <span className="lv-gcount">{g.roots.length}</span>
+                      {listId && !isClosed(g.status) && (
+                        <button className="lv-gadd" aria-label={`Add task to ${label}`}
+                          onClick={() => { setAdding(g.status); setName('') }}><Plus size={14} /></button>
+                      )}
+                    </span>
+                  </td>
+                </tr>
+                {!isFolded && g.roots.flatMap((n) => row(n, 0))}
+                {!isFolded && listId && !isClosed(g.status) && (
+                  <tr className="lv-addrow">
+                    <td colSpan={cols}>
+                      {adding === g.status ? (
+                        <form onSubmit={(e) => {
+                          e.preventDefault()
+                          const n = name.trim()
+                          if (!n) return
+                          void store.createItem({ container_id: listId, name: n }).then((it) => {
+                            if (g.status !== 'todo') void store.setStatus(it.id, g.status)
+                            setName('')
+                          })
+                        }}>
+                          <StatusIcon status={g.status} size={14} />
+                          <input autoFocus aria-label="Task name" placeholder="Task Name" value={name}
+                            onChange={(e) => setName(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Escape') { e.stopPropagation(); setAdding(null) }
+                            }}
+                            onBlur={() => !name.trim() && setAdding(null)} />
+                          <button className="btn save" type="submit">Save</button>
+                        </form>
+                      ) : (
+                        <button className="lv-add" onClick={() => { setAdding(g.status); setName('') }}>
+                          <Plus size={14} /> Add Task
+                        </button>
+                      )}
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            )
+          })}
+        </table>
+        {!shownGroups.length && (
+          <div className="lv-empty">
+            <CircleCheck size={28} />
+            <p>{container ? 'No open tasks here.' : 'No open tasks.'}</p>
+            {!showClosed && (
+              <button className="btn" onClick={() => setShowClosed(true)}>Show closed tasks</button>
+            )}
+          </div>
+        )}
+      </div>
     </div>
   )
 }

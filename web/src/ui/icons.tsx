@@ -9,7 +9,7 @@ export {
   SquareCheckBig, SquarePen, Star, Tag, Timer, Trash2, X, ArrowUp, ArrowDown, AlignLeft,
   Hourglass, CircleUser, CloudCheck, CloudAlert, CloudOff, RefreshCw, Hash, DollarSign, Type,
   CalendarClock, Sigma, ListTodo, Paperclip, GitMerge, ChevronsUpDown, PanelLeftClose, Menu,
-  Square, CircleCheck, Bell, Repeat, LogIn, Users, Calendar,
+  Square, CircleCheck, Bell, Repeat, LogIn, Users, Calendar, CircleDot, Layers,
 } from 'lucide-react'
 
 type P = SVGProps<SVGSVGElement> & { size?: number }
