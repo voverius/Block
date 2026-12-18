@@ -7,6 +7,7 @@ import { partitionTasks, sortTasks, type SortKey } from '../lib/panel'
 import { descendantIds } from '../lib/tree'
 import type { Item, Status } from '../lib/types'
 import { useItemMenu } from './ItemMenu'
+import { matchesFilters, NO_FILTERS, type ViewFilters } from '../lib/filters'
 import { ContextMenu } from './ContextMenu'
 import {
   ArrowDown, ArrowUp, Menu, PanelRightClose, PriorityFlag, Search, StatusIcon, SubtaskIcon, X,
@@ -15,6 +16,7 @@ import {
 interface Props {
   selected: string | null
   onOpen: (itemId: string) => void
+  filters?: ViewFilters
 }
 
 type Tab = 'unscheduled' | 'overdue'
@@ -26,7 +28,7 @@ const SORTS: [SortKey, string][] = [
 const fmtDue = (ms: number | null) =>
   ms === null ? '' : new Date(ms).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })
 
-export function Unscheduled({ selected, onOpen }: Props) {
+export function Unscheduled({ selected, onOpen, filters = NO_FILTERS }: Props) {
   const containers = useContainers()
   const items = useItems()
   const now = useNow(60_000)
@@ -47,9 +49,9 @@ export function Unscheduled({ selected, onOpen }: Props) {
     const scope = selected && containers.some((c) => c.id === selected && c.deleted_at === null)
       ? descendantIds(containers, selected).add(selected) : null
     const live = new Set(containers.filter((c) => c.deleted_at === null).map((c) => c.id))
-    const p = partitionTasks(items.filter((i) => live.has(i.container_id)), scope, now)
-    return p
-  }, [items, containers, selected, now])
+    const passes = matchesFilters(filters, containers)
+    return partitionTasks(items.filter((i) => live.has(i.container_id) && passes(i)), scope, now)
+  }, [items, containers, selected, now, filters])
 
   const list = useMemo(() => {
     const base = sortTasks(tab === 'overdue' ? parts.overdue : parts.unscheduled, sort, dir)

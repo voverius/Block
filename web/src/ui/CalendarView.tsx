@@ -21,10 +21,12 @@ import { useItemMenu } from './ItemMenu'
 import { QuickCreate, type Range } from './QuickCreate'
 import { Unscheduled } from './Unscheduled'
 import { useGhosts } from '../lib/useGhosts'
+import { filterCount, matchesFilters, NO_FILTERS, type ViewFilters } from '../lib/filters'
+import { FilterMenu } from './FilterMenu'
 import { tracking, type Ghost } from '../data/tracking'
 import {
   ChevronDown, ChevronLeft, ChevronRight, Clock, Ellipsis, Plus, PriorityFlag, Settings,
-  SubtaskIcon, CircleCheck,
+  SubtaskIcon, CircleCheck, Filter,
 } from './icons'
 
 interface Props {
@@ -94,6 +96,9 @@ export function CalendarView({ selected, onOpen, onNotice, onCreated, onClearSco
   const [create, setCreate] = useState<{ x: number; y: number; range?: Range } | null>(null)
   const [menu, setMenu] = useState<'view' | 'gear' | null>(null)
   const [menuAt, setMenuAt] = useState({ x: 0, y: 0 })
+  const [filters, setFilters] = usePersisted<ViewFilters>('block.cal.filters', NO_FILTERS)
+  const [filterAt, setFilterAt] = useState<DOMRect | null>(null)
+  const nFilters = filterCount(filters)
   const [dragging, setDragging] = useState(false)
   const now = useNow(60_000)
   const itemMenu = useItemMenu()
@@ -122,6 +127,7 @@ export function CalendarView({ selected, onOpen, onNotice, onCreated, onClearSco
   const scopeName = containers.find((c) => c.id === selected)?.name
 
   const ghosts = useGhosts(range.start - DAY, range.end + DAY)
+  const passes = useMemo(() => matchesFilters(filters, containers), [filters, containers])
   const events = useMemo(() => {
     const lo = range.start - DAY
     const hi = range.end + DAY
@@ -130,6 +136,7 @@ export function CalendarView({ selected, onOpen, onNotice, onCreated, onClearSco
       const col = colors.get(i.container_id)
       if (i.deleted_at !== null || i.archived || !col || (scope && !scope.has(i.container_id))) continue
       if (!o.showClosed && isClosed(i.status)) continue
+      if (!passes(i)) continue
       const span = itemSpan(i)
       if (!span || span.end <= lo || span.start >= hi) continue
       const base = o.colorBy === 'status' ? statusColor(i.status)
@@ -151,7 +158,7 @@ export function CalendarView({ selected, onOpen, onNotice, onCreated, onClearSco
       const head = items.find((x) => x.id === g.headId)
       const col = head && colors.get(head.container_id)
       const span = itemSpan({ start_at: g.start_at, due_at: g.due_at })
-      if (!head || !col || !span || (scope && !scope.has(head.container_id))) continue
+      if (!head || !col || !span || (scope && !scope.has(head.container_id)) || !passes(head)) continue
       const { start, end, allDay } = span
       const c = blockColors(o.colorBy === 'list' ? (col.own ?? col.space) : col.space)
       out.push({
@@ -167,7 +174,7 @@ export function CalendarView({ selected, onOpen, onNotice, onCreated, onClearSco
     }
     return out
   }, [ghosts, items, colors, scope, range, o.showClosed, o.showGhosts, o.colorBy, o.fadePast, o.h24, now,
-    runningItems])
+    runningItems, passes])
 
   const api = () => ref.current?.getApi()
   const changeView = (v: ViewName) => { setView(v); api()?.changeView(v) }
@@ -341,6 +348,13 @@ export function CalendarView({ selected, onOpen, onNotice, onCreated, onClearSco
               {scopeName}<span aria-hidden>×</span>
             </button>
           )}
+          <button className={nFilters ? 'filter-chip' : 'tbtn'} aria-haspopup="dialog"
+            aria-expanded={filterAt !== null}
+            onClick={(e) => setFilterAt(filterAt ? null : e.currentTarget.getBoundingClientRect())}>
+            <Filter size={14} />{nFilters ? `${nFilters} Filter${nFilters > 1 ? 's' : ''}` : 'Filter'}
+          </button>
+          {filterAt && <FilterMenu value={filters} onChange={setFilters} anchor={filterAt}
+            onClose={() => setFilterAt(null)} />}
           <button className={`tbtn icon${o.showClosed ? ' on' : ''}`} aria-pressed={o.showClosed}
             title={o.showClosed ? 'Hide closed tasks' : 'Show closed tasks'} aria-label="Show closed tasks"
             onClick={() => set({ showClosed: !o.showClosed })}><CircleCheck size={16} /></button>
@@ -466,7 +480,7 @@ export function CalendarView({ selected, onOpen, onNotice, onCreated, onClearSco
           />
         </div>
       </div>
-      <Unscheduled selected={selected} onOpen={onOpen} />
+      <Unscheduled selected={selected} onOpen={onOpen} filters={filters} />
       {create && (
         <QuickCreate x={create.x} y={create.y} range={create.range} selected={selected}
           onNotice={onNotice}
