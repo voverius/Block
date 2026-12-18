@@ -8,6 +8,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 ### Added
+- `web` - offline-first PWA: dark ClickUp-style week and day calendar with drag to create, move
+  and resize time blocks, space tree sidebar, task panel (checklists, tags, custom field values,
+  subtasks, time entries), single-running timer pill, unscheduled strip, list view, drill-down
+  reports with CSV export, and a Dexie mirror with outbox that syncs over `/api/sync`
 - `sync` - migration 0002: a global `rev` on every synced table, bumped by triggers on each insert
   and update (importer writes included), and `updated_at`/`deleted_at` on the tag junction tables
 - `serve` - `block serve`: Axum server with `GET /api/health`, `GET`/`POST /api/sync` (last

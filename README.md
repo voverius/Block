@@ -1,8 +1,8 @@
 # Block
 
 A single-user, self-hosted replacement for ClickUp, reduced to calendar time blocking and time
-tracking. This first milestone holds the SQLite data model and a re-runnable ClickUp importer.
-There is no web server or UI yet.
+tracking. This repository holds the SQLite data model, a re-runnable ClickUp importer, the sync
+server and the offline-first web app in `web/` (React, FullCalendar, Dexie, installable PWA).
 
 [//]: # (---)
 
@@ -54,6 +54,18 @@ docker compose -f docker-compose.dev.yml run --rm dev cargo run -- serve --addr 
 
 There is no authentication: reach it only through Tailscale.
 
+### Web app
+Node 22 and npm run on the host. In development the app proxies `/api` to
+`http://localhost:8080`:
+```bash
+cd web && npm install
+npm run dev        # http://localhost:5173
+npm run test       # vitest
+npm run lint       # eslint
+npm run typecheck  # tsc --noEmit
+npm run build      # production bundle and service worker in web/dist
+```
+
 `block backup --dir <path>` writes a timestamped `VACUUM INTO` copy and prunes Block's own
 `block-YYYYMMDD-HHMMSS.db` files: the newest backup of each of the last 30 days is kept, plus the
 first backup of every month.
@@ -84,4 +96,5 @@ Ids are UUIDv7 text, timestamps are milliseconds since the epoch in UTC. Importe
 ## Built With
 ![Rust](https://img.shields.io/badge/rust-2024-orange?logo=rust&logoColor=white)
 ![SQLite](https://img.shields.io/badge/sqlite-sqlx-blue?logo=sqlite&logoColor=white)
+![React](https://img.shields.io/badge/react-vite-61dafb?logo=react&logoColor=white)
 ![Docker](https://img.shields.io/badge/docker-ready-darkgreen?logo=docker&logoColor=white)

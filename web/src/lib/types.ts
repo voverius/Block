@@ -1,0 +1,146 @@
+export type Status = 'todo' | 'in_progress' | 'complete'
+export type Flag = 0 | 1
+
+interface Stamped {
+  created_at: number
+  updated_at: number
+  deleted_at: number | null
+  rev?: number
+}
+
+export interface Container extends Stamped {
+  id: string
+  parent_id: string | null
+  name: string
+  color: string | null
+  position: number
+  archived: Flag
+  source_kind: 'space' | 'folder' | 'list' | null
+}
+
+export interface Item extends Stamped {
+  id: string
+  container_id: string
+  parent_item_id: string | null
+  name: string
+  description: string | null
+  description_md: string | null
+  status: Status
+  source_status: string | null
+  start_at: number | null
+  due_at: number | null
+  time_estimate_ms: number | null
+  position: number
+  archived: Flag
+  closed_at: number | null
+  done_at: number | null
+}
+
+export interface TimeEntry extends Stamped {
+  id: string
+  item_id: string | null
+  start_at: number
+  end_at: number | null
+  duration_ms: number | null
+  description: string | null
+  billable: Flag
+  source: string | null
+}
+
+export interface Tag extends Stamped {
+  id: string
+  name: string
+  color_fg: string | null
+  color_bg: string | null
+}
+
+export interface ItemTag extends Stamped {
+  item_id: string
+  tag_id: string
+}
+
+export interface TimeEntryTag extends Stamped {
+  time_entry_id: string
+  tag_id: string
+}
+
+export interface Checklist extends Stamped {
+  id: string
+  item_id: string
+  name: string
+  position: number
+}
+
+export interface ChecklistItem extends Stamped {
+  id: string
+  checklist_id: string
+  parent_id: string | null
+  name: string
+  resolved: Flag
+  position: number
+}
+
+export interface FieldDef extends Stamped {
+  id: string
+  container_id: string | null
+  name: string
+  type: string
+  config: unknown
+}
+
+export interface FieldValue extends Stamped {
+  item_id: string
+  field_def_id: string
+  value: unknown
+}
+
+export interface Comment extends Stamped {
+  id: string
+  item_id: string
+  parent_comment_id: string | null
+  author: string | null
+  text: string
+  rich: unknown
+  resolved: Flag
+}
+
+export interface Attachment extends Stamped {
+  id: string
+  item_id: string
+  title: string | null
+  mime: string | null
+  size: number | null
+  url: string | null
+}
+
+export interface TableMap {
+  containers: Container
+  items: Item
+  time_entries: TimeEntry
+  tags: Tag
+  item_tags: ItemTag
+  time_entry_tags: TimeEntryTag
+  checklists: Checklist
+  checklist_items: ChecklistItem
+  field_defs: FieldDef
+  field_values: FieldValue
+  comments: Comment
+  attachments: Attachment
+}
+export type TableName = keyof TableMap
+
+export const TABLES: TableName[] = [
+  'containers', 'items', 'time_entries', 'tags', 'item_tags', 'time_entry_tags',
+  'checklists', 'checklist_items', 'field_defs', 'field_values', 'comments', 'attachments',
+]
+
+// Primary key columns per table; junction tables use a composite key.
+export const KEY_COLUMNS: Record<TableName, string[]> = {
+  containers: ['id'], items: ['id'], time_entries: ['id'], tags: ['id'],
+  item_tags: ['item_id', 'tag_id'], time_entry_tags: ['time_entry_id', 'tag_id'],
+  checklists: ['id'], checklist_items: ['id'],
+  field_defs: ['id'], field_values: ['item_id', 'field_def_id'],
+  comments: ['id'], attachments: ['id'],
+}
+
+export type AnyRow = Stamped & Record<string, unknown>
