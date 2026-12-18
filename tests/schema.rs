@@ -186,3 +186,68 @@ async fn migration_0003_keeps_items_children_indexes_and_rev_triggers() {
     .await;
     assert!(dup.is_err());
 }
+
+#[tokio::test]
+async fn migration_0003_maps_cancelled_source_statuses_and_leaves_others() {
+    let dir = tempfile::tempdir().unwrap();
+    let options = sqlx::sqlite::SqliteConnectOptions::new()
+        .filename(dir.path().join("old.db"))
+        .create_if_missing(true)
+        .foreign_keys(true);
+    let pool = sqlx::sqlite::SqlitePoolOptions::new()
+        .max_connections(1)
+        .connect_with(options)
+        .await
+        .unwrap();
+    let mut old = sqlx::migrate!("./migrations");
+    old.migrations = old
+        .migrations
+        .iter()
+        .filter(|m| m.version <= 2)
+        .cloned()
+        .collect();
+    old.run(&pool).await.unwrap();
+    sqlx::query(
+        "INSERT INTO containers (id, name, created_at, updated_at) VALUES ('c', 'n', 1, 1)",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    for (id, source) in [
+        ("a", Some("cancelled")),
+        ("b", Some("Canceled")),
+        ("c2", Some("CANCELLED")),
+        ("d", Some("complete")),
+        ("e", None),
+    ] {
+        sqlx::query(
+            "INSERT INTO items (id, container_id, name, status, source_status, created_at, \
+             updated_at) VALUES (?, 'c', 'x', 'complete', ?, 1, 1)",
+        )
+        .bind(id)
+        .bind(source)
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+    let counter: i64 = sqlx::query_scalar("SELECT value FROM rev_counter")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    sqlx::migrate!("./migrations").run(&pool).await.unwrap();
+
+    let rows: Vec<(String, String, i64)> =
+        sqlx::query_as("SELECT id, status, rev FROM items ORDER BY id")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    let status = |id: &str| rows.iter().find(|r| r.0 == id).unwrap().1.clone();
+    assert_eq!(status("a"), "cancelled");
+    assert_eq!(status("b"), "cancelled");
+    assert_eq!(status("c2"), "cancelled");
+    assert_eq!(status("d"), "complete");
+    assert_eq!(status("e"), "complete");
+    let rev = |id: &str| rows.iter().find(|r| r.0 == id).unwrap().2;
+    assert!(rev("a") > counter && rev("b") > counter && rev("c2") > counter);
+    assert!(rev("d") <= counter && rev("e") <= counter);
+}

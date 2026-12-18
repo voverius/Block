@@ -62,5 +62,11 @@ CREATE TRIGGER items_rev_upd AFTER UPDATE ON items WHEN NEW.rev = OLD.rev BEGIN
     WHERE rowid = NEW.rowid;
 END;
 
+-- Rows imported before the importer mapped it keep source_status 'cancelled' but were stored as
+-- 'complete'. The update runs after the rev triggers exist, so synced clients pull the change.
+UPDATE items
+SET status = 'cancelled', updated_at = CAST(strftime('%s', 'now') AS INTEGER) * 1000
+WHERE lower(trim(source_status)) IN ('cancelled', 'canceled');
+
 COMMIT;
 PRAGMA foreign_keys = ON;
