@@ -1,0 +1,76 @@
+import { useMemo, useState } from 'react'
+import { useContainers, usePersisted } from '../app'
+import { store } from '../data/store'
+import { makeActions } from '../data/actions'
+import { fmtRange } from '../lib/calendar'
+import { containerLabel, liveContainerIds } from '../lib/tree'
+import { useEscape } from './ContextMenu'
+
+const actions = makeActions(store)
+
+export interface Range { start: number; end: number; allDay: boolean }
+
+interface Props {
+  x: number
+  y: number
+  range?: Range
+  /** Preferred list, usually the sidebar selection. */
+  selected: string | null
+  onClose: () => void
+  onCreated?: (itemId: string, containerId: string) => void
+  onNotice: (msg: string) => void
+}
+
+/** Title box for a new task. The list defaults to the selection, else the last one used. */
+export function QuickCreate({ x, y, range, selected, onClose, onCreated, onNotice }: Props) {
+  const containers = useContainers()
+  const [last, setLast] = usePersisted<string | null>('block.lastList', null)
+  const live = useMemo(() => {
+    const ok = liveContainerIds(containers)
+    return containers.filter((c) => ok.has(c.id) && !c.archived)
+  }, [containers])
+  const pick = [selected, last].find((id) => id && live.some((c) => c.id === id)) ??
+    (live.find((c) => c.parent_id !== null) ?? live[0])?.id ?? ''
+  const [target, setTarget] = useState(pick)
+  const [name, setName] = useState('')
+  useEscape(onClose)
+  const left = Math.max(4, Math.min(x, window.innerWidth - 300))
+  const top = Math.max(4, Math.min(y, window.innerHeight - 150))
+
+  const submit = async () => {
+    if (!target) { onNotice('Create a space and a list in the sidebar first.'); onClose(); return }
+    const title = name.trim() || 'New task'
+    const item = await actions.createTask(target, title,
+      range ? { start_at: range.start, due_at: range.end } : undefined)
+    setLast(target)
+    onClose()
+    onCreated?.(item.id, target)
+  }
+
+  return (
+    <>
+      <div className="qc-scrim" onMouseDown={onClose} />
+      <form className="cm pop qc" style={{ left, top }} aria-label="New task" onSubmit={(e) => {
+        e.preventDefault()
+        void submit()
+      }}>
+        <input autoFocus placeholder="Task name" aria-label="Task name" value={name}
+          onChange={(e) => setName(e.target.value)} />
+        {range && !range.allDay && (
+          <span className="muted small">
+            {new Date(range.start).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' })}
+            {' '}{fmtRange(range.start, range.end, true)}
+          </span>
+        )}
+        <select aria-label="List" value={target} onChange={(e) => setTarget(e.target.value)}>
+          {live.map((c) => <option key={c.id} value={c.id}>{containerLabel(live, c.id)}</option>)}
+        </select>
+        <div className="form-actions">
+          <span className="spacer" />
+          <button type="button" className="btn" onClick={onClose}>Cancel</button>
+          <button type="submit" className="btn primary">Create</button>
+        </div>
+      </form>
+    </>
+  )
+}
