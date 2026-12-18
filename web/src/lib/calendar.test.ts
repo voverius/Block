@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
-  addDays, applyChange, dayStart, fmtRange, fmtTime, isClosed, itemSpan, scheduleRange, scrollTimeFor,
+  addDays, applyChange, calendarTitle, dayStart, fmtRange, fmtTime, isClosed, itemSpan, scheduleRange, scrollTimeFor,
   snap,
 } from './calendar'
 
@@ -108,8 +108,8 @@ describe('time formatting', () => {
 })
 
 describe('scrollTimeFor', () => {
-  it('opens at 08:00 while now is visible', () => {
-    expect(scrollTimeFor(17 * 60, 16 * 60)).toBe('08:00:00')
+  it('opens at 07:40, as ClickUp does, while now is visible', () => {
+    expect(scrollTimeFor(17 * 60, 16 * 60)).toBe('07:40:00')
   })
   it('follows now when it would be off screen', () => {
     expect(scrollTimeFor(18 * 60 + 30, 10 * 60)).toBe('11:50:00')
@@ -125,5 +125,16 @@ describe('helpers', () => {
   })
   it('adds days across DST', () => {
     expect(dayStart(addDays(at(27, 15), 1))).toBe(at(28, 0))
+  })
+})
+
+describe('calendarTitle', () => {
+  it('names the range as ClickUp does', () => {
+    expect(calendarTitle('timeGridWeek', at(14, 0), at(21, 0))).toBe('December 14 - December 20')
+    expect(calendarTitle('timeGridDay', at(18, 0), at(19, 0))).toBe('Friday, December 18')
+    expect(calendarTitle('dayGridMonth', at(1, 0), new Date(2027, 0, 1).getTime()))
+      .toBe('December 2026')
+    expect(calendarTitle('timeGridFourDay', at(30, 0), new Date(2027, 0, 3).getTime()))
+      .toBe('December 30 - January 2')
   })
 })

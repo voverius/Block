@@ -4,8 +4,9 @@ import { useItems } from '../app'
 import { applyEntryText } from '../lib/timer'
 import { parseTimeOfDay } from '../lib/duration'
 import {
-  formatTimeOfDay, fromDateInput, slotTimes, toDateInput,
+  formatDayHeader, formatTimeOfDay, fromDateInput, parseDayText, slotTimes, toDateInput,
 } from '../lib/format'
+import { StatusIcon, Clock, AlignLeft, Tag, Play, X, DollarSign } from './icons'
 import type { TimeEntry } from '../lib/types'
 
 const SLOTS = slotTimes()
@@ -24,16 +25,18 @@ export function TaskSelect({ value, onChange }: {
   if (current && !open) {
     return (
       <div className="tt-task">
+        <StatusIcon status={current.status} size={14} />
         <button type="button" className="link grow" onClick={() => setOpen(true)}>
           {current.name}
         </button>
         <button type="button" className="icon-btn" aria-label="Clear task"
-          onClick={() => onChange(null)}>×</button>
+          onClick={() => onChange(null)}><X size={14} /></button>
       </div>
     )
   }
   return (
     <div className="tt-task">
+      <span className="tt-ring" aria-hidden />
       <input className="grow" placeholder="Select task" aria-label="Select task" value={q}
         onFocus={() => setOpen(true)} onChange={(e) => { setQ(e.target.value); setOpen(true) }}
         onKeyDown={(e) => {
@@ -44,7 +47,8 @@ export function TaskSelect({ value, onChange }: {
           {hits.map((i) => (
             <li key={i.id}>
               <button type="button" role="option" aria-selected={false} className="link"
-                onClick={() => { onChange(i.id); setOpen(false); setQ('') }}>{i.name}</button>
+                onClick={() => { onChange(i.id); setOpen(false); setQ('') }}>
+                <StatusIcon status={i.status} size={13} /> {i.name}</button>
             </li>
           ))}
           {hits.length === 0 && <li className="muted small pad">No tasks</li>}
@@ -134,43 +138,67 @@ export function EntryForm({ entry, fixedItemId, allowTimer, dayMs, onDone }: Pro
 
   return (
     <form className="tt-form" onSubmit={(e) => { e.preventDefault(); void save() }}>
-      <div className="tt-row">
-        <input className="grow tt-big" aria-label="Enter time" value={text}
+      <div className="tt-big-wrap">
+        <input className="tt-big" aria-label="Enter time" value={text}
           placeholder="Enter time (ex: 3h 20m) or start timer"
           onChange={(e) => { setText(e.target.value); setError(null) }}
           onKeyDown={(e) => {
             if (e.key === 'Enter') { e.preventDefault(); void (allowTimer ? startTimer() : save()) }
           }} />
         {allowTimer && (
-          <button type="button" className="btn primary icon" aria-label="Start timer"
-            title={text.trim() ? 'Add time' : 'Start timer'} onClick={() => void startTimer()}>▶</button>
+          <button type="button" className="tt-play" aria-label="Start timer"
+            title={text.trim() ? 'Add time' : 'Start timer'} onClick={() => void startTimer()}>
+            <Play size={10} fill="currentColor" />
+          </button>
         )}
       </div>
-      {error && <div className="red small" role="alert">{error}</div>}
-      {!fixedItemId && <TaskSelect value={itemId} onChange={setItemId} />}
-      <div className="tt-row tt-times">
-        <input type="date" aria-label="Date" value={day} onChange={(e) => setDay(e.target.value)} />
-        <input list="tt-slots" aria-label="Start time" size={5} value={start}
+      {error && <div className="red small tt-error" role="alert">{error}</div>}
+      {!fixedItemId && <div className="tt-line"><TaskSelect value={itemId} onChange={setItemId} /></div>}
+      <div className="tt-line tt-times">
+        <Clock size={15} className="tt-ico" />
+        <DayField value={day} onChange={setDay} />
+        <input list="tt-slots" aria-label="Start time" className="tt-time" value={start}
           onChange={(e) => setStart(e.target.value)} />
-        <span className="muted">-</span>
-        <input list="tt-slots" aria-label="End time" size={5} value={end}
+        <span className="muted">–</span>
+        <input list="tt-slots" aria-label="End time" className="tt-time" value={end}
           onChange={(e) => setEnd(e.target.value)} />
         <datalist id="tt-slots">{SLOTS.map((s) => <option key={s} value={s} />)}</datalist>
       </div>
-      <input aria-label="Notes" placeholder="Notes" value={notes}
-        onChange={(e) => setNotes(e.target.value)} />
-      <div className="tt-row">
-        <input className="grow" aria-label="Tags" placeholder="Add tags (comma separated)"
-          value={tags} onChange={(e) => setTags(e.target.value)} />
-        <button type="button" className={`btn icon tt-bill${billable ? ' on' : ''}`}
-          aria-pressed={billable === 1} title="Billable"
-          onClick={() => setBillable(billable ? 0 : 1)}>$</button>
+      <div className="tt-line">
+        <AlignLeft size={15} className="tt-ico" />
+        <input className="tt-plain" aria-label="Notes" placeholder="Notes" value={notes}
+          onChange={(e) => setNotes(e.target.value)} />
       </div>
-      <div className="tt-row tt-actions">
-        <button type="button" className="btn" onClick={onDone}>Cancel</button>
+      <div className="tt-line">
+        <Tag size={15} className="tt-ico" />
+        <input className="tt-plain" aria-label="Tags" placeholder="Add tags" value={tags}
+          onChange={(e) => setTags(e.target.value)} />
+      </div>
+      <div className="tt-line tt-actions">
+        <button type="button" className={`tt-bill${billable ? ' on' : ''}`} role="switch"
+          aria-checked={billable === 1} aria-label="Billable" title="Billable"
+          onClick={() => setBillable(billable ? 0 : 1)}><span><DollarSign size={10} /></span></button>
         <span className="spacer" />
-        <button type="submit" className="btn primary">Save</button>
+        {(entry || !allowTimer) && <button type="button" className="btn" onClick={onDone}>Cancel</button>}
+        <button type="submit" className="btn save">Save</button>
       </div>
     </form>
+  )
+}
+
+/** Day of an entry: shows "Fri, Dec 18", accepts that or YYYY-MM-DD when typed. */
+function DayField({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+  const ms = fromDateInput(value) ?? Date.now()
+  const [text, setText] = useState<string | null>(null)
+  const commit = () => {
+    const v = text === null ? null : parseDayText(text, ms)
+    if (v) onChange(v)
+    setText(null)
+  }
+  return (
+    <input aria-label="Date" className="tt-day-in" value={text ?? formatDayHeader(ms)}
+      onFocus={(e) => { setText(value); requestAnimationFrame(() => e.target.select()) }}
+      onChange={(e) => setText(e.target.value)} onBlur={commit}
+      onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); e.currentTarget.blur() } }} />
   )
 }

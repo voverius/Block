@@ -46,6 +46,10 @@ describe('sortTasks', () => {
     expect(sortTasks(list, 'name', 'asc').map((i) => i.id)).toEqual(['a', 'b', 'c'])
     expect(sortTasks(list, 'created', 'desc').map((i) => i.id)).toEqual(['b', 'a', 'c'])
   })
+  it('sorts by priority, urgent first and unset last', () => {
+    const p = [it_('n', { priority: null }), it_('low', { priority: 4 }), it_('urg', { priority: 1 })]
+    expect(sortTasks(p, 'priority', 'asc').map((i) => i.id)).toEqual(['urg', 'low', 'n'])
+  })
 })
 
 describe('searchAll', () => {

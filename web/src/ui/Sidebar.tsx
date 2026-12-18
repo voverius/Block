@@ -8,10 +8,24 @@ import { makeActions } from '../data/actions'
 import { usePersisted, useContainers, useItems } from '../app'
 import type { Container } from '../lib/types'
 import { ContextMenu, Picker, type MenuItem } from './ContextMenu'
+import {
+  Caret, ChevronDown, Ellipsis, Filter, Folder, ListChecks, ListTodo, PanelLeftClose, Plus, Star,
+} from './icons'
 
 interface Props {
   selected: string | null
   onSelect: (id: string | null) => void
+  onCollapse?: () => void
+}
+
+/** Space badge: a rounded colour tile with the space's initial. */
+export function SpaceAvatar({ space, size = 20 }: { space: Container; size?: number }) {
+  return (
+    <span className="avatar" style={{ background: space.color ?? '#6b7280', width: size, height: size,
+      fontSize: size * 0.6 }} aria-hidden>
+      {space.name.slice(0, 1).toUpperCase()}
+    </span>
+  )
 }
 
 const PALETTE = ['#12a594', '#6347ea', '#ffc53d', '#e5484d', '#3e63dd', '#f76b15', '#30a46c', '#d6409f']
@@ -25,11 +39,11 @@ type Drop = { id: string; place: DropPlace } | null
 const kindOf = (c: Container, hasKids: boolean) =>
   c.parent_id === null ? 'space' : (c.source_kind ?? (hasKids ? 'folder' : 'list'))
 
-export function Sidebar({ selected, onSelect }: Props) {
+export function Sidebar({ selected, onSelect, onCollapse }: Props) {
   const containers = useContainers()
   const items = useItems()
   const [showArchived, setShowArchived] = usePersisted('block.showArchived', false)
-  const [collapsed, setCollapsed] = usePersisted<string[]>('block.collapsed', [])
+  const [expanded, setExpanded] = usePersisted<string[]>('block.expanded', [])
   const [favs, setFavs] = usePersisted<string[]>('block.favorites', [])
   const [favOpen, setFavOpen] = usePersisted('block.favOpen', true)
   const [menu, setMenu] = useState<Menu | null>(null)
@@ -50,9 +64,9 @@ export function Sidebar({ selected, onSelect }: Props) {
   const favRows = favs.map((id) => live.find((c) => c.id === id)).filter((c): c is Container => !!c)
 
   const setOpen = (id: string, open: boolean) => {
-    const has = collapsed.includes(id)
-    if (open && has) setCollapsed(collapsed.filter((c) => c !== id))
-    if (!open && !has) setCollapsed([...collapsed, id])
+    const has = expanded.includes(id)
+    if (!open && has) setExpanded(expanded.filter((c) => c !== id))
+    if (open && !has) setExpanded([...expanded, id])
   }
   const toggleFav = (id: string) =>
     setFavs(favs.includes(id) ? favs.filter((f) => f !== id) : [...favs, id])
@@ -125,7 +139,7 @@ export function Sidebar({ selected, onSelect }: Props) {
 
   const addRow = (parentId: string | null, depth: number) =>
     adding && adding.parentId === parentId && (
-      <li key="adding" className="row adding" style={{ paddingLeft: 26 + depth * 14 }}>
+      <li key="adding" className="row adding" style={{ paddingLeft: 8 + depth * 16 }}>
         <input autoFocus aria-label={`New ${adding.kind} name`} placeholder={`${adding.kind} name`}
           onKeyDown={(e) => {
             if (e.key === 'Escape') { e.stopPropagation(); setAdding(null) }
@@ -137,22 +151,32 @@ export function Sidebar({ selected, onSelect }: Props) {
 
   const renderRow = (c: Container, kids: number, depth: number, fav = false) => {
     const kind = kindOf(c, kids > 0)
-    const open = !collapsed.includes(c.id)
+    const open = expanded.includes(c.id)
     const count = counts.get(c.id)
+    const canOpen = kids > 0 && !fav
+    const space = kind === 'space' ? c : live.find((x) => x.id === spaceIdOf(c))
     const cls = `row${selected === c.id ? ' active' : ''}${c.archived ? ' archived' : ''}` +
+      `${canOpen ? ' expandable' : ''}` +
       `${drop?.id === c.id && !fav ? ` drop-${drop.place}` : ''}${dragId === c.id ? ' dragging' : ''}`
+    const icon = kind === 'space' ? <SpaceAvatar space={c} />
+      : kind === 'folder' ? <Folder size={16} className="row-ico" />
+        : <ListChecks size={16} className="row-ico" style={{ color: c.color ?? space?.color ?? undefined }} />
     return (
-      <div className={cls} style={{ paddingLeft: 6 + depth * 14 }} draggable={!fav && renaming !== c.id}
+      <div className={cls} style={{ paddingLeft: 8 + depth * 16 }} draggable={!fav && renaming !== c.id}
         onDragStart={(e) => { setDragId(c.id); e.dataTransfer.effectAllowed = 'move'
           e.dataTransfer.setData('text/plain', c.id) }}
         onDragEnd={() => { setDragId(null); setDrop(null) }}
         onDragOver={fav ? undefined : (e) => onDragOver(e, c.id)} onDrop={fav ? undefined : onDropRow}
         onContextMenu={(e) => { e.preventDefault(); setMenu({ id: c.id, x: e.clientX, y: e.clientY }) }}>
-        <button className="icon-btn caret" onClick={() => setOpen(c.id, !open)}
-          aria-label={open ? `Collapse ${c.name}` : `Expand ${c.name}`}
-          aria-expanded={open} disabled={!kids || fav}>
-          {kids && !fav ? (open ? '▾' : '▸') : ''}
-        </button>
+        <span className="row-lead">
+          {icon}
+          {canOpen && (
+            <button className="caret" onClick={() => setOpen(c.id, !open)}
+              aria-label={open ? `Collapse ${c.name}` : `Expand ${c.name}`} aria-expanded={open}>
+              <Caret open={open} />
+            </button>
+          )}
+        </span>
         {renaming === c.id ? (
           <input className="rename" autoFocus aria-label={`Rename ${c.name}`} defaultValue={c.name}
             onFocus={(e) => e.currentTarget.select()}
@@ -164,43 +188,43 @@ export function Sidebar({ selected, onSelect }: Props) {
         ) : (
           <button className="row-main" onClick={() => {
             onSelect(c.id)
-            if (kids && !open && !fav) setOpen(c.id, true)
+            if (canOpen && !open) setOpen(c.id, true)
           }}>
-            {kind === 'space' ? (
-              <span className="avatar" style={{ background: c.color ?? '#6b7280' }}>
-                {c.name.slice(0, 1).toUpperCase()}
-              </span>
-            ) : (
-              <span className="glyph" aria-hidden style={{ color: c.color ?? undefined }}>
-                {kind === 'folder' ? '▤' : '≡'}
-              </span>
-            )}
             <span className="name">{c.name}</span>
+            {fav && space && space.id !== c.id && <span className="row-hint">{space.name}</span>}
             {count !== undefined && <span className="count">{count}</span>}
           </button>
         )}
         <span className="row-actions">
-          <button className="icon-btn" aria-label={`Add inside ${c.name}`} onClick={(e) => {
-            const r = e.currentTarget.getBoundingClientRect()
-            setMenu({ id: null, x: r.left, y: r.bottom + 2, add: c.id })
-          }}>+</button>
           <button className="icon-btn" aria-label={`Actions for ${c.name}`} onClick={(e) => {
             const r = e.currentTarget.getBoundingClientRect()
             setMenu({ id: c.id, x: r.left, y: r.bottom + 2 })
-          }}>⋯</button>
+          }}><Ellipsis size={16} /></button>
+          {!fav && (
+            <button className="icon-btn" aria-label={`Add inside ${c.name}`} onClick={(e) => {
+              const r = e.currentTarget.getBoundingClientRect()
+              setMenu({ id: null, x: r.left, y: r.bottom + 2, add: c.id })
+            }}><Plus size={16} /></button>
+          )}
         </span>
       </div>
     )
   }
 
+  const spaceIdOf = (c: Container) => {
+    let cur: Container | undefined = c
+    while (cur?.parent_id) cur = live.find((x) => x.id === cur!.parent_id)
+    return cur?.id
+  }
+
   const renderNode = (n: ContainerNode, depth: number) => {
     const c = n.container
-    const open = !collapsed.includes(c.id)
+    const open = expanded.includes(c.id)
     return (
       <li key={c.id}>
         {renderRow(c, n.children.length, depth)}
-        {open && (n.children.length > 0 || adding?.parentId === c.id) && (
-          <ul>
+        {(open || adding?.parentId === c.id) && (n.children.length > 0 || adding?.parentId === c.id) && (
+          <ul className="branch" style={{ ['--guide' as string]: `${18 + depth * 16}px` }}>
             {n.children.map((k) => renderNode(k, depth + 1))}
             {addRow(c.id, depth + 1)}
           </ul>
@@ -216,34 +240,69 @@ export function Sidebar({ selected, onSelect }: Props) {
 
   return (
     <nav className="sidebar" aria-label="Spaces">
-      <button className={`row all${selected === null ? ' active' : ''}`}
-        onClick={() => onSelect(null)}>
-        <span className="glyph" aria-hidden>◫</span><span className="name">All tasks</span>
-      </button>
-      {favRows.length > 0 && (
+      <header className="side-head">
+        <h2>Home</h2>
+        <span className="side-tools">
+          <button className={`icon-btn${showArchived ? ' on' : ''}`} aria-pressed={showArchived}
+            aria-label="Show archived" title={showArchived ? 'Hide archived' : 'Show archived'}
+            onClick={() => setShowArchived(!showArchived)}><Filter size={16} /></button>
+          {onCollapse && (
+            <button className="icon-btn" aria-label="Collapse sidebar" title="Collapse sidebar"
+              onClick={onCollapse}><PanelLeftClose size={16} /></button>
+          )}
+        </span>
+        <span className="split-add">
+          <button aria-label="New space" title="New space"
+            onClick={() => startAdd({ parentId: null, kind: 'space' })}><Plus size={16} /></button>
+          <button aria-label="Create" title="Create" onClick={(e) => {
+            const r = e.currentTarget.getBoundingClientRect()
+            const first = tree[0]?.container
+            if (first) setMenu({ id: null, x: r.left - 120, y: r.bottom + 4, add: first.id })
+          }}><ChevronDown size={14} /></button>
+        </span>
+      </header>
+      <div className="side-scroll">
+        <ul className="home-list">
+          <li>
+            <button className={`row home${selected === null ? ' active' : ''}`}
+              onClick={() => onSelect(null)}>
+              <span className="row-lead"><ListTodo size={16} className="row-ico" /></span>
+              <span className="name">All Tasks</span>
+            </button>
+          </li>
+        </ul>
+        <hr className="side-sep" />
         <section aria-label="Favorites">
           <button className="side-cap" aria-expanded={favOpen} onClick={() => setFavOpen(!favOpen)}>
-            <span aria-hidden>{favOpen ? '▾' : '▸'}</span> Favorites
+            Favorites <Caret size={8} open={favOpen} />
           </button>
-          {favOpen && <ul className="tree">
-            {favRows.map((c) => <li key={c.id}>{renderRow(c, 0, 0, true)}</li>)}
-          </ul>}
+          {favOpen && (
+            <ul className="tree">
+              {favRows.map((c) => <li key={c.id}>{renderRow(c, 0, 0, true)}</li>)}
+              {favRows.length === 0 && (
+                <li className="side-empty"><Star size={14} /> Right-click a list to add it</li>
+              )}
+            </ul>
+          )}
         </section>
-      )}
-      <div className="side-head">
-        <span className="side-cap plain">Spaces</span>
-        <button className="icon-btn" aria-label="New space"
-          onClick={() => startAdd({ parentId: null, kind: 'space' })}>+</button>
+        <div className="side-cap-row">
+          <span className="side-cap plain">Spaces</span>
+          <button className="cap-add" aria-label="New space" title="New space"
+            onClick={() => startAdd({ parentId: null, kind: 'space' })}><Plus size={14} /></button>
+        </div>
+        <ul className="tree">
+          {tree.map((n) => renderNode(n, 0))}
+          {addRow(null, 0)}
+          {!adding && (
+            <li>
+              <button className="row new-space" onClick={() => startAdd({ parentId: null, kind: 'space' })}>
+                <span className="row-lead"><Plus size={16} /></span>
+                <span className="name">New Space</span>
+              </button>
+            </li>
+          )}
+        </ul>
       </div>
-      <ul className="tree">
-        {tree.map((n) => renderNode(n, 0))}
-        {addRow(null, 0)}
-      </ul>
-      {!tree.length && !adding && <p className="muted pad">Create a space to start.</p>}
-      <label className="side-foot">
-        <input type="checkbox" checked={showArchived}
-          onChange={(e) => setShowArchived(e.target.checked)} /> Show archived
-      </label>
       {menu && menuTarget && (
         <ContextMenu x={menu.x} y={menu.y} items={menuItems(menuTarget)} onClose={() => setMenu(null)} />
       )}

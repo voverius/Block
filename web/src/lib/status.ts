@@ -12,7 +12,7 @@ export const STATUSES: StatusInfo[] = [
   { key: 'todo', label: 'TO DO', color: '#87909e', closed: false },
   { key: 'in_progress', label: 'IN PROGRESS', color: '#4194f6', closed: false },
   { key: 'cancelled', label: 'CANCELLED', color: '#d21e24', closed: true },
-  { key: 'complete', label: 'COMPLETE', color: '#6bc950', closed: true },
+  { key: 'complete', label: 'COMPLETE', color: '#2c8c5e', closed: true },
 ]
 
 const info = (s: Status): StatusInfo => STATUSES.find((x) => x.key === s) ?? STATUSES[0]!

@@ -7,16 +7,21 @@ describe('colors', () => {
     expect(mix('#12a594', '#ffffff', 0)).toBe('#12a594')
     expect(mix('#12a594', '#ffffff', 1)).toBe('#ffffff')
   })
-  it('derives a pastel fill, darker hover and dark text from a space colour', () => {
-    const c = blockColors('#12a594')
-    expect(c.fill).toBe('#c4e9e4') // 18+(255-18)*.75, 165+90*.75, 148+107*.75
-    expect(c.hover).toBe('#a0dbd4')
-    expect(c.text).toBe('#2b343b')
+  it('maps a space colour to the ClickUp pastel block fill of its hue family', () => {
+    expect(blockColors('#12a594').fill).toBe('#c0f0d4')
+    expect(blockColors('#7b68ee').fill).toBe('#d8caff')
+    expect(blockColors('#FCB410').fill).toBe('#fdf4b3')
+    expect(blockColors('#12a594').text).toBe('#2b343b')
+    expect(blockColors('#12a594').hover).not.toBe('#c0f0d4')
   })
   it('accepts short hex and falls back for missing colours', () => {
-    expect(blockColors('#fff').fill).toBe('#ffffff')
+    expect(blockColors('#fff').fill).toBe(blockColors('#6b7280').fill)
     expect(blockColors(null).fill).toBe(blockColors('#6b7280').fill)
     expect(blockColors('not-a-colour').fill).toBe(blockColors('#6b7280').fill)
+  })
+  it('uses the ClickUp dark theme stripe colours for closed statuses', () => {
+    expect(statusColor('complete')).toBe('#2c8c5e')
+    expect(statusColor('cancelled')).toBe('#d21e24')
   })
   it('maps statuses to stripe colours', () => {
     expect(new Set([statusColor('todo'), statusColor('in_progress'), statusColor('complete')]).size)

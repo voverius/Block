@@ -87,10 +87,23 @@ export const fmtRange = (a: number, b: number, h24: boolean) =>
 const clock = (min: number) =>
   `${String(Math.floor(min / 60)).padStart(2, '0')}:${String(min % 60).padStart(2, '0')}:00`
 
-/** Initial scroll position: 08:00 unless that hides the current time. */
+/** Initial scroll position: 07:40 unless that hides the current time. */
 export function scrollTimeFor(nowMin: number, visibleMin: number): string {
-  const top = 480
+  const top = 460
   if (nowMin <= top + visibleMin - 30) return clock(top)
   const shifted = nowMin - Math.floor((visibleMin * 2) / 3)
   return clock(Math.max(0, Math.min(shifted, DAY_MIN - visibleMin)))
+}
+
+const long = (ms: number, o: Intl.DateTimeFormatOptions) => new Date(ms).toLocaleDateString('en-US', o)
+
+/** Toolbar title: "December 14 - December 20", "Friday, December 18" or "December 2026". */
+export function calendarTitle(view: string, start: number, end: number): string {
+  if (view === 'dayGridMonth') {
+    const mid = start + (end - start) / 2
+    return long(mid, { month: 'long', year: 'numeric' })
+  }
+  if (view === 'timeGridDay') return long(start, { weekday: 'long', month: 'long', day: 'numeric' })
+  const md = { month: 'long', day: 'numeric' } as const
+  return `${long(start, md)} - ${long(addDays(end, -1), md)}`
 }

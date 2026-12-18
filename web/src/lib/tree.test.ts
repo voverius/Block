@@ -37,6 +37,15 @@ describe('container tree', () => {
       'Work', 'Sabbath', 'Personal',
     ])
   })
+  it('puts folders before lists inside a space, as the ClickUp sidebar does', () => {
+    const list = [
+      c('sp', null), c('list1', 'sp', { position: 1, source_kind: 'list' }),
+      c('fold', 'sp', { position: 2, source_kind: 'folder' }), c('inner', 'fold'),
+      c('bare', 'sp', { position: 3 }), c('kids', 'sp', { position: 4 }), c('k1', 'kids'),
+    ]
+    expect(buildContainerTree(list, false)[0]?.children.map((n) => n.container.id))
+      .toEqual(['fold', 'kids', 'list1', 'bare'])
+  })
   it('nests, sorts by position then id, hides archived and deleted', () => {
     const list = [
       c('b', null, { position: 2 }), c('a', null, { position: 2 }), c('z', null, { position: 1 }),

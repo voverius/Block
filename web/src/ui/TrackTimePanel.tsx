@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db } from '../data/db'
 import { tracking } from '../data/tracking'
@@ -10,7 +10,18 @@ import {
 import { groupByDay, runningEntries, trackedMs } from '../lib/timer'
 import type { TimeEntry } from '../lib/types'
 import { EntryForm, TaskSelect } from './EntryForm'
-import { statusPillColor } from '../lib/status'
+import { StatusIcon, Play, Trash2, Timer, CalendarDays, ChartColumn } from './icons'
+
+/** "CET (UTC+1)" for the entry's local time zone. */
+function zone(ms: number): string {
+  const name = new Intl.DateTimeFormat('en-US', { timeZoneName: 'short' }).formatToParts(ms)
+    .find((p) => p.type === 'timeZoneName')?.value ?? ''
+  const off = -new Date(ms).getTimezoneOffset()
+  const h = Math.floor(Math.abs(off) / 60)
+  const m = Math.abs(off) % 60
+  const utc = `UTC${off < 0 ? '-' : '+'}${h}${m ? `:${String(m).padStart(2, '0')}` : ''}`
+  return name && name !== utc && !name.startsWith('GMT') ? `${name} (${utc})` : `(${utc})`
+}
 
 export const DEFAULT_GOAL_MS = 8 * 3_600_000
 
@@ -31,7 +42,7 @@ function RunningTimer({ entry, now }: { entry: TimeEntry; now: number }) {
       <div className="tt-row">
         <strong className="tt-clock">{formatClock(now - entry.start_at)}</strong>
         <span className="spacer" />
-        <button className="btn danger" onClick={() => void tracking.stopTimer()}>■ Stop</button>
+        <button className="btn danger" onClick={() => void tracking.stopTimer()}>Stop</button>
       </div>
       <TaskSelect value={entry.item_id}
         onChange={(id) => void tracking.startTimer(id, {
@@ -58,10 +69,11 @@ function GoalBar({ total, goal, onGoal }: { total: number; goal: number; onGoal:
   return (
     <div className="tt-goal">
       <div className="tt-row">
-        <strong>{formatDuration(total)}</strong>
-        <span className="muted">/</span>
+        <h2 className="tt-title"><Timer size={16} /> Track Time</h2>
+        <span className="spacer" />
+        <span className="tt-total"><b>{formatDuration(total)}</b> / </span>
         {edit ? (
-          <input aria-label="Daily goal" size={5} defaultValue={formatDuration(goal)} autoFocus
+          <input aria-label="Daily goal" size={4} defaultValue={formatDuration(goal)} autoFocus
             onBlur={(e) => {
               const ms = parseDuration(e.target.value)
               if (ms !== null && ms > 0) onGoal(ms)
@@ -69,7 +81,7 @@ function GoalBar({ total, goal, onGoal }: { total: number; goal: number; onGoal:
             }}
             onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()} />
         ) : (
-          <button className="link" title="Change daily goal" onClick={() => setEdit(true)}>
+          <button className="link tt-goal-btn" title="Change daily goal" onClick={() => setEdit(true)}>
             {formatDuration(goal)}
           </button>
         )}
@@ -90,10 +102,29 @@ export function TrackTimePanel({ onClose }: { onClose: () => void }) {
   const [goal, setGoal] = usePersisted('block.dailyGoalMs', DEFAULT_GOAL_MS)
   const [editId, setEditId] = useState<string | null>(null)
 
+  const box = useRef<HTMLElement>(null)
+  const [pos, setPos] = useState<{ top: number; right: number } | null>(null)
+  useLayoutEffect(() => {
+    const a = box.current?.parentElement?.getBoundingClientRect()
+    if (a) setPos({ top: a.bottom + 11, right: Math.max(8, window.innerWidth - a.right - 40) })
+  }, [])
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose()
-    document.addEventListener('keydown', onKey)
-    return () => document.removeEventListener('keydown', onKey)
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || document.querySelector('.overlay')) return
+      e.stopImmediatePropagation()
+      onClose()
+    }
+    const onDown = (e: MouseEvent) => {
+      const t = e.target as Node
+      if (box.current?.parentElement?.contains(t) || (t as Element).closest?.('.pop, .cm')) return
+      onClose()
+    }
+    document.addEventListener('keydown', onKey, true)
+    document.addEventListener('mousedown', onDown)
+    return () => {
+      document.removeEventListener('keydown', onKey, true)
+      document.removeEventListener('mousedown', onDown)
+    }
   }, [onClose])
 
   const today = fromDateInput(toDateInput(now)) ?? 0
@@ -103,13 +134,8 @@ export function TrackTimePanel({ onClose }: { onClose: () => void }) {
 
   return (
     <>
-      <div className="tt-scrim" onClick={onClose} />
-      <aside className="tt-panel" role="dialog" aria-label="Track Time">
-        <header className="tt-head">
-          <h2>Track Time</h2>
-          <span className="spacer" />
-          <button className="icon-btn" aria-label="Close" onClick={onClose}>×</button>
-        </header>
+      <aside ref={box} className="tt-panel" role="dialog" aria-label="Track Time"
+        style={pos ?? { visibility: 'hidden' }}>
         <GoalBar total={todayTotal} goal={goal} onGoal={setGoal} />
         {running && <RunningTimer key={running.id} entry={running} now={now} />}
         <EntryForm key={`new${entries.length}${running?.id ?? ''}`} allowTimer dayMs={today}
@@ -133,11 +159,13 @@ export function TrackTimePanel({ onClose }: { onClose: () => void }) {
                     <li key={e.id} className="tt-entry">
                       <button className="link grow tt-entry-main" onClick={() => setEditId(e.id)}
                         aria-label={`Edit entry ${item?.name ?? 'No task'}`}>
-                        <span className="tt-dot" style={{ background: item ? statusPillColor(item.status) : '#555' }} />
+                        {item ? <StatusIcon status={item.status} size={14} />
+                          : <span className="tt-dot" />}
                         <span className="tt-entry-text">
-                          <span>{item?.name ?? 'No task'}</span>
-                          <span className="muted small">
-                            {formatTimeOfDay(e.start_at)} - {e.end_at === null ? 'now' : formatTimeOfDay(e.end_at)}
+                          <span className="tt-entry-name">{item?.name ?? 'No task'}</span>
+                          <span className="tt-entry-when">
+                            {formatDayHeader(e.start_at)}, {formatTimeOfDay(e.start_at)} -{' '}
+                            {e.end_at === null ? 'now' : formatTimeOfDay(e.end_at)} {zone(e.start_at)}
                             {e.description ? ` · ${e.description}` : ''}
                           </span>
                         </span>
@@ -145,10 +173,10 @@ export function TrackTimePanel({ onClose }: { onClose: () => void }) {
                       <span className="tt-dur">
                         {e.end_at === null ? formatClock(now - e.start_at) : formatDuration(e.duration_ms ?? 0)}
                       </span>
-                      <button className="icon-btn" aria-label="Resume" title="Start timer on this entry"
-                        onClick={() => void tracking.resumeEntry(e)}>▶</button>
-                      <button className="icon-btn red" aria-label="Delete entry"
-                        onClick={() => void tracking.deleteEntry(e.id)}>🗑</button>
+                      <button className="tt-resume" aria-label="Resume" title="Start timer on this entry"
+                        onClick={() => void tracking.resumeEntry(e)}><Play size={10} fill="currentColor" /></button>
+                      <button className="tt-del" aria-label="Delete entry" title="Delete entry"
+                        onClick={() => void tracking.deleteEntry(e.id)}><Trash2 size={15} /></button>
                     </li>
                   )
                 })}
@@ -157,6 +185,14 @@ export function TrackTimePanel({ onClose }: { onClose: () => void }) {
           ))}
           {groups.length === 0 && <p className="muted pad">No time tracked yet.</p>}
         </div>
+        <footer className="tt-foot">
+          <button className="btn" onClick={() => { onClose(); window.dispatchEvent(new Event('block:go-reports')) }}>
+            <CalendarDays size={14} /> My Timesheet
+          </button>
+          <button className="btn" onClick={() => { onClose(); window.dispatchEvent(new Event('block:go-reports')) }}>
+            <ChartColumn size={14} /> Dashboard
+          </button>
+        </footer>
       </aside>
     </>
   )

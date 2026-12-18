@@ -16,6 +16,9 @@ interface Props {
   onNotice: (msg: string) => void
 }
 
+/** Opens the command palette from anywhere (the top bar search pill). */
+export const openPalette = () => window.dispatchEvent(new Event('block:palette'))
+
 /** Global key handling, command palette, shortcut help, quick create and the undo toast. */
 export function Globals(p: Props) {
   const [palette, setPalette] = useState(false)
@@ -25,6 +28,16 @@ export function Globals(p: Props) {
   const pr = useRef(p)
   pr.current = p
 
+  useEffect(() => {
+    const pal = () => setPalette(true)
+    const add = () => setCreate(true)
+    window.addEventListener('block:palette', pal)
+    window.addEventListener('block:create-task', add)
+    return () => {
+      window.removeEventListener('block:palette', pal)
+      window.removeEventListener('block:create-task', add)
+    }
+  }, [])
   useEffect(() => undoStack.subscribe((e) => {
     if (e) setToast({ text: e.label, undo: true })
   }), [])

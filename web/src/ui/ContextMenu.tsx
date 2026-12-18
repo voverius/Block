@@ -1,3 +1,4 @@
+import { Check, ChevronRight } from './icons'
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 
 export interface MenuItem {
@@ -12,6 +13,10 @@ export interface MenuItem {
   sep?: boolean
   /** Colour dot shown before the label. */
   dot?: string
+  /** Leading icon. */
+  icon?: ReactNode
+  /** Shows a check mark: the current choice. */
+  check?: boolean
 }
 
 interface Props {
@@ -76,10 +81,12 @@ function Entries({ items, onClose }: { items: MenuItem[]; onClose: () => void })
               onClose()
               m.onClick?.()
             }}>
+            {m.icon && <span className="cm-icon">{m.icon}</span>}
             {m.dot && <span className="cm-dot" style={{ background: m.dot }} />}
             <span className="cm-label">{m.label}</span>
+            {m.check && <Check size={14} className="cm-check" />}
             {m.hint && <span className="cm-hint">{m.hint}</span>}
-            {m.children && <span className="cm-hint">›</span>}
+            {m.children && <ChevronRight size={14} className="cm-hint" />}
           </button>
           {m.children && open === i && (
             <div className="cm cm-fly" role="menu">

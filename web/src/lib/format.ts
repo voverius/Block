@@ -61,3 +61,16 @@ export function fromDateInput(v: string): number | null {
 export function slotTimes(): string[] {
   return Array.from({ length: 96 }, (_, i) => `${pad2(Math.floor(i / 4))}:${pad2((i % 4) * 15)}`)
 }
+
+/** "2026-12-09", "Wed, Dec 9", "Dec 9" or "Dec 9 2026" as a YYYY-MM-DD value, else null. */
+export function parseDayText(text: string, refMs: number): string | null {
+  const t = text.trim().toLowerCase()
+  if (fromDateInput(t) !== null) return t
+  const m = /^(?:[a-z]{3},?\s+)?([a-z]{3})[a-z]*\s+(\d{1,2})(?:,?\s+(\d{4}))?$/.exec(t)
+  const month = m ? MONTH_NAMES.findIndex((n) => n.toLowerCase() === m[1]) : -1
+  if (!m || month < 0) return null
+  const year = m[3] ? Number(m[3]) : new Date(refMs).getFullYear()
+  const d = new Date(year, month, Number(m[2]))
+  if (d.getMonth() !== month) return null
+  return toDateInput(d.getTime())
+}

@@ -1,3 +1,4 @@
+import { statusPillColor } from './status'
 import type { Status } from './types'
 
 const FALLBACK = '#6b7280'
@@ -26,17 +27,28 @@ export interface BlockColors {
   text: string
 }
 
-/** Pastel block fill derived from a space colour; dark text as in the ClickUp calendar. */
-export function blockColors(spaceColor: string | null): BlockColors {
-  const base = spaceColor && parseHex(spaceColor) ? spaceColor : FALLBACK
-  return { fill: mix(base, '#ffffff', 0.75), hover: mix(base, '#ffffff', 0.6), text: '#2b343b' }
+/** ClickUp's pastel block fills (the 300 shades) by hue family, light enough for dark text. */
+const FILLS: [maxHue: number, fill: string][] = [
+  [15, '#ffccd2'], [35, '#ffdcbf'], [70, '#fdf4b3'], [190, '#c0f0d4'], [235, '#c7dcff'],
+  [300, '#d8caff'], [340, '#fbcfe8'], [360, '#ffccd2'],
+]
+const GREY_FILL = '#dcdfe4'
+
+function hueSat([r, g, b]: [number, number, number]): [number, number] {
+  const max = Math.max(r, g, b)
+  const min = Math.min(r, g, b)
+  const d = max - min
+  if (d === 0) return [0, 0]
+  const h = max === r ? ((g - b) / d) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4
+  return [(h * 60 + 360) % 360, d / max]
 }
 
-export function statusColor(status: Status): string {
-  switch (status) {
-    case 'in_progress': return '#2c8c5e'
-    case 'cancelled': return '#d21e24'
-    case 'complete': return '#6bc950'
-    default: return '#87909e'
-  }
+/** Block fill from a space or list colour: the ClickUp pastel of its hue, dark text. */
+export function blockColors(spaceColor: string | null): BlockColors {
+  const rgb = spaceColor ? parseHex(spaceColor) : null
+  const [hue, sat] = rgb ? hueSat(rgb) : [0, 0]
+  const fill = sat < 0.25 ? GREY_FILL : FILLS.find(([max]) => hue < max)![1]
+  return { fill, hover: mix(fill, '#2b343b', 0.08), text: '#2b343b' }
 }
+
+export const statusColor = (status: Status): string => statusPillColor(status)

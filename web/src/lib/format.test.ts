@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { formatClock, formatDuration } from './format'
+import { formatClock, formatDuration, parseDayText } from './format'
 
 describe('format', () => {
   it('formats durations compactly', () => {
@@ -34,5 +34,19 @@ describe('day and time formats', () => {
     expect(s).toHaveLength(96)
     expect(s.slice(0, 3)).toEqual(['00:00', '00:15', '00:30'])
     expect(s.at(-1)).toBe('23:45')
+  })
+})
+
+describe('parseDayText', () => {
+  const ref = new Date(2026, 11, 18).getTime()
+  it('reads ISO dates and the ClickUp day format, in the reference year', () => {
+    expect(parseDayText('2026-12-09', ref)).toBe('2026-12-09')
+    expect(parseDayText('Wed, Dec 9', ref)).toBe('2026-12-09')
+    expect(parseDayText('dec 9', ref)).toBe('2026-12-09')
+    expect(parseDayText('Jan 3 2027', ref)).toBe('2027-01-03')
+  })
+  it('rejects text that is not a date', () => {
+    expect(parseDayText('tomorrowish', ref)).toBeNull()
+    expect(parseDayText('Feb 31', ref)).toBeNull()
   })
 })

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type TouchEvent } from 'react'
+import type React from 'react'
 import FullCalendar from '@fullcalendar/react'
 import timeGridPlugin from '@fullcalendar/timegrid'
 import dayGridPlugin from '@fullcalendar/daygrid'
@@ -7,8 +8,9 @@ import type { DatesSetArg, EventContentArg, EventMountArg } from '@fullcalendar/
 import { useContainers, useEntries, useIsMobile, useItems, useNow, usePersisted } from '../app'
 import { store } from '../data/store'
 import { makeActions } from '../data/actions'
-import { applyChange, fmtRange, fmtTime, isClosed, itemSpan, scheduleRange, scrollTimeFor }
-  from '../lib/calendar'
+import {
+  applyChange, calendarTitle, fmtRange, fmtTime, isClosed, itemSpan, scheduleRange, scrollTimeFor,
+} from '../lib/calendar'
 import { blockColors, statusColor } from '../lib/colors'
 import { calendarBus, type Action } from '../lib/shortcuts'
 import { runningEntries } from '../lib/timer'
@@ -20,6 +22,10 @@ import { QuickCreate, type Range } from './QuickCreate'
 import { Unscheduled } from './Unscheduled'
 import { useGhosts } from '../lib/useGhosts'
 import { tracking, type Ghost } from '../data/tracking'
+import {
+  ChevronDown, ChevronLeft, ChevronRight, Clock, Ellipsis, Plus, PriorityFlag, Settings,
+  SubtaskIcon, CircleCheck,
+} from './icons'
 
 interface Props {
   selected: string | null
@@ -37,6 +43,7 @@ interface Ext {
   running: boolean
   range: string
   flat: boolean
+  priority: number | null
   ghost?: Ghost
 }
 
@@ -86,6 +93,7 @@ export function CalendarView({ selected, onOpen, onNotice, onCreated, onClearSco
   const [range, setRange] = useState(() => ({ start: Date.now() - 7 * DAY, end: Date.now() + 14 * DAY }))
   const [create, setCreate] = useState<{ x: number; y: number; range?: Range } | null>(null)
   const [menu, setMenu] = useState<'view' | 'gear' | null>(null)
+  const [menuAt, setMenuAt] = useState({ x: 0, y: 0 })
   const [dragging, setDragging] = useState(false)
   const now = useNow(60_000)
   const itemMenu = useItemMenu()
@@ -131,11 +139,11 @@ export function CalendarView({ selected, onOpen, onNotice, onCreated, onClearSco
       const ext: Ext = {
         itemId: i.id, status: i.status, small: timed && span.end - span.start < 30 * 60_000,
         sub: i.parent_item_id !== null, running: runningItems.has(i.id), flat: !timed,
-        range: timed ? fmtRange(span.start, span.end, o.h24) : '',
+        range: timed ? fmtRange(span.start, span.end, o.h24) : '', priority: i.priority ?? null,
       }
       out.push({
         id: i.id, title: i.name, start: new Date(span.start), end: new Date(span.end),
-        allDay: span.allDay, backgroundColor: c.fill, borderColor: c.fill, textColor: c.text,
+        allDay: span.allDay, backgroundColor: c.fill, borderColor: '#3db88b', textColor: c.text,
         classNames: o.fadePast && span.end < now ? ['is-past'] : [], extendedProps: ext,
       })
     }
@@ -148,11 +156,12 @@ export function CalendarView({ selected, onOpen, onNotice, onCreated, onClearSco
       const c = blockColors(o.colorBy === 'list' ? (col.own ?? col.space) : col.space)
       out.push({
         id: `ghost:${g.key}`, title: g.name, start: new Date(start), end: new Date(end), allDay,
-        backgroundColor: 'transparent', borderColor: c.fill, textColor: '#e6e6e6', editable: false,
+        backgroundColor: c.fill, borderColor: c.fill, textColor: c.text, editable: false,
         classNames: ['is-ghost'],
         extendedProps: {
-          itemId: head.id, status: 'todo' as Status, small: end - start < 30 * 60_000, sub: false,
-          running: false, flat: allDay, range: '', ghost: g,
+          itemId: head.id, status: 'todo' as Status, small: end - start < 30 * 60_000,
+          sub: head.parent_item_id !== null, running: false, flat: allDay,
+          range: allDay ? '' : fmtRange(start, end, o.h24), priority: null, ghost: g,
         },
       })
     }
@@ -187,6 +196,51 @@ export function CalendarView({ selected, onOpen, onNotice, onCreated, onClearSco
       if (dx < 0) api()?.next()
       else api()?.prev()
     }
+  }
+
+  // FullCalendar only re-measures on window resize: follow the container instead, so the grid
+  // fills the space when the side panels open or close.
+  const bodyRef = useRef<HTMLDivElement>(null)
+  const [narrow, setNarrow] = useState(false)
+  useEffect(() => {
+    const el = bodyRef.current
+    if (!el) return
+    const ro = new ResizeObserver(() => {
+      api()?.updateSize()
+      const days = view === 'timeGridDay' ? 1 : view === 'timeGridFourDay' ? 4 : o.weekends ? 7 : 5
+      setNarrow((el.clientWidth - 70) / days < 84)
+    })
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [view, o.weekends])
+
+  // ClickUp lights the empty half hour under the pointer to invite a click.
+  const hoverRef = useRef<HTMLDivElement | null>(null)
+  const hoverSlot = (e: React.MouseEvent) => {
+    const t = e.target as HTMLElement
+    const cols = [...(bodyRef.current?.querySelectorAll<HTMLElement>('.fc-timegrid-col[data-date]') ?? [])]
+    const col = t.closest('.fc-event, .fc-timegrid-axis, .fc-col-header, .fc-daygrid')
+      ? null : cols.find((c) => {
+        const r = c.getBoundingClientRect()
+        return e.clientX >= r.left && e.clientX < r.right && e.clientY >= r.top && e.clientY < r.bottom
+      })
+    let h = hoverRef.current
+    if (!col) { if (h) h.style.display = 'none'; return }
+    const frame = col.querySelector<HTMLElement>('.fc-timegrid-col-frame')
+    if (!frame) return
+    if (!h || h.parentElement !== frame) {
+      h?.remove()
+      h = document.createElement('div')
+      h.className = 'slot-hover'
+      frame.prepend(h)
+      hoverRef.current = h
+    }
+    const r = frame.getBoundingClientRect()
+    const half = r.height / 48
+    const top = Math.floor((e.clientY - r.top) / half) * half
+    h.style.display = 'block'
+    h.style.top = `${top + 1}px`
+    h.style.height = `${half - 1}px`
   }
 
   const initialScroll = useMemo(() => {
@@ -224,33 +278,42 @@ export function CalendarView({ selected, onOpen, onNotice, onCreated, onClearSco
 
   const content = (arg: EventContentArg) => {
     const x = arg.event.extendedProps as Ext
+    const more = (
+      <button type="button" className="blk-more" aria-label={`Actions for ${arg.event.title}`}
+        onMouseDown={(e) => e.stopPropagation()}
+        onClick={(e) => {
+          e.stopPropagation()
+          const r = e.currentTarget.getBoundingClientRect()
+          openItemMenu(x.itemId, r.left, r.bottom + 2)
+        }}><Ellipsis size={14} /></button>
+    )
+    const title = (
+      <span className="blk-title">
+        {x.sub && <SubtaskIcon size={12} className="blk-sub" />}
+        <span className="blk-name">{arg.event.title}</span>
+      </span>
+    )
+    const time = x.range && (
+      <span className="blk-time"><Clock size={9} strokeWidth={2.4} />{x.range}</span>
+    )
     return (
       <div className={`blk${x.small ? ' small' : ''}${x.flat ? ' flat' : ''}`}>
         <span className="stripe" style={{ background: statusColor(x.status) }} />
         <div className="blk-body">
-          <div className="blk-title">{x.sub && <span aria-hidden>↳ </span>}{arg.event.title}</div>
-          {x.range && <div className="blk-time"><span aria-hidden>◷ </span>{x.range}</div>}
+          {title}
+          {time}
+          {!x.small && x.priority !== null && (
+            <span className="blk-flag"><PriorityFlag priority={x.priority} size={12} /></span>
+          )}
         </div>
-        <button type="button" className="blk-more" aria-label={`Actions for ${arg.event.title}`}
-          onMouseDown={(e) => e.stopPropagation()}
-          onClick={(e) => {
-            e.stopPropagation()
-            const r = e.currentTarget.getBoundingClientRect()
-            openItemMenu(x.itemId, r.left, r.bottom + 2)
-          }}>⋯</button>
-        <button type="button" className={`blk-timer${x.running ? ' on' : ''}`}
-          aria-label={x.running ? 'Stop timer' : `Start timer on ${arg.event.title}`}
-          onMouseDown={(e) => e.stopPropagation()}
-          onClick={(e) => {
-            e.stopPropagation()
-            void (x.running ? store.stopTimer() : store.startTimer(x.itemId))
-          }}>{x.running ? '■' : '▶'}</button>
+        {x.running && <span className="blk-live" aria-label="Timer running" />}
+        {more}
       </div>
     )
   }
 
   const viewItems: MenuItem[] = VIEWS.map(([v, label, key]) => ({
-    label, hint: key, dot: v === view ? '#56d2b6' : undefined, onClick: () => changeView(v),
+    label, hint: key, check: v === view, onClick: () => changeView(v),
   }))
   const viewLabel = VIEWS.find(([v]) => v === view)?.[1] ?? 'Week'
   const set = (p: Partial<Opts>) => setOpts({ ...o, ...p })
@@ -261,34 +324,47 @@ export function CalendarView({ selected, onOpen, onNotice, onCreated, onClearSco
     <div className={`cal-wrap${dragging ? ' dragging-block' : ''}${o.hourLines ? '' : ' no-lines'}`}>
       <div className="cal-main" onTouchStart={onTouchStart} onTouchEnd={onTouchEnd}>
         <div className="cal-toolbar">
-          <button className="btn" onClick={() => api()?.today()}>Today</button>
-          <button className="btn" aria-haspopup="menu" aria-expanded={menu === 'view'}
-            onClick={() => setMenu(menu === 'view' ? null : 'view')}>{viewLabel} ▾</button>
-          <button className="btn icon" aria-label="Previous" onClick={() => api()?.prev()}>‹</button>
-          <button className="btn icon" aria-label="Next" onClick={() => api()?.next()}>›</button>
+          <button className="tbtn" onClick={() => api()?.today()}>Today</button>
+          <button className="tbtn" aria-haspopup="menu" aria-expanded={menu === 'view'}
+            onClick={(e) => {
+              const r = e.currentTarget.getBoundingClientRect()
+              setMenuAt({ x: r.left, y: r.bottom + 4 })
+              setMenu(menu === 'view' ? null : 'view')
+            }}>{viewLabel}<ChevronDown size={14} /></button>
+          <button className="tbtn icon" aria-label="Previous" onClick={() => api()?.prev()}>
+            <ChevronLeft size={16} /></button>
+          <button className="tbtn icon" aria-label="Next" onClick={() => api()?.next()}>
+            <ChevronRight size={16} /></button>
           <span className="cal-title">{title}</span>
           {scopeName && (
-            <button className="chip scope" title="Show all spaces" onClick={onClearScope}>
-              {scopeName} ✕
+            <button className="filter-chip" title="Show all spaces" onClick={onClearScope}>
+              {scopeName}<span aria-hidden>×</span>
             </button>
           )}
-          <button className={`btn icon${o.showClosed ? ' on' : ''}`} aria-pressed={o.showClosed}
-            title="Show closed tasks" aria-label="Show closed tasks"
-            onClick={() => set({ showClosed: !o.showClosed })}>✓</button>
-          <button className="btn icon" aria-label="Calendar settings" aria-haspopup="dialog"
-            aria-expanded={menu === 'gear'} onClick={() => setMenu(menu === 'gear' ? null : 'gear')}>
-            ⚙
-          </button>
-          <button className="btn primary" onClick={(e) => {
-            const r = e.currentTarget.getBoundingClientRect()
-            openCreate(r.left - 200, r.bottom + 4)
-          }}>+ Task</button>
+          <button className={`tbtn icon${o.showClosed ? ' on' : ''}`} aria-pressed={o.showClosed}
+            title={o.showClosed ? 'Hide closed tasks' : 'Show closed tasks'} aria-label="Show closed tasks"
+            onClick={() => set({ showClosed: !o.showClosed })}><CircleCheck size={16} /></button>
+          <span className="tb-sep" aria-hidden />
+          <button className="tbtn icon boxed" aria-label="Calendar settings" aria-haspopup="dialog"
+            title="Customize your view" aria-expanded={menu === 'gear'}
+            onClick={() => setMenu(menu === 'gear' ? null : 'gear')}><Settings size={14} /></button>
+          <span className="split-task">
+            <button className="st-main" onClick={(e) => {
+              const r = e.currentTarget.getBoundingClientRect()
+              openCreate(r.left - 200, r.bottom + 4)
+            }}><Plus size={14} /><span>Task</span></button>
+            <button className="st-more" aria-label="Create from…" onClick={(e) => {
+              const r = e.currentTarget.getBoundingClientRect()
+              openCreate(r.left - 230, r.bottom + 4)
+            }}><ChevronDown size={14} /></button>
+          </span>
           {menu === 'view' && (
-            <ContextMenu x={90} y={96} items={viewItems} onClose={() => setMenu(null)} />
+            <ContextMenu x={menuAt.x} y={menuAt.y} items={viewItems} onClose={() => setMenu(null)} />
           )}
           {menu === 'gear' && <LayoutMenu o={o} set={set} onClose={() => setMenu(null)} />}
         </div>
-        <div className="cal-body">
+        <div className="cal-body" ref={bodyRef} onMouseMove={hoverSlot}
+          onMouseLeave={() => { if (hoverRef.current) hoverRef.current.style.display = 'none' }}>
           <FullCalendar
             ref={ref}
             plugins={[timeGridPlugin, dayGridPlugin, interactionPlugin]}
@@ -303,9 +379,12 @@ export function CalendarView({ selected, onOpen, onNotice, onCreated, onClearSco
             nowIndicator
             weekNumbers={o.weekNumbers}
             weekNumberCalculation="ISO"
-            weekNumberContent={(a) => `WN ${a.num}`}
+            weekNumberContent={(a) => (
+              <span className="wn"><small>WN</small>{a.num}</span>
+            )}
             titleRangeSeparator=" - "
-            navLinks
+            navLinks={false}
+            dayHeaders={view !== 'timeGridDay'}
             dayMaxEvents
             eventDisplay="block"
             slotDuration="00:15:00"
@@ -325,9 +404,12 @@ export function CalendarView({ selected, onOpen, onNotice, onCreated, onClearSco
             droppable
             dayHeaderContent={(a) => a.view.type === 'dayGridMonth' ? a.text : (
               <div className="dh">
-                <span className="dow">{a.date.toLocaleDateString('en-GB', { weekday: 'long' })}</span>
+                <span className="dow">
+                  {a.date.toLocaleDateString('en-GB', { weekday: narrow ? 'short' : 'long' })}
+                </span>
                 <span className="dnum">
-                  {a.date.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}
+                  {narrow ? a.date.getDate()
+                    : a.date.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}
                 </span>
                 <button type="button" className="dh-add" aria-label="Add task on this day"
                   onMouseDown={(e) => e.stopPropagation()}
@@ -336,14 +418,14 @@ export function CalendarView({ selected, onOpen, onNotice, onCreated, onClearSco
                     const s = new Date(a.date.getFullYear(), a.date.getMonth(), a.date.getDate())
                     openCreate(e.clientX, e.clientY + 8,
                       { start: s.getTime(), end: s.getTime() + DAY, allDay: true })
-                  }}>+</button>
+                  }}><Plus size={16} strokeWidth={2.2} /></button>
               </div>
             )}
             events={events}
             eventContent={content}
             eventDidMount={mountEvent}
             datesSet={(a: DatesSetArg) => {
-              setTitle(a.view.title)
+              setTitle(calendarTitle(a.view.type, a.start.getTime(), a.end.getTime()))
               setRange({ start: a.start.getTime(), end: a.end.getTime() })
               if (a.view.type !== view) setView(a.view.type as ViewName)
             }}

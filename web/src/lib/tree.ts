@@ -58,10 +58,12 @@ export function buildContainerTree(containers: Container[], showArchived: boolea
     list.push(c)
     kids.set(c.parent_id, list)
   }
+  const isFolder = (c: Container) =>
+    c.parent_id !== null && (c.source_kind === 'folder' || (kids.get(c.id)?.length ?? 0) > 0)
   const build = (parent: string | null): ContainerNode[] =>
-    (kids.get(parent) ?? []).sort(byOrder).map((container) => ({
-      container, children: build(container.id),
-    }))
+    (kids.get(parent) ?? [])
+      .sort((a, b) => Number(isFolder(b)) - Number(isFolder(a)) || byOrder(a, b))
+      .map((container) => ({ container, children: build(container.id) }))
   return build(null)
 }
 

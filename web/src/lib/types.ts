@@ -34,6 +34,8 @@ export interface Item extends Stamped {
   archived: Flag
   closed_at: number | null
   done_at: number | null
+  /** 1 urgent, 2 high, 3 normal, 4 low (migration 0006); absent on older servers. */
+  priority?: number | null
 }
 
 export interface TimeEntry extends Stamped {

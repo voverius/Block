@@ -16,7 +16,7 @@ export function partitionTasks(items: Item[], scope: Set<string> | null, now: nu
   return { unscheduled, overdue }
 }
 
-export type SortKey = 'status' | 'name' | 'created'
+export type SortKey = 'status' | 'name' | 'created' | 'priority'
 const STATUS_ORDER: Record<string, number> = { todo: 0, in_progress: 1, complete: 2, cancelled: 3 }
 
 export function sortTasks(list: Item[], key: SortKey, dir: 'asc' | 'desc'): Item[] {
@@ -24,6 +24,7 @@ export function sortTasks(list: Item[], key: SortKey, dir: 'asc' | 'desc'): Item
   const cmp = (a: Item, b: Item): number => {
     if (key === 'name') return name(a, b)
     if (key === 'created') return a.created_at - b.created_at || name(a, b)
+    if (key === 'priority') return (a.priority ?? 9) - (b.priority ?? 9) || name(a, b)
     return (STATUS_ORDER[a.status] ?? 9) - (STATUS_ORDER[b.status] ?? 9) || name(a, b)
   }
   const s = dir === 'asc' ? 1 : -1

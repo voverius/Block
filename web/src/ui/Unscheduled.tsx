@@ -1,13 +1,16 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Draggable } from '@fullcalendar/interaction'
-import { useContainers, useItems, useNow, usePersisted } from '../app'
+import { useContainers, useIsMobile, useItems, useNow, usePersisted } from '../app'
 import { store } from '../data/store'
 import { isClosed } from '../lib/calendar'
-import { statusColor } from '../lib/colors'
 import { partitionTasks, sortTasks, type SortKey } from '../lib/panel'
 import { descendantIds } from '../lib/tree'
 import type { Item, Status } from '../lib/types'
 import { useItemMenu } from './ItemMenu'
+import { ContextMenu } from './ContextMenu'
+import {
+  ArrowDown, ArrowUp, Menu, PanelRightClose, PriorityFlag, Search, StatusIcon, SubtaskIcon, X,
+} from './icons'
 
 interface Props {
   selected: string | null
@@ -16,7 +19,9 @@ interface Props {
 
 type Tab = 'unscheduled' | 'overdue'
 const PAGE = 150
-const SORTS: [SortKey, string][] = [['status', 'Status'], ['name', 'Name'], ['created', 'Created']]
+const SORTS: [SortKey, string][] = [
+  ['status', 'Status'], ['priority', 'Priority'], ['name', 'Task name'], ['created', 'Date created'],
+]
 
 const fmtDue = (ms: number | null) =>
   ms === null ? '' : new Date(ms).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })
@@ -25,7 +30,11 @@ export function Unscheduled({ selected, onOpen }: Props) {
   const containers = useContainers()
   const items = useItems()
   const now = useNow(60_000)
-  const [open, setOpen] = usePersisted('block.unscheduledOpen', false)
+  const mobile = useIsMobile()
+  // Open by default like ClickUp; phones keep their own state, collapsed by default.
+  const [open, setOpen] = usePersisted(mobile ? 'block.unscheduledOpen.mobile' : 'block.unscheduledOpen.v2',
+    !mobile)
+  const [sortMenu, setSortMenu] = useState<{ x: number; y: number } | null>(null)
   const [tab, setTab] = usePersisted<Tab>('block.unscheduledTab', 'unscheduled')
   const [sort, setSort] = usePersisted<SortKey>('block.unscheduledSort', 'status')
   const [dir, setDir] = usePersisted<'asc' | 'desc'>('block.unscheduledDir', 'asc')
@@ -64,10 +73,14 @@ export function Unscheduled({ selected, onOpen }: Props) {
     void store.setStatus(i.id, to)
   }
 
+  const sortLabel = SORTS.find(([k]) => k === sort)?.[1] ?? 'Status'
   return (
-    <aside className={`unsched${open ? ' open' : ''}`} aria-label="Unscheduled">
+    <aside className={`unsched${open ? ' open' : ''}`} aria-label="Tasks">
       {!open && (
         <div className="unsched-tab">
+          <button className="ut-menu" aria-label="Open tasks panel" onClick={() => setOpen(true)}>
+            <Menu size={14} />
+          </button>
           <button className="vtext" onClick={() => openTab('unscheduled')}>
             <b>{parts.unscheduled.length}</b> Unscheduled
           </button>
@@ -79,61 +92,81 @@ export function Unscheduled({ selected, onOpen }: Props) {
       {open && (
         <div className="unsched-panel">
           <div className="up-head">
-            <strong>Tasks</strong>
+            <h2>Tasks</h2>
             <span className="spacer" />
-            <button className="icon-btn" aria-label="Search tasks" onClick={() => setQ(q === null ? '' : null)}>
-              ⌕
-            </button>
-            <button className="icon-btn" aria-label="Collapse panel" onClick={() => setOpen(false)}>»</button>
+            <button className="up-icon" aria-label="Search tasks" title="Search"
+              onClick={() => setQ(q === null ? '' : null)}><Search size={16} /></button>
+            <button className="up-icon" aria-label="Collapse panel" title="Collapse"
+              onClick={() => setOpen(false)}><PanelRightClose size={16} /></button>
           </div>
           <div className="up-tabs" role="tablist">
             <button role="tab" aria-selected={tab === 'unscheduled'}
               className={tab === 'unscheduled' ? 'on' : ''} onClick={() => setTab('unscheduled')}>
-              Unscheduled <b>{parts.unscheduled.length}</b>
+              Unscheduled
             </button>
             <button role="tab" aria-selected={tab === 'overdue'}
               className={tab === 'overdue' ? 'on' : ''} onClick={() => setTab('overdue')}>
-              Overdue <b className={parts.overdue.length ? 'red' : ''}>{parts.overdue.length}</b>
+              Overdue
             </button>
           </div>
-          <div className="up-sort">
-            <label className="muted">Sort by
-              <select aria-label="Sort by" value={sort} onChange={(e) => setSort(e.target.value as SortKey)}>
-                {SORTS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}
-              </select>
-            </label>
-            <button className="icon-btn" aria-label={dir === 'asc' ? 'Ascending' : 'Descending'}
-              onClick={() => setDir(dir === 'asc' ? 'desc' : 'asc')}>{dir === 'asc' ? '↑' : '↓'}</button>
-          </div>
           {q !== null && (
-            <input autoFocus className="up-search" aria-label="Filter tasks" placeholder="Search"
-              value={q} onChange={(e) => setQ(e.target.value)}
-              onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); setQ(null) } }} />
+            <div className="up-search">
+              <Search size={14} />
+              <input autoFocus aria-label="Filter tasks" placeholder="Search tasks..."
+                value={q} onChange={(e) => setQ(e.target.value)}
+                onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); setQ(null) } }} />
+              <button className="up-icon" aria-label="Close search" onClick={() => setQ(null)}>
+                <X size={14} /></button>
+            </div>
           )}
-          <p className="muted small">Drag onto the calendar to schedule. Drag a block here to unschedule.</p>
+          <div className="up-sort">
+            <span>Sort by</span>
+            <button className="up-sort-by" aria-haspopup="menu" aria-expanded={sortMenu !== null}
+              onClick={(e) => {
+                const r = e.currentTarget.getBoundingClientRect()
+                setSortMenu(sortMenu ? null : { x: r.left, y: r.bottom + 4 })
+              }}>{sortLabel}</button>
+            <button className="up-dir" aria-label={dir === 'asc' ? 'Ascending' : 'Descending'}
+              title={dir === 'asc' ? 'Ascending' : 'Descending'}
+              onClick={() => setDir(dir === 'asc' ? 'desc' : 'asc')}>
+              {dir === 'asc' ? <ArrowUp size={12} /> : <ArrowDown size={12} />}
+            </button>
+            <span className="spacer" />
+            <span className="up-count">{list.length} tasks</span>
+          </div>
+          {sortMenu && (
+            <ContextMenu x={sortMenu.x} y={sortMenu.y} onClose={() => setSortMenu(null)}
+              items={SORTS.map(([k, l]) => ({ label: l, check: k === sort, onClick: () => setSort(k) }))} />
+          )}
           <ul ref={listRef}>
             {list.slice(0, shown).map((i) => (
               <li key={i.id} className="unsched-item" data-item-id={i.id}
                 onContextMenu={(e) => { e.preventDefault(); menu.open(i, e.clientX, e.clientY) }}>
                 <button className="up-status" aria-label={isClosed(i.status) ? 'Reopen' : 'Complete'}
-                  style={{ borderColor: statusColor(i.status), background: isClosed(i.status)
-                    ? statusColor(i.status) : 'transparent' }}
-                  onClick={() => toggleDone(i)} />
-                <button className="link up-name" onClick={() => onOpen(i.id)}>
-                  {i.parent_item_id && <span aria-hidden>↳ </span>}{i.name}
+                  title={isClosed(i.status) ? 'Reopen' : 'Complete'} onClick={() => toggleDone(i)}>
+                  <StatusIcon status={i.status} />
+                </button>
+                <button className="up-name" onClick={() => onOpen(i.id)}>
+                  {i.parent_item_id && <SubtaskIcon size={12} className="up-sub" />}
+                  <span>{i.name}</span>
                 </button>
                 {tab === 'overdue' && <span className="red small">{fmtDue(i.due_at)}</span>}
+                <span className={`up-flag${i.priority ? ' set' : ''}`} title="Priority">
+                  <PriorityFlag priority={i.priority ?? null} size={15} />
+                </span>
               </li>
             ))}
+            {list.length > shown && (
+              <li>
+                <button className="up-more" onClick={() => setShown(shown + PAGE)}>
+                  Show {Math.min(PAGE, list.length - shown)} more
+                </button>
+              </li>
+            )}
+            {!list.length && (
+              <li className="up-empty">{tab === 'overdue' ? 'Nothing overdue.' : 'Nothing unscheduled.'}</li>
+            )}
           </ul>
-          {list.length > shown && (
-            <button className="btn" onClick={() => setShown(shown + PAGE)}>
-              Show more ({list.length - shown})
-            </button>
-          )}
-          {!list.length && (
-            <p className="muted">{tab === 'overdue' ? 'Nothing overdue.' : 'Nothing unscheduled.'}</p>
-          )}
         </div>
       )}
       {menu.node}
