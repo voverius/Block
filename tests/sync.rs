@@ -287,8 +287,10 @@ async fn recurrences_and_reminders_sync_with_their_rule_as_json() {
     let reminder = json!({"id": "r", "item_id": "i", "kind": "before_start", "offset_ms": 600000,
         "title": "Gym", "created_at": 1, "updated_at": 1});
     let (status, body) = app
-        .push(json!({"containers": [container("a", "A", 1)], "items": [item],
-            "recurrences": [series], "reminders": [reminder]}))
+        .push(
+            json!({"containers": [container("a", "A", 1)], "items": [item],
+            "recurrences": [series], "reminders": [reminder]}),
+        )
         .await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let pulled = app.pull(0).await;
