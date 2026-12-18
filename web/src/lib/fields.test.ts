@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
-  dropDownOptions, emojiGlyph, labelOptions, ratingMax, relevantDefs, toBool, toNumber,
+  dropDownOptions, dropDownSelection, emojiGlyph, encodeDropDown, newFieldConfig, toggleLabel, labelOptions, ratingMax, relevantDefs, toBool, toNumber,
 } from './fields'
 
 describe('fields', () => {
@@ -48,5 +48,35 @@ describe('relevantDefs', () => {
     const defs = [d('a', null), d('b', null), d('c', null), d('l', 'list'), d('x', 'other')]
     const out = relevantDefs(defs, new Set(['list']), new Set(['a']), new Set(['b']))
     expect(out.map((x: { id: string }) => x.id)).toEqual(['a', 'b', 'l'])
+  })
+})
+
+describe('field value encoding', () => {
+  const def = { config: { options: [
+    { id: 'x', name: 'Wk 1', orderindex: 0 }, { id: 'y', name: 'Wk 2', orderindex: 1 },
+    { id: 'z', name: 'Wk 3', orderindex: 2 },
+  ] } }
+  it('stores a drop down as the option orderindex and reads it back', () => {
+    expect(encodeDropDown(def, 'z')).toBe(2)
+    expect(encodeDropDown(def, '')).toBeNull()
+    expect(encodeDropDown(def, 'nope')).toBeNull()
+    expect(dropDownSelection(def, 2)?.name).toBe('Wk 3')
+    expect(dropDownSelection(def, '1')?.id).toBe('y')
+    expect(dropDownSelection(def, null)).toBeNull()
+  })
+  it('stores labels as an array of option ids', () => {
+    expect(toggleLabel(['a'], 'b')).toEqual(['a', 'b'])
+    expect(toggleLabel(['a', 'b'], 'a')).toEqual(['b'])
+    expect(toggleLabel(undefined, 'a')).toEqual(['a'])
+  })
+  it('builds a config for a new definition, with option ids and orderindex', () => {
+    const cfg = newFieldConfig('drop_down', ['A', 'B'], () => 'id') as {
+      options: { id: string; name: string; orderindex: number }[]
+    }
+    expect(cfg.options.map((o) => [o.name, o.orderindex])).toEqual([['A', 0], ['B', 1]])
+    const lab = newFieldConfig('labels', ['A'], () => 'id') as { options: { label: string }[] }
+    expect(lab.options[0]!.label).toBe('A')
+    expect(newFieldConfig('rating', [], () => 'id', 3)).toEqual({ count: 3 })
+    expect(newFieldConfig('text', [], () => 'id')).toBeNull()
   })
 })

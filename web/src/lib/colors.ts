@@ -35,6 +35,7 @@ export function blockColors(spaceColor: string | null): BlockColors {
 export function statusColor(status: Status): string {
   switch (status) {
     case 'in_progress': return '#2c8c5e'
+    case 'cancelled': return '#d21e24'
     case 'complete': return '#6bc950'
     default: return '#87909e'
   }

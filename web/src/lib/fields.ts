@@ -73,3 +73,37 @@ export function relevantDefs<T extends { id: string; container_id: string | null
   return defs.filter((d) => (d.container_id === null
     ? own.has(d.id) || usedInList.has(d.id) : scope.has(d.container_id)) || own.has(d.id))
 }
+
+/** A drop down stores the orderindex of the chosen option, as ClickUp does. */
+export function encodeDropDown(def: { config: unknown }, optionId: string): number | null {
+  return dropDownOptions(def).find((o) => o.id === optionId)?.orderindex ?? null
+}
+
+export function dropDownSelection(def: { config: unknown }, value: unknown): DropDownOption | null {
+  const n = toNumber(value)
+  return n === null ? null : dropDownOptions(def).find((o) => o.orderindex === n) ?? null
+}
+
+/** Labels store an array of option ids. */
+export function toggleLabel(value: unknown, id: string): string[] {
+  const cur = Array.isArray(value) ? value.map(String) : []
+  return cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id]
+}
+
+export const FIELD_TYPES: [string, string][] = [
+  ['text', 'Text'], ['number', 'Number'], ['currency', 'Money'], ['checkbox', 'Checkbox'],
+  ['drop_down', 'Dropdown'], ['labels', 'Labels'], ['rating', 'Rating'], ['date', 'Date'],
+  ['url', 'URL'], ['email', 'Email'], ['phone', 'Phone'],
+]
+
+/** Config of a new field definition in the shape the importer stores from ClickUp. */
+export function newFieldConfig(
+  type: string, options: string[], newId: () => string, count = 5,
+): unknown {
+  if (type === 'drop_down') {
+    return { options: options.map((name, orderindex) => ({ id: newId(), name, orderindex })) }
+  }
+  if (type === 'labels') return { options: options.map((label) => ({ id: newId(), label })) }
+  if (type === 'rating' || type === 'emoji') return { count }
+  return null
+}

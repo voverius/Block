@@ -1,4 +1,4 @@
-export type Status = 'todo' | 'in_progress' | 'complete'
+export type Status = 'todo' | 'in_progress' | 'cancelled' | 'complete'
 export type Flag = 0 | 1
 
 interface Stamped {

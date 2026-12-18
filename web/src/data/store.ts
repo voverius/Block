@@ -2,6 +2,7 @@ import type { Table } from 'dexie'
 import { BlockDB, db as defaultDb } from './db'
 import { planStart, runningEntries, stopEntry } from '../lib/timer'
 import { rowKey } from '../lib/merge'
+import { statusStamps } from '../lib/status'
 import { uuidv7 } from '../lib/uuid'
 import {
   KEY_COLUMNS, type Container, type Item, type Status, type TableMap, type TableName,
@@ -95,7 +96,7 @@ export function makeStore(
   async function setStatus(id: string, status: Status) {
     const t = now()
     return update('items', id, {
-      status, closed_at: status === 'complete' ? t : null, done_at: status === 'complete' ? t : null,
+      status, ...statusStamps(status, t),
     })
   }
 

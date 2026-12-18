@@ -10,6 +10,7 @@ import { blockColors, statusColor } from '../lib/colors'
 import { runningEntries } from '../lib/timer'
 import { archivedIds, spaceOf } from '../lib/tree'
 import type { Status } from '../lib/types'
+import { isClosed } from '../lib/status'
 import { Unscheduled } from './Unscheduled'
 
 interface Props {
@@ -49,7 +50,7 @@ export function CalendarView({ selected, onOpen, onNotice, onCreated }: Props) {
     return items
       .filter((i) => i.deleted_at === null && !i.archived && i.start_at !== null &&
         i.due_at !== null && i.due_at > i.start_at && !hidden.has(i.container_id) &&
-        (showDone || i.status !== 'complete'))
+        (showDone || !isClosed(i.status)))
       .map((i) => {
         const space = spaceOf(containers, i.container_id)
         const col = blockColors(space?.color ?? null)

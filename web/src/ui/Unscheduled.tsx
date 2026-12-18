@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef } from 'react'
 import { Draggable } from '@fullcalendar/interaction'
 import { useContainers, useItems, useNow, usePersisted } from '../app'
 import { descendantIds } from '../lib/tree'
+import { isClosed } from '../lib/status'
 
 interface Props {
   selected: string | null
@@ -18,7 +19,7 @@ export function Unscheduled({ selected, onOpen }: Props) {
   const { open: openItems, overdue } = useMemo(() => {
     const scope = selected ? descendantIds(containers, selected).add(selected) : null
     const live = items.filter((i) => i.deleted_at === null && !i.archived &&
-      i.status !== 'complete' && (!scope || scope.has(i.container_id)))
+      !isClosed(i.status) && (!scope || scope.has(i.container_id)))
     return {
       open: live.filter((i) => i.start_at === null && i.due_at === null)
         .sort((a, b) => a.position - b.position),

@@ -6,6 +6,7 @@ import { descendantIds } from '../lib/tree'
 import type { Item } from '../lib/types'
 import { runningEntries } from '../lib/timer'
 import { useNow } from '../app'
+import { isClosed } from '../lib/status'
 
 interface Props {
   selected: string | null
@@ -42,7 +43,7 @@ export function ListView({ selected, onOpen }: Props) {
     [containers, selected],
   )
   const rows = items.filter((i) => i.deleted_at === null && !i.archived && scope.has(i.container_id) &&
-    (showDone || i.status !== 'complete'))
+    (showDone || !isClosed(i.status)))
   const ids = new Set(rows.map((r) => r.id))
   const render = (parent: string | null, depth: number): Item[] =>
     rows.filter((r) => (parent === null ? !r.parent_item_id || !ids.has(r.parent_item_id)

@@ -1,5 +1,6 @@
 import type { Item, TimeEntry } from './types'
 import { formatDuration } from './format'
+import { isClosed } from './status'
 
 export function runningEntries(entries: TimeEntry[]): TimeEntry[] {
   return entries.filter((e) => e.end_at === null && e.deleted_at === null)
@@ -33,7 +34,7 @@ export function planStart(
 export function remainingLabel(
   item: Pick<Item, 'start_at' | 'due_at'> & { status?: Item['status'] }, now: number,
 ): string | null {
-  if (item.start_at === null || item.due_at === null || item.status === 'complete') return null
+  if (item.start_at === null || item.due_at === null || (item.status && isClosed(item.status))) return null
   const left = item.due_at - Math.max(now, item.start_at)
   return left >= 0 ? `${formatDuration(left)} left` : `${formatDuration(-left)} over`
 }
