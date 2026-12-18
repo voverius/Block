@@ -1,3 +1,4 @@
+use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -7,7 +8,7 @@ use clap::{Args, Parser, Subcommand};
 use crate::clickup::client::{Client, ClientConfig};
 use crate::clickup::import::{self, ImportOptions, Summary};
 use crate::clickup::parse::parse_date;
-use crate::db;
+use crate::{backup, db, server};
 
 #[derive(Debug, Parser)]
 #[command(
@@ -27,6 +28,33 @@ pub enum Command {
         #[command(subcommand)]
         source: Source,
     },
+    /// Serve the sync API and the web app
+    Serve(ServeArgs),
+    /// Write a database backup and prune old ones
+    Backup(BackupArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct ServeArgs {
+    /// SQLite database file
+    #[arg(long, env = "BLOCK_DB", default_value = "data/block.db")]
+    pub db: PathBuf,
+    /// Listen address
+    #[arg(long, default_value = "0.0.0.0:8080")]
+    pub addr: SocketAddr,
+    /// Built web app to serve; skipped when the directory does not exist
+    #[arg(long, default_value = "web/dist")]
+    pub static_dir: PathBuf,
+}
+
+#[derive(Debug, Args)]
+pub struct BackupArgs {
+    /// SQLite database file
+    #[arg(long, env = "BLOCK_DB", default_value = "data/block.db")]
+    pub db: PathBuf,
+    /// Directory that receives the timestamped backups
+    #[arg(long)]
+    pub dir: PathBuf,
 }
 
 #[derive(Debug, Subcommand)]
@@ -61,10 +89,42 @@ fn parse_since(text: &str) -> Result<i64, String> {
     parse_date(text).ok_or_else(|| format!("expected YYYY-MM-DD, got {text:?}"))
 }
 
-pub async fn execute(cli: Cli) -> anyhow::Result<Summary> {
-    let Command::Import {
-        source: Source::Clickup(args),
-    } = cli.command;
+fn now_ms() -> anyhow::Result<i64> {
+    Ok(SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis() as i64)
+}
+
+pub async fn run(cli: Cli) -> anyhow::Result<()> {
+    match cli.command {
+        Command::Import {
+            source: Source::Clickup(args),
+        } => {
+            let summary = import(args).await?;
+            println!("Imported rows per table:");
+            for (table, count) in &summary.counts {
+                println!("  {table:<16}{count}");
+            }
+        }
+        Command::Serve(args) => {
+            let pool = db::open(&args.db).await?;
+            let app = server::router(pool, Some(args.static_dir));
+            let listener = tokio::net::TcpListener::bind(args.addr).await?;
+            tracing::info!("listening on {}", listener.local_addr()?);
+            axum::serve(listener, app).await?;
+        }
+        Command::Backup(args) => {
+            let pool = db::open(&args.db).await?;
+            let outcome = backup::run(&pool, &args.dir, now_ms()?).await?;
+            println!(
+                "Backed up to {}, removed {} old",
+                outcome.path.display(),
+                outcome.removed.len()
+            );
+        }
+    }
+    Ok(())
+}
+
+pub async fn import(args: ClickupArgs) -> anyhow::Result<Summary> {
     let Some(token) = args.token.filter(|token| !token.is_empty()) else {
         bail!("set CLICKUP_TOKEN (in .env or the environment) or pass --token");
     };
@@ -75,7 +135,7 @@ pub async fn execute(cli: Cli) -> anyhow::Result<Summary> {
     let options = ImportOptions {
         team: args.team,
         since: args.since,
-        now_ms: SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis() as i64,
+        now_ms: now_ms()?,
     };
     import::run(&client, &pool, &options).await
 }
