@@ -68,7 +68,7 @@ export function Subtasks({ parent, all, onOpen, adding, onAddingChange }: Props)
   return (
     <section aria-label="Subtasks">
       {total > 0 && (
-        <h3>Subtasks <span className="muted small">{done}/{total}</span></h3>
+        <p className="muted small" aria-label="Subtask total">{done}/{total} done</p>
       )}
       <ul className="plain">{render(parent.id, 0)}</ul>
       {adding && (

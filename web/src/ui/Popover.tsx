@@ -28,6 +28,11 @@ export function Popover({ onClose, children, className = '', label }: Props) {
     setPos({ left, top })
   }, [])
 
+  // Hidden until positioned, so autoFocus cannot take effect at mount: focus the field now.
+  useEffect(() => {
+    if (pos) ref.current?.querySelector<HTMLElement>('input[autofocus], input:not([type])')?.focus()
+  }, [pos !== null]) // eslint-disable-line react-hooks/exhaustive-deps
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return
