@@ -7,6 +7,7 @@ import { uuidv7 } from '../lib/uuid'
 import type { FieldDef } from '../lib/types'
 import { Draft } from './Draft'
 import { Modal } from './Modal'
+import { X } from './icons'
 
 interface Props {
   /** The list, folder or space whose fields are managed; null for workspace-wide fields. */
@@ -84,7 +85,7 @@ function DefRow({ def }: { def: FieldDef }) {
         {typeLabel(def.type)}{def.type === 'rating' ? ` · ${ratingMax(def)}` : ''}
       </span>
       <button className="icon-btn" aria-label={`Delete field ${def.name}`}
-        onClick={() => void store.remove('field_defs', def.id)}>×</button>
+        onClick={() => void store.remove('field_defs', def.id)}><X size={13} /></button>
       {hasOpts && (
         <Draft multiline label={`Options of ${def.name}`} className="def-opts"
           value={optionNames(def).join('\n')}

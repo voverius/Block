@@ -8,6 +8,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 ### Fixed
+- `serve` - `index.html`, the service worker and other unhashed files are served with
+  `Cache-Control: no-cache` (hashed `/assets/` files are immutable for a year), so a deploy shows
+  on the next load instead of an old bundle
+- `web` - when the server rev is lower than the local one (reset or restored database) the
+  client drops its mirror and pulls everything again instead of showing an empty "Synced" app
+- `web` - past blocks are faded once (0.7) instead of twice, the grid hour is exactly 60 px, the
+  view opens at 07:40 (or with now in view) and the calendar re-measures when a panel opens or
+  closes
+- `web` - the period, sort and list menus open under their buttons on every screen size
 - `import` - lists in hidden folders (the archived space "Work - CyCy" has three, 707 tasks, 341
   time entries) were missed because ClickUp's listings omit them; they are now found through the
   workspace task query per space and fetched by id. Time entries are fetched from 2015-01-01,
@@ -25,6 +34,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   shortcuts
 
 ### Added
+- `web` - ClickUp look: green icon rail, two-row top bar (search pill, Track Time, pinned views),
+  framed workspace, location header and view tabs with icons, slim dark scrollbars, dark
+  tooltips and one SVG icon set (lucide-react) instead of Unicode glyphs
+- `web` - sidebar with Home and Favorites sections, spaces collapsed by default (remembered),
+  folders before lists, list icons in the space colour, hover carets and guide lines; the
+  archived filter moved to the header
+- `web` - calendar blocks with ClickUp's pastel fills, 3 px double green frame, status stripe
+  (complete #2c8c5e, cancelled #d21e24), subtask icon, 9 px time line and priority flag; mint
+  drag-select, hover "+" in day headers, hover band on empty half hours, 70 px centred gutter,
+  ClickUp toolbar and range titles, short day names on narrow screens
+- `web` - saved calendar filters (Location/List is, Status is) applied to the grid and the Tasks
+  panel, shown as a teal "N Filters" chip
+- `web` - Tasks panel open by default on desktop (collapsed on phones, overlaying the grid) with
+  plain rows, status icons, priority flags and a sort menu (status, priority, name, created)
+- `web` - task modal near full screen: two-column properties with icons (status, dates, time
+  estimate, time remaining, assignee, priority, track time, tags), inline description, every
+  custom field as icon + name | value, action rows and an activity pane with a comment composer
+- `web` - Track Time as a dropdown under the top bar: one form card with borderless icon rows,
+  day as "Fri, Dec 18" (typed as that or YYYY-MM-DD), 24 h times, entry cards with date and
+  time zone, My Timesheet and Dashboard buttons
+- `web` - list view grouped by status with coloured badges, collapsible subtask trees with
+  counts, custom field columns, YYYY-MM-DD dates, rolled-up tracked time and an Add Task row
+- `web` - Time Reporting dashboard: This/Last Week, Month and Year cards by space or by list in
+  H:MM:SS, above the existing explorer table
 - `import` - every ClickUp field now has a column or table instead of living only in
   `clickup_raw`: task `priority`, `start_has_time`, `due_has_time`, `points`, `url`, `creator`,
   `assignees`, `source_updated_at`, `custom_item_id`; container `description` and `hidden`;

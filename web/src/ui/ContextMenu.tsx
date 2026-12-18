@@ -107,7 +107,7 @@ export function ContextMenu({ x, y, items, chips, onClose }: Props) {
     <div ref={ref} className="cm" role="menu" style={pos}
       onContextMenu={(e) => e.preventDefault()}>
       {chips && (
-        <div className="cm-chips">
+        <div className="cm-chips top">
           {chips.map((c) => (
             <button key={c.label} type="button" className="cm-chip"
               onClick={() => { onClose(); c.onClick() }}>{c.label}</button>

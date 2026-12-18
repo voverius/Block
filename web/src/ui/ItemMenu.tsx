@@ -6,6 +6,7 @@ import { containerLabel, liveContainerIds } from '../lib/tree'
 import type { Container, Item } from '../lib/types'
 import { openReminders } from './ReminderDialog'
 import { ContextMenu, Picker, TextPopover, type MenuItem } from './ContextMenu'
+import { Archive, Bell, CalendarX, Copy, Pencil, Trash2, FolderInput } from 'lucide-react'
 
 const actions = makeActions(store)
 
@@ -35,19 +36,23 @@ export function useItemMenu(): {
   if (mode?.kind === 'menu') {
     const { item, x, y } = mode
     const items: MenuItem[] = [
-      { label: 'Rename', onClick: () => setMode({ ...mode, kind: 'rename' }) },
-      { label: 'Move to…', onClick: () => setMode({ ...mode, kind: 'move' }) },
-      { label: 'Duplicate', onClick: () => void actions.duplicateItem(item.id) },
-      { label: 'Remind me', onClick: () => remind(item) },
-      { label: 'Unschedule', disabled: item.start_at === null && item.due_at === null, sep: true,
+      { label: 'Rename', icon: <Pencil size={14} />, onClick: () => setMode({ ...mode, kind: 'rename' }) },
+      { label: 'Move to…', icon: <FolderInput size={14} />,
+        onClick: () => setMode({ ...mode, kind: 'move' }) },
+      { label: 'Duplicate', icon: <Copy size={14} />, onClick: () => void actions.duplicateItem(item.id) },
+      { label: 'Remind me', icon: <Bell size={14} />, onClick: () => remind(item) },
+      { label: 'Unschedule', icon: <CalendarX size={14} />, sep: true,
+        disabled: item.start_at === null && item.due_at === null,
         onClick: () => void actions.unschedule(item.id) },
-      { label: 'Archive', onClick: () => void actions.archiveItem(item.id) },
-      { label: 'Delete', danger: true, onClick: () => void actions.deleteItem(item.id) },
+      { label: 'Archive', icon: <Archive size={14} />, onClick: () => void actions.archiveItem(item.id) },
+      { label: 'Delete', icon: <Trash2 size={14} />, danger: true,
+        onClick: () => void actions.deleteItem(item.id) },
     ]
     node = (
       <ContextMenu x={x} y={y} items={items} onClose={close} chips={[
         { label: 'Copy link', onClick: () => copy(itemLink(item.id)) },
         { label: 'Copy ID', onClick: () => copy(item.id) },
+        { label: 'New tab', onClick: () => window.open(itemLink(item.id), '_blank', 'noopener') },
       ]} />
     )
   } else if (mode?.kind === 'rename') {

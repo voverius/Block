@@ -4,6 +4,7 @@ import { isClosed } from '../lib/status'
 import type { Item } from '../lib/types'
 import { AddLine } from './AddLine'
 import { StatusPicker } from './StatusPicker'
+import { Caret, Play } from './icons'
 
 interface Props {
   parent: Item
@@ -41,7 +42,7 @@ export function Subtasks({ parent, all, onOpen, adding, onAddingChange }: Props)
           {sub.length > 0 ? (
             <button className="icon-btn" aria-label={`${collapsed.has(s.id) ? 'Expand' : 'Collapse'} ${s.name}`}
               aria-expanded={!collapsed.has(s.id)} onClick={() => toggle(s.id)}>
-              {collapsed.has(s.id) ? '▸' : '▾'}
+              <Caret open={!collapsed.has(s.id)} size={9} />
             </button>
           ) : <span className="icon-btn" />}
           <StatusPicker compact status={s.status} open={picker === s.id}
@@ -52,7 +53,7 @@ export function Subtasks({ parent, all, onOpen, adding, onAddingChange }: Props)
           <button className="icon-btn" aria-label={`Add subtask under ${s.name}`}
             onClick={() => setAddUnder(s.id)}>+</button>
           <button className="icon-btn" aria-label={`Start timer on ${s.name}`}
-            onClick={() => void store.startTimer(s.id)}>▶</button>
+            onClick={() => void store.startTimer(s.id)}><Play size={9} fill="currentColor" /></button>
         </div>
         {addUnder === s.id && (
           <div style={{ paddingLeft: (depth + 1) * 20 }}>

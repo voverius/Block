@@ -26,7 +26,7 @@ import { FilterMenu } from './FilterMenu'
 import { tracking, type Ghost } from '../data/tracking'
 import {
   ChevronDown, ChevronLeft, ChevronRight, Clock, Ellipsis, Plus, PriorityFlag, Settings,
-  SubtaskIcon, CircleCheck, Filter,
+  SubtaskIcon, CircleCheck, Filter, X,
 } from './icons'
 
 interface Props {
@@ -345,7 +345,7 @@ export function CalendarView({ selected, onOpen, onNotice, onCreated, onClearSco
           <span className="cal-title">{title}</span>
           {scopeName && (
             <button className="filter-chip" title="Show all spaces" onClick={onClearScope}>
-              {scopeName}<span aria-hidden>×</span>
+              {scopeName}<X size={12} />
             </button>
           )}
           <button className={nFilters ? 'filter-chip' : 'tbtn'} aria-haspopup="dialog"

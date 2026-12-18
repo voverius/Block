@@ -5,6 +5,7 @@ import { makeActions } from '../data/actions'
 import { fmtRange } from '../lib/calendar'
 import { containerLabel, liveContainerIds } from '../lib/tree'
 import { useEscape } from './ContextMenu'
+import { ChevronDown, ListChecks } from './icons'
 
 const actions = makeActions(store)
 
@@ -34,6 +35,7 @@ export function QuickCreate({ x, y, range, selected, onClose, onCreated, onNotic
   const [chosen, setTarget] = useState('')
   const target = live.some((c) => c.id === chosen) ? chosen : pick
   const [name, setName] = useState('')
+  const [listOpen, setListOpen] = useState(false)
   useEscape(onClose)
   const left = Math.max(4, Math.min(x, window.innerWidth - 300))
   const top = Math.max(4, Math.min(y, window.innerHeight - 150))
@@ -63,9 +65,23 @@ export function QuickCreate({ x, y, range, selected, onClose, onCreated, onNotic
             {' '}{fmtRange(range.start, range.end, true)}
           </span>
         )}
-        <select aria-label="List" value={target} onChange={(e) => setTarget(e.target.value)}>
-          {live.map((c) => <option key={c.id} value={c.id}>{containerLabel(live, c.id)}</option>)}
-        </select>
+        <span className="qc-list">
+          <button type="button" className="fp-val" aria-haspopup="listbox" aria-expanded={listOpen}
+            onClick={() => setListOpen(!listOpen)}>
+            <span className="qc-list-name"><ListChecks size={14} />{target ? containerLabel(live, target) : 'Select List…'}</span>
+            <ChevronDown size={14} />
+          </button>
+          {listOpen && (
+            <div className="fp-list" role="listbox" aria-label="List">
+              {live.filter((c) => !live.some((k) => k.parent_id === c.id)).map((c) => (
+                <button key={c.id} type="button" role="option" aria-selected={c.id === target}
+                  className="pop-row" onClick={() => { setTarget(c.id); setListOpen(false) }}>
+                  {containerLabel(live, c.id)}
+                </button>
+              ))}
+            </div>
+          )}
+        </span>
         <div className="form-actions">
           <span className="spacer" />
           <button type="button" className="btn" onClick={onClose}>Cancel</button>

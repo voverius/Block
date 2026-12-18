@@ -4,6 +4,7 @@ import { flatten, moveTarget, progress } from '../lib/checklist'
 import type { ChecklistItem } from '../lib/types'
 import { AddLine } from './AddLine'
 import { Draft } from './Draft'
+import { X } from './icons'
 
 type Zone = 'before' | 'into' | 'after'
 
@@ -52,7 +53,7 @@ export function Checklist({ id, name, items }: Props) {
         <span className="muted small" aria-label="Progress">{done}/{total}</span>
         <span className="spacer" />
         <button className="icon-btn" aria-label={`Delete checklist ${name}`}
-          onClick={() => void store.remove('checklists', id)}>×</button>
+          onClick={() => void store.remove('checklists', id)}><X size={13} /></button>
       </div>
       {total > 0 && (
         <div className="bar" role="progressbar" aria-valuemin={0} aria-valuemax={total}
@@ -88,7 +89,7 @@ export function Checklist({ id, name, items }: Props) {
               }}
               onCommit={(v) => v.trim() && void store.update('checklist_items', i.id, { name: v.trim() })} />
             <button className="icon-btn" aria-label={`Delete ${i.name}`}
-              onClick={() => void store.remove('checklist_items', i.id)}>×</button>
+              onClick={() => void store.remove('checklist_items', i.id)}><X size={13} /></button>
           </li>
         ))}
       </ul>

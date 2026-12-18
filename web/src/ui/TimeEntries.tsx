@@ -7,6 +7,7 @@ import { formatClock, formatDayHeader, formatDuration, formatTimeOfDay } from '.
 import { runningEntries, trackedWithSubtasks } from '../lib/timer'
 import { toggleTaskTimer } from '../lib/timerShortcuts'
 import { EntryForm } from './EntryForm'
+import { Play, Square, Trash2 } from './icons'
 
 /** Task view section: tracked vs estimate, subtask roll-up and this task's time entries. */
 export function TimeEntries({ itemId }: { itemId: string }) {
@@ -41,7 +42,8 @@ export function TimeEntries({ itemId }: { itemId: string }) {
         <span className="spacer" />
         <button className="btn" onClick={() => void toggleTaskTimer(itemId)}
           aria-label={running ? 'Stop timer' : 'Start timer'}>
-          {running ? `■ ${formatClock(now - running.start_at)}` : '▶ Start'}
+          {running ? <><Square size={9} fill="currentColor" /> {formatClock(now - running.start_at)}</>
+            : <><Play size={9} fill="currentColor" /> Start</>}
         </button>
       </div>
       {estimate !== null && (
@@ -66,7 +68,7 @@ export function TimeEntries({ itemId }: { itemId: string }) {
               {e.end_at === null ? formatClock(now - e.start_at) : formatDuration(e.duration_ms ?? 0)}
             </span>
             <button className="icon-btn red" aria-label="Delete entry"
-              onClick={() => void tracking.deleteEntry(e.id)}>🗑</button>
+              onClick={() => void tracking.deleteEntry(e.id)}><Trash2 size={14} /></button>
           </li>
         ))}
         {mine.length === 0 && !adding && <li className="muted small">No time entries</li>}

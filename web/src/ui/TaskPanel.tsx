@@ -509,7 +509,7 @@ function Entries({ itemId, entries, now }: {
                 )}</td>
               <td className="num">{formatDuration((x.end_at ?? now) - x.start_at)}</td>
               <td><button className="icon-btn" aria-label="Delete time entry"
-                onClick={() => void store.remove('time_entries', x.id)}>×</button></td>
+                onClick={() => void store.remove('time_entries', x.id)}><X size={13} /></button></td>
             </tr>
           ))}
         </tbody>

@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { STATUSES, advance, statusLabel, statusPillColor, toggleComplete } from '../lib/status'
 import type { Status } from '../lib/types'
 import { Popover } from './Popover'
+import { Check, ChevronRight } from './icons'
 
 interface Props {
   status: Status
@@ -29,7 +30,7 @@ export function StatusPicker({ status, onChange, open, onOpenChange, compact }: 
             onClick={() => { onChange(s.key); close() }}>
             <span className="dot" style={{ background: s.color }} />
             {s.label}
-            {s.key === status && <span className="spacer check">✓</span>}
+            {s.key === status && <Check size={14} className="spacer check" />}
           </button>
         ))}
       </>
@@ -44,14 +45,14 @@ export function StatusPicker({ status, onChange, open, onOpenChange, compact }: 
         </button>
         {!compact && next && (
           <button type="button" className="pill-next" aria-label={`Advance to ${statusLabel(next)}`}
-            title={`Move to ${statusLabel(next)}`} onClick={() => onChange(next)}>›</button>
+            title={`Move to ${statusLabel(next)}`} onClick={() => onChange(next)}><ChevronRight size={12} /></button>
         )}
       </span>
       {!compact && (
         <button type="button" className="btn icon complete-btn"
           aria-label={status === 'complete' ? 'Reopen task' : 'Mark complete'}
           aria-pressed={status === 'complete'} onClick={() => onChange(toggleComplete(status))}>
-          ✓
+          <Check size={14} />
         </button>
       )}
       {open && (

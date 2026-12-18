@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { store } from '../data/store'
 import type { Tag } from '../lib/types'
 import { Popover } from './Popover'
+import { Check } from './icons'
 
 export const TAG_COLORS = [
   '#d2335d', '#e16b16', '#d9a400', '#2c8c5e', '#12a594', '#3d7fe0', '#6347ea', '#87909e',
@@ -59,7 +60,7 @@ export function TagPicker({ itemId, tags, attached, open, onOpenChange }: Props)
                 <button type="button" role="option" aria-selected={attached.has(t.id)}
                   className="tag-name" onClick={() => toggle(t)}>
                   <span className="chip" style={tagStyle(t)}>{t.name}</span>
-                  {attached.has(t.id) && <span className="check">✓</span>}
+                  {attached.has(t.id) && <Check size={14} className="check" />}
                 </button>
                 <span className="swatches small-sw">
                   {TAG_COLORS.map((c) => (

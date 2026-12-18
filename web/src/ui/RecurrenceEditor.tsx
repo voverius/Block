@@ -7,6 +7,7 @@ import { formatDuration, fromDateInput, pad2, toDateInput } from '../lib/format'
 import {
   DEFAULT_RULE, describeRule, type RecurEnd, type RecurrenceRule, type RecurUnit,
 } from '../lib/recurrence'
+import { Trash2 } from './icons'
 
 const WEEKDAY_CHIPS: [number, string][] = [
   [1, 'M'], [2, 'T'], [3, 'W'], [4, 'T'], [5, 'F'], [6, 'S'], [0, 'S'],
@@ -84,7 +85,7 @@ export function RecurrenceEditor({ itemId, onDone }: { itemId: string; onDone?: 
         <span className="spacer" />
         {current && (
           <button type="button" className="icon-btn red" aria-label="Remove recurrence"
-            onClick={() => void tracking.clearRecurrence(itemId).then(() => onDone?.())}>🗑</button>
+            onClick={() => void tracking.clearRecurrence(itemId).then(() => onDone?.())}><Trash2 size={14} /></button>
         )}
       </div>
       <div className="rem-presets" aria-label="Presets">

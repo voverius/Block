@@ -7,6 +7,7 @@ import { Reports } from './ui/Reports'
 import { Settings } from './ui/Settings'
 import { Sidebar, SpaceAvatar } from './ui/Sidebar'
 import { TaskPanel } from './ui/TaskPanel'
+import { Tooltips } from './ui/Tooltip'
 import { SyncIndicator, TimerChip } from './ui/TopBar'
 import { useTimerShortcuts } from './lib/timerShortcuts'
 import { useReminderScheduler } from './lib/useReminders'
@@ -162,6 +163,7 @@ export function App() {
       <Globals view={view} onView={setView} selected={selected} onSelect={select} onOpen={setOpenId}
         onToggleSidebar={toggleSidebar} onNotice={setNotice} />
       {notice && <div className="toast" role="alert">{notice}</div>}
+      <Tooltips />
     </div>
   )
 }

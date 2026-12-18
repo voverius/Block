@@ -3,6 +3,7 @@ import {
   dayName, formatChip, hhmm, monthGrid, monthName, quickPicks, startOfDay, withDay, withTime,
 } from '../lib/dates'
 import { Popover } from './Popover'
+import { ChevronDown, ChevronRight, ChevronUp, X } from './icons'
 
 export interface Dates {
   start_at: number | null
@@ -51,7 +52,7 @@ export function DatePicker({ value, onChange, open, onOpenChange, now, recurrenc
       </button>
       {value[w] !== null && (
         <button type="button" className="icon-btn" aria-label={`Clear ${w === 'start_at' ? 'start' : 'due'} date`}
-          onClick={() => onChange({ [w]: null })}>×</button>
+          onClick={() => onChange({ [w]: null })}><X size={12} /></button>
       )}
     </span>
   )
@@ -100,7 +101,7 @@ export function DatePicker({ value, onChange, open, onOpenChange, now, recurrenc
                 <li>
                   <button type="button" className="pop-row" aria-expanded={showRecurring}
                     onClick={() => setShowRecurring(!showRecurring)}>
-                    Set Recurring <span className="spacer" /><span className="muted">›</span>
+                    Set Recurring <span className="spacer" /><ChevronRight size={14} className="muted" />
                   </button>
                 </li>
               )}
@@ -114,9 +115,9 @@ export function DatePicker({ value, onChange, open, onOpenChange, now, recurrenc
                   Today
                 </button>
                 <button type="button" className="icon-btn" aria-label="Previous month"
-                  onClick={() => move(-1)}>‹</button>
+                  onClick={() => move(-1)}><ChevronUp size={14} /></button>
                 <button type="button" className="icon-btn" aria-label="Next month"
-                  onClick={() => move(1)}>›</button>
+                  onClick={() => move(1)}><ChevronDown size={14} /></button>
               </div>
               <div className="cal-grid">
                 {WEEK.map((w) => <span key={w} className="cal-dow">{w}</span>)}

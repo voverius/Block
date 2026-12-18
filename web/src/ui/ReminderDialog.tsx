@@ -6,6 +6,7 @@ import { formatDayHeader, formatDuration, formatTimeOfDay } from '../lib/format'
 import { enableNotifications } from '../lib/useReminders'
 import { parseReminderWhen, REMIND_PRESETS, triggerTime } from '../lib/reminders'
 import { Modal } from './Modal'
+import { Trash2 } from './icons'
 
 const KIND_LABEL = { at: 'At', before_start: 'Before start', before_due: 'Before due' }
 
@@ -56,7 +57,7 @@ export function ReminderDialog({ itemId, onClose }: { itemId: string | null; onC
                     : <span className="muted">{formatDayHeader(t)} {formatTimeOfDay(t)}</span>}
                 </span>
                 <button className="icon-btn red" aria-label="Delete reminder"
-                  onClick={() => void tracking.deleteReminder(r.id)}>🗑</button>
+                  onClick={() => void tracking.deleteReminder(r.id)}><Trash2 size={14} /></button>
               </li>
             )
           })}
