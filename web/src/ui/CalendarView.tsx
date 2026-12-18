@@ -51,11 +51,12 @@ interface Opts {
   fadePast: boolean
   h24: boolean
   showClosed: boolean
+  showGhosts: boolean
 }
 
 const DEFAULTS: Opts = {
   colorBy: 'space', weekends: true, weekNumbers: true, hourLines: true, fadePast: true,
-  h24: true, showClosed: true,
+  h24: true, showClosed: true, showGhosts: true,
 }
 
 const VIEWS: [ViewName, string, string][] = [
@@ -87,7 +88,7 @@ export function CalendarView({ selected, onOpen, onNotice, onCreated, onClearSco
   const [menu, setMenu] = useState<'view' | 'gear' | null>(null)
   const [dragging, setDragging] = useState(false)
   const now = useNow(60_000)
-  const itemMenu = useItemMenu(onNotice)
+  const itemMenu = useItemMenu()
   const runningItems = useMemo(
     () => new Set(runningEntries(entries).map((e) => e.item_id)), [entries],
   )
@@ -138,7 +139,7 @@ export function CalendarView({ selected, onOpen, onNotice, onCreated, onClearSco
         classNames: o.fadePast && span.end < now ? ['is-past'] : [], extendedProps: ext,
       })
     }
-    for (const g of ghosts) {
+    for (const g of o.showGhosts ? ghosts : []) {
       const head = items.find((x) => x.id === g.headId)
       const col = head && colors.get(head.container_id)
       const span = itemSpan({ start_at: g.start_at, due_at: g.due_at })
@@ -156,7 +157,8 @@ export function CalendarView({ selected, onOpen, onNotice, onCreated, onClearSco
       })
     }
     return out
-  }, [ghosts, items, colors, scope, range, o.showClosed, o.colorBy, o.fadePast, o.h24, now, runningItems])
+  }, [ghosts, items, colors, scope, range, o.showClosed, o.showGhosts, o.colorBy, o.fadePast, o.h24, now,
+    runningItems])
 
   const api = () => ref.current?.getApi()
   const changeView = (v: ViewName) => { setView(v); api()?.changeView(v) }
@@ -372,7 +374,7 @@ export function CalendarView({ selected, onOpen, onNotice, onCreated, onClearSco
           />
         </div>
       </div>
-      <Unscheduled selected={selected} onOpen={onOpen} onNotice={onNotice} />
+      <Unscheduled selected={selected} onOpen={onOpen} />
       {create && (
         <QuickCreate x={create.x} y={create.y} range={create.range} selected={selected}
           onNotice={onNotice}
@@ -422,6 +424,7 @@ function LayoutMenu({ o, set, onClose }: {
       {toggle('hourLines', 'Show hour grid lines')}
       {toggle('fadePast', 'Fade tasks in the past')}
       {toggle('showClosed', 'Show closed tasks')}
+      {toggle('showGhosts', 'Show future recurring')}
     </div>
   )
 }

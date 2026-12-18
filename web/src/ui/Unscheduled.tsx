@@ -12,7 +12,6 @@ import { useItemMenu } from './ItemMenu'
 interface Props {
   selected: string | null
   onOpen: (itemId: string) => void
-  onNotice: (msg: string) => void
 }
 
 type Tab = 'unscheduled' | 'overdue'
@@ -22,7 +21,7 @@ const SORTS: [SortKey, string][] = [['status', 'Status'], ['name', 'Name'], ['cr
 const fmtDue = (ms: number | null) =>
   ms === null ? '' : new Date(ms).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })
 
-export function Unscheduled({ selected, onOpen, onNotice }: Props) {
+export function Unscheduled({ selected, onOpen }: Props) {
   const containers = useContainers()
   const items = useItems()
   const now = useNow(60_000)
@@ -33,7 +32,7 @@ export function Unscheduled({ selected, onOpen, onNotice }: Props) {
   const [q, setQ] = useState<string | null>(null)
   const [shown, setShown] = useState(PAGE)
   const listRef = useRef<HTMLUListElement>(null)
-  const menu = useItemMenu(onNotice)
+  const menu = useItemMenu()
 
   const parts = useMemo(() => {
     const scope = selected && containers.some((c) => c.id === selected && c.deleted_at === null)

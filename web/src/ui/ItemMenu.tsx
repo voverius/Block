@@ -4,21 +4,20 @@ import { store } from '../data/store'
 import { makeActions } from '../data/actions'
 import { containerLabel, liveContainerIds } from '../lib/tree'
 import type { Container, Item } from '../lib/types'
+import { openReminders } from './ReminderDialog'
 import { ContextMenu, Picker, TextPopover, type MenuItem } from './ContextMenu'
 
 const actions = makeActions(store)
 
 export const itemLink = (id: string) => `${window.location.origin}/?task=${id}`
 
-/** Hook for the module that owns reminders: listen for this event and set `detail.handled`. */
-export const REMIND_EVENT = 'block:remind'
 
 type Mode = { kind: 'menu' | 'rename' | 'move'; x: number; y: number; item: Item }
 
 const copy = (text: string) => { void navigator.clipboard?.writeText(text) }
 
 /** Right-click and "..." menu for a task, shared by the calendar, panel and list. */
-export function useItemMenu(onNotice: (m: string) => void): {
+export function useItemMenu(): {
   open: (item: Item, x: number, y: number) => void
   node: ReactNode
 } {
@@ -30,11 +29,7 @@ export function useItemMenu(onNotice: (m: string) => void): {
     return containers.filter((c) => ok.has(c.id) && !c.archived)
   }, [containers])
 
-  const remind = (item: Item) => {
-    const ev = new CustomEvent(REMIND_EVENT, { detail: { itemId: item.id, handled: false } })
-    window.dispatchEvent(ev)
-    if (!(ev.detail as { handled: boolean }).handled) onNotice('Reminders are not available yet.')
-  }
+  const remind = (item: Item) => openReminders(item.id)
 
   let node: ReactNode = null
   if (mode?.kind === 'menu') {

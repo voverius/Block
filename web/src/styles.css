@@ -283,6 +283,7 @@ table.report tfoot td { font-weight: 600; border-top: 2px solid var(--line); }
 .fc .fc-timegrid-slot[data-time$=":15:00"], .fc .fc-timegrid-slot[data-time$=":45:00"] {
   border-top-color: transparent;
 }
+.fc .fc-timegrid-slots td { line-height: 1; height: 15px; }
 .fc .fc-timegrid-slot-minor { border-top-style: solid; }
 .cal-wrap.no-lines .fc .fc-timegrid-slot:not([data-time$=":00:00"]) { border-top-color: transparent; }
 .cal-wrap.dragging-block .unsched { outline: 2px dashed var(--accent); outline-offset: -2px; }

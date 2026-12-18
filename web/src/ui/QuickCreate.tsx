@@ -31,7 +31,8 @@ export function QuickCreate({ x, y, range, selected, onClose, onCreated, onNotic
   }, [containers])
   const pick = [selected, last].find((id) => id && live.some((c) => c.id === id)) ??
     (live.find((c) => c.parent_id !== null) ?? live[0])?.id ?? ''
-  const [target, setTarget] = useState(pick)
+  const [chosen, setTarget] = useState('')
+  const target = live.some((c) => c.id === chosen) ? chosen : pick
   const [name, setName] = useState('')
   useEscape(onClose)
   const left = Math.max(4, Math.min(x, window.innerWidth - 300))
