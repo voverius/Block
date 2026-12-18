@@ -6,6 +6,7 @@ description = "Single-user calendar time blocking and time tracking"
 
 [dependencies]
 anyhow = "1.0.105"
+axum = "0.8"
 clap = { version = "4.6.10", features = ["derive", "env"] }
 dotenvy = "0.15.7"
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "json", "query"] }
@@ -18,11 +19,15 @@ sqlx = { version = "0.9.1", default-features = false, features = [
     "macros",
 ] }
 thiserror = "2.0.21"
+time = "0.3"
 tokio = { version = "1.54.2", features = ["rt-multi-thread", "macros", "time"] }
+tower-http = { version = "0.6", features = ["fs"] }
 tracing = "0.1.45"
 tracing-subscriber = { version = "0.3.24", features = ["env-filter"] }
 uuid = { version = "1.29.3", features = ["v7"] }
 
 [dev-dependencies]
+http-body-util = "0.1"
+tower = { version = "0.5", features = ["util"] }
 tempfile = "3.27.0"
 wiremock = "0.6.5"
