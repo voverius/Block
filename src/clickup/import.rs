@@ -433,6 +433,7 @@ impl Importer<'_> {
     }
 
     async fn checklists(&self, task: &Value, item_id: &str) -> anyhow::Result<()> {
+        let mut kept = Vec::new();
         for checklist in array(task, "checklists") {
             let Some(clickup_id) = parse::id(checklist.get("id")) else {
                 continue;
@@ -466,6 +467,14 @@ impl Importer<'_> {
                         .await?;
                 }
             }
+            let item_ids: Vec<String> = flat.iter().map(|entry| entry.clickup_id.clone()).collect();
+            self.store
+                .retain_checklist_items(&checklist_id, &item_ids)
+                .await?;
+            kept.push(clickup_id);
+        }
+        if task.get("checklists").is_some_and(Value::is_array) {
+            self.store.retain_checklists(item_id, &kept).await?;
         }
         Ok(())
     }

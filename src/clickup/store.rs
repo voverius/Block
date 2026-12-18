@@ -92,7 +92,7 @@ impl Store {
     }
 
     pub async fn container(&self, row: &ContainerRow<'_>) -> sqlx::Result<String> {
-        sqlx::query_scalar(
+        sqlx::query(
             "INSERT INTO containers \
              (id, name, color, position, archived, source_kind, clickup_id, created_at, \
               updated_at) \
@@ -101,7 +101,9 @@ impl Store {
              name = excluded.name, color = excluded.color, position = excluded.position, \
              archived = excluded.archived, source_kind = excluded.source_kind, \
              updated_at = excluded.updated_at, deleted_at = NULL \
-             RETURNING id",
+             WHERE name IS NOT excluded.name OR color IS NOT excluded.color \
+             OR position IS NOT excluded.position OR archived IS NOT excluded.archived \
+             OR source_kind IS NOT excluded.source_kind OR deleted_at IS NOT NULL",
         )
         .bind(new_id())
         .bind(row.name)
@@ -112,14 +114,26 @@ impl Store {
         .bind(row.clickup_id)
         .bind(self.now_ms)
         .bind(self.now_ms)
+        .execute(&self.pool)
+        .await?;
+        self.id_of("containers", row.clickup_id).await
+    }
+
+    /// Block id of the row imported from `clickup_id`.
+    async fn id_of(&self, table: &str, clickup_id: &str) -> sqlx::Result<String> {
+        sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+            "SELECT id FROM {table} WHERE clickup_id = ?"
+        )))
+        .bind(clickup_id)
         .fetch_one(&self.pool)
         .await
     }
 
     pub async fn link_container_parent(&self, child: &str, parent: &str) -> sqlx::Result<()> {
         sqlx::query(
-            "UPDATE containers SET parent_id = (SELECT id FROM containers WHERE clickup_id = ?) \
-             WHERE clickup_id = ?",
+            "UPDATE containers SET parent_id = (SELECT id FROM containers WHERE clickup_id = ?1) \
+             WHERE clickup_id = ?2 \
+             AND parent_id IS NOT (SELECT id FROM containers WHERE clickup_id = ?1)",
         )
         .bind(parent)
         .bind(child)
@@ -129,7 +143,7 @@ impl Store {
     }
 
     pub async fn item(&self, row: &ItemRow<'_>) -> sqlx::Result<String> {
-        sqlx::query_scalar(
+        sqlx::query(
             "INSERT INTO items \
              (id, container_id, name, description, description_md, status, source_status, \
               start_at, due_at, time_estimate_ms, position, archived, closed_at, done_at, \
@@ -143,7 +157,15 @@ impl Store {
              time_estimate_ms = excluded.time_estimate_ms, position = excluded.position, \
              archived = excluded.archived, closed_at = excluded.closed_at, \
              done_at = excluded.done_at, updated_at = excluded.updated_at, deleted_at = NULL \
-             RETURNING id",
+             WHERE container_id IS NOT excluded.container_id OR name IS NOT excluded.name \
+             OR description IS NOT excluded.description \
+             OR description_md IS NOT excluded.description_md \
+             OR status IS NOT excluded.status OR source_status IS NOT excluded.source_status \
+             OR start_at IS NOT excluded.start_at OR due_at IS NOT excluded.due_at \
+             OR time_estimate_ms IS NOT excluded.time_estimate_ms \
+             OR position IS NOT excluded.position OR archived IS NOT excluded.archived \
+             OR closed_at IS NOT excluded.closed_at OR done_at IS NOT excluded.done_at \
+             OR deleted_at IS NOT NULL",
         )
         .bind(new_id())
         .bind(row.container_id)
@@ -162,14 +184,16 @@ impl Store {
         .bind(row.clickup_id)
         .bind(row.created_at)
         .bind(self.now_ms)
-        .fetch_one(&self.pool)
-        .await
+        .execute(&self.pool)
+        .await?;
+        self.id_of("items", row.clickup_id).await
     }
 
     pub async fn link_item_parent(&self, child: &str, parent: &str) -> sqlx::Result<()> {
         sqlx::query(
-            "UPDATE items SET parent_item_id = (SELECT id FROM items WHERE clickup_id = ?) \
-             WHERE clickup_id = ?",
+            "UPDATE items SET parent_item_id = (SELECT id FROM items WHERE clickup_id = ?1) \
+             WHERE clickup_id = ?2 \
+             AND parent_item_id IS NOT (SELECT id FROM items WHERE clickup_id = ?1)",
         )
         .bind(parent)
         .bind(child)
@@ -184,12 +208,16 @@ impl Store {
         fg: Option<&str>,
         bg: Option<&str>,
     ) -> sqlx::Result<String> {
-        sqlx::query_scalar(
+        sqlx::query(
             "INSERT INTO tags (id, name, color_fg, color_bg, created_at, updated_at) \
              VALUES (?, ?, ?, ?, ?, ?) \
-             ON CONFLICT (name) DO UPDATE SET color_fg = excluded.color_fg, \
-             color_bg = excluded.color_bg, updated_at = excluded.updated_at, deleted_at = NULL \
-             RETURNING id",
+             ON CONFLICT (name) DO UPDATE SET \
+             color_fg = COALESCE(excluded.color_fg, color_fg), \
+             color_bg = COALESCE(excluded.color_bg, color_bg), \
+             updated_at = excluded.updated_at, deleted_at = NULL \
+             WHERE color_fg IS NOT COALESCE(excluded.color_fg, color_fg) \
+             OR color_bg IS NOT COALESCE(excluded.color_bg, color_bg) \
+             OR deleted_at IS NOT NULL",
         )
         .bind(new_id())
         .bind(name)
@@ -197,41 +225,72 @@ impl Store {
         .bind(bg)
         .bind(self.now_ms)
         .bind(self.now_ms)
-        .fetch_one(&self.pool)
-        .await
+        .execute(&self.pool)
+        .await?;
+        sqlx::query_scalar("SELECT id FROM tags WHERE name = ?")
+            .bind(name)
+            .fetch_one(&self.pool)
+            .await
     }
 
-    /// Makes the item's tags exactly `tag_ids`.
+    /// Makes the item's tags exactly `tag_ids`; removed links are soft deleted.
     pub async fn replace_item_tags(&self, item_id: &str, tag_ids: &[String]) -> sqlx::Result<()> {
-        sqlx::query("DELETE FROM item_tags WHERE item_id = ?")
-            .bind(item_id)
-            .execute(&self.pool)
-            .await?;
-        for tag_id in tag_ids {
-            sqlx::query("INSERT OR IGNORE INTO item_tags (item_id, tag_id) VALUES (?, ?)")
-                .bind(item_id)
-                .bind(tag_id)
-                .execute(&self.pool)
-                .await?;
-        }
-        Ok(())
+        self.replace_links("item_tags", "item_id", "tag_id", item_id, tag_ids)
+            .await
     }
 
-    /// Makes the entry's tags exactly `tag_ids`.
+    /// Makes the entry's tags exactly `tag_ids`; removed links are soft deleted.
     pub async fn replace_entry_tags(&self, entry_id: &str, tags: &[String]) -> sqlx::Result<()> {
-        sqlx::query("DELETE FROM time_entry_tags WHERE time_entry_id = ?")
-            .bind(entry_id)
-            .execute(&self.pool)
-            .await?;
-        for tag_id in tags {
-            sqlx::query(
-                "INSERT OR IGNORE INTO time_entry_tags (time_entry_id, tag_id) VALUES (?, ?)",
-            )
-            .bind(entry_id)
-            .bind(tag_id)
+        self.replace_links("time_entry_tags", "time_entry_id", "tag_id", entry_id, tags)
+            .await
+    }
+
+    /// Upserts the live links of `owner` and soft deletes the others, leaving unchanged rows
+    /// alone so their `rev` stays put.
+    async fn replace_links(
+        &self,
+        table: &str,
+        owner_column: &str,
+        other_column: &str,
+        owner: &str,
+        others: &[String],
+    ) -> sqlx::Result<()> {
+        for other in others {
+            sqlx::query(sqlx::AssertSqlSafe(format!(
+                "INSERT INTO {table} ({owner_column}, {other_column}, updated_at) \
+                 VALUES (?, ?, ?) ON CONFLICT ({owner_column}, {other_column}) DO UPDATE SET \
+                 deleted_at = NULL, updated_at = excluded.updated_at \
+                 WHERE {table}.deleted_at IS NOT NULL"
+            )))
+            .bind(owner)
+            .bind(other)
+            .bind(self.now_ms)
             .execute(&self.pool)
             .await?;
         }
+        self.soft_delete_missing(table, owner_column, other_column, owner, others)
+            .await
+    }
+
+    /// Soft deletes the live rows of `owner` whose `key_column` is not in `keep`.
+    async fn soft_delete_missing(
+        &self,
+        table: &str,
+        owner_column: &str,
+        key_column: &str,
+        owner: &str,
+        keep: &[String],
+    ) -> sqlx::Result<()> {
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            "UPDATE {table} SET deleted_at = ?1, updated_at = ?1 \
+             WHERE {owner_column} = ?2 AND deleted_at IS NULL \
+             AND {key_column} NOT IN (SELECT value FROM json_each(?3))"
+        )))
+        .bind(self.now_ms)
+        .bind(owner)
+        .bind(serde_json::to_string(keep).unwrap_or_else(|_| "[]".into()))
+        .execute(&self.pool)
+        .await?;
         Ok(())
     }
 
@@ -246,13 +305,15 @@ impl Store {
     ) -> sqlx::Result<String> {
         let conflict = if authoritative {
             "DO UPDATE SET name = excluded.name, type = excluded.type, config = excluded.config, \
-             updated_at = excluded.updated_at, deleted_at = NULL"
+             updated_at = excluded.updated_at, deleted_at = NULL \
+             WHERE name IS NOT excluded.name OR type IS NOT excluded.type \
+             OR config IS NOT excluded.config OR deleted_at IS NOT NULL"
         } else {
-            "DO UPDATE SET clickup_id = clickup_id"
+            "DO NOTHING"
         };
-        sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        sqlx::query(sqlx::AssertSqlSafe(format!(
             "INSERT INTO field_defs (id, name, type, config, clickup_id, created_at, updated_at) \
-             VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (clickup_id) {conflict} RETURNING id"
+             VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (clickup_id) {conflict}"
         )))
         .bind(new_id())
         .bind(name)
@@ -261,24 +322,25 @@ impl Store {
         .bind(clickup_id)
         .bind(self.now_ms)
         .bind(self.now_ms)
-        .fetch_one(&self.pool)
-        .await
+        .execute(&self.pool)
+        .await?;
+        self.id_of("field_defs", clickup_id).await
     }
 
-    /// Makes the item's custom field values exactly `values` (raw JSON per field def id).
+    /// Makes the item's custom field values exactly `values` (raw JSON per field def id);
+    /// removed values are soft deleted and unchanged ones are left alone.
     pub async fn replace_field_values(
         &self,
         item_id: &str,
         values: &[(String, Value)],
     ) -> sqlx::Result<()> {
-        sqlx::query("DELETE FROM field_values WHERE item_id = ?")
-            .bind(item_id)
-            .execute(&self.pool)
-            .await?;
         for (field_def_id, value) in values {
             sqlx::query(
                 "INSERT INTO field_values (item_id, field_def_id, value, created_at, updated_at) \
-                 VALUES (?, ?, ?, ?, ?)",
+                 VALUES (?, ?, ?, ?, ?) ON CONFLICT (item_id, field_def_id) DO UPDATE SET \
+                 value = excluded.value, updated_at = excluded.updated_at, deleted_at = NULL \
+                 WHERE field_values.value IS NOT excluded.value \
+                 OR field_values.deleted_at IS NOT NULL",
             )
             .bind(item_id)
             .bind(field_def_id)
@@ -288,6 +350,51 @@ impl Store {
             .execute(&self.pool)
             .await?;
         }
+        let keep: Vec<String> = values.iter().map(|(id, _)| id.clone()).collect();
+        self.soft_delete_missing("field_values", "item_id", "field_def_id", item_id, &keep)
+            .await
+    }
+
+    /// Soft deletes the item's imported checklists (and their items) not in `keep`.
+    pub async fn retain_checklists(&self, item_id: &str, keep: &[String]) -> sqlx::Result<()> {
+        sqlx::query(
+            "UPDATE checklists SET deleted_at = ?1, updated_at = ?1 \
+             WHERE item_id = ?2 AND deleted_at IS NULL AND clickup_id IS NOT NULL \
+             AND clickup_id NOT IN (SELECT value FROM json_each(?3))",
+        )
+        .bind(self.now_ms)
+        .bind(item_id)
+        .bind(serde_json::to_string(keep).unwrap_or_else(|_| "[]".into()))
+        .execute(&self.pool)
+        .await?;
+        sqlx::query(
+            "UPDATE checklist_items SET deleted_at = ?1, updated_at = ?1 \
+             WHERE deleted_at IS NULL AND clickup_id IS NOT NULL AND checklist_id IN \
+             (SELECT id FROM checklists WHERE item_id = ?2 AND deleted_at IS NOT NULL)",
+        )
+        .bind(self.now_ms)
+        .bind(item_id)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    /// Soft deletes the checklist's imported items not in `keep`.
+    pub async fn retain_checklist_items(
+        &self,
+        checklist_id: &str,
+        keep: &[String],
+    ) -> sqlx::Result<()> {
+        sqlx::query(
+            "UPDATE checklist_items SET deleted_at = ?1, updated_at = ?1 \
+             WHERE checklist_id = ?2 AND deleted_at IS NULL AND clickup_id IS NOT NULL \
+             AND clickup_id NOT IN (SELECT value FROM json_each(?3))",
+        )
+        .bind(self.now_ms)
+        .bind(checklist_id)
+        .bind(serde_json::to_string(keep).unwrap_or_else(|_| "[]".into()))
+        .execute(&self.pool)
+        .await?;
         Ok(())
     }
 
@@ -298,13 +405,15 @@ impl Store {
         name: &str,
         position: f64,
     ) -> sqlx::Result<String> {
-        sqlx::query_scalar(
+        sqlx::query(
             "INSERT INTO checklists \
              (id, item_id, name, position, clickup_id, created_at, updated_at) \
              VALUES (?, ?, ?, ?, ?, ?, ?) \
              ON CONFLICT (clickup_id) DO UPDATE SET item_id = excluded.item_id, \
              name = excluded.name, position = excluded.position, \
-             updated_at = excluded.updated_at, deleted_at = NULL RETURNING id",
+             updated_at = excluded.updated_at, deleted_at = NULL \
+             WHERE item_id IS NOT excluded.item_id OR name IS NOT excluded.name \
+             OR position IS NOT excluded.position OR deleted_at IS NOT NULL",
         )
         .bind(new_id())
         .bind(item_id)
@@ -313,8 +422,9 @@ impl Store {
         .bind(clickup_id)
         .bind(self.now_ms)
         .bind(self.now_ms)
-        .fetch_one(&self.pool)
-        .await
+        .execute(&self.pool)
+        .await?;
+        self.id_of("checklists", clickup_id).await
     }
 
     pub async fn checklist_item(
@@ -331,7 +441,10 @@ impl Store {
              VALUES (?, ?, ?, ?, ?, ?, ?, ?) \
              ON CONFLICT (clickup_id) DO UPDATE SET checklist_id = excluded.checklist_id, \
              name = excluded.name, resolved = excluded.resolved, position = excluded.position, \
-             updated_at = excluded.updated_at, deleted_at = NULL",
+             updated_at = excluded.updated_at, deleted_at = NULL \
+             WHERE checklist_id IS NOT excluded.checklist_id OR name IS NOT excluded.name \
+             OR resolved IS NOT excluded.resolved OR position IS NOT excluded.position \
+             OR deleted_at IS NOT NULL",
         )
         .bind(new_id())
         .bind(checklist_id)
@@ -349,7 +462,8 @@ impl Store {
     pub async fn link_checklist_item_parent(&self, child: &str, parent: &str) -> sqlx::Result<()> {
         sqlx::query(
             "UPDATE checklist_items SET parent_id = \
-             (SELECT id FROM checklist_items WHERE clickup_id = ?) WHERE clickup_id = ?",
+             (SELECT id FROM checklist_items WHERE clickup_id = ?1) WHERE clickup_id = ?2 \
+             AND parent_id IS NOT (SELECT id FROM checklist_items WHERE clickup_id = ?1)",
         )
         .bind(parent)
         .bind(child)
@@ -365,7 +479,10 @@ impl Store {
              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) \
              ON CONFLICT (clickup_id) DO UPDATE SET item_id = excluded.item_id, \
              title = excluded.title, mime = excluded.mime, size = excluded.size, \
-             url = excluded.url, updated_at = excluded.updated_at, deleted_at = NULL",
+             url = excluded.url, updated_at = excluded.updated_at, deleted_at = NULL \
+             WHERE item_id IS NOT excluded.item_id OR title IS NOT excluded.title \
+             OR mime IS NOT excluded.mime OR size IS NOT excluded.size \
+             OR url IS NOT excluded.url OR deleted_at IS NOT NULL",
         )
         .bind(new_id())
         .bind(row.item_id)
@@ -382,13 +499,18 @@ impl Store {
     }
 
     pub async fn comment(&self, row: &CommentRow<'_>) -> sqlx::Result<String> {
-        sqlx::query_scalar(
+        sqlx::query(
             "INSERT INTO comments (id, item_id, parent_comment_id, author, text, rich, resolved, \
              clickup_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) \
              ON CONFLICT (clickup_id) DO UPDATE SET item_id = excluded.item_id, \
              parent_comment_id = excluded.parent_comment_id, author = excluded.author, \
              text = excluded.text, rich = excluded.rich, resolved = excluded.resolved, \
-             updated_at = excluded.updated_at, deleted_at = NULL RETURNING id",
+             updated_at = excluded.updated_at, deleted_at = NULL \
+             WHERE item_id IS NOT excluded.item_id \
+             OR parent_comment_id IS NOT excluded.parent_comment_id \
+             OR author IS NOT excluded.author OR text IS NOT excluded.text \
+             OR rich IS NOT excluded.rich OR resolved IS NOT excluded.resolved \
+             OR deleted_at IS NOT NULL",
         )
         .bind(new_id())
         .bind(row.item_id)
@@ -400,12 +522,13 @@ impl Store {
         .bind(row.clickup_id)
         .bind(row.created_at)
         .bind(self.now_ms)
-        .fetch_one(&self.pool)
-        .await
+        .execute(&self.pool)
+        .await?;
+        self.id_of("comments", row.clickup_id).await
     }
 
     pub async fn time_entry(&self, row: &EntryRow<'_>) -> sqlx::Result<String> {
-        sqlx::query_scalar(
+        sqlx::query(
             "INSERT INTO time_entries (id, item_id, start_at, end_at, duration_ms, description, \
              billable, source, clickup_id, created_at, updated_at) \
              VALUES (?, (SELECT id FROM items WHERE clickup_id = ?), ?, ?, ?, ?, ?, ?, ?, ?, ?) \
@@ -413,7 +536,11 @@ impl Store {
              start_at = excluded.start_at, end_at = excluded.end_at, \
              duration_ms = excluded.duration_ms, description = excluded.description, \
              billable = excluded.billable, source = excluded.source, \
-             updated_at = excluded.updated_at, deleted_at = NULL RETURNING id",
+             updated_at = excluded.updated_at, deleted_at = NULL \
+             WHERE item_id IS NOT excluded.item_id OR start_at IS NOT excluded.start_at \
+             OR end_at IS NOT excluded.end_at OR duration_ms IS NOT excluded.duration_ms \
+             OR description IS NOT excluded.description OR billable IS NOT excluded.billable \
+             OR source IS NOT excluded.source OR deleted_at IS NOT NULL",
         )
         .bind(new_id())
         .bind(row.task_clickup_id)
@@ -426,7 +553,8 @@ impl Store {
         .bind(row.clickup_id)
         .bind(row.created_at)
         .bind(self.now_ms)
-        .fetch_one(&self.pool)
-        .await
+        .execute(&self.pool)
+        .await?;
+        self.id_of("time_entries", row.clickup_id).await
     }
 }
