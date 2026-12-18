@@ -31,7 +31,10 @@ export function progress(items: CItem[]): { done: number; total: number } {
  * Null when the target is the item itself or one of its descendants.
  */
 export function moveTarget(
-  items: CItem[], id: string, parent: string | null, index: number,
+  items: CItem[],
+  id: string,
+  parent: string | null,
+  index: number,
 ): { parent_id: string | null; position: number } | null {
   for (let p = parent; p !== null;) {
     if (p === id) return null

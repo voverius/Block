@@ -1,7 +1,19 @@
 export type Action =
-  | 'create-task' | 'palette' | 'help' | 'undo' | 'toggle-sidebar' | 'clear-scope'
-  | 'go-calendar' | 'go-list'
-  | 'cal-day' | 'cal-4days' | 'cal-week' | 'cal-month' | 'cal-next' | 'cal-prev' | 'cal-today'
+  | 'create-task'
+  | 'palette'
+  | 'help'
+  | 'undo'
+  | 'toggle-sidebar'
+  | 'clear-scope'
+  | 'go-calendar'
+  | 'go-list'
+  | 'cal-day'
+  | 'cal-4days'
+  | 'cal-week'
+  | 'cal-month'
+  | 'cal-next'
+  | 'cal-prev'
+  | 'cal-today'
 
 export interface KeyInfo {
   key: string
@@ -14,9 +26,20 @@ export interface KeyInfo {
 }
 
 const PLAIN: Record<string, Action> = {
-  t: 'create-task', d: 'cal-day', '4': 'cal-4days', w: 'cal-week', m: 'cal-month',
-  arrowright: 'cal-next', j: 'cal-next', arrowleft: 'cal-prev', k: 'cal-prev', '.': 'cal-today',
-  c: 'go-calendar', l: 'go-list', '-': 'clear-scope', '?': 'help',
+  t: 'create-task',
+  d: 'cal-day',
+  '4': 'cal-4days',
+  w: 'cal-week',
+  m: 'cal-month',
+  arrowright: 'cal-next',
+  j: 'cal-next',
+  arrowleft: 'cal-prev',
+  k: 'cal-prev',
+  '.': 'cal-today',
+  c: 'go-calendar',
+  l: 'go-list',
+  '-': 'clear-scope',
+  '?': 'help',
 }
 
 export function resolveShortcut(e: KeyInfo): Action | null {
@@ -39,7 +62,9 @@ export function createBus() {
     emit: (a: Action) => subs.forEach((s) => s(a)),
     on(fn: (a: Action) => void) {
       subs.add(fn)
-      return () => { subs.delete(fn) }
+      return () => {
+        subs.delete(fn)
+      }
     },
   }
 }
@@ -49,18 +74,41 @@ export const calendarBus = createBus()
 
 export const keyInfo = (e: KeyboardEvent): KeyInfo => {
   const t = e.target as HTMLElement | null
-  const editable = !!t && (t.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(t.tagName))
-  return { key: e.key, ctrl: e.ctrlKey, meta: e.metaKey, alt: e.altKey, shift: e.shiftKey, editable }
+  const editable =
+    !!t && (t.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(t.tagName))
+  return {
+    key: e.key,
+    ctrl: e.ctrlKey,
+    meta: e.metaKey,
+    alt: e.altKey,
+    shift: e.shiftKey,
+    editable,
+  }
 }
 
 export const SHORTCUT_HELP: [string, string][] = [
-  ['T', 'Create task'], ['Ctrl K', 'Search and jump'], ['?', 'Keyboard shortcuts'],
-  ['D', 'Calendar: day'], ['4', 'Calendar: 4 days'], ['W', 'Calendar: week'],
-  ['M', 'Calendar: month'], ['J / Right', 'Next period'], ['K / Left', 'Previous period'],
-  ['.', 'Jump to today'], ['C', 'Calendar view'], ['L', 'List view'], ['-', 'Clear sidebar scope'],
-  ['Ctrl Z', 'Undo move, resize, delete'], ['Ctrl \\', 'Show or hide sidebar'], ['Esc', 'Close'],
-  ['Shift S', 'Task: status'], ['Shift D', 'Task: dates'], ['Shift L', 'Task: tags'],
-  ['Shift T', 'Task: add subtask'], ['Shift .', 'Task: start or stop timer'],
+  ['T', 'Create task'],
+  ['Ctrl K', 'Search and jump'],
+  ['?', 'Keyboard shortcuts'],
+  ['D', 'Calendar: day'],
+  ['4', 'Calendar: 4 days'],
+  ['W', 'Calendar: week'],
+  ['M', 'Calendar: month'],
+  ['J / Right', 'Next period'],
+  ['K / Left', 'Previous period'],
+  ['.', 'Jump to today'],
+  ['C', 'Calendar view'],
+  ['L', 'List view'],
+  ['-', 'Clear sidebar scope'],
+  ['Ctrl Z', 'Undo move, resize, delete'],
+  ['Ctrl \\', 'Show or hide sidebar'],
+  ['Esc', 'Close'],
+  ['Shift S', 'Task: status'],
+  ['Shift D', 'Task: dates'],
+  ['Shift L', 'Task: tags'],
+  ['Shift T', 'Task: add subtask'],
+  ['Shift .', 'Task: start or stop timer'],
   ['Ctrl Shift Up / Down', 'Task: previous or next task'],
-  ['Alt Shift .', 'Start or stop the timer'], ['Alt Shift ,', 'Resume the last timer entry'],
+  ['Alt Shift .', 'Start or stop the timer'],
+  ['Alt Shift ,', 'Resume the last timer entry'],
 ]

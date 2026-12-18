@@ -48,26 +48,54 @@ export function Checklist({ id, name, items }: Props) {
   return (
     <section className="checklist" aria-label={`Checklist ${name}`}>
       <div className="cl-head">
-        <Draft label="Checklist name" className="plain-input cl-title" value={name}
-          onCommit={(v) => v.trim() && void store.update('checklists', id, { name: v.trim() })} />
-        <span className="muted small" aria-label="Progress">{done}/{total}</span>
+        <Draft
+          label="Checklist name"
+          className="plain-input cl-title"
+          value={name}
+          onCommit={(v) => v.trim() && void store.update('checklists', id, { name: v.trim() })}
+        />
+        <span className="muted small" aria-label="Progress">
+          {done}/{total}
+        </span>
         <span className="spacer" />
-        <button className="icon-btn" aria-label={`Delete checklist ${name}`}
-          onClick={() => void store.remove('checklists', id)}><X size={13} /></button>
+        <button
+          className="icon-btn"
+          aria-label={`Delete checklist ${name}`}
+          onClick={() => void store.remove('checklists', id)}
+        >
+          <X size={13} />
+        </button>
       </div>
       {total > 0 && (
-        <div className="bar" role="progressbar" aria-valuemin={0} aria-valuemax={total}
-          aria-valuenow={done}>
+        <div
+          className="bar"
+          role="progressbar"
+          aria-valuemin={0}
+          aria-valuemax={total}
+          aria-valuenow={done}
+        >
           <span style={{ width: `${(done / total) * 100}%` }} />
         </div>
       )}
       <ul className="plain">
         {rows.map(({ item: i, depth }) => (
-          <li key={i.id}
-            className={`cl-row${over?.id === i.id ? ` over-${over.zone}` : ''}${drag === i.id ? ' dragging' : ''}`}
-            style={{ paddingLeft: depth * 20 }} draggable
-            onDragStart={(e) => { setDrag(i.id); e.dataTransfer.effectAllowed = 'move' }}
-            onDragEnd={() => { setDrag(null); setOver(null) }}
+          <li
+            key={i.id}
+            className={
+              'cl-row' +
+              (over?.id === i.id ? ` over-${over.zone}` : '') +
+              (drag === i.id ? ' dragging' : '')
+            }
+            style={{ paddingLeft: depth * 20 }}
+            draggable
+            onDragStart={(e) => {
+              setDrag(i.id)
+              e.dataTransfer.effectAllowed = 'move'
+            }}
+            onDragEnd={() => {
+              setDrag(null)
+              setOver(null)
+            }}
             onDragOver={(e) => {
               if (!drag) return
               e.preventDefault()
@@ -75,26 +103,53 @@ export function Checklist({ id, name, items }: Props) {
               const f = (e.clientY - r.top) / r.height
               setOver({ id: i.id, zone: f < 0.3 ? 'before' : f > 0.7 ? 'after' : 'into' })
             }}
-            onDrop={(e) => { e.preventDefault(); if (over) drop(i, over.zone); setDrag(null); setOver(null) }}>
-            <span className="grip" aria-hidden="true">⠿</span>
-            <input type="checkbox" aria-label={`Done: ${i.name}`} checked={!!i.resolved}
-              onChange={(e) => void store.update('checklist_items', i.id,
-                { resolved: e.target.checked ? 1 : 0 })} />
-            <Draft label={`Checklist item ${i.name}`} className="grow plain-input"
-              value={i.name} onKeyDownCapture={(e) => {
+            onDrop={(e) => {
+              e.preventDefault()
+              if (over) drop(i, over.zone)
+              setDrag(null)
+              setOver(null)
+            }}
+          >
+            <span className="grip" aria-hidden="true">
+              ⠿
+            </span>
+            <input
+              type="checkbox"
+              aria-label={`Done: ${i.name}`}
+              checked={!!i.resolved}
+              onChange={(e) =>
+                void store.update('checklist_items', i.id, { resolved: e.target.checked ? 1 : 0 })
+              }
+            />
+            <Draft
+              label={`Checklist item ${i.name}`}
+              className="grow plain-input"
+              value={i.name}
+              onKeyDownCapture={(e) => {
                 if (e.key !== 'Tab') return
                 e.preventDefault()
                 if (e.shiftKey) outdent(i)
                 else indent(i)
               }}
-              onCommit={(v) => v.trim() && void store.update('checklist_items', i.id, { name: v.trim() })} />
-            <button className="icon-btn" aria-label={`Delete ${i.name}`}
-              onClick={() => void store.remove('checklist_items', i.id)}><X size={13} /></button>
+              onCommit={(v) =>
+                v.trim() && void store.update('checklist_items', i.id, { name: v.trim() })
+              }
+            />
+            <button
+              className="icon-btn"
+              aria-label={`Delete ${i.name}`}
+              onClick={() => void store.remove('checklist_items', i.id)}
+            >
+              <X size={13} />
+            </button>
           </li>
         ))}
       </ul>
-      <AddLine label="New item" button="Add item"
-        onAdd={(n) => store.createChecklistItem(id, n, null)} />
+      <AddLine
+        label="New item"
+        button="Add item"
+        onAdd={(n) => store.createChecklistItem(id, n, null)}
+      />
     </section>
   )
 }

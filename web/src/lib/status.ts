@@ -30,6 +30,9 @@ export function advance(s: Status): Status | null {
 /** The check button: complete, or reopen a complete task as to do. */
 export const toggleComplete = (s: Status): Status => (s === 'complete' ? 'todo' : 'complete')
 
-export function statusStamps(s: Status, now: number): { closed_at: number | null; done_at: number | null } {
+export function statusStamps(
+  s: Status,
+  now: number,
+): { closed_at: number | null; done_at: number | null } {
   return { closed_at: isClosed(s) ? now : null, done_at: s === 'complete' ? now : null }
 }

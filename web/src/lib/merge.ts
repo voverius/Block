@@ -6,7 +6,8 @@ interface Stamp {
 
 /** Last writer wins by updated_at; the server wins ties. */
 export function mergeRow<T extends Stamp>(
-  local: T | undefined, remote: T,
+  local: T | undefined,
+  remote: T,
 ): { row: T; remoteWon: boolean } {
   if (!local || remote.updated_at >= local.updated_at) return { row: remote, remoteWon: true }
   return { row: local, remoteWon: false }

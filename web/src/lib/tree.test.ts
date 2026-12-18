@@ -1,13 +1,29 @@
 import { describe, expect, it } from 'vitest'
 import {
-  archivedIds, buildContainerTree, containerLabel, containerPath, descendantIds, liveContainerIds,
-  openCounts, planMove, spaceOf,
+  archivedIds,
+  buildContainerTree,
+  containerLabel,
+  containerPath,
+  descendantIds,
+  liveContainerIds,
+  openCounts,
+  planMove,
+  spaceOf,
 } from './tree'
 import type { Container } from './types'
 
 const c = (id: string, parent: string | null, extra: Partial<Container> = {}): Container => ({
-  id, parent_id: parent, name: id, color: null, position: 0, archived: 0, source_kind: null,
-  created_at: 1, updated_at: 1, deleted_at: null, ...extra,
+  id,
+  parent_id: parent,
+  name: id,
+  color: null,
+  position: 0,
+  archived: 0,
+  source_kind: null,
+  created_at: 1,
+  updated_at: 1,
+  deleted_at: null,
+  ...extra,
 })
 const all = [c('w', null, { color: '#111111' }), c('f', 'w'), c('l', 'f'), c('s', null)]
 
@@ -30,26 +46,41 @@ describe('container tree', () => {
   })
   it('keeps the import order when positions tie, whatever the names', () => {
     const list = [
-      c('0192-b', null, { name: 'Sabbath' }), c('0192-a', null, { name: 'Work' }),
+      c('0192-b', null, { name: 'Sabbath' }),
+      c('0192-a', null, { name: 'Work' }),
       c('0192-c', null, { name: 'Personal' }),
     ]
     expect(buildContainerTree(list, false).map((n) => n.container.name)).toEqual([
-      'Work', 'Sabbath', 'Personal',
+      'Work',
+      'Sabbath',
+      'Personal',
     ])
   })
   it('puts folders before lists inside a space, as the ClickUp sidebar does', () => {
     const list = [
-      c('sp', null), c('list1', 'sp', { position: 1, source_kind: 'list' }),
-      c('fold', 'sp', { position: 2, source_kind: 'folder' }), c('inner', 'fold'),
-      c('bare', 'sp', { position: 3 }), c('kids', 'sp', { position: 4 }), c('k1', 'kids'),
+      c('sp', null),
+      c('list1', 'sp', { position: 1, source_kind: 'list' }),
+      c('fold', 'sp', { position: 2, source_kind: 'folder' }),
+      c('inner', 'fold'),
+      c('bare', 'sp', { position: 3 }),
+      c('kids', 'sp', { position: 4 }),
+      c('k1', 'kids'),
     ]
-    expect(buildContainerTree(list, false)[0]?.children.map((n) => n.container.id))
-      .toEqual(['fold', 'kids', 'list1', 'bare'])
+    expect(buildContainerTree(list, false)[0]?.children.map((n) => n.container.id)).toEqual([
+      'fold',
+      'kids',
+      'list1',
+      'bare',
+    ])
   })
   it('nests, sorts by position then id, hides archived and deleted', () => {
     const list = [
-      c('b', null, { position: 2 }), c('a', null, { position: 2 }), c('z', null, { position: 1 }),
-      c('a1', 'a', { archived: 1 }), c('a2', 'a'), c('gone', 'a', { deleted_at: 5 }),
+      c('b', null, { position: 2 }),
+      c('a', null, { position: 2 }),
+      c('z', null, { position: 1 }),
+      c('a1', 'a', { archived: 1 }),
+      c('a2', 'a'),
+      c('gone', 'a', { deleted_at: 5 }),
     ]
     const t = buildContainerTree(list, false)
     expect(t.map((n) => n.container.id)).toEqual(['z', 'a', 'b'])
@@ -71,8 +102,11 @@ describe('sidebar helpers', () => {
   const t = (id: string, parent: string | null, position: number, extra: Partial<Container> = {}) =>
     c(id, parent, { position, ...extra })
   const tree = [
-    t('w', null, 1), t('p', null, 2), t('f', 'w', 1, { source_kind: 'folder' }),
-    t('l1', 'f', 1, { source_kind: 'list' }), t('l2', 'f', 2, { source_kind: 'list' }),
+    t('w', null, 1),
+    t('p', null, 2),
+    t('f', 'w', 1, { source_kind: 'folder' }),
+    t('l1', 'f', 1, { source_kind: 'list' }),
+    t('l2', 'f', 2, { source_kind: 'list' }),
     t('l3', 'w', 2, { source_kind: 'list' }),
   ]
   const patch = (r: ReturnType<typeof planMove>) =>
@@ -86,8 +120,7 @@ describe('sidebar helpers', () => {
     expect(patch(planMove(tree, 'l3', 'f', 'inside'))).toEqual({ l3: ['f', 3] })
   })
   it('moves between parents and renumbers the target siblings', () => {
-    expect(patch(planMove(tree, 'l1', 'l3', 'before')))
-      .toEqual({ l1: ['w', 2], l3: ['w', 3] })
+    expect(patch(planMove(tree, 'l1', 'l3', 'before'))).toEqual({ l1: ['w', 2], l3: ['w', 3] })
   })
   it('keeps spaces at the top and lists out of the top level', () => {
     expect(planMove(tree, 'w', 'p', 'inside')).toBeNull()
@@ -103,12 +136,22 @@ describe('sidebar helpers', () => {
   })
 
   it('counts open tasks per container', () => {
-    const it = (id: string, container_id: string, status: string, extra = {}) =>
-      ({ id, container_id, status, archived: 0, deleted_at: null, ...extra })
+    const it = (id: string, container_id: string, status: string, extra = {}) => ({
+      id,
+      container_id,
+      status,
+      archived: 0,
+      deleted_at: null,
+      ...extra,
+    })
     const m = openCounts([
-      it('a', 'l1', 'todo'), it('b', 'l1', 'in_progress'), it('c', 'l1', 'complete'),
-      it('d', 'l1', 'cancelled'), it('e', 'l2', 'todo', { archived: 1 }),
-      it('f', 'l2', 'todo', { deleted_at: 5 }), it('g', 'l3', 'todo'),
+      it('a', 'l1', 'todo'),
+      it('b', 'l1', 'in_progress'),
+      it('c', 'l1', 'complete'),
+      it('d', 'l1', 'cancelled'),
+      it('e', 'l2', 'todo', { archived: 1 }),
+      it('f', 'l2', 'todo', { deleted_at: 5 }),
+      it('g', 'l3', 'todo'),
     ])
     expect(m.get('l1')).toBe(2)
     expect(m.get('l2')).toBeUndefined()

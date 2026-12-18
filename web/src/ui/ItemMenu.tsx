@@ -12,10 +12,11 @@ const actions = makeActions(store)
 
 export const itemLink = (id: string) => `${window.location.origin}/?task=${id}`
 
-
 type Mode = { kind: 'menu' | 'rename' | 'move'; x: number; y: number; item: Item }
 
-const copy = (text: string) => { void navigator.clipboard?.writeText(text) }
+const copy = (text: string) => {
+  void navigator.clipboard?.writeText(text)
+}
 
 /** Right-click and "..." menu for a task, shared by the calendar, panel and list. */
 export function useItemMenu(): {
@@ -36,36 +37,78 @@ export function useItemMenu(): {
   if (mode?.kind === 'menu') {
     const { item, x, y } = mode
     const items: MenuItem[] = [
-      { label: 'Rename', icon: <Pencil size={14} />, onClick: () => setMode({ ...mode, kind: 'rename' }) },
-      { label: 'Move to…', icon: <FolderInput size={14} />,
-        onClick: () => setMode({ ...mode, kind: 'move' }) },
-      { label: 'Duplicate', icon: <Copy size={14} />, onClick: () => void actions.duplicateItem(item.id) },
+      {
+        label: 'Rename',
+        icon: <Pencil size={14} />,
+        onClick: () => setMode({ ...mode, kind: 'rename' }),
+      },
+      {
+        label: 'Move to…',
+        icon: <FolderInput size={14} />,
+        onClick: () => setMode({ ...mode, kind: 'move' }),
+      },
+      {
+        label: 'Duplicate',
+        icon: <Copy size={14} />,
+        onClick: () => void actions.duplicateItem(item.id),
+      },
       { label: 'Remind me', icon: <Bell size={14} />, onClick: () => remind(item) },
-      { label: 'Unschedule', icon: <CalendarX size={14} />, sep: true,
+      {
+        label: 'Unschedule',
+        icon: <CalendarX size={14} />,
+        sep: true,
         disabled: item.start_at === null && item.due_at === null,
-        onClick: () => void actions.unschedule(item.id) },
-      { label: 'Archive', icon: <Archive size={14} />, onClick: () => void actions.archiveItem(item.id) },
-      { label: 'Delete', icon: <Trash2 size={14} />, danger: true,
-        onClick: () => void actions.deleteItem(item.id) },
+        onClick: () => void actions.unschedule(item.id),
+      },
+      {
+        label: 'Archive',
+        icon: <Archive size={14} />,
+        onClick: () => void actions.archiveItem(item.id),
+      },
+      {
+        label: 'Delete',
+        icon: <Trash2 size={14} />,
+        danger: true,
+        onClick: () => void actions.deleteItem(item.id),
+      },
     ]
     node = (
-      <ContextMenu x={x} y={y} items={items} onClose={close} chips={[
-        { label: 'Copy link', onClick: () => copy(itemLink(item.id)) },
-        { label: 'Copy ID', onClick: () => copy(item.id) },
-        { label: 'New tab', onClick: () => window.open(itemLink(item.id), '_blank', 'noopener') },
-      ]} />
+      <ContextMenu
+        x={x}
+        y={y}
+        items={items}
+        onClose={close}
+        chips={[
+          { label: 'Copy link', onClick: () => copy(itemLink(item.id)) },
+          { label: 'Copy ID', onClick: () => copy(item.id) },
+          { label: 'New tab', onClick: () => window.open(itemLink(item.id), '_blank', 'noopener') },
+        ]}
+      />
     )
   } else if (mode?.kind === 'rename') {
     node = (
-      <TextPopover x={mode.x} y={mode.y} title="Rename task" initial={mode.item.name}
-        confirm="Rename" onClose={close}
-        onSubmit={(v) => void actions.renameItem(mode.item.id, v)} />
+      <TextPopover
+        x={mode.x}
+        y={mode.y}
+        title="Rename task"
+        initial={mode.item.name}
+        confirm="Rename"
+        onClose={close}
+        onSubmit={(v) => void actions.renameItem(mode.item.id, v)}
+      />
     )
   } else if (mode?.kind === 'move') {
     node = (
-      <Picker<Container> x={mode.x} y={mode.y} title="Move to" options={targets}
-        label={(c) => containerLabel(targets, c.id)} dot={(c) => c.color ?? undefined}
-        onClose={close} onPick={(c) => void actions.moveItem(mode.item.id, c.id)} />
+      <Picker<Container>
+        x={mode.x}
+        y={mode.y}
+        title="Move to"
+        options={targets}
+        label={(c) => containerLabel(targets, c.id)}
+        dot={(c) => c.color ?? undefined}
+        onClose={close}
+        onPick={(c) => void actions.moveItem(mode.item.id, c.id)}
+      />
     )
   }
   return { open: (item, x, y) => setMode({ kind: 'menu', x, y, item }), node }

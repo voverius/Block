@@ -19,7 +19,10 @@ export const startSync = () => syncer.start(store.subscribe)
 
 export function useSyncStatus(): SyncStatus {
   const s = useSyncExternalStore(
-    (fn) => { listeners.add(fn); return () => listeners.delete(fn) },
+    (fn) => {
+      listeners.add(fn)
+      return () => listeners.delete(fn)
+    },
     () => status,
   )
   const pending = useLiveQuery(() => db.outbox.count(), [], s.pending)
@@ -29,7 +32,10 @@ export function useSyncStatus(): SyncStatus {
     const down = () => setOnline(false)
     window.addEventListener('online', up)
     window.addEventListener('offline', down)
-    return () => { window.removeEventListener('online', up); window.removeEventListener('offline', down) }
+    return () => {
+      window.removeEventListener('online', up)
+      window.removeEventListener('offline', down)
+    }
   }, [])
   return { ...s, pending, state: !online ? 'offline' : s.state }
 }
@@ -67,7 +73,13 @@ export function usePersisted<T>(key: string, initial: T): [T, (v: T) => void] {
       return initial
     }
   })
-  return [v, (next: T) => { setV(next); localStorage.setItem(key, JSON.stringify(next)) }]
+  return [
+    v,
+    (next: T) => {
+      setV(next)
+      localStorage.setItem(key, JSON.stringify(next))
+    },
+  ]
 }
 
 export const useContainers = () => useLiveQuery(() => db.containers.toArray(), [], [])

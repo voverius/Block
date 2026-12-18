@@ -11,8 +11,7 @@ export const NO_FILTERS: ViewFilters = { lists: null, statuses: null }
 
 const active = (v: unknown[] | null): v is unknown[] => v !== null && v.length > 0
 
-export const filterCount = (f: ViewFilters) =>
-  Number(active(f.lists)) + Number(active(f.statuses))
+export const filterCount = (f: ViewFilters) => Number(active(f.lists)) + Number(active(f.statuses))
 
 /** Predicate for items passing every active filter (locations include their contents). */
 export function matchesFilters(f: ViewFilters, containers: Container[]) {

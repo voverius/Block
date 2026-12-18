@@ -1,11 +1,21 @@
 import { store as defaultStore, type Store } from './store'
 import {
-  DEFAULT_RULE, futureOccurrences, occurrenceId, planCompletion, type RecurrenceRule,
+  DEFAULT_RULE,
+  futureOccurrences,
+  occurrenceId,
+  planCompletion,
+  type RecurrenceRule,
 } from '../lib/recurrence'
 import { dueReminders, type Reminder, type ReminderSpec } from '../lib/reminders'
 import { statusStamps } from '../lib/status'
 import {
-  planResume, planStart, planToggle, runningEntries, stopEntry, type StartOpts, type StartPlan,
+  planResume,
+  planStart,
+  planToggle,
+  runningEntries,
+  stopEntry,
+  type StartOpts,
+  type StartPlan,
 } from '../lib/timer'
 import type { Item, Recurrence, TimeEntry } from '../lib/types'
 import { uuidv7 } from '../lib/uuid'
@@ -71,17 +81,28 @@ export function makeTracking(store: Store, newId: () => string = uuidv7) {
     for (const name of wanted) {
       let tag = await db.tags.where('name').equals(name).first()
       if (!tag || tag.deleted_at !== null) {
-        tag = { id: tag?.id ?? newId(), name, color_fg: tag?.color_fg ?? null,
-          color_bg: tag?.color_bg ?? null, created_at: tag?.created_at ?? t, updated_at: t,
-          deleted_at: null }
+        tag = {
+          id: tag?.id ?? newId(),
+          name,
+          color_fg: tag?.color_fg ?? null,
+          color_bg: tag?.color_bg ?? null,
+          created_at: tag?.created_at ?? t,
+          updated_at: t,
+          deleted_at: null,
+        }
         await put('tags', [tag])
       }
       const old = links.find((l) => l.tag_id === tag.id)
       if (!old || old.deleted_at !== null) {
-        await put('time_entry_tags', [{
-          time_entry_id: entryId, tag_id: tag.id, created_at: old?.created_at ?? t,
-          updated_at: t, deleted_at: null,
-        }])
+        await put('time_entry_tags', [
+          {
+            time_entry_id: entryId,
+            tag_id: tag.id,
+            created_at: old?.created_at ?? t,
+            updated_at: t,
+            deleted_at: null,
+          },
+        ])
       }
     }
     const tags = await db.tags.toArray()
@@ -96,9 +117,17 @@ export function makeTracking(store: Store, newId: () => string = uuidv7) {
   async function addEntry(p: EntryInput): Promise<TimeEntry> {
     const t = now()
     const e: TimeEntry = {
-      id: newId(), item_id: p.item_id, start_at: p.start, end_at: p.end,
-      duration_ms: Math.max(0, p.end - p.start), description: p.description || null,
-      billable: p.billable ?? 0, source: 'manual', created_at: t, updated_at: t, deleted_at: null,
+      id: newId(),
+      item_id: p.item_id,
+      start_at: p.start,
+      end_at: p.end,
+      duration_ms: Math.max(0, p.end - p.start),
+      description: p.description || null,
+      billable: p.billable ?? 0,
+      source: 'manual',
+      created_at: t,
+      updated_at: t,
+      deleted_at: null,
     }
     await put('time_entries', [e])
     if (p.tags?.length) await setTags(e.id, p.tags)
@@ -112,7 +141,8 @@ export function makeTracking(store: Store, newId: () => string = uuidv7) {
     const end = p.end === undefined ? cur.end_at : p.end
     await store.update('time_entries', id, {
       item_id: p.item_id === undefined ? cur.item_id : p.item_id,
-      start_at: start, end_at: end,
+      start_at: start,
+      end_at: end,
       duration_ms: end === null ? null : Math.max(0, end - start),
       description: p.description === undefined ? cur.description : p.description || null,
       billable: p.billable ?? cur.billable,
@@ -131,10 +161,13 @@ export function makeTracking(store: Store, newId: () => string = uuidv7) {
   }
 
   async function entryTags(entryId: string): Promise<string[]> {
-    const links = (await db.time_entry_tags.where('time_entry_id').equals(entryId).toArray())
-      .filter((l) => l.deleted_at === null)
+    const links = (
+      await db.time_entry_tags.where('time_entry_id').equals(entryId).toArray()
+    ).filter((l) => l.deleted_at === null)
     const tags = await db.tags.toArray()
-    return links.map((l) => tags.find((t) => t.id === l.tag_id)?.name).filter((n): n is string => !!n)
+    return links
+      .map((l) => tags.find((t) => t.id === l.tag_id)?.name)
+      .filter((n): n is string => !!n)
   }
 
   // Recurrence
@@ -142,8 +175,9 @@ export function makeTracking(store: Store, newId: () => string = uuidv7) {
   const readRule = (r: Recurrence): RecurrenceRule => ({ ...DEFAULT_RULE, ...(r.rule as object) })
 
   async function recurrenceOf(itemId: string): Promise<Recurrence | undefined> {
-    return (await db.recurrences.where('item_id').equals(itemId).toArray())
-      .find((r) => r.deleted_at === null)
+    return (await db.recurrences.where('item_id').equals(itemId).toArray()).find(
+      (r) => r.deleted_at === null,
+    )
   }
 
   /** The series' head task carries the rule; a task inside a series is never its own series. */
@@ -153,11 +187,18 @@ export function makeTracking(store: Store, newId: () => string = uuidv7) {
     const t = now()
     const cur = await recurrenceOf(itemId)
     const anchor = item.start_at ?? item.due_at ?? t
-    await put('recurrences', [{
-      id: cur?.id ?? newId(), item_id: itemId, rule, anchor_at: cur ? cur.anchor_at : anchor,
-      generated: cur?.generated ?? 0, created_at: cur?.created_at ?? t, updated_at: t,
-      deleted_at: null,
-    }])
+    await put('recurrences', [
+      {
+        id: cur?.id ?? newId(),
+        item_id: itemId,
+        rule,
+        anchor_at: cur ? cur.anchor_at : anchor,
+        generated: cur?.generated ?? 0,
+        created_at: cur?.created_at ?? t,
+        updated_at: t,
+        deleted_at: null,
+      },
+    ])
   }
 
   async function clearRecurrence(itemId: string) {
@@ -170,13 +211,19 @@ export function makeTracking(store: Store, newId: () => string = uuidv7) {
     if (!cur) return
     const t = now()
     const plan = planCompletion({
-      rule: readRule(cur), generated: cur.generated, anchorAt: cur.anchor_at, item,
-      completedAt: item.done_at ?? t, seriesId: cur.id,
+      rule: readRule(cur),
+      generated: cur.generated,
+      anchorAt: cur.anchor_at,
+      item,
+      completedAt: item.done_at ?? t,
+      seriesId: cur.id,
     })
     if (plan.kind === 'end') return
     if (plan.kind === 'reopen') {
       await store.update('items', item.id, {
-        status: plan.status, ...statusStamps(plan.status, t), start_at: plan.start_at,
+        status: plan.status,
+        ...statusStamps(plan.status, t),
+        start_at: plan.start_at,
         due_at: plan.due_at,
       })
       await put('recurrences', [{ ...cur, generated: plan.generated, updated_at: t }])
@@ -188,20 +235,40 @@ export function makeTracking(store: Store, newId: () => string = uuidv7) {
   }
 
   async function cloneItem(
-    from: Item, id: string, start: number | null, due: number | null,
+    from: Item,
+    id: string,
+    start: number | null,
+    due: number | null,
   ): Promise<Item> {
     const t = now()
     const copy: Item = {
-      ...from, id, status: 'todo', source_status: null, start_at: start, due_at: due,
-      closed_at: null, done_at: null, position: t, created_at: t, updated_at: t, deleted_at: null,
+      ...from,
+      id,
+      status: 'todo',
+      source_status: null,
+      start_at: start,
+      due_at: due,
+      closed_at: null,
+      done_at: null,
+      position: t,
+      created_at: t,
+      updated_at: t,
+      deleted_at: null,
     }
     await put('items', [copy])
-    const links = (await db.item_tags.where('item_id').equals(from.id).toArray())
-      .filter((l) => l.deleted_at === null)
+    const links = (await db.item_tags.where('item_id').equals(from.id).toArray()).filter(
+      (l) => l.deleted_at === null,
+    )
     if (links.length) {
-      await put('item_tags', links.map((l) => ({
-        ...l, item_id: id, created_at: t, updated_at: t,
-      })))
+      await put(
+        'item_tags',
+        links.map((l) => ({
+          ...l,
+          item_id: id,
+          created_at: t,
+          updated_at: t,
+        })),
+      )
     }
     return copy
   }
@@ -216,13 +283,22 @@ export function makeTracking(store: Store, newId: () => string = uuidv7) {
       const headAt = head.start_at ?? head.due_at
       if (headAt === null) continue
       const times = futureOccurrences({
-        rule: readRule(s), anchorAt: s.anchor_at, headAt, generated: s.generated, from, to,
+        rule: readRule(s),
+        anchorAt: s.anchor_at,
+        headAt,
+        generated: s.generated,
+        from,
+        to,
       })
       for (const at of times) {
         if (await db.items.get(occurrenceId(s.id, at))) continue
         const delta = at - headAt
         out.push({
-          key: `${s.id}|${at}`, seriesId: s.id, headId: head.id, at, name: head.name,
+          key: `${s.id}|${at}`,
+          seriesId: s.id,
+          headId: head.id,
+          at,
+          name: head.name,
           start_at: head.start_at === null ? null : head.start_at + delta,
           due_at: head.due_at === null ? null : head.due_at + delta,
         })
@@ -246,9 +322,16 @@ export function makeTracking(store: Store, newId: () => string = uuidv7) {
     const item = itemId ? await db.items.get(itemId) : undefined
     const kind = spec.kind ?? 'at'
     const r: Reminder = {
-      id: newId(), item_id: itemId, title: spec.title ?? item?.name ?? 'Reminder', kind,
-      at_ms: kind === 'at' ? (spec.at ?? t) : null, offset_ms: spec.offset ?? 0, fired_at: null,
-      created_at: t, updated_at: t, deleted_at: null,
+      id: newId(),
+      item_id: itemId,
+      title: spec.title ?? item?.name ?? 'Reminder',
+      kind,
+      at_ms: kind === 'at' ? (spec.at ?? t) : null,
+      offset_ms: spec.offset ?? 0,
+      fired_at: null,
+      created_at: t,
+      updated_at: t,
+      deleted_at: null,
     }
     await put('reminders', [r])
     return r
@@ -263,7 +346,10 @@ export function makeTracking(store: Store, newId: () => string = uuidv7) {
     const items = new Map((await db.items.toArray()).map((i) => [i.id, i]))
     const due = dueReminders(await db.reminders.toArray(), items, now())
     if (due.length) {
-      await put('reminders', due.map((r) => ({ ...r, fired_at: now(), updated_at: now() })))
+      await put(
+        'reminders',
+        due.map((r) => ({ ...r, fired_at: now(), updated_at: now() })),
+      )
     }
     return due.map((r) => ({ ...r, itemName: (r.item_id && items.get(r.item_id)?.name) || null }))
   }
@@ -276,9 +362,28 @@ export function makeTracking(store: Store, newId: () => string = uuidv7) {
   }
 
   return {
-    startTimer, stopTimer, toggleTimer, setEntryTags: setTags, resumeLast, resumeEntry, addEntry, editEntry, deleteEntry,
-    setRunningStart, entryTags, setRecurrence, clearRecurrence, recurrenceOf, readRule, ghosts,
-    materialise, createReminder, deleteReminder, takeDueReminders, onComplete, register,
+    startTimer,
+    stopTimer,
+    toggleTimer,
+    setEntryTags: setTags,
+    resumeLast,
+    resumeEntry,
+    addEntry,
+    editEntry,
+    deleteEntry,
+    setRunningStart,
+    entryTags,
+    setRecurrence,
+    clearRecurrence,
+    recurrenceOf,
+    readRule,
+    ghosts,
+    materialise,
+    createReminder,
+    deleteReminder,
+    takeDueReminders,
+    onComplete,
+    register,
   }
 }
 

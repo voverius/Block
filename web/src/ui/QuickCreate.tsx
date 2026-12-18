@@ -9,7 +9,11 @@ import { ChevronDown, ListChecks } from './icons'
 
 const actions = makeActions(store)
 
-export interface Range { start: number; end: number; allDay: boolean }
+export interface Range {
+  start: number
+  end: number
+  allDay: boolean
+}
 
 interface Props {
   x: number
@@ -30,8 +34,10 @@ export function QuickCreate({ x, y, range, selected, onClose, onCreated, onNotic
     const ok = liveContainerIds(containers)
     return containers.filter((c) => ok.has(c.id) && !c.archived)
   }, [containers])
-  const pick = [selected, last].find((id) => id && live.some((c) => c.id === id)) ??
-    (live.find((c) => c.parent_id !== null) ?? live[0])?.id ?? ''
+  const pick =
+    [selected, last].find((id) => id && live.some((c) => c.id === id)) ??
+    (live.find((c) => c.parent_id !== null) ?? live[0])?.id ??
+    ''
   const [chosen, setTarget] = useState('')
   const target = live.some((c) => c.id === chosen) ? chosen : pick
   const [name, setName] = useState('')
@@ -41,10 +47,17 @@ export function QuickCreate({ x, y, range, selected, onClose, onCreated, onNotic
   const top = Math.max(4, Math.min(y, window.innerHeight - 150))
 
   const submit = async () => {
-    if (!target) { onNotice('Create a space and a list in the sidebar first.'); onClose(); return }
+    if (!target) {
+      onNotice('Create a space and a list in the sidebar first.')
+      onClose()
+      return
+    }
     const title = name.trim() || 'New task'
-    const item = await actions.createTask(target, title,
-      range ? { start_at: range.start, due_at: range.end } : undefined)
+    const item = await actions.createTask(
+      target,
+      title,
+      range ? { start_at: range.start, due_at: range.end } : undefined,
+    )
     setLast(target)
     onClose()
     onCreated?.(item.id, target)
@@ -53,39 +66,76 @@ export function QuickCreate({ x, y, range, selected, onClose, onCreated, onNotic
   return (
     <>
       <div className="qc-scrim" onMouseDown={onClose} />
-      <form className="cm pop qc" style={{ left, top }} aria-label="New task" onSubmit={(e) => {
-        e.preventDefault()
-        void submit()
-      }}>
-        <input autoFocus placeholder="Task name" aria-label="Task name" value={name}
-          onChange={(e) => setName(e.target.value)} />
+      <form
+        className="cm pop qc"
+        style={{ left, top }}
+        aria-label="New task"
+        onSubmit={(e) => {
+          e.preventDefault()
+          void submit()
+        }}
+      >
+        <input
+          autoFocus
+          placeholder="Task name"
+          aria-label="Task name"
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+        />
         {range && !range.allDay && (
           <span className="muted small">
-            {new Date(range.start).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' })}
-            {' '}{fmtRange(range.start, range.end, true)}
+            {new Date(range.start).toLocaleDateString('en-GB', {
+              weekday: 'short',
+              day: 'numeric',
+              month: 'short',
+            })}{' '}
+            {fmtRange(range.start, range.end, true)}
           </span>
         )}
         <span className="qc-list">
-          <button type="button" className="fp-val" aria-haspopup="listbox" aria-expanded={listOpen}
-            onClick={() => setListOpen(!listOpen)}>
-            <span className="qc-list-name"><ListChecks size={14} />{target ? containerLabel(live, target) : 'Select List…'}</span>
+          <button
+            type="button"
+            className="fp-val"
+            aria-haspopup="listbox"
+            aria-expanded={listOpen}
+            onClick={() => setListOpen(!listOpen)}
+          >
+            <span className="qc-list-name">
+              <ListChecks size={14} />
+              {target ? containerLabel(live, target) : 'Select List…'}
+            </span>
             <ChevronDown size={14} />
           </button>
           {listOpen && (
             <div className="fp-list" role="listbox" aria-label="List">
-              {live.filter((c) => !live.some((k) => k.parent_id === c.id)).map((c) => (
-                <button key={c.id} type="button" role="option" aria-selected={c.id === target}
-                  className="pop-row" onClick={() => { setTarget(c.id); setListOpen(false) }}>
-                  {containerLabel(live, c.id)}
-                </button>
-              ))}
+              {live
+                .filter((c) => !live.some((k) => k.parent_id === c.id))
+                .map((c) => (
+                  <button
+                    key={c.id}
+                    type="button"
+                    role="option"
+                    aria-selected={c.id === target}
+                    className="pop-row"
+                    onClick={() => {
+                      setTarget(c.id)
+                      setListOpen(false)
+                    }}
+                  >
+                    {containerLabel(live, c.id)}
+                  </button>
+                ))}
             </div>
           )}
         </span>
         <div className="form-actions">
           <span className="spacer" />
-          <button type="button" className="btn" onClick={onClose}>Cancel</button>
-          <button type="submit" className="btn primary">Create</button>
+          <button type="button" className="btn" onClick={onClose}>
+            Cancel
+          </button>
+          <button type="submit" className="btn primary">
+            Create
+          </button>
         </div>
       </form>
     </>

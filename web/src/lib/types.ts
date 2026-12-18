@@ -153,18 +153,38 @@ export interface TableMap {
 export type TableName = keyof TableMap
 
 export const TABLES: TableName[] = [
-  'containers', 'items', 'time_entries', 'tags', 'item_tags', 'time_entry_tags',
-  'checklists', 'checklist_items', 'field_defs', 'field_values', 'comments', 'attachments',
-  'recurrences', 'reminders',
+  'containers',
+  'items',
+  'time_entries',
+  'tags',
+  'item_tags',
+  'time_entry_tags',
+  'checklists',
+  'checklist_items',
+  'field_defs',
+  'field_values',
+  'comments',
+  'attachments',
+  'recurrences',
+  'reminders',
 ]
 
 // Primary key columns per table; junction tables use a composite key.
 export const KEY_COLUMNS: Record<TableName, string[]> = {
-  containers: ['id'], items: ['id'], time_entries: ['id'], tags: ['id'],
-  item_tags: ['item_id', 'tag_id'], time_entry_tags: ['time_entry_id', 'tag_id'],
-  checklists: ['id'], checklist_items: ['id'],
-  field_defs: ['id'], field_values: ['item_id', 'field_def_id'],
-  comments: ['id'], attachments: ['id'], recurrences: ['id'], reminders: ['id'],
+  containers: ['id'],
+  items: ['id'],
+  time_entries: ['id'],
+  tags: ['id'],
+  item_tags: ['item_id', 'tag_id'],
+  time_entry_tags: ['time_entry_id', 'tag_id'],
+  checklists: ['id'],
+  checklist_items: ['id'],
+  field_defs: ['id'],
+  field_values: ['item_id', 'field_def_id'],
+  comments: ['id'],
+  attachments: ['id'],
+  recurrences: ['id'],
+  reminders: ['id'],
 }
 
 export type AnyRow = Stamped & Record<string, unknown>

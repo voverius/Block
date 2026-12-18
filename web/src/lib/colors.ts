@@ -29,8 +29,14 @@ export interface BlockColors {
 
 /** ClickUp's pastel block fills (the 300 shades) by hue family, light enough for dark text. */
 const FILLS: [maxHue: number, fill: string][] = [
-  [15, '#ffccd2'], [35, '#ffdcbf'], [70, '#fdf4b3'], [190, '#c0f0d4'], [235, '#c7dcff'],
-  [300, '#d8caff'], [340, '#fbcfe8'], [360, '#ffccd2'],
+  [15, '#ffccd2'],
+  [35, '#ffdcbf'],
+  [70, '#fdf4b3'],
+  [190, '#c0f0d4'],
+  [235, '#c7dcff'],
+  [300, '#d8caff'],
+  [340, '#fbcfe8'],
+  [360, '#ffccd2'],
 ]
 const GREY_FILL = '#dcdfe4'
 

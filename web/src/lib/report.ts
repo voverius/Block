@@ -30,8 +30,10 @@ export function rangeFor(kind: RangeKind, anchor: number): Range {
   const d = new Date(anchor)
   const y = d.getFullYear()
   const m = d.getMonth()
-  if (kind === 'year') return { from: new Date(y, 0, 1).getTime(), to: new Date(y + 1, 0, 1).getTime() }
-  if (kind === 'month') return { from: new Date(y, m, 1).getTime(), to: new Date(y, m + 1, 1).getTime() }
+  if (kind === 'year')
+    return { from: new Date(y, 0, 1).getTime(), to: new Date(y + 1, 0, 1).getTime() }
+  if (kind === 'month')
+    return { from: new Date(y, m, 1).getTime(), to: new Date(y, m + 1, 1).getTime() }
   const back = (d.getDay() + 6) % 7
   const from = new Date(y, m, d.getDate() - back)
   return { from: from.getTime(), to: new Date(y, m, d.getDate() - back + 7).getTime() }
@@ -94,32 +96,59 @@ export function buildReport(data: Data, range: Range, now: number): ReportNode[]
       : (subItems.get(i.id) ?? []).map((s) => itemNode(s, depth + 1, new Set(seen).add(i.id)))
     const own = tracked.get(i.id) ?? 0
     return finish({
-      id: i.id, kind: 'item', name: i.name, depth, ownTrackedMs: own,
-      trackedMs: own + sum(kids, 'trackedMs'), plannedMs: plannedMs(i, range) + sum(kids, 'plannedMs'),
-      pct: 0, children: kids,
+      id: i.id,
+      kind: 'item',
+      name: i.name,
+      depth,
+      ownTrackedMs: own,
+      trackedMs: own + sum(kids, 'trackedMs'),
+      plannedMs: plannedMs(i, range) + sum(kids, 'plannedMs'),
+      pct: 0,
+      children: kids,
     })
   }
   const containerNode = (c: Container, depth: number, seen: Set<string>): ReportNode => {
     const next = new Set(seen).add(c.id)
     const kids = [
-      ...(subContainers.get(c.id) ?? []).filter((s) => !next.has(s.id))
+      ...(subContainers.get(c.id) ?? [])
+        .filter((s) => !next.has(s.id))
         .map((s) => containerNode(s, depth + 1, next)),
       ...(topItems.get(c.id) ?? []).map((i) => itemNode(i, depth + 1, new Set())),
     ]
     return finish({
-      id: c.id, kind: 'container', name: c.name, depth, ownTrackedMs: 0,
-      trackedMs: sum(kids, 'trackedMs'), plannedMs: sum(kids, 'plannedMs'), pct: 0, children: kids,
+      id: c.id,
+      kind: 'container',
+      name: c.name,
+      depth,
+      ownTrackedMs: 0,
+      trackedMs: sum(kids, 'trackedMs'),
+      plannedMs: sum(kids, 'plannedMs'),
+      pct: 0,
+      children: kids,
     })
   }
 
   const roots = (subContainers.get(null) ?? []).map((c) => containerNode(c, 0, new Set()))
   roots.push({
-    id: NO_TASK_ID, kind: 'container', name: 'No task', depth: 0, ownTrackedMs: 0,
-    trackedMs: noTaskMs, plannedMs: 0, pct: 0, children: [],
+    id: NO_TASK_ID,
+    kind: 'container',
+    name: 'No task',
+    depth: 0,
+    ownTrackedMs: 0,
+    trackedMs: noTaskMs,
+    plannedMs: 0,
+    pct: 0,
+    children: [],
   })
   return finish({
-    id: '', kind: 'container', name: '', depth: -1, ownTrackedMs: 0,
-    trackedMs: sum(roots, 'trackedMs'), plannedMs: sum(roots, 'plannedMs'), pct: 0,
+    id: '',
+    kind: 'container',
+    name: '',
+    depth: -1,
+    ownTrackedMs: 0,
+    trackedMs: sum(roots, 'trackedMs'),
+    plannedMs: sum(roots, 'plannedMs'),
+    pct: 0,
     children: roots,
   }).children
 }
@@ -137,8 +166,10 @@ const sum = (nodes: ReportNode[], key: 'trackedMs' | 'plannedMs') =>
 function finish(node: ReportNode): ReportNode {
   node.children = node.children
     .filter((c) => c.trackedMs > 0 || c.plannedMs > 0)
-    .sort((a, b) => b.trackedMs - a.trackedMs || b.plannedMs - a.plannedMs ||
-      a.name.localeCompare(b.name))
+    .sort(
+      (a, b) =>
+        b.trackedMs - a.trackedMs || b.plannedMs - a.plannedMs || a.name.localeCompare(b.name),
+    )
   for (const c of node.children) c.pct = node.trackedMs > 0 ? c.trackedMs / node.trackedMs : 0
   return node
 }

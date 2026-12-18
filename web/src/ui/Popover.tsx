@@ -55,8 +55,13 @@ export function Popover({ onClose, children, className = '', label }: Props) {
   }, [onClose])
 
   return (
-    <div ref={ref} className={`pop ${className}`} role="dialog" aria-label={label}
-      style={{ left: pos?.left ?? 0, top: pos?.top ?? 0, visibility: pos ? 'visible' : 'hidden' }}>
+    <div
+      ref={ref}
+      className={`pop ${className}`}
+      role="dialog"
+      aria-label={label}
+      style={{ left: pos?.left ?? 0, top: pos?.top ?? 0, visibility: pos ? 'visible' : 'hidden' }}
+    >
       {children}
     </div>
   )

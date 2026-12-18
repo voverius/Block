@@ -1,7 +1,20 @@
 import { pad2 } from './format'
 
 const DAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
-const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+const MONTH_NAMES = [
+  'Jan',
+  'Feb',
+  'Mar',
+  'Apr',
+  'May',
+  'Jun',
+  'Jul',
+  'Aug',
+  'Sep',
+  'Oct',
+  'Nov',
+  'Dec',
+]
 
 export const startOfDay = (ms: number) => {
   const d = new Date(ms)
@@ -25,7 +38,7 @@ export function quickPicks(now: number): QuickPick[] {
   const later = new Date(now + 2 * 3_600_000)
   later.setMinutes(Math.round(later.getMinutes() / 5) * 5, 0, 0)
   const weekend = dow(today) === 0 ? today : addDays(today, (6 - dow(today) + 7) % 7)
-  const nextWeek = addDays(today, ((8 - dow(today)) % 7) || 7)
+  const nextWeek = addDays(today, (8 - dow(today)) % 7 || 7)
   const nextWeekend = addDays(nextWeek, 5)
   return [
     { key: 'today', label: 'Today', at: today },
@@ -43,8 +56,13 @@ export function quickPicks(now: number): QuickPick[] {
 export function withDay(current: number | null, day: number): number {
   const d = new Date(day)
   const t = current === null ? null : new Date(current)
-  return new Date(d.getFullYear(), d.getMonth(), d.getDate(), t?.getHours() ?? 0, t?.getMinutes() ?? 0)
-    .getTime()
+  return new Date(
+    d.getFullYear(),
+    d.getMonth(),
+    d.getDate(),
+    t?.getHours() ?? 0,
+    t?.getMinutes() ?? 0,
+  ).getTime()
 }
 
 export function withTime(day: number, minutes: number): number {
@@ -73,8 +91,14 @@ export function formatChip(ms: number | null, now: number): string {
   if (ms === null) return ''
   const diff = Math.round((startOfDay(ms) - startOfDay(now)) / 86_400_000)
   const d = new Date(ms)
-  const day = diff === 0 ? 'Today' : diff === 1 ? 'Tomorrow' : diff === -1 ? 'Yesterday'
-    : `${DAY_NAMES[d.getDay()]}, ${d.getDate()} ${MONTH_NAMES[d.getMonth()]}`
+  const day =
+    diff === 0
+      ? 'Today'
+      : diff === 1
+        ? 'Tomorrow'
+        : diff === -1
+          ? 'Yesterday'
+          : `${DAY_NAMES[d.getDay()]}, ${d.getDate()} ${MONTH_NAMES[d.getMonth()]}`
   return hasTime(ms) ? `${day}, ${hhmm(ms)}` : day
 }
 

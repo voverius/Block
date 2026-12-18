@@ -4,7 +4,10 @@ import { descendantIds, planMove, type DropPlace } from '../lib/tree'
 import type { Container, Item } from '../lib/types'
 
 type Undo = ReturnType<typeof createUndo>
-export interface Dates { start_at: number | null; due_at: number | null }
+export interface Dates {
+  start_at: number | null
+  due_at: number | null
+}
 
 /** User-level item and container operations. Each reversible one registers an undo entry. */
 export function makeActions(store: Store, undo: Undo = undoStack) {
@@ -13,7 +16,9 @@ export function makeActions(store: Store, undo: Undo = undoStack) {
 
   async function createTask(containerId: string, name: string, dates?: Dates) {
     const item = await store.createItem({ container_id: containerId, name, ...dates })
-    undo.push('Created task', async () => { await store.remove('items', item.id) })
+    undo.push('Created task', async () => {
+      await store.remove('items', item.id)
+    })
     return item
   }
 
@@ -34,17 +39,23 @@ export function makeActions(store: Store, undo: Undo = undoStack) {
     const old = await db.items.get(id)
     if (!n || !old || old.name === n) return
     await store.update('items', id, { name: n })
-    undo.push('Renamed task', async () => { await store.update('items', id, { name: old.name }) })
+    undo.push('Renamed task', async () => {
+      await store.update('items', id, { name: old.name })
+    })
   }
 
   async function archiveItem(id: string) {
     await store.update('items', id, { archived: 1 })
-    undo.push('Archived task', async () => { await store.update('items', id, { archived: 0 }) })
+    undo.push('Archived task', async () => {
+      await store.update('items', id, { archived: 0 })
+    })
   }
 
   async function deleteItem(id: string) {
     await store.remove('items', id)
-    undo.push('Deleted task', async () => { await store.update('items', id, { deleted_at: null }) })
+    undo.push('Deleted task', async () => {
+      await store.update('items', id, { deleted_at: null })
+    })
   }
 
   async function moveItem(id: string, containerId: string) {
@@ -60,21 +71,29 @@ export function makeActions(store: Store, undo: Undo = undoStack) {
     const src = await db.items.get(id)
     if (!src) return undefined
     const made = await store.createItem({
-      container_id: src.container_id, name: src.name, parent_item_id: src.parent_item_id,
-      start_at: src.start_at, due_at: src.due_at,
+      container_id: src.container_id,
+      name: src.name,
+      parent_item_id: src.parent_item_id,
+      start_at: src.start_at,
+      due_at: src.due_at,
     })
     const copy = await store.update('items', made.id, {
-      description: src.description, description_md: src.description_md,
+      description: src.description,
+      description_md: src.description_md,
       time_estimate_ms: src.time_estimate_ms,
     })
-    undo.push('Duplicated task', async () => { await store.remove('items', made.id) })
+    undo.push('Duplicated task', async () => {
+      await store.remove('items', made.id)
+    })
     return copy
   }
 
   async function createChild(parentId: string, name: string, kind: 'folder' | 'list') {
     const c = await store.createContainer({ name, parent_id: parentId })
     const out = await store.update('containers', c.id, { source_kind: kind })
-    undo.push(`Created ${kind}`, async () => { await store.remove('containers', c.id) })
+    undo.push(`Created ${kind}`, async () => {
+      await store.remove('containers', c.id)
+    })
     return out ?? c
   }
 
@@ -83,14 +102,18 @@ export function makeActions(store: Store, undo: Undo = undoStack) {
     const old = await db.containers.get(id)
     if (!n || !old || old.name === n) return
     await store.update('containers', id, { name: n })
-    undo.push('Renamed', async () => { await store.update('containers', id, { name: old.name }) })
+    undo.push('Renamed', async () => {
+      await store.update('containers', id, { name: old.name })
+    })
   }
 
   async function recolor(id: string, color: string) {
     const old = await db.containers.get(id)
     if (!old) return
     await store.update('containers', id, { color })
-    undo.push('Changed colour', async () => { await store.update('containers', id, { color: old.color }) })
+    undo.push('Changed colour', async () => {
+      await store.update('containers', id, { color: old.color })
+    })
   }
 
   async function setArchived(id: string, archived: boolean) {
@@ -105,7 +128,8 @@ export function makeActions(store: Store, undo: Undo = undoStack) {
     const plan = planMove(all, id, targetId, place)
     if (plan === null) return false
     const before = new Map(all.map((c) => [c.id, c]))
-    for (const p of plan) await store.update('containers', p.id, { parent_id: p.parent_id, position: p.position })
+    for (const p of plan)
+      await store.update('containers', p.id, { parent_id: p.parent_id, position: p.position })
     undo.push('Moved', async () => {
       for (const p of plan) {
         const o = before.get(p.id)!
@@ -119,7 +143,9 @@ export function makeActions(store: Store, undo: Undo = undoStack) {
     const all = await live()
     const ids = [id, ...descendantIds(all, id)]
     const set = new Set(ids)
-    const items = (await db.items.toArray()).filter((i) => i.deleted_at === null && set.has(i.container_id))
+    const items = (await db.items.toArray()).filter(
+      (i) => i.deleted_at === null && set.has(i.container_id),
+    )
     for (const c of ids) await store.remove('containers', c)
     for (const i of items) await store.remove('items', i.id)
     undo.push('Deleted', async () => {
@@ -136,17 +162,19 @@ export function makeActions(store: Store, undo: Undo = undoStack) {
     const mapItems: string[] = []
     const clone = async (c: Container, parent: string | null, name: string) => {
       const n = await store.createContainer({ name, parent_id: parent, color: c.color })
-      const out = await store.update('containers', n.id, { source_kind: c.source_kind }) ?? n
+      const out = (await store.update('containers', n.id, { source_kind: c.source_kind })) ?? n
       made.push(n.id)
-      const items = (await db.items.where('container_id').equals(c.id).toArray())
-        .filter((i) => i.deleted_at === null && !i.archived)
+      const items = (await db.items.where('container_id').equals(c.id).toArray()).filter(
+        (i) => i.deleted_at === null && !i.archived,
+      )
       const ids = new Map<string, string>()
       for (const i of items.sort((a, b) => a.created_at - b.created_at)) {
         const k = await store.createItem({ container_id: n.id, name: i.name })
         ids.set(i.id, k.id)
         mapItems.push(k.id)
         await store.update('items', k.id, {
-          description: i.description, description_md: i.description_md,
+          description: i.description,
+          description_md: i.description_md,
           time_estimate_ms: i.time_estimate_ms,
           parent_item_id: i.parent_item_id ? (ids.get(i.parent_item_id) ?? null) : null,
         })
@@ -163,8 +191,20 @@ export function makeActions(store: Store, undo: Undo = undoStack) {
   }
 
   return {
-    createTask, setDates, unschedule, renameItem, archiveItem, deleteItem, moveItem, duplicateItem,
-    createChild, renameContainer, recolor, setArchived, moveContainer, deleteContainer,
+    createTask,
+    setDates,
+    unschedule,
+    renameItem,
+    archiveItem,
+    deleteItem,
+    moveItem,
+    duplicateItem,
+    createChild,
+    renameContainer,
+    recolor,
+    setArchived,
+    moveContainer,
+    deleteContainer,
     duplicateContainer,
   }
 }

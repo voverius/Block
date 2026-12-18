@@ -1,23 +1,46 @@
 import { describe, expect, it } from 'vitest'
 import {
-  dropDownOptions, dropDownSelection, emojiGlyph, encodeDropDown, newFieldConfig, optionNames, rebuildConfig, toggleLabel, labelOptions, ratingMax, relevantDefs, toBool, toNumber,
+  dropDownOptions,
+  dropDownSelection,
+  emojiGlyph,
+  encodeDropDown,
+  newFieldConfig,
+  optionNames,
+  rebuildConfig,
+  toggleLabel,
+  labelOptions,
+  ratingMax,
+  relevantDefs,
+  toBool,
+  toNumber,
 } from './fields'
 
 describe('fields', () => {
   it('reads drop down options from config, sorted by orderindex', () => {
-    const def = { config: { options: [
-      { id: 'b', name: 'B', orderindex: 1 }, { id: 'a', name: 'A', orderindex: 0 },
-    ] } }
-    expect(dropDownOptions(def).map((o) => [o.orderindex, o.name])).toEqual([[0, 'A'], [1, 'B']])
+    const def = {
+      config: {
+        options: [
+          { id: 'b', name: 'B', orderindex: 1 },
+          { id: 'a', name: 'A', orderindex: 0 },
+        ],
+      },
+    }
+    expect(dropDownOptions(def).map((o) => [o.orderindex, o.name])).toEqual([
+      [0, 'A'],
+      [1, 'B'],
+    ])
   })
   it('also reads options nested under type_config', () => {
-    expect(dropDownOptions({ config: { type_config: { options: [
-      { id: 'a', name: 'A', orderindex: 0 },
-    ] } } })).toHaveLength(1)
+    expect(
+      dropDownOptions({
+        config: { type_config: { options: [{ id: 'a', name: 'A', orderindex: 0 }] } },
+      }),
+    ).toHaveLength(1)
   })
   it('reads label options', () => {
-    expect(labelOptions({ config: { options: [{ id: 'x', label: 'Leg day' }] } }))
-      .toEqual([{ id: 'x', label: 'Leg day' }])
+    expect(labelOptions({ config: { options: [{ id: 'x', label: 'Leg day' }] } })).toEqual([
+      { id: 'x', label: 'Leg day' },
+    ])
   })
   it('has no options for a bad config', () => {
     expect(dropDownOptions({ config: null })).toEqual([])
@@ -52,10 +75,15 @@ describe('relevantDefs', () => {
 })
 
 describe('field value encoding', () => {
-  const def = { config: { options: [
-    { id: 'x', name: 'Wk 1', orderindex: 0 }, { id: 'y', name: 'Wk 2', orderindex: 1 },
-    { id: 'z', name: 'Wk 3', orderindex: 2 },
-  ] } }
+  const def = {
+    config: {
+      options: [
+        { id: 'x', name: 'Wk 1', orderindex: 0 },
+        { id: 'y', name: 'Wk 2', orderindex: 1 },
+        { id: 'z', name: 'Wk 3', orderindex: 2 },
+      ],
+    },
+  }
   it('stores a drop down as the option orderindex and reads it back', () => {
     expect(encodeDropDown(def, 'z')).toBe(2)
     expect(encodeDropDown(def, '')).toBeNull()
@@ -73,7 +101,10 @@ describe('field value encoding', () => {
     const cfg = newFieldConfig('drop_down', ['A', 'B'], () => 'id') as {
       options: { id: string; name: string; orderindex: number }[]
     }
-    expect(cfg.options.map((o) => [o.name, o.orderindex])).toEqual([['A', 0], ['B', 1]])
+    expect(cfg.options.map((o) => [o.name, o.orderindex])).toEqual([
+      ['A', 0],
+      ['B', 1],
+    ])
     const lab = newFieldConfig('labels', ['A'], () => 'id') as { options: { label: string }[] }
     expect(lab.options[0]!.label).toBe('A')
     expect(newFieldConfig('rating', [], () => 'id', 3)).toEqual({ count: 3 })
@@ -82,9 +113,15 @@ describe('field value encoding', () => {
 })
 
 describe('editing a definition', () => {
-  const def = { type: 'drop_down', config: { options: [
-    { id: 'x', name: 'A', orderindex: 0, color: '#fff' }, { id: 'y', name: 'B', orderindex: 1 },
-  ] } }
+  const def = {
+    type: 'drop_down',
+    config: {
+      options: [
+        { id: 'x', name: 'A', orderindex: 0, color: '#fff' },
+        { id: 'y', name: 'B', orderindex: 1 },
+      ],
+    },
+  }
   it('lists option names', () => {
     expect(optionNames(def)).toEqual(['A', 'B'])
   })
@@ -93,12 +130,15 @@ describe('editing a definition', () => {
       options: { id: string; name: string; orderindex: number; color?: string }[]
     }
     expect(cfg.options.map((o) => [o.id, o.name, o.orderindex])).toEqual([
-      ['y', 'B', 0], ['new', 'C', 1], ['x', 'A', 2],
+      ['y', 'B', 0],
+      ['new', 'C', 1],
+      ['x', 'A', 2],
     ])
     expect(cfg.options[2]!.color).toBe('#fff')
   })
   it('leaves other types untouched', () => {
-    expect(rebuildConfig({ type: 'rating', config: { count: 3 } }, [], () => 'n'))
-      .toEqual({ count: 3 })
+    expect(rebuildConfig({ type: 'rating', config: { count: 3 } }, [], () => 'n')).toEqual({
+      count: 3,
+    })
   })
 })

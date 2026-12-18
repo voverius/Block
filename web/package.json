@@ -8,7 +8,10 @@
     "preview": "vite preview",
     "test": "vitest run",
     "lint": "eslint .",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "format": "prettier --write 'src/**/*.{ts,tsx}'",
+    "format:check": "prettier --check 'src/**/*.{ts,tsx}'",
+    "check": "npm run lint && npm run typecheck && npm run format:check"
   },
   "type": "module",
   "dependencies": {
@@ -32,6 +35,7 @@
     "eslint-plugin-react-hooks": "^7.1.1",
     "fake-indexeddb": "^6.2.9",
     "globals": "^17.15.0",
+    "prettier": "^3.10.3",
     "typescript": "^6.0.3",
     "typescript-eslint": "^8.76.0",
     "vite": "^8.4.4",

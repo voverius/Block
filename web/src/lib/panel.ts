@@ -2,7 +2,10 @@ import { isClosed } from './calendar'
 import { containerLabel } from './tree'
 import type { Container, Item } from './types'
 
-export interface Partition { unscheduled: Item[]; overdue: Item[] }
+export interface Partition {
+  unscheduled: Item[]
+  overdue: Item[]
+}
 
 /** Right panel lists: undated tasks (closed ones too, as ClickUp) and open overdue tasks. */
 export function partitionTasks(items: Item[], scope: Set<string> | null, now: number): Partition {
@@ -31,11 +34,19 @@ export function sortTasks(list: Item[], key: SortKey, dir: 'asc' | 'desc'): Item
   return [...list].sort((a, b) => s * cmp(a, b))
 }
 
-export interface Hit { kind: 'item' | 'container'; id: string; label: string; hint: string }
+export interface Hit {
+  kind: 'item' | 'container'
+  id: string
+  label: string
+  hint: string
+}
 
 /** Command palette search over live tasks and containers. Every word must match. */
 export function searchAll(
-  query: string, items: Item[], containers: Container[], limit = 30,
+  query: string,
+  items: Item[],
+  containers: Container[],
+  limit = 30,
 ): Hit[] {
   const words = query.toLowerCase().split(/\s+/).filter(Boolean)
   if (!words.length) return []
@@ -58,9 +69,14 @@ export function searchAll(
     if (i.deleted_at !== null || !byId.has(i.container_id)) continue
     const s = score(i.name)
     if (s !== null) {
-      out.push({ s, hit: { kind: 'item', id: i.id, label: i.name,
-        hint: containerLabel(liveC, i.container_id) } })
+      out.push({
+        s,
+        hit: { kind: 'item', id: i.id, label: i.name, hint: containerLabel(liveC, i.container_id) },
+      })
     }
   }
-  return out.sort((a, b) => a.s - b.s).slice(0, limit).map((o) => o.hit)
+  return out
+    .sort((a, b) => a.s - b.s)
+    .slice(0, limit)
+    .map((o) => o.hit)
 }

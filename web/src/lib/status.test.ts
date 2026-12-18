@@ -4,7 +4,9 @@ import { STATUSES, advance, isClosed, statusLabel, statusStamps, toggleComplete 
 describe('statuses', () => {
   it('lists the ClickUp order with colours', () => {
     expect(STATUSES.map((s) => [s.key, s.label])).toEqual([
-      ['todo', 'TO DO'], ['in_progress', 'IN PROGRESS'], ['cancelled', 'CANCELLED'],
+      ['todo', 'TO DO'],
+      ['in_progress', 'IN PROGRESS'],
+      ['cancelled', 'CANCELLED'],
       ['complete', 'COMPLETE'],
     ])
     expect(STATUSES.find((s) => s.key === 'cancelled')!.color).toBe('#d21e24')
@@ -16,8 +18,9 @@ describe('statuses', () => {
     expect(advance('complete')).toBeNull()
   })
   it('treats cancelled and complete as closed', () => {
-    expect(['todo', 'in_progress', 'cancelled', 'complete'].map((s) => isClosed(s as never)))
-      .toEqual([false, false, true, true])
+    expect(
+      ['todo', 'in_progress', 'cancelled', 'complete'].map((s) => isClosed(s as never)),
+    ).toEqual([false, false, true, true])
   })
   it('check button completes, or reopens a complete task as to do', () => {
     expect(toggleComplete('in_progress')).toBe('complete')

@@ -50,7 +50,10 @@ export interface ContainerNode {
 const byOrder = (a: Container, b: Container) =>
   a.position - b.position || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
 
-export function buildContainerTree(containers: Container[], showArchived: boolean): ContainerNode[] {
+export function buildContainerTree(
+  containers: Container[],
+  showArchived: boolean,
+): ContainerNode[] {
   const visible = containers.filter((c) => live(c) && (showArchived || !c.archived))
   const kids = new Map<string | null, Container[]>()
   for (const c of visible) {
@@ -80,14 +83,21 @@ export function archivedIds(containers: Container[]): Set<string> {
 }
 
 export type DropPlace = 'before' | 'after' | 'inside'
-export interface Reposition { id: string; parent_id: string | null; position: number }
+export interface Reposition {
+  id: string
+  parent_id: string | null
+  position: number
+}
 
 /**
  * Changes needed to drop `dragId` next to or into `targetId`: the dragged container plus any
  * sibling whose position shifts. Null when the drop is not allowed; empty when nothing changes.
  */
 export function planMove(
-  containers: Container[], dragId: string, targetId: string, place: DropPlace,
+  containers: Container[],
+  dragId: string,
+  targetId: string,
+  place: DropPlace,
 ): Reposition[] | null {
   const live_ = containers.filter(live)
   const drag = live_.find((c) => c.id === dragId)
@@ -98,8 +108,10 @@ export function planMove(
   const dragIsSpace = drag.parent_id === null
   if ((parent === null) !== dragIsSpace) return null
   const sibs = live_.filter((c) => c.parent_id === parent && c.id !== dragId).sort(byOrder)
-  const at = place === 'inside' ? sibs.length
-    : sibs.findIndex((c) => c.id === targetId) + (place === 'after' ? 1 : 0)
+  const at =
+    place === 'inside'
+      ? sibs.length
+      : sibs.findIndex((c) => c.id === targetId) + (place === 'after' ? 1 : 0)
   const order = [...sibs.slice(0, at), drag, ...sibs.slice(at)]
   const out: Reposition[] = []
   order.forEach((c, i) => {
@@ -117,7 +129,12 @@ export function openCounts(
 ): Map<string, number> {
   const m = new Map<string, number>()
   for (const i of items) {
-    if (i.deleted_at !== null || i.archived || i.status === 'complete' || i.status === 'cancelled') {
+    if (
+      i.deleted_at !== null ||
+      i.archived ||
+      i.status === 'complete' ||
+      i.status === 'cancelled'
+    ) {
       continue
     }
     m.set(i.container_id, (m.get(i.container_id) ?? 0) + 1)
@@ -139,5 +156,7 @@ export function liveContainerIds(containers: Container[]): Set<string> {
 
 export function containerLabel(containers: Container[], id: string): string {
   const byId = new Map(containers.map((c) => [c.id, c]))
-  return containerPath(containers, id).map((p) => byId.get(p)?.name ?? '').join(' / ')
+  return containerPath(containers, id)
+    .map((p) => byId.get(p)?.name ?? '')
+    .join(' / ')
 }

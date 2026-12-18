@@ -3,23 +3,51 @@ import { partitionTasks, searchAll, sortTasks } from './panel'
 import type { Container, Item } from './types'
 
 const it_ = (id: string, extra: Partial<Item> = {}): Item => ({
-  id, container_id: 'l', parent_item_id: null, name: id, description: null, description_md: null,
-  status: 'todo', source_status: null, start_at: null, due_at: null, time_estimate_ms: null,
-  position: 0, archived: 0, closed_at: null, done_at: null, created_at: 1, updated_at: 1,
-  deleted_at: null, ...extra,
+  id,
+  container_id: 'l',
+  parent_item_id: null,
+  name: id,
+  description: null,
+  description_md: null,
+  status: 'todo',
+  source_status: null,
+  start_at: null,
+  due_at: null,
+  time_estimate_ms: null,
+  position: 0,
+  archived: 0,
+  closed_at: null,
+  done_at: null,
+  created_at: 1,
+  updated_at: 1,
+  deleted_at: null,
+  ...extra,
 })
 const ct = (id: string, name: string, parent: string | null = null, extra = {}): Container => ({
-  id, name, parent_id: parent, color: null, position: 0, archived: 0, source_kind: null,
-  created_at: 1, updated_at: 1, deleted_at: null, ...extra,
+  id,
+  name,
+  parent_id: parent,
+  color: null,
+  position: 0,
+  archived: 0,
+  source_kind: null,
+  created_at: 1,
+  updated_at: 1,
+  deleted_at: null,
+  ...extra,
 })
 
 describe('partitionTasks', () => {
   const now = 1000
   const items = [
-    it_('none'), it_('done', { status: 'complete' }),
-    it_('late', { start_at: 100, due_at: 500 }), it_('lateDone', { due_at: 500, status: 'complete' }),
-    it_('future', { start_at: 2000, due_at: 3000 }), it_('arch', { archived: 1 }),
-    it_('del', { deleted_at: 3 }), it_('other', { container_id: 'zz' }),
+    it_('none'),
+    it_('done', { status: 'complete' }),
+    it_('late', { start_at: 100, due_at: 500 }),
+    it_('lateDone', { due_at: 500, status: 'complete' }),
+    it_('future', { start_at: 2000, due_at: 3000 }),
+    it_('arch', { archived: 1 }),
+    it_('del', { deleted_at: 3 }),
+    it_('other', { container_id: 'zz' }),
   ]
   it('splits unscheduled (closed included) from open overdue', () => {
     const p = partitionTasks(items, new Set(['l']), now)
@@ -47,16 +75,26 @@ describe('sortTasks', () => {
     expect(sortTasks(list, 'created', 'desc').map((i) => i.id)).toEqual(['b', 'a', 'c'])
   })
   it('sorts by priority, urgent first and unset last', () => {
-    const p = [it_('n', { priority: null }), it_('low', { priority: 4 }), it_('urg', { priority: 1 })]
+    const p = [
+      it_('n', { priority: null }),
+      it_('low', { priority: 4 }),
+      it_('urg', { priority: 1 }),
+    ]
     expect(sortTasks(p, 'priority', 'asc').map((i) => i.id)).toEqual(['urg', 'low', 'n'])
   })
 })
 
 describe('searchAll', () => {
-  const containers = [ct('w', 'Work'), ct('l', 'Time Blocking', 'w'), ct('gone', 'Work old', null, { deleted_at: 1 })]
+  const containers = [
+    ct('w', 'Work'),
+    ct('l', 'Time Blocking', 'w'),
+    ct('gone', 'Work old', null, { deleted_at: 1 }),
+  ]
   const items = [
-    it_('1', { name: 'Gym 2024' }), it_('2', { name: 'Write report' }),
-    it_('3', { name: 'work plan', deleted_at: 5 }), it_('4', { name: 'Workout' }),
+    it_('1', { name: 'Gym 2024' }),
+    it_('2', { name: 'Write report' }),
+    it_('3', { name: 'work plan', deleted_at: 5 }),
+    it_('4', { name: 'Workout' }),
   ]
   it('finds tasks and containers, ignoring deleted ones, case-insensitively', () => {
     const r = searchAll('wor', items, containers)

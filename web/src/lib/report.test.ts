@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import {
-  buildReport, entryTrackedMs, flattenReport, NO_TASK_ID, overlapMs, plannedMs, rangeFor,
+  buildReport,
+  entryTrackedMs,
+  flattenReport,
+  NO_TASK_ID,
+  overlapMs,
+  plannedMs,
+  rangeFor,
 } from './report'
 import type { Container, Item, TimeEntry } from './types'
 
@@ -8,18 +14,51 @@ const H = 3_600_000
 const range = { from: 10 * H, to: 20 * H }
 
 const entry = (id: string, item: string | null, s: number, e: number | null): TimeEntry => ({
-  id, item_id: item, start_at: s, end_at: e, duration_ms: null, description: null, billable: 0,
-  source: null, created_at: 0, updated_at: 0, deleted_at: null,
+  id,
+  item_id: item,
+  start_at: s,
+  end_at: e,
+  duration_ms: null,
+  description: null,
+  billable: 0,
+  source: null,
+  created_at: 0,
+  updated_at: 0,
+  deleted_at: null,
 })
 const cont = (id: string, parent: string | null, extra: Partial<Container> = {}): Container => ({
-  id, parent_id: parent, name: id, color: null, position: 0, archived: 0, source_kind: null,
-  created_at: 0, updated_at: 0, deleted_at: null, ...extra,
+  id,
+  parent_id: parent,
+  name: id,
+  color: null,
+  position: 0,
+  archived: 0,
+  source_kind: null,
+  created_at: 0,
+  updated_at: 0,
+  deleted_at: null,
+  ...extra,
 })
 const item = (id: string, container: string, extra: Partial<Item> = {}): Item => ({
-  id, container_id: container, parent_item_id: null, name: id, description: null,
-  description_md: null, status: 'todo', source_status: null, start_at: null, due_at: null,
-  time_estimate_ms: null, position: 0, archived: 0, closed_at: null, done_at: null,
-  created_at: 0, updated_at: 0, deleted_at: null, ...extra,
+  id,
+  container_id: container,
+  parent_item_id: null,
+  name: id,
+  description: null,
+  description_md: null,
+  status: 'todo',
+  source_status: null,
+  start_at: null,
+  due_at: null,
+  time_estimate_ms: null,
+  position: 0,
+  archived: 0,
+  closed_at: null,
+  done_at: null,
+  created_at: 0,
+  updated_at: 0,
+  deleted_at: null,
+  ...extra,
 })
 
 describe('overlap maths', () => {
@@ -47,10 +86,12 @@ describe('overlap maths', () => {
     const day = new Date(2026, 5, 1).getTime()
     const week = { from: day, to: day + 30 * 24 * H }
     expect(plannedMs(item('i', 'c', { start_at: day, due_at: day + 10 * 24 * H }), week)).toBe(0)
-    expect(plannedMs(item('i', 'c', { start_at: day + 4 * H, due_at: day + 30 * 24 * H }), week))
-      .toBe(0)
-    expect(plannedMs(item('i', 'c', { start_at: 11 * H, due_at: 13 * H, deleted_at: 1 }), range))
-      .toBe(0)
+    expect(
+      plannedMs(item('i', 'c', { start_at: day + 4 * H, due_at: day + 30 * 24 * H }), week),
+    ).toBe(0)
+    expect(
+      plannedMs(item('i', 'c', { start_at: 11 * H, due_at: 13 * H, deleted_at: 1 }), range),
+    ).toBe(0)
   })
 })
 
@@ -90,8 +131,12 @@ describe('report rollup', () => {
   })
   it('flattens only expanded nodes with depth', () => {
     const flat = flattenReport(tree, new Set(['work']))
-    expect(flat.map((n) => [n.id, n.depth]))
-      .toEqual([['work', 0], ['proj', 1], [NO_TASK_ID, 0], ['life', 0]])
+    expect(flat.map((n) => [n.id, n.depth])).toEqual([
+      ['work', 0],
+      ['proj', 1],
+      [NO_TASK_ID, 0],
+      ['life', 0],
+    ])
   })
   it('reports entries without a task under a No task root', () => {
     const none = tree.find((n) => n.id === NO_TASK_ID)!
@@ -109,10 +154,12 @@ describe('rangeFor', () => {
   })
   it('month and year', () => {
     expect(rangeFor('month', anchor)).toEqual({
-      from: new Date(2026, 11, 1).getTime(), to: new Date(2027, 0, 1).getTime(),
+      from: new Date(2026, 11, 1).getTime(),
+      to: new Date(2027, 0, 1).getTime(),
     })
     expect(rangeFor('year', anchor)).toEqual({
-      from: new Date(2026, 0, 1).getTime(), to: new Date(2027, 0, 1).getTime(),
+      from: new Date(2026, 0, 1).getTime(),
+      to: new Date(2027, 0, 1).getTime(),
     })
   })
 })

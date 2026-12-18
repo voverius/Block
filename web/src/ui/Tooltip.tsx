@@ -1,6 +1,10 @@
 import { useEffect, useState } from 'react'
 
-interface Tip { text: string; left: number; top: number }
+interface Tip {
+  text: string
+  left: number
+  top: number
+}
 
 /**
  * ClickUp-style dark tooltips for every element with a `title`: the native tooltip is held back
@@ -51,5 +55,9 @@ export function Tooltips() {
     }
   }, [])
   if (!tip) return null
-  return <div className="tooltip" role="tooltip" style={{ left: tip.left, top: tip.top }}>{tip.text}</div>
+  return (
+    <div className="tooltip" role="tooltip" style={{ left: tip.left, top: tip.top }}>
+      {tip.text}
+    </div>
+  )
 }

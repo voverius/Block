@@ -20,8 +20,10 @@ export function pad2(n: number): string {
 export function toLocalInput(ms: number | null): string {
   if (ms === null) return ''
   const d = new Date(ms)
-  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}` +
+  return (
+    `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}` +
     `T${pad2(d.getHours())}:${pad2(d.getMinutes())}`
+  )
 }
 
 export function fromLocalInput(v: string): number | null {
@@ -31,7 +33,20 @@ export function fromLocalInput(v: string): number | null {
 }
 
 const DAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
-const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+const MONTH_NAMES = [
+  'Jan',
+  'Feb',
+  'Mar',
+  'Apr',
+  'May',
+  'Jun',
+  'Jul',
+  'Aug',
+  'Sep',
+  'Oct',
+  'Nov',
+  'Dec',
+]
 
 /** "Wed, Dec 9" in local time. */
 export function formatDayHeader(ms: number): string {

@@ -3,13 +3,72 @@ import type { Status } from '../lib/types'
 import { statusPillColor } from '../lib/status'
 
 export {
-  CalendarDays, ChartColumn, Check, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Clock,
-  Copy, Ellipsis, Expand, Filter, Flag, Folder, House, Inbox, Link, ListChecks, Lock, Maximize2,
-  Minimize2, Mic, PanelRightClose, PanelRightOpen, Pause, Pencil, Play, Plus, Search, Settings,
-  SquareCheckBig, SquarePen, Star, Tag, Timer, Trash2, X, ArrowUp, ArrowDown, AlignLeft,
-  Hourglass, CircleUser, CloudCheck, CloudAlert, CloudOff, RefreshCw, Hash, DollarSign, Type,
-  CalendarClock, Sigma, ListTodo, Paperclip, GitMerge, ChevronsUpDown, PanelLeftClose, Menu,
-  Square, CircleCheck, Bell, Repeat, LogIn, Users, Calendar, CircleDot, Layers,
+  CalendarDays,
+  ChartColumn,
+  Check,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  ChevronUp,
+  Clock,
+  Copy,
+  Ellipsis,
+  Expand,
+  Filter,
+  Flag,
+  Folder,
+  House,
+  Inbox,
+  Link,
+  ListChecks,
+  Lock,
+  Maximize2,
+  Minimize2,
+  Mic,
+  PanelRightClose,
+  PanelRightOpen,
+  Pause,
+  Pencil,
+  Play,
+  Plus,
+  Search,
+  Settings,
+  SquareCheckBig,
+  SquarePen,
+  Star,
+  Tag,
+  Timer,
+  Trash2,
+  X,
+  ArrowUp,
+  ArrowDown,
+  AlignLeft,
+  Hourglass,
+  CircleUser,
+  CloudCheck,
+  CloudAlert,
+  CloudOff,
+  RefreshCw,
+  Hash,
+  DollarSign,
+  Type,
+  CalendarClock,
+  Sigma,
+  ListTodo,
+  Paperclip,
+  GitMerge,
+  ChevronsUpDown,
+  PanelLeftClose,
+  Menu,
+  Square,
+  CircleCheck,
+  Bell,
+  Repeat,
+  LogIn,
+  Users,
+  Calendar,
+  CircleDot,
+  Layers,
 } from 'lucide-react'
 
 type P = SVGProps<SVGSVGElement> & { size?: number }
@@ -17,8 +76,18 @@ type P = SVGProps<SVGSVGElement> & { size?: number }
 /** ClickUp's filled triangle caret; points right, rotate for open. */
 export function Caret({ size = 10, open, ...rest }: P & { open?: boolean }) {
   return (
-    <svg width={size} height={size} viewBox="0 0 10 10" aria-hidden {...rest}
-      style={{ transform: open ? 'rotate(90deg)' : undefined, transition: 'transform .12s', ...rest.style }}>
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 10 10"
+      aria-hidden
+      {...rest}
+      style={{
+        transform: open ? 'rotate(90deg)' : undefined,
+        transition: 'transform .12s',
+        ...rest.style,
+      }}
+    >
       <path d="M3 1.5 7.5 5 3 8.5z" fill="currentColor" />
     </svg>
   )
@@ -27,8 +96,17 @@ export function Caret({ size = 10, open, ...rest }: P & { open?: boolean }) {
 /** ClickUp's subtask glyph: a node with a branch to a second node. */
 export function SubtaskIcon({ size = 12, ...rest }: P) {
   return (
-    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor"
-      strokeWidth={1.6} strokeLinecap="round" aria-hidden {...rest}>
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.6}
+      strokeLinecap="round"
+      aria-hidden
+      {...rest}
+    >
       <circle cx="4" cy="3.5" r="2" />
       <path d="M4 5.5v4a3 3 0 0 0 3 3h3" />
       <circle cx="12" cy="12.5" r="2" />
@@ -42,8 +120,15 @@ export function StatusIcon({ status, size = 13, ...rest }: P & { status: Status 
   return (
     <svg width={size} height={size} viewBox="0 0 14 14" aria-hidden {...rest}>
       {status === 'todo' && (
-        <circle cx="7" cy="7" r="5.5" fill="none" stroke={c} strokeWidth="1.6"
-          strokeDasharray="2.2 1.6" />
+        <circle
+          cx="7"
+          cy="7"
+          r="5.5"
+          fill="none"
+          stroke={c}
+          strokeWidth="1.6"
+          strokeDasharray="2.2 1.6"
+        />
       )}
       {status === 'in_progress' && (
         <>
@@ -54,15 +139,25 @@ export function StatusIcon({ status, size = 13, ...rest }: P & { status: Status 
       {status === 'complete' && (
         <>
           <circle cx="7" cy="7" r="6.5" fill={c} />
-          <path d="m4.3 7.2 1.8 1.8 3.6-3.8" fill="none" stroke="#111" strokeWidth="1.6"
-            strokeLinecap="round" strokeLinejoin="round" />
+          <path
+            d="m4.3 7.2 1.8 1.8 3.6-3.8"
+            fill="none"
+            stroke="#111"
+            strokeWidth="1.6"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
         </>
       )}
       {status === 'cancelled' && (
         <>
           <circle cx="7" cy="7" r="6.5" fill={c} />
-          <path d="m4.8 4.8 4.4 4.4m0-4.4-4.4 4.4" stroke="#111" strokeWidth="1.6"
-            strokeLinecap="round" />
+          <path
+            d="m4.8 4.8 4.4 4.4m0-4.4-4.4 4.4"
+            stroke="#111"
+            strokeWidth="1.6"
+            strokeLinecap="round"
+          />
         </>
       )}
     </svg>
@@ -84,9 +179,14 @@ export function PriorityFlag({ priority, size = 14, ...rest }: P & { priority: n
   const info = priorityInfo(priority)
   return (
     <svg width={size} height={size} viewBox="0 0 16 16" aria-hidden {...rest}>
-      <path d="M3.5 14.5V2.5m0 0h8.2l-1.8 3.2 1.8 3.3H3.5"
-        fill={info ? info.color : 'none'} stroke={info ? info.color : 'currentColor'}
-        strokeWidth="1.4" strokeLinejoin="round" strokeLinecap="round" />
+      <path
+        d="M3.5 14.5V2.5m0 0h8.2l-1.8 3.2 1.8 3.3H3.5"
+        fill={info ? info.color : 'none'}
+        stroke={info ? info.color : 'currentColor'}
+        strokeWidth="1.4"
+        strokeLinejoin="round"
+        strokeLinecap="round"
+      />
     </svg>
   )
 }
@@ -97,8 +197,17 @@ export function CalendarTile({ size = 16 }: { size?: number }) {
     <svg width={size} height={size} viewBox="0 0 16 16" aria-hidden>
       <rect x="1" y="2" width="14" height="13" rx="3" fill="#f76808" />
       <rect x="1" y="2" width="14" height="4" rx="2" fill="#c4510a" />
-      <text x="8" y="13.2" textAnchor="middle" fontSize="7.5" fontWeight="700" fill="#fff"
-        fontFamily="inherit">31</text>
+      <text
+        x="8"
+        y="13.2"
+        textAnchor="middle"
+        fontSize="7.5"
+        fontWeight="700"
+        fill="#fff"
+        fontFamily="inherit"
+      >
+        31
+      </text>
     </svg>
   )
 }

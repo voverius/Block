@@ -9,7 +9,14 @@ import { useContainers, useEntries, useIsMobile, useItems, useNow, usePersisted 
 import { store } from '../data/store'
 import { makeActions } from '../data/actions'
 import {
-  applyChange, calendarTitle, fmtRange, fmtTime, isClosed, itemSpan, scheduleRange, scrollTimeFor,
+  applyChange,
+  calendarTitle,
+  fmtRange,
+  fmtTime,
+  isClosed,
+  itemSpan,
+  scheduleRange,
+  scrollTimeFor,
 } from '../lib/calendar'
 import { blockColors, statusColor } from '../lib/colors'
 import { calendarBus, type Action } from '../lib/shortcuts'
@@ -25,8 +32,18 @@ import { filterCount, matchesFilters, NO_FILTERS, type ViewFilters } from '../li
 import { FilterMenu } from './FilterMenu'
 import { tracking, type Ghost } from '../data/tracking'
 import {
-  ChevronDown, ChevronLeft, ChevronRight, Clock, Ellipsis, Plus, PriorityFlag, Settings,
-  SubtaskIcon, CircleCheck, Filter, X,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  Clock,
+  Ellipsis,
+  Plus,
+  PriorityFlag,
+  Settings,
+  SubtaskIcon,
+  CircleCheck,
+  Filter,
+  X,
 } from './icons'
 
 interface Props {
@@ -64,16 +81,26 @@ interface Opts {
 }
 
 const DEFAULTS: Opts = {
-  colorBy: 'space', weekends: true, weekNumbers: true, hourLines: true, fadePast: true,
-  h24: true, showClosed: true, showGhosts: true,
+  colorBy: 'space',
+  weekends: true,
+  weekNumbers: true,
+  hourLines: true,
+  fadePast: true,
+  h24: true,
+  showClosed: true,
+  showGhosts: true,
 }
 
 const VIEWS: [ViewName, string, string][] = [
-  ['timeGridDay', 'Day', 'D'], ['timeGridFourDay', '4 Days', '4'],
-  ['timeGridWeek', 'Week', 'W'], ['dayGridMonth', 'Month', 'M'],
+  ['timeGridDay', 'Day', 'D'],
+  ['timeGridFourDay', '4 Days', '4'],
+  ['timeGridWeek', 'Week', 'W'],
+  ['dayGridMonth', 'Month', 'M'],
 ]
 const ACTION_VIEW: Partial<Record<Action, ViewName>> = {
-  'cal-day': 'timeGridDay', 'cal-4days': 'timeGridFourDay', 'cal-week': 'timeGridWeek',
+  'cal-day': 'timeGridDay',
+  'cal-4days': 'timeGridFourDay',
+  'cal-week': 'timeGridWeek',
   'cal-month': 'dayGridMonth',
 }
 
@@ -89,10 +116,14 @@ export function CalendarView({ selected, onOpen, onNotice, onCreated, onClearSco
   const [opts, setOpts] = usePersisted<Opts>('block.cal.opts', DEFAULTS)
   const o = { ...DEFAULTS, ...opts }
   const [view, setView] = usePersisted<ViewName>(
-    'block.cal.view', mobile ? 'timeGridDay' : 'timeGridWeek',
+    'block.cal.view',
+    mobile ? 'timeGridDay' : 'timeGridWeek',
   )
   const [title, setTitle] = useState('')
-  const [range, setRange] = useState(() => ({ start: Date.now() - 7 * DAY, end: Date.now() + 14 * DAY }))
+  const [range, setRange] = useState(() => ({
+    start: Date.now() - 7 * DAY,
+    end: Date.now() + 14 * DAY,
+  }))
   const [create, setCreate] = useState<{ x: number; y: number; range?: Range } | null>(null)
   const [menu, setMenu] = useState<'view' | 'gear' | null>(null)
   const [menuAt, setMenuAt] = useState({ x: 0, y: 0 })
@@ -103,7 +134,8 @@ export function CalendarView({ selected, onOpen, onNotice, onCreated, onClearSco
   const now = useNow(60_000)
   const itemMenu = useItemMenu()
   const runningItems = useMemo(
-    () => new Set(runningEntries(entries).map((e) => e.item_id)), [entries],
+    () => new Set(runningEntries(entries).map((e) => e.item_id)),
+    [entries],
   )
   const byId = useMemo(() => new Map(items.map((i) => [i.id, i])), [items])
   const byIdRef = useRef(byId)
@@ -134,59 +166,110 @@ export function CalendarView({ selected, onOpen, onNotice, onCreated, onClearSco
     const out = []
     for (const i of items) {
       const col = colors.get(i.container_id)
-      if (i.deleted_at !== null || i.archived || !col || (scope && !scope.has(i.container_id))) continue
+      if (i.deleted_at !== null || i.archived || !col || (scope && !scope.has(i.container_id)))
+        continue
       if (!o.showClosed && isClosed(i.status)) continue
       if (!passes(i)) continue
       const span = itemSpan(i)
       if (!span || span.end <= lo || span.start >= hi) continue
-      const base = o.colorBy === 'status' ? statusColor(i.status)
-        : o.colorBy === 'list' ? (col.own ?? col.space) : col.space
+      const base =
+        o.colorBy === 'status'
+          ? statusColor(i.status)
+          : o.colorBy === 'list'
+            ? (col.own ?? col.space)
+            : col.space
       const c = blockColors(base)
       const timed = !span.allDay
       const ext: Ext = {
-        itemId: i.id, status: i.status, small: timed && span.end - span.start < 30 * 60_000,
-        sub: i.parent_item_id !== null, running: runningItems.has(i.id), flat: !timed,
-        range: timed ? fmtRange(span.start, span.end, o.h24) : '', priority: i.priority ?? null,
+        itemId: i.id,
+        status: i.status,
+        small: timed && span.end - span.start < 30 * 60_000,
+        sub: i.parent_item_id !== null,
+        running: runningItems.has(i.id),
+        flat: !timed,
+        range: timed ? fmtRange(span.start, span.end, o.h24) : '',
+        priority: i.priority ?? null,
       }
       out.push({
-        id: i.id, title: i.name, start: new Date(span.start), end: new Date(span.end),
-        allDay: span.allDay, backgroundColor: c.fill, borderColor: '#3db88b', textColor: c.text,
-        classNames: o.fadePast && span.end < now ? ['is-past'] : [], extendedProps: ext,
+        id: i.id,
+        title: i.name,
+        start: new Date(span.start),
+        end: new Date(span.end),
+        allDay: span.allDay,
+        backgroundColor: c.fill,
+        borderColor: '#3db88b',
+        textColor: c.text,
+        classNames: o.fadePast && span.end < now ? ['is-past'] : [],
+        extendedProps: ext,
       })
     }
     for (const g of o.showGhosts ? ghosts : []) {
       const head = items.find((x) => x.id === g.headId)
       const col = head && colors.get(head.container_id)
       const span = itemSpan({ start_at: g.start_at, due_at: g.due_at })
-      if (!head || !col || !span || (scope && !scope.has(head.container_id)) || !passes(head)) continue
+      if (!head || !col || !span || (scope && !scope.has(head.container_id)) || !passes(head))
+        continue
       const { start, end, allDay } = span
       const c = blockColors(o.colorBy === 'list' ? (col.own ?? col.space) : col.space)
       out.push({
-        id: `ghost:${g.key}`, title: g.name, start: new Date(start), end: new Date(end), allDay,
-        backgroundColor: c.fill, borderColor: c.fill, textColor: c.text, editable: false,
+        id: `ghost:${g.key}`,
+        title: g.name,
+        start: new Date(start),
+        end: new Date(end),
+        allDay,
+        backgroundColor: c.fill,
+        borderColor: c.fill,
+        textColor: c.text,
+        editable: false,
         classNames: ['is-ghost'],
         extendedProps: {
-          itemId: head.id, status: 'todo' as Status, small: end - start < 30 * 60_000,
-          sub: head.parent_item_id !== null, running: false, flat: allDay,
-          range: allDay ? '' : fmtRange(start, end, o.h24), priority: null, ghost: g,
+          itemId: head.id,
+          status: 'todo' as Status,
+          small: end - start < 30 * 60_000,
+          sub: head.parent_item_id !== null,
+          running: false,
+          flat: allDay,
+          range: allDay ? '' : fmtRange(start, end, o.h24),
+          priority: null,
+          ghost: g,
         },
       })
     }
     return out
-  }, [ghosts, items, colors, scope, range, o.showClosed, o.showGhosts, o.colorBy, o.fadePast, o.h24, now,
-    runningItems, passes])
+  }, [
+    ghosts,
+    items,
+    colors,
+    scope,
+    range,
+    o.showClosed,
+    o.showGhosts,
+    o.colorBy,
+    o.fadePast,
+    o.h24,
+    now,
+    runningItems,
+    passes,
+  ])
 
   const api = () => ref.current?.getApi()
-  const changeView = (v: ViewName) => { setView(v); api()?.changeView(v) }
+  const changeView = (v: ViewName) => {
+    setView(v)
+    api()?.changeView(v)
+  }
 
-  useEffect(() => calendarBus.on((a) => {
-    const v = ACTION_VIEW[a]
-    if (v) changeView(v)
-    else if (a === 'cal-next') api()?.next()
-    else if (a === 'cal-prev') api()?.prev()
-    else if (a === 'cal-today') api()?.today()
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }), [])
+  useEffect(
+    () =>
+      calendarBus.on((a) => {
+        const v = ACTION_VIEW[a]
+        if (v) changeView(v)
+        else if (a === 'cal-next') api()?.next()
+        else if (a === 'cal-prev') api()?.prev()
+        else if (a === 'cal-today') api()?.today()
+      }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [],
+  )
 
   const touch = useRef<{ x: number; y: number } | null>(null)
   const onTouchStart = (e: TouchEvent) => {
@@ -225,14 +308,22 @@ export function CalendarView({ selected, onOpen, onNotice, onCreated, onClearSco
   const hoverRef = useRef<HTMLDivElement | null>(null)
   const hoverSlot = (e: React.MouseEvent) => {
     const t = e.target as HTMLElement
-    const cols = [...(bodyRef.current?.querySelectorAll<HTMLElement>('.fc-timegrid-col[data-date]') ?? [])]
+    const cols = [
+      ...(bodyRef.current?.querySelectorAll<HTMLElement>('.fc-timegrid-col[data-date]') ?? []),
+    ]
     const col = t.closest('.fc-event, .fc-timegrid-axis, .fc-col-header, .fc-daygrid')
-      ? null : cols.find((c) => {
-        const r = c.getBoundingClientRect()
-        return e.clientX >= r.left && e.clientX < r.right && e.clientY >= r.top && e.clientY < r.bottom
-      })
+      ? null
+      : cols.find((c) => {
+          const r = c.getBoundingClientRect()
+          return (
+            e.clientX >= r.left && e.clientX < r.right && e.clientY >= r.top && e.clientY < r.bottom
+          )
+        })
     let h = hoverRef.current
-    if (!col) { if (h) h.style.display = 'none'; return }
+    if (!col) {
+      if (h) h.style.display = 'none'
+      return
+    }
     const frame = col.querySelector<HTMLElement>('.fc-timegrid-col-frame')
     if (!frame) return
     if (!h || h.parentElement !== frame) {
@@ -252,17 +343,29 @@ export function CalendarView({ selected, onOpen, onNotice, onCreated, onClearSco
 
   const initialScroll = useMemo(() => {
     const d = new Date()
-    return scrollTimeFor(d.getHours() * 60 + d.getMinutes(), Math.max(240, window.innerHeight - 220))
+    return scrollTimeFor(
+      d.getHours() * 60 + d.getMinutes(),
+      Math.max(240, window.innerHeight - 220),
+    )
   }, [])
 
-  const changed = (id: string, ev: { start: Date | null; end: Date | null; allDay: boolean },
-    label: string) => {
+  const changed = (
+    id: string,
+    ev: { start: Date | null; end: Date | null; allDay: boolean },
+    label: string,
+  ) => {
     const item = byIdRef.current.get(id)
     const old = item && itemSpan(item)
     if (!item || !old || !ev.start) return
-    const to = applyChange(item, {
-      start: ev.start.getTime(), end: ev.end ? ev.end.getTime() : null, allDay: ev.allDay,
-    }, old)
+    const to = applyChange(
+      item,
+      {
+        start: ev.start.getTime(),
+        end: ev.end ? ev.end.getTime() : null,
+        allDay: ev.allDay,
+      },
+      old,
+    )
     void actions.setDates(id, to, label)
   }
 
@@ -286,13 +389,19 @@ export function CalendarView({ selected, onOpen, onNotice, onCreated, onClearSco
   const content = (arg: EventContentArg) => {
     const x = arg.event.extendedProps as Ext
     const more = (
-      <button type="button" className="blk-more" aria-label={`Actions for ${arg.event.title}`}
+      <button
+        type="button"
+        className="blk-more"
+        aria-label={`Actions for ${arg.event.title}`}
         onMouseDown={(e) => e.stopPropagation()}
         onClick={(e) => {
           e.stopPropagation()
           const r = e.currentTarget.getBoundingClientRect()
           openItemMenu(x.itemId, r.left, r.bottom + 2)
-        }}><Ellipsis size={14} /></button>
+        }}
+      >
+        <Ellipsis size={14} />
+      </button>
     )
     const title = (
       <span className="blk-title">
@@ -301,7 +410,10 @@ export function CalendarView({ selected, onOpen, onNotice, onCreated, onClearSco
       </span>
     )
     const time = x.range && (
-      <span className="blk-time"><Clock size={9} strokeWidth={2.4} />{x.range}</span>
+      <span className="blk-time">
+        <Clock size={9} strokeWidth={2.4} />
+        {x.range}
+      </span>
     )
     return (
       <div className={`blk${x.small ? ' small' : ''}${x.flat ? ' flat' : ''}`}>
@@ -310,7 +422,9 @@ export function CalendarView({ selected, onOpen, onNotice, onCreated, onClearSco
           {title}
           {time}
           {!x.small && x.priority !== null && (
-            <span className="blk-flag"><PriorityFlag priority={x.priority} size={12} /></span>
+            <span className="blk-flag">
+              <PriorityFlag priority={x.priority} size={12} />
+            </span>
           )}
         </div>
         {x.running && <span className="blk-live" aria-label="Timer running" />}
@@ -320,65 +434,128 @@ export function CalendarView({ selected, onOpen, onNotice, onCreated, onClearSco
   }
 
   const viewItems: MenuItem[] = VIEWS.map(([v, label, key]) => ({
-    label, hint: key, check: v === view, onClick: () => changeView(v),
+    label,
+    hint: key,
+    check: v === view,
+    onClick: () => changeView(v),
   }))
   const viewLabel = VIEWS.find(([v]) => v === view)?.[1] ?? 'Week'
   const set = (p: Partial<Opts>) => setOpts({ ...o, ...p })
-  const hourLabel = (h: number) => (o.h24 ? `${h}:00` : fmtTime(new Date(2000, 0, 1, h).getTime(), false)
-    .replace(':00', ''))
+  const hourLabel = (h: number) =>
+    o.h24 ? `${h}:00` : fmtTime(new Date(2000, 0, 1, h).getTime(), false).replace(':00', '')
 
   return (
-    <div className={`cal-wrap${dragging ? ' dragging-block' : ''}${o.hourLines ? '' : ' no-lines'}`}>
+    <div
+      className={`cal-wrap${dragging ? ' dragging-block' : ''}${o.hourLines ? '' : ' no-lines'}`}
+    >
       <div className="cal-main" onTouchStart={onTouchStart} onTouchEnd={onTouchEnd}>
         <div className="cal-toolbar">
-          <button className="tbtn" onClick={() => api()?.today()}>Today</button>
-          <button className="tbtn" aria-haspopup="menu" aria-expanded={menu === 'view'}
+          <button className="tbtn" onClick={() => api()?.today()}>
+            Today
+          </button>
+          <button
+            className="tbtn"
+            aria-haspopup="menu"
+            aria-expanded={menu === 'view'}
             onClick={(e) => {
               const r = e.currentTarget.getBoundingClientRect()
               setMenuAt({ x: r.left, y: r.bottom + 4 })
               setMenu(menu === 'view' ? null : 'view')
-            }}>{viewLabel}<ChevronDown size={14} /></button>
+            }}
+          >
+            {viewLabel}
+            <ChevronDown size={14} />
+          </button>
           <button className="tbtn icon" aria-label="Previous" onClick={() => api()?.prev()}>
-            <ChevronLeft size={16} /></button>
+            <ChevronLeft size={16} />
+          </button>
           <button className="tbtn icon" aria-label="Next" onClick={() => api()?.next()}>
-            <ChevronRight size={16} /></button>
+            <ChevronRight size={16} />
+          </button>
           <span className="cal-title">{title}</span>
           {scopeName && (
             <button className="filter-chip" title="Show all spaces" onClick={onClearScope}>
-              {scopeName}<X size={12} />
+              {scopeName}
+              <X size={12} />
             </button>
           )}
-          <button className={nFilters ? 'filter-chip' : 'tbtn'} aria-haspopup="dialog"
+          <button
+            className={nFilters ? 'filter-chip' : 'tbtn'}
+            aria-haspopup="dialog"
             aria-expanded={filterAt !== null}
-            onClick={(e) => setFilterAt(filterAt ? null : e.currentTarget.getBoundingClientRect())}>
-            <Filter size={14} />{nFilters ? `${nFilters} Filter${nFilters > 1 ? 's' : ''}` : 'Filter'}
+            onClick={(e) => setFilterAt(filterAt ? null : e.currentTarget.getBoundingClientRect())}
+          >
+            <Filter size={14} />
+            {nFilters ? `${nFilters} Filter${nFilters > 1 ? 's' : ''}` : 'Filter'}
           </button>
-          {filterAt && <FilterMenu value={filters} onChange={setFilters} anchor={filterAt}
-            onClose={() => setFilterAt(null)} />}
-          <button className={`tbtn icon${o.showClosed ? ' on' : ''}`} aria-pressed={o.showClosed}
-            title={o.showClosed ? 'Hide closed tasks' : 'Show closed tasks'} aria-label="Show closed tasks"
-            onClick={() => set({ showClosed: !o.showClosed })}><CircleCheck size={16} /></button>
+          {filterAt && (
+            <FilterMenu
+              value={filters}
+              onChange={setFilters}
+              anchor={filterAt}
+              onClose={() => setFilterAt(null)}
+            />
+          )}
+          <button
+            className={`tbtn icon${o.showClosed ? ' on' : ''}`}
+            aria-pressed={o.showClosed}
+            title={o.showClosed ? 'Hide closed tasks' : 'Show closed tasks'}
+            aria-label="Show closed tasks"
+            onClick={() => set({ showClosed: !o.showClosed })}
+          >
+            <CircleCheck size={16} />
+          </button>
           <span className="tb-sep" aria-hidden />
-          <button className="tbtn icon boxed" aria-label="Calendar settings" aria-haspopup="dialog"
-            title="Customize your view" aria-expanded={menu === 'gear'}
-            onClick={() => setMenu(menu === 'gear' ? null : 'gear')}><Settings size={14} /></button>
+          <button
+            className="tbtn icon boxed"
+            aria-label="Calendar settings"
+            aria-haspopup="dialog"
+            title="Customize your view"
+            aria-expanded={menu === 'gear'}
+            onClick={() => setMenu(menu === 'gear' ? null : 'gear')}
+          >
+            <Settings size={14} />
+          </button>
           <span className="split-task">
-            <button className="st-main" onClick={(e) => {
-              const r = e.currentTarget.getBoundingClientRect()
-              openCreate(r.left - 200, r.bottom + 4)
-            }}><Plus size={14} /><span>Task</span></button>
-            <button className="st-more" aria-label="Create from…" onClick={(e) => {
-              const r = e.currentTarget.getBoundingClientRect()
-              openCreate(r.left - 230, r.bottom + 4)
-            }}><ChevronDown size={14} /></button>
+            <button
+              className="st-main"
+              onClick={(e) => {
+                const r = e.currentTarget.getBoundingClientRect()
+                openCreate(r.left - 200, r.bottom + 4)
+              }}
+            >
+              <Plus size={14} />
+              <span>Task</span>
+            </button>
+            <button
+              className="st-more"
+              aria-label="Create from…"
+              onClick={(e) => {
+                const r = e.currentTarget.getBoundingClientRect()
+                openCreate(r.left - 230, r.bottom + 4)
+              }}
+            >
+              <ChevronDown size={14} />
+            </button>
           </span>
           {menu === 'view' && (
-            <ContextMenu x={menuAt.x} y={menuAt.y} items={viewItems} onClose={() => setMenu(null)} />
+            <ContextMenu
+              x={menuAt.x}
+              y={menuAt.y}
+              items={viewItems}
+              onClose={() => setMenu(null)}
+            />
           )}
           {menu === 'gear' && <LayoutMenu o={o} set={set} onClose={() => setMenu(null)} />}
         </div>
-        <div className="cal-body" ref={bodyRef} onMouseMove={hoverSlot}
-          onMouseLeave={() => { if (hoverRef.current) hoverRef.current.style.display = 'none' }}>
+        <div
+          className="cal-body"
+          ref={bodyRef}
+          onMouseMove={hoverSlot}
+          onMouseLeave={() => {
+            if (hoverRef.current) hoverRef.current.style.display = 'none'
+          }}
+        >
           <FullCalendar
             ref={ref}
             plugins={[timeGridPlugin, dayGridPlugin, interactionPlugin]}
@@ -394,7 +571,10 @@ export function CalendarView({ selected, onOpen, onNotice, onCreated, onClearSco
             weekNumbers={o.weekNumbers}
             weekNumberCalculation="ISO"
             weekNumberContent={(a) => (
-              <span className="wn"><small>WN</small>{a.num}</span>
+              <span className="wn">
+                <small>WN</small>
+                {a.num}
+              </span>
             )}
             titleRangeSeparator=" - "
             navLinks={false}
@@ -416,25 +596,39 @@ export function CalendarView({ selected, onOpen, onNotice, onCreated, onClearSco
             editable
             eventResizableFromStart
             droppable
-            dayHeaderContent={(a) => a.view.type === 'dayGridMonth' ? a.text : (
-              <div className="dh">
-                <span className="dow">
-                  {a.date.toLocaleDateString('en-GB', { weekday: narrow ? 'short' : 'long' })}
-                </span>
-                <span className="dnum">
-                  {narrow ? a.date.getDate()
-                    : a.date.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}
-                </span>
-                <button type="button" className="dh-add" aria-label="Add task on this day"
-                  onMouseDown={(e) => e.stopPropagation()}
-                  onClick={(e) => {
-                    e.stopPropagation()
-                    const s = new Date(a.date.getFullYear(), a.date.getMonth(), a.date.getDate())
-                    openCreate(e.clientX, e.clientY + 8,
-                      { start: s.getTime(), end: s.getTime() + DAY, allDay: true })
-                  }}><Plus size={16} strokeWidth={2.2} /></button>
-              </div>
-            )}
+            dayHeaderContent={(a) =>
+              a.view.type === 'dayGridMonth' ? (
+                a.text
+              ) : (
+                <div className="dh">
+                  <span className="dow">
+                    {a.date.toLocaleDateString('en-GB', { weekday: narrow ? 'short' : 'long' })}
+                  </span>
+                  <span className="dnum">
+                    {narrow
+                      ? a.date.getDate()
+                      : a.date.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}
+                  </span>
+                  <button
+                    type="button"
+                    className="dh-add"
+                    aria-label="Add task on this day"
+                    onMouseDown={(e) => e.stopPropagation()}
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      const s = new Date(a.date.getFullYear(), a.date.getMonth(), a.date.getDate())
+                      openCreate(e.clientX, e.clientY + 8, {
+                        start: s.getTime(),
+                        end: s.getTime() + DAY,
+                        allDay: true,
+                      })
+                    }}
+                  >
+                    <Plus size={16} strokeWidth={2.2} />
+                  </button>
+                </div>
+              )
+            }
             events={events}
             eventContent={content}
             eventDidMount={mountEvent}
@@ -445,12 +639,16 @@ export function CalendarView({ selected, onOpen, onNotice, onCreated, onClearSco
             }}
             select={(s) => {
               const pe = s.jsEvent
-              openCreate(pe?.clientX ?? 200, pe?.clientY ?? 200,
-                { start: s.start.getTime(), end: s.end.getTime(), allDay: s.allDay })
+              openCreate(pe?.clientX ?? 200, pe?.clientY ?? 200, {
+                start: s.start.getTime(),
+                end: s.end.getTime(),
+                allDay: s.allDay,
+              })
             }}
             dateClick={(c) => {
               const t = c.date.getTime()
-              const r = c.allDay ? { start: t, end: t + DAY, allDay: true }
+              const r = c.allDay
+                ? { start: t, end: t + DAY, allDay: true }
                 : { start: t, end: t + 3_600_000, allDay: false }
               openCreate(c.jsEvent.clientX, c.jsEvent.clientY, r)
             }}
@@ -466,7 +664,13 @@ export function CalendarView({ selected, onOpen, onNotice, onCreated, onClearSco
               setDragging(false)
               const panel = document.querySelector('.unsched')?.getBoundingClientRect()
               const { clientX: x, clientY: y } = info.jsEvent
-              if (panel && x >= panel.left && x <= panel.right && y >= panel.top && y <= panel.bottom) {
+              if (
+                panel &&
+                x >= panel.left &&
+                x <= panel.right &&
+                y >= panel.top &&
+                y <= panel.bottom
+              ) {
                 void actions.unschedule(info.event.id)
               }
             }}
@@ -474,7 +678,11 @@ export function CalendarView({ selected, onOpen, onNotice, onCreated, onClearSco
               const id = d.draggedEl.dataset.itemId
               const item = id ? byIdRef.current.get(id) : undefined
               if (id && item) {
-                void actions.setDates(id, scheduleRange(item, d.date.getTime(), d.allDay), 'Scheduled task')
+                void actions.setDates(
+                  id,
+                  scheduleRange(item, d.date.getTime(), d.allDay),
+                  'Scheduled task',
+                )
               }
             }}
           />
@@ -482,20 +690,34 @@ export function CalendarView({ selected, onOpen, onNotice, onCreated, onClearSco
       </div>
       <Unscheduled selected={selected} onOpen={onOpen} filters={filters} />
       {create && (
-        <QuickCreate x={create.x} y={create.y} range={create.range} selected={selected}
+        <QuickCreate
+          x={create.x}
+          y={create.y}
+          range={create.range}
+          selected={selected}
           onNotice={onNotice}
-          onClose={() => { setCreate(null); api()?.unselect() }}
+          onClose={() => {
+            setCreate(null)
+            api()?.unselect()
+          }}
           onCreated={(_id, container) => {
             if (scope && !scope.has(container)) onCreated(container)
-          }} />
+          }}
+        />
       )}
       {itemMenu.node}
     </div>
   )
 }
 
-function LayoutMenu({ o, set, onClose }: {
-  o: Opts; set: (p: Partial<Opts>) => void; onClose: () => void
+function LayoutMenu({
+  o,
+  set,
+  onClose,
+}: {
+  o: Opts
+  set: (p: Partial<Opts>) => void
+  onClose: () => void
 }) {
   const box = useRef<HTMLDivElement>(null)
   const [at] = useState(() => {
@@ -505,19 +727,30 @@ function LayoutMenu({ o, set, onClose }: {
   useEffect(() => {
     const down = (e: MouseEvent) => {
       const t = e.target as HTMLElement
-      if (box.current && !box.current.contains(t) && !t.closest('[aria-label="Calendar settings"]')) {
+      if (
+        box.current &&
+        !box.current.contains(t) &&
+        !t.closest('[aria-label="Calendar settings"]')
+      ) {
         onClose()
       }
     }
     const key = (e: KeyboardEvent) => e.key === 'Escape' && onClose()
     document.addEventListener('mousedown', down)
     document.addEventListener('keydown', key)
-    return () => { document.removeEventListener('mousedown', down); document.removeEventListener('keydown', key) }
+    return () => {
+      document.removeEventListener('mousedown', down)
+      document.removeEventListener('keydown', key)
+    }
   }, [onClose])
   const toggle = (k: keyof Opts, label: string) => (
     <label className="lm-row">
       <span>{label}</span>
-      <input type="checkbox" checked={o[k] as boolean} onChange={(e) => set({ [k]: e.target.checked })} />
+      <input
+        type="checkbox"
+        checked={o[k] as boolean}
+        onChange={(e) => set({ [k]: e.target.checked })}
+      />
     </label>
   )
   return (

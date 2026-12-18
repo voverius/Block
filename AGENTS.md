@@ -36,7 +36,8 @@ project knowledge outside this repository.
 - `tests/` use wiremock for ClickUp and a temporary SQLite file. The real API is never called.
 - The client takes an injected sleeper and clock, and the importer an injected `now_ms`, so tests
   never sleep for real. Set the throttle to 0 in tests.
-- Gates: `cargo test`, `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`.
+- Gates: `cargo test`, `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`; in `web/`
+  `npm run test`, `npm run check` (lint, typecheck, Prettier) and `npm run build`.
 
 ## Security
 - The ClickUp token comes from `CLICKUP_TOKEN` in a gitignored `.env`. Never commit it, never log

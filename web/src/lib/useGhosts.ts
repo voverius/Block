@@ -7,14 +7,21 @@ import { tracking, type Ghost } from '../data/tracking'
 export function useGhosts(from: number, to: number): Ghost[] {
   const [out, setOut] = useState<Ghost[]>([])
   // Re-plan whenever a rule, a head task or an occurrence changes.
-  const stamp = useLiveQuery(async () => {
-    const [r, i] = await Promise.all([db.recurrences.toArray(), db.items.toArray()])
-    return `${r.map((x) => x.rev ?? x.updated_at).join()}|${i.length}|${Math.max(0, ...i.map((x) => x.updated_at))}`
-  }, [], '')
+  const stamp = useLiveQuery(
+    async () => {
+      const [r, i] = await Promise.all([db.recurrences.toArray(), db.items.toArray()])
+      const revs = r.map((x) => x.rev ?? x.updated_at).join()
+      return `${revs}|${i.length}|${Math.max(0, ...i.map((x) => x.updated_at))}`
+    },
+    [],
+    '',
+  )
   useEffect(() => {
     let live = true
     void tracking.ghosts(from, to).then((g) => live && setOut(g))
-    return () => { live = false }
+    return () => {
+      live = false
+    }
   }, [from, to, stamp])
   return out
 }

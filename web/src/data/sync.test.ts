@@ -8,8 +8,15 @@ type Rows = Record<string, Record<string, unknown>[]>
 
 /** In-memory stand-in for the Block server contract. */
 function mockServer() {
-  const state = { rev: 0, dbId: 'db-1' as string | undefined, rows: new Map<string, Record<string, unknown>>(), online: true,
-    posts: [] as Rows[], gets: [] as number[], onPost: undefined as undefined | (() => Promise<void>) }
+  const state = {
+    rev: 0,
+    dbId: 'db-1' as string | undefined,
+    rows: new Map<string, Record<string, unknown>>(),
+    online: true,
+    posts: [] as Rows[],
+    gets: [] as number[],
+    onPost: undefined as undefined | (() => Promise<void>),
+  }
   const keyOf = (t: string, r: Record<string, unknown>) =>
     `${t}|${r.id ?? `${r.item_id}|${r.tag_id ?? r.field_def_id}`}`
   const fetchFn = async (url: string | URL | Request, init?: RequestInit) => {
@@ -57,7 +64,11 @@ let n = 0
 beforeEach(async () => {
   db = new BlockDB(`test-${n++}`)
   clock = 1000
-  store = makeStore(db, () => clock, () => `id-${n++}`)
+  store = makeStore(
+    db,
+    () => clock,
+    () => `id-${n++}`,
+  )
   server = mockServer()
   sync = createSync({ db, fetch: server.fetchFn as typeof fetch, now: () => clock })
 })
@@ -82,7 +93,9 @@ describe('local edits', () => {
     const item = await store.createItem({ container_id: c.id, name: 'T' })
     await store.addComment(item.id, '  Looks good  ')
     const rows = await db.comments.where('item_id').equals(item.id).toArray()
-    expect(rows).toMatchObject([{ text: 'Looks good', author: 'You', resolved: 0, deleted_at: null }])
+    expect(rows).toMatchObject([
+      { text: 'Looks good', author: 'You', resolved: 0, deleted_at: null },
+    ])
     expect((await db.outbox.toArray()).some((o) => o.k === `comments|${rows[0]!.id}`)).toBe(true)
   })
   it('soft delete sets deleted_at and queues the row', async () => {
@@ -134,8 +147,17 @@ describe('push', () => {
 
 describe('pull', () => {
   const remoteContainer = (id: string, updated: number, extra = {}) => ({
-    id, parent_id: null, name: 'R', color: null, position: 0, archived: 0, source_kind: 'space',
-    created_at: 1, updated_at: updated, deleted_at: null, ...extra,
+    id,
+    parent_id: null,
+    name: 'R',
+    color: null,
+    position: 0,
+    archived: 0,
+    source_kind: 'space',
+    created_at: 1,
+    updated_at: updated,
+    deleted_at: null,
+    ...extra,
   })
   it('applies remote rows, including soft deleted, and stores the rev', async () => {
     server.seed('containers', remoteContainer('a', 10))
@@ -219,8 +241,16 @@ describe('sync loop', () => {
   it('pushes then pulls and reports status', async () => {
     await space()
     server.seed('containers', {
-      id: 'r', parent_id: null, name: 'Remote', color: null, position: 0, archived: 0,
-      source_kind: null, created_at: 1, updated_at: 1, deleted_at: null,
+      id: 'r',
+      parent_id: null,
+      name: 'Remote',
+      color: null,
+      position: 0,
+      archived: 0,
+      source_kind: null,
+      created_at: 1,
+      updated_at: 1,
+      deleted_at: null,
     })
     const st = await sync.sync()
     expect(st).toMatchObject({ state: 'synced', pending: 0, lastSync: 1000 })
@@ -254,7 +284,10 @@ describe('timer through the store', () => {
     await store.startTimer(b.id)
     const entries = await db.time_entries.toArray()
     expect(entries.filter((e) => e.end_at === null).map((e) => e.item_id)).toEqual([b.id])
-    expect(entries.find((e) => e.item_id === a.id)).toMatchObject({ end_at: 4000, duration_ms: 2000 })
+    expect(entries.find((e) => e.item_id === a.id)).toMatchObject({
+      end_at: 4000,
+      duration_ms: 2000,
+    })
     clock = 9000
     await store.stopTimer()
     expect((await db.time_entries.where('item_id').equals(b.id).first())?.duration_ms).toBe(5000)

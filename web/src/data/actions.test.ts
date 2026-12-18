@@ -15,7 +15,11 @@ beforeEach(async () => {
   const db = new BlockDB(`actions-${n}`)
   let t = 1000
   let id = 0
-  store = makeStore(db, () => ++t, () => `id${++id}`)
+  store = makeStore(
+    db,
+    () => ++t,
+    () => `id${++id}`,
+  )
   undo = createUndo()
   act = makeActions(store, undo)
 })
@@ -59,8 +63,15 @@ describe('item actions', () => {
     const i = await store.createItem({ container_id: s.id, name: 'A', start_at: 100, due_at: 200 })
     await store.update('items', i.id, { time_estimate_ms: 900000, description: 'd' })
     const copy = await act.duplicateItem(i.id)
-    expect(copy).toMatchObject({ name: 'A', start_at: 100, due_at: 200, time_estimate_ms: 900000,
-      description: 'd', status: 'todo', container_id: s.id })
+    expect(copy).toMatchObject({
+      name: 'A',
+      start_at: 100,
+      due_at: 200,
+      time_estimate_ms: 900000,
+      description: 'd',
+      status: 'todo',
+      container_id: s.id,
+    })
     expect(copy?.id).not.toBe(i.id)
     await undo.undo()
     expect((await item(copy!.id))?.deleted_at).not.toBeNull()
@@ -84,7 +95,10 @@ describe('container actions', () => {
     const f = await act.createChild(s.id, 'Life', 'folder')
     const l = await act.createChild(f.id, 'Gym', 'list')
     expect(f.source_kind).toBe('folder')
-    expect((await store.db.containers.get(l.id))).toMatchObject({ parent_id: f.id, source_kind: 'list' })
+    expect(await store.db.containers.get(l.id)).toMatchObject({
+      parent_id: f.id,
+      source_kind: 'list',
+    })
   })
   it('applies a move plan and undoes it', async () => {
     const a = await store.createContainer({ name: 'A', parent_id: null })

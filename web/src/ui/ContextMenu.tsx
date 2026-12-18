@@ -72,15 +72,25 @@ function Entries({ items, onClose }: { items: MenuItem[]; onClose: () => void })
   return (
     <>
       {items.map((m, i) => (
-        <div key={m.label} className={`cm-item-wrap${m.sep ? ' sep' : ''}`}
-          onMouseEnter={() => setOpen(m.children ? i : null)}>
-          <button type="button" role="menuitem" disabled={m.disabled}
+        <div
+          key={m.label}
+          className={`cm-item-wrap${m.sep ? ' sep' : ''}`}
+          onMouseEnter={() => setOpen(m.children ? i : null)}
+        >
+          <button
+            type="button"
+            role="menuitem"
+            disabled={m.disabled}
             className={`cm-item${m.danger ? ' danger' : ''}`}
             onClick={() => {
-              if (m.children) { setOpen(i); return }
+              if (m.children) {
+                setOpen(i)
+                return
+              }
               onClose()
               m.onClick?.()
-            }}>
+            }}
+          >
             {m.icon && <span className="cm-icon">{m.icon}</span>}
             {m.dot && <span className="cm-dot" style={{ background: m.dot }} />}
             <span className="cm-label">{m.label}</span>
@@ -104,13 +114,21 @@ export function ContextMenu({ x, y, items, chips, onClose }: Props) {
   useOutside(ref, onClose)
   useEscape(onClose)
   return (
-    <div ref={ref} className="cm" role="menu" style={pos}
-      onContextMenu={(e) => e.preventDefault()}>
+    <div ref={ref} className="cm" role="menu" style={pos} onContextMenu={(e) => e.preventDefault()}>
       {chips && (
         <div className="cm-chips top">
           {chips.map((c) => (
-            <button key={c.label} type="button" className="cm-chip"
-              onClick={() => { onClose(); c.onClick() }}>{c.label}</button>
+            <button
+              key={c.label}
+              type="button"
+              className="cm-chip"
+              onClick={() => {
+                onClose()
+                c.onClick()
+              }}
+            >
+              {c.label}
+            </button>
           ))}
         </div>
       )}
@@ -137,22 +155,50 @@ export function Picker<T>({ x, y, title, options, label, dot, onPick, onClose }:
   const [sel, setSel] = useState(0)
   useOutside(ref, onClose)
   useEscape(onClose)
-  const shown = options.filter((o) => label(o).toLowerCase().includes(q.toLowerCase())).slice(0, 100)
+  const shown = options
+    .filter((o) => label(o).toLowerCase().includes(q.toLowerCase()))
+    .slice(0, 100)
   return (
     <div ref={ref} className="cm picker" style={pos}>
       <div className="cm-title">{title}</div>
-      <input autoFocus placeholder="Search" aria-label={title} value={q}
-        onChange={(e) => { setQ(e.target.value); setSel(0) }}
+      <input
+        autoFocus
+        placeholder="Search"
+        aria-label={title}
+        value={q}
+        onChange={(e) => {
+          setQ(e.target.value)
+          setSel(0)
+        }}
         onKeyDown={(e) => {
-          if (e.key === 'ArrowDown') { e.preventDefault(); setSel(Math.min(sel + 1, shown.length - 1)) }
-          if (e.key === 'ArrowUp') { e.preventDefault(); setSel(Math.max(sel - 1, 0)) }
-          if (e.key === 'Enter' && shown[sel]) { onClose(); onPick(shown[sel]) }
-        }} />
+          if (e.key === 'ArrowDown') {
+            e.preventDefault()
+            setSel(Math.min(sel + 1, shown.length - 1))
+          }
+          if (e.key === 'ArrowUp') {
+            e.preventDefault()
+            setSel(Math.max(sel - 1, 0))
+          }
+          if (e.key === 'Enter' && shown[sel]) {
+            onClose()
+            onPick(shown[sel])
+          }
+        }}
+      />
       <div className="picker-list" role="listbox">
         {shown.map((o, i) => (
-          <button key={label(o) + i} type="button" role="option" aria-selected={i === sel}
-            className={`cm-item${i === sel ? ' on' : ''}`} onMouseEnter={() => setSel(i)}
-            onClick={() => { onClose(); onPick(o) }}>
+          <button
+            key={label(o) + i}
+            type="button"
+            role="option"
+            aria-selected={i === sel}
+            className={`cm-item${i === sel ? ' on' : ''}`}
+            onMouseEnter={() => setSel(i)}
+            onClick={() => {
+              onClose()
+              onPick(o)
+            }}
+          >
             {dot?.(o) && <span className="cm-dot" style={{ background: dot(o) }} />}
             <span className="cm-label">{label(o)}</span>
           </button>
@@ -164,24 +210,54 @@ export function Picker<T>({ x, y, title, options, label, dot, onPick, onClose }:
 }
 
 /** One line text popover (rename, quick create). Enter confirms, Escape cancels. */
-export function TextPopover({ x, y, title, initial, confirm, onSubmit, onClose, children }: {
-  x: number; y: number; title: string; initial: string; confirm: string
-  onSubmit: (v: string) => void; onClose: () => void; children?: ReactNode
+export function TextPopover({
+  x,
+  y,
+  title,
+  initial,
+  confirm,
+  onSubmit,
+  onClose,
+  children,
+}: {
+  x: number
+  y: number
+  title: string
+  initial: string
+  confirm: string
+  onSubmit: (v: string) => void
+  onClose: () => void
+  children?: ReactNode
 }) {
   const { ref, pos } = useClamp<HTMLFormElement>(x, y)
   const [v, setV] = useState(initial)
   useOutside(ref, onClose)
   useEscape(onClose)
   return (
-    <form ref={ref} className="cm pop" style={pos} onSubmit={(e) => {
-      e.preventDefault()
-      if (v.trim()) { onClose(); onSubmit(v.trim()) }
-    }}>
+    <form
+      ref={ref}
+      className="cm pop"
+      style={pos}
+      onSubmit={(e) => {
+        e.preventDefault()
+        if (v.trim()) {
+          onClose()
+          onSubmit(v.trim())
+        }
+      }}
+    >
       <div className="cm-title">{title}</div>
-      <input autoFocus aria-label={title} value={v} onChange={(e) => setV(e.target.value)}
-        onFocus={(e) => e.currentTarget.select()} />
+      <input
+        autoFocus
+        aria-label={title}
+        value={v}
+        onChange={(e) => setV(e.target.value)}
+        onFocus={(e) => e.currentTarget.select()}
+      />
       {children}
-      <button type="submit" className="btn primary">{confirm}</button>
+      <button type="submit" className="btn primary">
+        {confirm}
+      </button>
     </form>
   )
 }

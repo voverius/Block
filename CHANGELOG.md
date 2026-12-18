@@ -34,6 +34,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   shortcuts
 
 ### Added
+- `web` - Prettier (100 columns) with `format` and `format:check` scripts; `npm run check` runs
+  lint, typecheck and the format check
 - `sync` - every database has a random `db_id` (migration 0007), returned by `GET` and `POST
   /api/sync`; the client stores it and wipes and fully pulls when it changes (a replaced database
   with a higher rev, or a local copy from before ids existed)

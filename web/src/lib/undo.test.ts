@@ -31,7 +31,9 @@ describe('undo stack', () => {
   })
   it('drops an entry that fails to undo', async () => {
     const u = createUndo()
-    u.push('bad', async () => { throw new Error('boom') })
+    u.push('bad', async () => {
+      throw new Error('boom')
+    })
     await expect(u.undo()).rejects.toThrow('boom')
     expect(u.size()).toBe(0)
   })

@@ -5,8 +5,14 @@ import { rowKey } from '../lib/merge'
 import { statusStamps } from '../lib/status'
 import { uuidv7 } from '../lib/uuid'
 import {
-  KEY_COLUMNS, type Container, type FieldDef, type Item, type Status, type TableMap,
-  type TableName, type TimeEntry,
+  KEY_COLUMNS,
+  type Container,
+  type FieldDef,
+  type Item,
+  type Status,
+  type TableMap,
+  type TableName,
+  type TimeEntry,
 } from '../lib/types'
 
 export type Store = ReturnType<typeof makeStore>
@@ -17,7 +23,9 @@ type IdTable = {
 
 /** All local writes go through here: mirror table and outbox change in one transaction. */
 export function makeStore(
-  db: BlockDB = defaultDb, now: () => number = Date.now, newId: () => string = uuidv7,
+  db: BlockDB = defaultDb,
+  now: () => number = Date.now,
+  newId: () => string = uuidv7,
 ) {
   const listeners = new Set<() => void>()
   const emit = () => listeners.forEach((l) => l())
@@ -30,14 +38,18 @@ export function makeStore(
 
   async function writeRows<T extends TableName>(table: T, rows: TableMap[T][]) {
     await db.tbl(table).bulkPut(rows)
-    await db.outbox.bulkPut(rows.map((r) => {
-      const key = rowKey(table, r as unknown as Record<string, unknown>)
-      return { k: `${table}|${key}`, table, key }
-    }))
+    await db.outbox.bulkPut(
+      rows.map((r) => {
+        const key = rowKey(table, r as unknown as Record<string, unknown>)
+        return { k: `${table}|${key}`, table, key }
+      }),
+    )
   }
 
   async function update<T extends IdTable>(
-    table: T, id: string, patch: Partial<TableMap[T]>,
+    table: T,
+    id: string,
+    patch: Partial<TableMap[T]>,
   ): Promise<TableMap[T] | undefined> {
     return tx(async () => {
       const t = db.tbl(table) as unknown as Table<{ id: string; updated_at: number }, string>
@@ -56,19 +68,29 @@ export function makeStore(
 
   async function siblingPosition(parent: string | null): Promise<number> {
     const all = await db.containers.toArray()
-    return all.filter((c) => c.parent_id === parent).reduce((m, c) => Math.max(m, c.position), 0) + 1
+    return (
+      all.filter((c) => c.parent_id === parent).reduce((m, c) => Math.max(m, c.position), 0) + 1
+    )
   }
 
   async function createContainer(p: {
-    name: string; parent_id: string | null; color?: string | null
+    name: string
+    parent_id: string | null
+    color?: string | null
   }): Promise<Container> {
     return tx(async () => {
       const t = now()
       const c: Container = {
-        id: newId(), parent_id: p.parent_id, name: p.name, color: p.color ?? null,
-        position: await siblingPosition(p.parent_id), archived: 0,
+        id: newId(),
+        parent_id: p.parent_id,
+        name: p.name,
+        color: p.color ?? null,
+        position: await siblingPosition(p.parent_id),
+        archived: 0,
         source_kind: p.parent_id === null ? 'space' : null,
-        created_at: t, updated_at: t, deleted_at: null,
+        created_at: t,
+        updated_at: t,
+        deleted_at: null,
       }
       await writeRows('containers', [c])
       return c
@@ -76,17 +98,33 @@ export function makeStore(
   }
 
   async function createItem(p: {
-    container_id: string; name: string; parent_item_id?: string | null
-    start_at?: number | null; due_at?: number | null
+    container_id: string
+    name: string
+    parent_item_id?: string | null
+    start_at?: number | null
+    due_at?: number | null
   }): Promise<Item> {
     return tx(async () => {
       const t = now()
       const item: Item = {
-        id: newId(), container_id: p.container_id, parent_item_id: p.parent_item_id ?? null,
-        name: p.name, description: null, description_md: null, status: 'todo',
-        source_status: null, start_at: p.start_at ?? null, due_at: p.due_at ?? null,
-        time_estimate_ms: null, position: t, archived: 0, closed_at: null, done_at: null,
-        created_at: t, updated_at: t, deleted_at: null,
+        id: newId(),
+        container_id: p.container_id,
+        parent_item_id: p.parent_item_id ?? null,
+        name: p.name,
+        description: null,
+        description_md: null,
+        status: 'todo',
+        source_status: null,
+        start_at: p.start_at ?? null,
+        due_at: p.due_at ?? null,
+        time_estimate_ms: null,
+        position: t,
+        archived: 0,
+        closed_at: null,
+        done_at: null,
+        created_at: t,
+        updated_at: t,
+        deleted_at: null,
       }
       await writeRows('items', [item])
       return item
@@ -96,7 +134,8 @@ export function makeStore(
   async function setStatus(id: string, status: Status) {
     const t = now()
     const next = await update('items', id, {
-      status, ...statusStamps(status, t),
+      status,
+      ...statusStamps(status, t),
     })
     if (next && status === 'complete') for (const h of hooks.complete) await h(next)
     return next
@@ -116,18 +155,30 @@ export function makeStore(
       const t = now()
       let tag = await db.tags.where('name').equals(name).first()
       if (!tag) {
-        tag = { id: newId(), name, color_fg: null, color_bg: null,
-          created_at: t, updated_at: t, deleted_at: null }
+        tag = {
+          id: newId(),
+          name,
+          color_fg: null,
+          color_bg: null,
+          created_at: t,
+          updated_at: t,
+          deleted_at: null,
+        }
         await writeRows('tags', [tag])
       } else if (tag.deleted_at !== null) {
         tag = { ...tag, deleted_at: null, updated_at: t }
         await writeRows('tags', [tag])
       }
       const old = await db.item_tags.get([itemId, tag.id])
-      await writeRows('item_tags', [{
-        item_id: itemId, tag_id: tag.id, created_at: old?.created_at ?? t,
-        updated_at: t, deleted_at: null,
-      }])
+      await writeRows('item_tags', [
+        {
+          item_id: itemId,
+          tag_id: tag.id,
+          created_at: old?.created_at ?? t,
+          updated_at: t,
+          deleted_at: null,
+        },
+      ])
     })
   }
 
@@ -142,20 +193,33 @@ export function makeStore(
     await tx(async () => {
       const t = now()
       const old = await db.field_values.get([itemId, defId])
-      await writeRows('field_values', [{
-        item_id: itemId, field_def_id: defId, value, created_at: old?.created_at ?? t,
-        updated_at: t, deleted_at: null,
-      }])
+      await writeRows('field_values', [
+        {
+          item_id: itemId,
+          field_def_id: defId,
+          value,
+          created_at: old?.created_at ?? t,
+          updated_at: t,
+          deleted_at: null,
+        },
+      ])
     })
   }
 
   async function createFieldDef(p: {
-    container_id: string | null; name: string; type: string; config: unknown
+    container_id: string | null
+    name: string
+    type: string
+    config: unknown
   }): Promise<FieldDef> {
     return tx(async () => {
       const t = now()
       const def: FieldDef = {
-        id: newId(), ...p, created_at: t, updated_at: t, deleted_at: null,
+        id: newId(),
+        ...p,
+        created_at: t,
+        updated_at: t,
+        deleted_at: null,
       }
       await writeRows('field_defs', [def])
       return def
@@ -165,10 +229,17 @@ export function makeStore(
   async function createChecklist(itemId: string, name: string) {
     await tx(async () => {
       const t = now()
-      await writeRows('checklists', [{
-        id: newId(), item_id: itemId, name, position: t, created_at: t, updated_at: t,
-        deleted_at: null,
-      }])
+      await writeRows('checklists', [
+        {
+          id: newId(),
+          item_id: itemId,
+          name,
+          position: t,
+          created_at: t,
+          updated_at: t,
+          deleted_at: null,
+        },
+      ])
     })
   }
 
@@ -177,20 +248,39 @@ export function makeStore(
     if (!body) return
     await tx(async () => {
       const t = now()
-      await writeRows('comments', [{
-        id: newId(), item_id: itemId, parent_comment_id: null, author: 'You', text: body,
-        rich: null, resolved: 0, created_at: t, updated_at: t, deleted_at: null,
-      }])
+      await writeRows('comments', [
+        {
+          id: newId(),
+          item_id: itemId,
+          parent_comment_id: null,
+          author: 'You',
+          text: body,
+          rich: null,
+          resolved: 0,
+          created_at: t,
+          updated_at: t,
+          deleted_at: null,
+        },
+      ])
     })
   }
 
   async function createChecklistItem(checklistId: string, name: string, parentId: string | null) {
     await tx(async () => {
       const t = now()
-      await writeRows('checklist_items', [{
-        id: newId(), checklist_id: checklistId, parent_id: parentId, name, resolved: 0,
-        position: t, created_at: t, updated_at: t, deleted_at: null,
-      }])
+      await writeRows('checklist_items', [
+        {
+          id: newId(),
+          checklist_id: checklistId,
+          parent_id: parentId,
+          name,
+          resolved: 0,
+          position: t,
+          created_at: t,
+          updated_at: t,
+          deleted_at: null,
+        },
+      ])
     })
   }
 
@@ -198,9 +288,17 @@ export function makeStore(
     return tx(async () => {
       const t = now()
       const e: TimeEntry = {
-        id: newId(), item_id: itemId, start_at: start, end_at: end,
-        duration_ms: Math.max(0, end - start), description: null, billable: 0, source: 'manual',
-        created_at: t, updated_at: t, deleted_at: null,
+        id: newId(),
+        item_id: itemId,
+        start_at: start,
+        end_at: end,
+        duration_ms: Math.max(0, end - start),
+        description: null,
+        billable: 0,
+        source: 'manual',
+        created_at: t,
+        updated_at: t,
+        deleted_at: null,
       }
       await writeRows('time_entries', [e])
       return e
@@ -209,7 +307,9 @@ export function makeStore(
 
   async function editEntry(id: string, start: number, end: number | null) {
     await update('time_entries', id, {
-      start_at: start, end_at: end, duration_ms: end === null ? null : Math.max(0, end - start),
+      start_at: start,
+      end_at: end,
+      duration_ms: end === null ? null : Math.max(0, end - start),
     })
   }
 
@@ -231,9 +331,29 @@ export function makeStore(
   }
 
   return {
-    db, now, subscribe: (fn: () => void) => { listeners.add(fn); return () => listeners.delete(fn) },
-    hooks, put, update, remove, createContainer, createItem, setStatus, addTag, removeTag, setFieldValue,
-    createFieldDef, createChecklist, createChecklistItem, addComment, addManualEntry, editEntry, startTimer,
+    db,
+    now,
+    subscribe: (fn: () => void) => {
+      listeners.add(fn)
+      return () => listeners.delete(fn)
+    },
+    hooks,
+    put,
+    update,
+    remove,
+    createContainer,
+    createItem,
+    setStatus,
+    addTag,
+    removeTag,
+    setFieldValue,
+    createFieldDef,
+    createChecklist,
+    createChecklistItem,
+    addComment,
+    addManualEntry,
+    editEntry,
+    startTimer,
     stopTimer,
   }
 }

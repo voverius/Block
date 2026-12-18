@@ -2,7 +2,12 @@ import { describe, expect, it } from 'vitest'
 import { mergeRow, pushPayload, rowKey } from './merge'
 
 const row = (updated: number, name = 'x', extra = {}) => ({
-  id: 'a', name, created_at: 1, updated_at: updated, deleted_at: null, ...extra,
+  id: 'a',
+  name,
+  created_at: 1,
+  updated_at: updated,
+  deleted_at: null,
+  ...extra,
 })
 
 describe('mergeRow (last writer wins)', () => {
@@ -14,7 +19,8 @@ describe('mergeRow (last writer wins)', () => {
   })
   it('keeps a newer local row', () => {
     expect(mergeRow(row(9, 'mine'), row(6, 'theirs'))).toEqual({
-      row: row(9, 'mine'), remoteWon: false,
+      row: row(9, 'mine'),
+      remoteWon: false,
     })
   })
   it('lets the server win ties', () => {
@@ -37,7 +43,8 @@ describe('keys and push payload', () => {
   })
   it('never sends rev or clickup_id', () => {
     expect(pushPayload({ id: 'a', rev: 4, clickup_id: 'c', name: 'n' })).toEqual({
-      id: 'a', name: 'n',
+      id: 'a',
+      name: 'n',
     })
   })
 })

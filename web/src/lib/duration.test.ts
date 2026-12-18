@@ -27,7 +27,9 @@ describe('parseDuration', () => {
   })
 
   it.each(['', '   ', 'abc', 'h', '3x', '1h abc', '1:2:3:4', '-5m', '3:30pm-5pm', '1:75'])(
-    'rejects %j', (text) => expect(parseDuration(text)).toBeNull())
+    'rejects %j',
+    (text) => expect(parseDuration(text)).toBeNull(),
+  )
 })
 
 describe('parseTimeRange', () => {
@@ -42,7 +44,8 @@ describe('parseTimeRange', () => {
     ['12pm-1pm', 12 * 60, 13 * 60],
     ['9:00–10:15', 9 * 60, 10 * 60 + 15],
   ])('parses %s', (text, start, end) =>
-    expect(parseTimeRange(text)).toEqual({ startMin: start, endMin: end }))
+    expect(parseTimeRange(text)).toEqual({ startMin: start, endMin: end }),
+  )
 
   it('runs past midnight when the end is not after the start', () => {
     expect(parseTimeRange('22:00-02:00')).toEqual({ startMin: 22 * 60, endMin: 26 * 60 })
@@ -51,7 +54,9 @@ describe('parseTimeRange', () => {
   })
 
   it.each(['', '25:00-26:00', '9-', '13pm-2pm', '9:75-10', 'abc', '3h 20m', '9:00'])(
-    'rejects %j', (text) => expect(parseTimeRange(text)).toBeNull())
+    'rejects %j',
+    (text) => expect(parseTimeRange(text)).toBeNull(),
+  )
 })
 
 describe('rangeToTimes', () => {

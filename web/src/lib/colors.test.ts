@@ -24,7 +24,8 @@ describe('colors', () => {
     expect(statusColor('cancelled')).toBe('#d21e24')
   })
   it('maps statuses to stripe colours', () => {
-    expect(new Set([statusColor('todo'), statusColor('in_progress'), statusColor('complete')]).size)
-      .toBe(3)
+    expect(
+      new Set([statusColor('todo'), statusColor('in_progress'), statusColor('complete')]).size,
+    ).toBe(3)
   })
 })

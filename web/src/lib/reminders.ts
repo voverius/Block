@@ -2,7 +2,10 @@ import { parseDuration, parseTimeOfDay } from './duration'
 import type { Item, Reminder } from './types'
 
 export type { Reminder } from './types'
-export type ReminderItem = Pick<Item, 'id' | 'name' | 'start_at' | 'due_at' | 'status' | 'deleted_at'>
+export type ReminderItem = Pick<
+  Item,
+  'id' | 'name' | 'start_at' | 'due_at' | 'status' | 'deleted_at'
+>
 
 const DEFAULT_HOUR = 9 * 60
 
@@ -49,7 +52,9 @@ export function triggerTime(r: Reminder, item: ReminderItem | undefined): number
 }
 
 export function dueReminders(
-  list: Reminder[], items: Map<string, ReminderItem>, now: number,
+  list: Reminder[],
+  items: Map<string, ReminderItem>,
+  now: number,
 ): Reminder[] {
   return list.filter((r) => {
     if (r.deleted_at !== null || r.fired_at !== null) return false

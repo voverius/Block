@@ -14,13 +14,20 @@ export function Settings() {
     <div className="pad settings">
       <h2>Sync</h2>
       <dl>
-        <dt>Status</dt><dd>{s.state}{s.error ? ` (${s.error})` : ''}</dd>
-        <dt>Pending changes</dt><dd>{s.pending}</dd>
+        <dt>Status</dt>
+        <dd>
+          {s.state}
+          {s.error ? ` (${s.error})` : ''}
+        </dd>
+        <dt>Pending changes</dt>
+        <dd>{s.pending}</dd>
         <dt>Last sync</dt>
         <dd>{s.lastSync ? new Date(s.lastSync).toLocaleString('en-GB') : 'never'}</dd>
       </dl>
       <div className="form-actions">
-        <button className="btn" onClick={() => void syncer.sync()} disabled={busy}>Sync now</button>
+        <button className="btn" onClick={() => void syncer.sync()} disabled={busy}>
+          Sync now
+        </button>
         <button className="btn danger" onClick={() => void full()} disabled={busy}>
           Force full resync
         </button>

@@ -20,10 +20,18 @@ const typeLabel = (t: string) => FIELD_TYPES.find(([k]) => k === t)?.[1] ?? t
 
 /** Custom Fields manager (list menu): add, rename, edit options and delete field definitions. */
 export function FieldManager({ containerId, onClose }: Props) {
-  const defs = useLiveQuery(async () => (await db.field_defs.toArray())
-    .filter((d) => d.deleted_at === null && d.container_id === containerId), [containerId], [])
-  const name = useLiveQuery(async () =>
-    containerId ? (await db.containers.get(containerId))?.name : 'Workspace', [containerId])
+  const defs = useLiveQuery(
+    async () =>
+      (await db.field_defs.toArray()).filter(
+        (d) => d.deleted_at === null && d.container_id === containerId,
+      ),
+    [containerId],
+    [],
+  )
+  const name = useLiveQuery(
+    async () => (containerId ? (await db.containers.get(containerId))?.name : 'Workspace'),
+    [containerId],
+  )
   const [newName, setNewName] = useState('')
   const [type, setType] = useState('text')
   const [options, setOptions] = useState('')
@@ -31,12 +39,18 @@ export function FieldManager({ containerId, onClose }: Props) {
 
   const add = async () => {
     if (!newName.trim()) return
-    const names = options.split('\n').map((s) => s.trim()).filter(Boolean)
+    const names = options
+      .split('\n')
+      .map((s) => s.trim())
+      .filter(Boolean)
     await store.createFieldDef({
-      container_id: containerId, name: newName.trim(), type,
+      container_id: containerId,
+      name: newName.trim(),
+      type,
       config: newFieldConfig(type, names, uuidv7, count),
     })
-    setNewName(''); setOptions('')
+    setNewName('')
+    setOptions('')
   }
 
   return (
@@ -44,30 +58,61 @@ export function FieldManager({ containerId, onClose }: Props) {
       <div className="form">
         <h2>Custom fields{name ? ` · ${name}` : ''}</h2>
         <ul className="plain def-list">
-          {defs.map((d) => <DefRow key={d.id} def={d} />)}
+          {defs.map((d) => (
+            <DefRow key={d.id} def={d} />
+          ))}
           {defs.length === 0 && <li className="muted">No fields yet.</li>}
         </ul>
-        <form className="def-new" onSubmit={(e) => { e.preventDefault(); void add() }}>
+        <form
+          className="def-new"
+          onSubmit={(e) => {
+            e.preventDefault()
+            void add()
+          }}
+        >
           <h3>New field</h3>
-          <input aria-label="Field name" placeholder="Field name" value={newName}
-            onChange={(e) => setNewName(e.target.value)} />
+          <input
+            aria-label="Field name"
+            placeholder="Field name"
+            value={newName}
+            onChange={(e) => setNewName(e.target.value)}
+          />
           <select aria-label="Field type" value={type} onChange={(e) => setType(e.target.value)}>
-            {FIELD_TYPES.map(([k, l]) => <option key={k} value={k}>{l}</option>)}
+            {FIELD_TYPES.map(([k, l]) => (
+              <option key={k} value={k}>
+                {l}
+              </option>
+            ))}
           </select>
           {HAS_OPTIONS.has(type) && (
-            <textarea aria-label="Options, one per line" placeholder="Options, one per line"
-              value={options} onChange={(e) => setOptions(e.target.value)} />
+            <textarea
+              aria-label="Options, one per line"
+              placeholder="Options, one per line"
+              value={options}
+              onChange={(e) => setOptions(e.target.value)}
+            />
           )}
           {type === 'rating' && (
-            <label>Maximum
-              <input type="number" min={1} max={10} aria-label="Rating maximum" value={count}
-                onChange={(e) => setCount(Math.max(1, Math.min(10, Number(e.target.value) || 5)))} />
+            <label>
+              Maximum
+              <input
+                type="number"
+                min={1}
+                max={10}
+                aria-label="Rating maximum"
+                value={count}
+                onChange={(e) => setCount(Math.max(1, Math.min(10, Number(e.target.value) || 5)))}
+              />
             </label>
           )}
           <div className="form-actions">
-            <button className="btn primary" type="submit" disabled={!newName.trim()}>Add field</button>
+            <button className="btn primary" type="submit" disabled={!newName.trim()}>
+              Add field
+            </button>
             <span className="spacer" />
-            <button className="btn" type="button" onClick={onClose}>Close</button>
+            <button className="btn" type="button" onClick={onClose}>
+              Close
+            </button>
           </div>
         </form>
       </div>
@@ -79,19 +124,42 @@ function DefRow({ def }: { def: FieldDef }) {
   const hasOpts = HAS_OPTIONS.has(def.type)
   return (
     <li className="def-row">
-      <Draft label={`Rename field ${def.name}`} className="plain-input grow" value={def.name}
-        onCommit={(v) => v.trim() && void store.update('field_defs', def.id, { name: v.trim() })} />
+      <Draft
+        label={`Rename field ${def.name}`}
+        className="plain-input grow"
+        value={def.name}
+        onCommit={(v) => v.trim() && void store.update('field_defs', def.id, { name: v.trim() })}
+      />
       <span className="muted small">
-        {typeLabel(def.type)}{def.type === 'rating' ? ` · ${ratingMax(def)}` : ''}
+        {typeLabel(def.type)}
+        {def.type === 'rating' ? ` · ${ratingMax(def)}` : ''}
       </span>
-      <button className="icon-btn" aria-label={`Delete field ${def.name}`}
-        onClick={() => void store.remove('field_defs', def.id)}><X size={13} /></button>
+      <button
+        className="icon-btn"
+        aria-label={`Delete field ${def.name}`}
+        onClick={() => void store.remove('field_defs', def.id)}
+      >
+        <X size={13} />
+      </button>
       {hasOpts && (
-        <Draft multiline label={`Options of ${def.name}`} className="def-opts"
+        <Draft
+          multiline
+          label={`Options of ${def.name}`}
+          className="def-opts"
           value={optionNames(def).join('\n')}
-          onCommit={(v) => void store.update('field_defs', def.id, {
-            config: rebuildConfig(def, v.split('\n').map((s) => s.trim()).filter(Boolean), uuidv7),
-          })} />
+          onCommit={(v) =>
+            void store.update('field_defs', def.id, {
+              config: rebuildConfig(
+                def,
+                v
+                  .split('\n')
+                  .map((s) => s.trim())
+                  .filter(Boolean),
+                uuidv7,
+              ),
+            })
+          }
+        />
       )}
     </li>
   )

@@ -60,7 +60,9 @@ export function emojiGlyph(def: { config: unknown }): string {
   const cfg = obj(def.config)
   const point = cfg.code_point ?? obj(cfg.type_config).code_point
   const code = typeof point === 'string' ? Number.parseInt(point, 16) : NaN
-  return Number.isInteger(code) && code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : '\u2605'
+  return Number.isInteger(code) && code > 0 && code <= 0x10ffff
+    ? String.fromCodePoint(code)
+    : '\u2605'
 }
 
 /**
@@ -68,10 +70,17 @@ export function emojiGlyph(def: { config: unknown }): string {
  * scope; global ones only when this task has a value or another task of its list does.
  */
 export function relevantDefs<T extends { id: string; container_id: string | null }>(
-  defs: T[], scope: Set<string>, own: Set<string>, usedInList: Set<string>,
+  defs: T[],
+  scope: Set<string>,
+  own: Set<string>,
+  usedInList: Set<string>,
 ): T[] {
-  return defs.filter((d) => (d.container_id === null
-    ? own.has(d.id) || usedInList.has(d.id) : scope.has(d.container_id)) || own.has(d.id))
+  return defs.filter(
+    (d) =>
+      (d.container_id === null
+        ? own.has(d.id) || usedInList.has(d.id)
+        : scope.has(d.container_id)) || own.has(d.id),
+  )
 }
 
 /** A drop down stores the orderindex of the chosen option, as ClickUp does. */
@@ -81,7 +90,7 @@ export function encodeDropDown(def: { config: unknown }, optionId: string): numb
 
 export function dropDownSelection(def: { config: unknown }, value: unknown): DropDownOption | null {
   const n = toNumber(value)
-  return n === null ? null : dropDownOptions(def).find((o) => o.orderindex === n) ?? null
+  return n === null ? null : (dropDownOptions(def).find((o) => o.orderindex === n) ?? null)
 }
 
 /** Labels store an array of option ids. */
@@ -91,14 +100,25 @@ export function toggleLabel(value: unknown, id: string): string[] {
 }
 
 export const FIELD_TYPES: [string, string][] = [
-  ['text', 'Text'], ['number', 'Number'], ['currency', 'Money'], ['checkbox', 'Checkbox'],
-  ['drop_down', 'Dropdown'], ['labels', 'Labels'], ['rating', 'Rating'], ['date', 'Date'],
-  ['url', 'URL'], ['email', 'Email'], ['phone', 'Phone'],
+  ['text', 'Text'],
+  ['number', 'Number'],
+  ['currency', 'Money'],
+  ['checkbox', 'Checkbox'],
+  ['drop_down', 'Dropdown'],
+  ['labels', 'Labels'],
+  ['rating', 'Rating'],
+  ['date', 'Date'],
+  ['url', 'URL'],
+  ['email', 'Email'],
+  ['phone', 'Phone'],
 ]
 
 /** Config of a new field definition in the shape the importer stores from ClickUp. */
 export function newFieldConfig(
-  type: string, options: string[], newId: () => string, count = 5,
+  type: string,
+  options: string[],
+  newId: () => string,
+  count = 5,
 ): unknown {
   if (type === 'drop_down') {
     return { options: options.map((name, orderindex) => ({ id: newId(), name, orderindex })) }
@@ -109,19 +129,26 @@ export function newFieldConfig(
 }
 
 export const optionNames = (def: { type: string; config: unknown }): string[] =>
-  def.type === 'labels' ? labelOptions(def).map((o) => o.label) : dropDownOptions(def).map((o) => o.name)
+  def.type === 'labels'
+    ? labelOptions(def).map((o) => o.label)
+    : dropDownOptions(def).map((o) => o.name)
 
 /** New config after the option names were edited; options keeping their name keep id and colour. */
 export function rebuildConfig(
-  def: { type: string; config: unknown }, names: string[], newId: () => string,
+  def: { type: string; config: unknown },
+  names: string[],
+  newId: () => string,
 ): unknown {
   if (def.type !== 'drop_down' && def.type !== 'labels') return def.config
   const old = rawOptions(def)
   const key = def.type === 'labels' ? 'label' : 'name'
   const options = names.map((name, orderindex) => {
     const prev = old.find((o) => String(o[key] ?? o.name ?? o.label ?? '') === name)
-    const base = { id: String(prev?.id ?? newId()), [key]: name,
-      ...(typeof prev?.color === 'string' ? { color: prev.color } : {}) }
+    const base = {
+      id: String(prev?.id ?? newId()),
+      [key]: name,
+      ...(typeof prev?.color === 'string' ? { color: prev.color } : {}),
+    }
     return def.type === 'labels' ? base : { ...base, orderindex }
   })
   return { ...obj(def.config), options }

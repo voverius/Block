@@ -2,14 +2,21 @@ import { describe, expect, it } from 'vitest'
 import { flatten, moveTarget, progress, type CItem } from './checklist'
 
 const it_ = (id: string, position: number, parent: string | null = null, done = 0): CItem => ({
-  id, parent_id: parent, position, resolved: done as 0 | 1, name: id,
+  id,
+  parent_id: parent,
+  position,
+  resolved: done as 0 | 1,
+  name: id,
 })
 
 describe('checklist', () => {
   const items = [it_('b', 2), it_('a', 1), it_('a2', 2, 'a'), it_('a1', 1, 'a', 1)]
   it('flattens depth-first ordered by position', () => {
     expect(flatten(items).map((r) => [r.item.id, r.depth])).toEqual([
-      ['a', 0], ['a1', 1], ['a2', 1], ['b', 0],
+      ['a', 0],
+      ['a1', 1],
+      ['a2', 1],
+      ['b', 0],
     ])
   })
   it('counts resolved over all items', () => {

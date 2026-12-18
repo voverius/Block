@@ -53,21 +53,30 @@ describe('timers', () => {
     const all = await store.db.time_entries.toArray()
     expect(all.filter((x) => x.end_at === null).map((x) => x.item_id)).toEqual([b.id])
     await tr.setRunningStart(clock - 120_000)
-    expect((await store.db.time_entries.toArray()).find((x) => x.end_at === null)!.start_at)
-      .toBe(clock - 120_000)
+    expect((await store.db.time_entries.toArray()).find((x) => x.end_at === null)!.start_at).toBe(
+      clock - 120_000,
+    )
     await tr.setRunningStart(clock + 9_999_999)
-    expect((await store.db.time_entries.toArray()).find((x) => x.end_at === null)!.start_at)
-      .toBe(clock)
+    expect((await store.db.time_entries.toArray()).find((x) => x.end_at === null)!.start_at).toBe(
+      clock,
+    )
   })
 
   it('adds, edits and deletes entries with tags', async () => {
     const e = await tr.addEntry({
-      item_id: null, start: at(18, 9), end: at(18, 10), description: 'plan', tags: ['deep'],
+      item_id: null,
+      start: at(18, 9),
+      end: at(18, 10),
+      description: 'plan',
+      tags: ['deep'],
     })
     expect(e.duration_ms).toBe(3_600_000)
     expect(await tr.entryTags(e.id)).toEqual(['deep'])
     await tr.editEntry(e.id, { end: at(18, 11), tags: ['x', 'y'], billable: 1 })
-    expect(await store.db.time_entries.get(e.id)).toMatchObject({ duration_ms: 7_200_000, billable: 1 })
+    expect(await store.db.time_entries.get(e.id)).toMatchObject({
+      duration_ms: 7_200_000,
+      billable: 1,
+    })
     expect((await tr.entryTags(e.id)).sort()).toEqual(['x', 'y'])
     await tr.deleteEntry(e.id)
     expect((await store.db.time_entries.get(e.id))!.deleted_at).toBe(clock)
@@ -77,22 +86,37 @@ describe('timers', () => {
 describe('recurrence on completion', () => {
   it('reopens the Gym task on the next Friday 18:00 as to do', async () => {
     const gym = await store.createItem({
-      container_id: await list(), name: 'Gym', start_at: at(11, 18), due_at: at(11, 18, 15),
+      container_id: await list(),
+      name: 'Gym',
+      start_at: at(11, 18),
+      due_at: at(11, 18, 15),
     })
     await tr.setRecurrence(gym.id, {
-      ...DEFAULT_RULE, unit: 'week', weekdays: [5], timeMin: 18 * 60, trigger: 'complete',
-      action: 'reopen', reopenStatus: 'todo',
+      ...DEFAULT_RULE,
+      unit: 'week',
+      weekdays: [5],
+      timeMin: 18 * 60,
+      trigger: 'complete',
+      action: 'reopen',
+      reopenStatus: 'todo',
     })
     clock = at(18, 19)
     await store.setStatus(gym.id, 'complete')
     expect(await store.db.items.get(gym.id)).toMatchObject({
-      status: 'todo', start_at: at(25, 18), due_at: at(25, 18, 15), done_at: null,
+      status: 'todo',
+      start_at: at(25, 18),
+      due_at: at(25, 18, 15),
+      done_at: null,
     })
     expect((await tr.recurrenceOf(gym.id))!.generated).toBe(1)
   })
 
   it('creates the next task with a deterministic id and moves the rule to it', async () => {
-    const t = await store.createItem({ container_id: await list(), name: 'Pay', start_at: at(18, 9) })
+    const t = await store.createItem({
+      container_id: await list(),
+      name: 'Pay',
+      start_at: at(18, 9),
+    })
     await tr.setRecurrence(t.id, { ...DEFAULT_RULE, unit: 'week', action: 'create' })
     const series = (await tr.recurrenceOf(t.id))!.id
     await store.setStatus(t.id, 'complete')
@@ -105,7 +129,11 @@ describe('recurrence on completion', () => {
   })
 
   it('does not duplicate when another device already created the occurrence', async () => {
-    const t = await store.createItem({ container_id: await list(), name: 'Pay', start_at: at(18, 9) })
+    const t = await store.createItem({
+      container_id: await list(),
+      name: 'Pay',
+      start_at: at(18, 9),
+    })
     await tr.setRecurrence(t.id, { ...DEFAULT_RULE, unit: 'week', action: 'create' })
     const series = (await tr.recurrenceOf(t.id))!.id
     await store.db.items.put({ ...t, id: occurrenceId(series, at(25, 9)), start_at: at(25, 9) })
@@ -115,7 +143,11 @@ describe('recurrence on completion', () => {
   })
 
   it('lists ghost occurrences and materialises one for editing', async () => {
-    const t = await store.createItem({ container_id: await list(), name: 'Rent', start_at: at(18, 9) })
+    const t = await store.createItem({
+      container_id: await list(),
+      name: 'Rent',
+      start_at: at(18, 9),
+    })
     await tr.setRecurrence(t.id, { ...DEFAULT_RULE, unit: 'week' })
     const g = await tr.ghosts(at(18, 0), at(31, 0))
     expect(g.map((x) => x.at)).toEqual([at(25, 9)])
@@ -129,7 +161,11 @@ describe('recurrence on completion', () => {
 
 describe('reminders', () => {
   it('fires an absolute and a relative reminder once', async () => {
-    const t = await store.createItem({ container_id: await list(), name: 'Call', start_at: at(18, 13) })
+    const t = await store.createItem({
+      container_id: await list(),
+      name: 'Call',
+      start_at: at(18, 13),
+    })
     await tr.createReminder(t.id, { kind: 'before_start', offset: 15 * 60_000 })
     await tr.createReminder(null, { at: at(18, 12, 30), title: 'Tea' })
     expect(await tr.takeDueReminders()).toEqual([])

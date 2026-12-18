@@ -28,13 +28,22 @@ export function Modal({ title, onClose, children, wide, full }: Props) {
     return () => document.removeEventListener('keydown', onKey)
   }, [onClose])
   return (
-    <div className="overlay" onMouseDown={(e) => {
-      if (e.target !== e.currentTarget) return
-      if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
-      onClose()
-    }}>
-      <div className={`modal${wide ? ' wide' : ''}${full ? ' full' : ''}`} role="dialog"
-        aria-modal="true" aria-label={title} tabIndex={-1} ref={ref}>
+    <div
+      className="overlay"
+      onMouseDown={(e) => {
+        if (e.target !== e.currentTarget) return
+        if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
+        onClose()
+      }}
+    >
+      <div
+        className={`modal${wide ? ' wide' : ''}${full ? ' full' : ''}`}
+        role="dialog"
+        aria-modal="true"
+        aria-label={title}
+        tabIndex={-1}
+        ref={ref}
+      >
         {children}
       </div>
     </div>

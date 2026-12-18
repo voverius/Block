@@ -2,9 +2,7 @@ import { uuidv5 } from './uuid5'
 
 export type RecurUnit = 'day' | 'week' | 'month' | 'quarter' | 'year'
 export type RecurEnd =
-  | { kind: 'never' }
-  | { kind: 'date'; at: number }
-  | { kind: 'count'; n: number }
+  { kind: 'never' } | { kind: 'date'; at: number } | { kind: 'count'; n: number }
 
 export interface RecurrenceRule {
   every: number
@@ -23,8 +21,15 @@ export interface RecurrenceRule {
 }
 
 export const DEFAULT_RULE: RecurrenceRule = {
-  every: 1, unit: 'day', weekdays: [], timeMin: null, trigger: 'schedule', action: 'reopen',
-  reopenStatus: 'todo', end: { kind: 'never' }, skipWeekends: false,
+  every: 1,
+  unit: 'day',
+  weekdays: [],
+  timeMin: null,
+  trigger: 'schedule',
+  action: 'reopen',
+  reopenStatus: 'todo',
+  end: { kind: 'never' },
+  skipWeekends: false,
 }
 
 const SERIES_NAMESPACE = 'b10c4e00-5e71-5000-8000-0000000000b1'
@@ -84,7 +89,10 @@ function ended(rule: RecurrenceRule, ms: number, generated: number): boolean {
 
 /** First occurrence strictly after `after`, or null once the end condition is met. */
 export function nextOccurrence(
-  rule: RecurrenceRule, anchor: number, after: number, generated = 0,
+  rule: RecurrenceRule,
+  anchor: number,
+  after: number,
+  generated = 0,
 ): number | null {
   let steps = 0
   for (const t of occurrences(rule, anchor)) {
@@ -109,14 +117,14 @@ export interface CompletionArgs {
 export type CompletionPlan =
   | { kind: 'end' }
   | {
-    kind: 'reopen' | 'create'
-    start_at: number | null
-    due_at: number | null
-    generated: number
-    status: 'todo' | 'in_progress'
-    /** Deterministic id of the new task when the rule creates one. */
-    id?: string
-  }
+      kind: 'reopen' | 'create'
+      start_at: number | null
+      due_at: number | null
+      generated: number
+      status: 'todo' | 'in_progress'
+      /** Deterministic id of the new task when the rule creates one. */
+      id?: string
+    }
 
 /** What completing a recurring task does: the next dates and whether to reopen or create. */
 export function planCompletion(a: CompletionArgs): CompletionPlan {
@@ -152,7 +160,12 @@ export function planCompletion(a: CompletionArgs): CompletionPlan {
 
 /** Dates of not yet created occurrences to ghost on the calendar; none for after-completion. */
 export function futureOccurrences(a: {
-  rule: RecurrenceRule; anchorAt: number; headAt: number; generated: number; from: number; to: number
+  rule: RecurrenceRule
+  anchorAt: number
+  headAt: number
+  generated: number
+  from: number
+  to: number
 }): number[] {
   if (a.rule.trigger === 'complete') return []
   const out: number[] = []
@@ -173,20 +186,31 @@ const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Frida
 export function describeRule(r: RecurrenceRule): string {
   const unit = r.unit
   const plural = r.every === 1 ? unit : `${unit}s`
-  let every = r.every === 1 ? unit === 'day' ? 'day' : unit : `${r.every} ${plural}`
+  let every = r.every === 1 ? (unit === 'day' ? 'day' : unit) : `${r.every} ${plural}`
   if (unit === 'week' && r.weekdays.length > 0) {
-    const names = [...r.weekdays].sort((p, q) => ((p + 6) % 7) - ((q + 6) % 7))
+    const names = [...r.weekdays]
+      .sort((p, q) => ((p + 6) % 7) - ((q + 6) % 7))
       .map((d) => WEEKDAYS[d]!)
-    const list = names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : names[0]!
+    const list =
+      names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : names[0]!
     every = r.every === 1 ? list : `${r.every} weeks on ${list}`
   }
-  const time = r.timeMin === null ? ''
-    : ` at ${String(Math.floor(r.timeMin / 60)).padStart(2, '0')}:${String(r.timeMin % 60).padStart(2, '0')}`
+  const time =
+    r.timeMin === null
+      ? ''
+      : ` at ${String(Math.floor(r.timeMin / 60)).padStart(2, '0')}:` +
+        String(r.timeMin % 60).padStart(2, '0')
   const when = r.trigger === 'complete' ? 'after this task is completed' : 'on schedule'
-  const then = r.action === 'create' ? 'creating a new task'
-    : `reopening as "${r.reopenStatus === 'todo' ? 'to do' : 'in progress'}"`
-  const end = r.end.kind === 'count' ? `, ${r.end.n} times`
-    : r.end.kind === 'date' ? `, until ${occurrenceKey(r.end.at)}` : ''
+  const then =
+    r.action === 'create'
+      ? 'creating a new task'
+      : `reopening as "${r.reopenStatus === 'todo' ? 'to do' : 'in progress'}"`
+  const end =
+    r.end.kind === 'count'
+      ? `, ${r.end.n} times`
+      : r.end.kind === 'date'
+        ? `, until ${occurrenceKey(r.end.at)}`
+        : ''
   const skip = r.skipWeekends ? ', skipping weekends' : ''
   return `Repeats every ${every}${time} ${when}, ${then}${skip}${end}.`
 }

@@ -14,9 +14,7 @@ describe('format', () => {
   })
 })
 
-import {
-  formatDayHeader, formatTimeOfDay, fromDateInput, slotTimes, toDateInput,
-} from './format'
+import { formatDayHeader, formatTimeOfDay, fromDateInput, slotTimes, toDateInput } from './format'
 
 describe('day and time formats', () => {
   const t = new Date(2026, 11, 9, 16, 58).getTime()

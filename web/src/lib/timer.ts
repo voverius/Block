@@ -23,23 +23,36 @@ export interface StartOpts {
 
 /** Single running timer rule: starting a task stops every other running entry. */
 export function planStart(
-  entries: TimeEntry[], itemId: string | null, now: number, newId: string, opts: StartOpts = {},
+  entries: TimeEntry[],
+  itemId: string | null,
+  now: number,
+  newId: string,
+  opts: StartOpts = {},
 ): StartPlan {
   const running = runningEntries(entries)
   if (running.some((e) => e.item_id === itemId)) return { stop: [], start: null }
   return {
     stop: running.map((e) => stopEntry(e, now)),
     start: {
-      id: newId, item_id: itemId, start_at: now, end_at: null, duration_ms: null,
-      description: opts.description ?? null, billable: opts.billable ?? 0, source: 'timer',
-      created_at: now, updated_at: now, deleted_at: null,
+      id: newId,
+      item_id: itemId,
+      start_at: now,
+      end_at: null,
+      duration_ms: null,
+      description: opts.description ?? null,
+      billable: opts.billable ?? 0,
+      source: 'timer',
+      created_at: now,
+      updated_at: now,
+      deleted_at: null,
     },
   }
 }
 
 /** The finished entry that ended last. */
 export function lastFinished(entries: TimeEntry[]): TimeEntry | undefined {
-  return entries.filter((e) => e.end_at !== null && e.deleted_at === null)
+  return entries
+    .filter((e) => e.end_at !== null && e.deleted_at === null)
     .reduce<TimeEntry | undefined>((a, b) => (a && a.end_at! >= b.end_at! ? a : b), undefined)
 }
 
@@ -48,7 +61,8 @@ export function planResume(entries: TimeEntry[], now: number, newId: string): St
   const last = lastFinished(entries)
   if (!last) return { stop: [], start: null }
   return planStart(entries, last.item_id, now, newId, {
-    description: last.description, billable: last.billable,
+    description: last.description,
+    billable: last.billable,
   })
 }
 
@@ -81,8 +95,12 @@ export function groupByDay(entries: TimeEntry[], now: number): DayGroup[] {
     if (e.deleted_at !== null) continue
     const d = new Date(e.start_at)
     const key = `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`
-    const g = days.get(key) ??
-      { key, dayStart: new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime(), totalMs: 0, entries: [] }
+    const g = days.get(key) ?? {
+      key,
+      dayStart: new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime(),
+      totalMs: 0,
+      entries: [],
+    }
     g.entries.push(e)
     g.totalMs += trackedMs([e], now)
     days.set(key, g)
@@ -99,7 +117,10 @@ export interface EntryTimes {
 
 /** Typed duration moves the end; a typed range sets both ends on the form's day. */
 export function applyEntryText(
-  text: string, form: EntryTimes, dayStartMs: number, dayMs?: number,
+  text: string,
+  form: EntryTimes,
+  dayStartMs: number,
+  dayMs?: number,
 ): EntryTimes | null {
   const range = parseTimeRange(text)
   if (range) return rangeToTimes(range, dayStartMs)
@@ -108,9 +129,11 @@ export function applyEntryText(
 }
 
 export function remainingLabel(
-  item: Pick<Item, 'start_at' | 'due_at'> & { status?: Item['status'] }, now: number,
+  item: Pick<Item, 'start_at' | 'due_at'> & { status?: Item['status'] },
+  now: number,
 ): string | null {
-  if (item.start_at === null || item.due_at === null || (item.status && isClosed(item.status))) return null
+  if (item.start_at === null || item.due_at === null || (item.status && isClosed(item.status)))
+    return null
   const left = item.due_at - Math.max(now, item.start_at)
   return left >= 0 ? `${formatDuration(left)} left` : `${formatDuration(-left)} over`
 }
@@ -139,11 +162,20 @@ export function subtaskIds(items: Node[], rootId: string): Set<string> {
 
 /** Time tracked on the task itself and, rolled up, on all its subtasks. */
 export function trackedWithSubtasks(
-  entries: TimeEntry[], items: Node[], itemId: string, now: number,
+  entries: TimeEntry[],
+  items: Node[],
+  itemId: string,
+  now: number,
 ): { own: number; subtasks: number } {
   const subs = subtaskIds(items, itemId)
   return {
-    own: trackedMs(entries.filter((e) => e.item_id === itemId), now),
-    subtasks: trackedMs(entries.filter((e) => e.item_id !== null && subs.has(e.item_id)), now),
+    own: trackedMs(
+      entries.filter((e) => e.item_id === itemId),
+      now,
+    ),
+    subtasks: trackedMs(
+      entries.filter((e) => e.item_id !== null && subs.has(e.item_id)),
+      now,
+    ),
   }
 }

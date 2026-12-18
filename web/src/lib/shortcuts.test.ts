@@ -2,7 +2,13 @@ import { describe, expect, it } from 'vitest'
 import { createBus, resolveShortcut, type KeyInfo } from './shortcuts'
 
 const k = (key: string, extra: Partial<KeyInfo> = {}): KeyInfo => ({
-  key, ctrl: false, meta: false, alt: false, shift: false, editable: false, ...extra,
+  key,
+  ctrl: false,
+  meta: false,
+  alt: false,
+  shift: false,
+  editable: false,
+  ...extra,
 })
 
 describe('resolveShortcut', () => {

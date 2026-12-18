@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import {
-  dueReminders, parseReminderWhen, triggerTime, type Reminder, type ReminderItem,
+  dueReminders,
+  parseReminderWhen,
+  triggerTime,
+  type Reminder,
+  type ReminderItem,
 } from './reminders'
 
 // Node re-reads TZ when it is assigned, so the tests run in Madrid wherever they start.
@@ -12,11 +16,26 @@ const at = (y: number, m: number, d: number, h = 0, min = 0) =>
 const NOW = at(2026, 12, 18, 14, 30)
 
 const rem = (p: Partial<Reminder>): Reminder => ({
-  id: 'r', item_id: null, title: 'x', kind: 'at', at_ms: null, offset_ms: 0, fired_at: null,
-  created_at: 0, updated_at: 0, deleted_at: null, ...p,
+  id: 'r',
+  item_id: null,
+  title: 'x',
+  kind: 'at',
+  at_ms: null,
+  offset_ms: 0,
+  fired_at: null,
+  created_at: 0,
+  updated_at: 0,
+  deleted_at: null,
+  ...p,
 })
 const item = (p: Partial<ReminderItem>): ReminderItem => ({
-  id: 'i', name: 'Task', start_at: null, due_at: null, status: 'todo', deleted_at: null, ...p,
+  id: 'i',
+  name: 'Task',
+  start_at: null,
+  due_at: null,
+  status: 'todo',
+  deleted_at: null,
+  ...p,
 })
 
 describe('parseReminderWhen', () => {
@@ -32,7 +51,8 @@ describe('parseReminderWhen', () => {
   ])('reads %s', (text, ms) => expect(parseReminderWhen(text, NOW)).toBe(ms))
 
   it.each(['', 'soon', 'in', 'tomorrow 25:00', 'in abc'])('rejects %j', (t) =>
-    expect(parseReminderWhen(t, NOW)).toBeNull())
+    expect(parseReminderWhen(t, NOW)).toBeNull(),
+  )
 })
 
 describe('triggerTime', () => {

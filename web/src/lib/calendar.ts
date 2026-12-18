@@ -10,16 +10,32 @@ export const dayStart = (ms: number) => {
 
 export const addDays = (ms: number, n: number) => {
   const d = new Date(ms)
-  return new Date(d.getFullYear(), d.getMonth(), d.getDate() + n, d.getHours(), d.getMinutes(),
-    d.getSeconds(), d.getMilliseconds()).getTime()
+  return new Date(
+    d.getFullYear(),
+    d.getMonth(),
+    d.getDate() + n,
+    d.getHours(),
+    d.getMinutes(),
+    d.getSeconds(),
+    d.getMilliseconds(),
+  ).getTime()
 }
 
 export const isClosed = (status: string) => status === 'complete' || status === 'cancelled'
 
-interface Dates { start_at: number | null; due_at: number | null }
-interface Schedulable extends Dates { time_estimate_ms: number | null }
+interface Dates {
+  start_at: number | null
+  due_at: number | null
+}
+interface Schedulable extends Dates {
+  time_estimate_ms: number | null
+}
 
-export interface Span { start: number; end: number; allDay: boolean }
+export interface Span {
+  start: number
+  end: number
+  allDay: boolean
+}
 
 /** Where an item sits on the calendar, or null when it has no dates. */
 export function itemSpan(i: Dates): Span | null {
@@ -37,7 +53,11 @@ export function itemSpan(i: Dates): Span | null {
   return { start: s, end: d, allDay: false }
 }
 
-export interface Change { start: number; end: number | null; allDay: boolean }
+export interface Change {
+  start: number
+  end: number | null
+  allDay: boolean
+}
 
 const defaultLength = (i: Schedulable) =>
   i.time_estimate_ms !== null && i.time_estimate_ms >= QUARTER ? i.time_estimate_ms : 3_600_000
@@ -47,7 +67,10 @@ export function applyChange(i: Schedulable, ev: Change, old: Span): Dates {
   if (ev.allDay !== old.allDay) {
     if (ev.allDay) {
       const start = dayStart(ev.start)
-      return { start_at: start, due_at: ev.end !== null && ev.end > start ? ev.end : addDays(start, 1) }
+      return {
+        start_at: start,
+        due_at: ev.end !== null && ev.end > start ? ev.end : addDays(start, 1),
+      }
     }
     const start = snap(ev.start)
     return { start_at: start, due_at: ev.end !== null ? snap(ev.end) : start + defaultLength(i) }
@@ -95,7 +118,8 @@ export function scrollTimeFor(nowMin: number, visibleMin: number): string {
   return clock(Math.max(0, Math.min(shifted, DAY_MIN - visibleMin)))
 }
 
-const long = (ms: number, o: Intl.DateTimeFormatOptions) => new Date(ms).toLocaleDateString('en-US', o)
+const long = (ms: number, o: Intl.DateTimeFormatOptions) =>
+  new Date(ms).toLocaleDateString('en-US', o)
 
 /** Toolbar title: "December 14 - December 20", "Friday, December 18" or "December 2026". */
 export function calendarTitle(view: string, start: number, end: number): string {

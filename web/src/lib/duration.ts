@@ -76,7 +76,10 @@ export function parseTimeOfDay(text: string): number | null {
 
 /** "3:30pm-5pm", "15:30-17:00", "9 to 11", "11-1pm"; a range that does not advance wraps a day. */
 export function parseTimeRange(text: string): TimeRange | null {
-  const parts = text.trim().toLowerCase().split(/\s*(?:-|–|—|\bto\b)\s*/)
+  const parts = text
+    .trim()
+    .toLowerCase()
+    .split(/\s*(?:-|–|—|\bto\b)\s*/)
   if (parts.length !== 2) return null
   const a = parseClock(parts[0]!)
   const b = parseClock(parts[1]!)
@@ -101,7 +104,6 @@ export function parseTimeRange(text: string): TimeRange | null {
 /** Anchors a range to the local day starting at `dayStartMs` (DST-safe via Date arithmetic). */
 export function rangeToTimes(r: TimeRange, dayStartMs: number): { start: number; end: number } {
   const d = new Date(dayStartMs)
-  const at = (min: number) =>
-    new Date(d.getFullYear(), d.getMonth(), d.getDate(), 0, min).getTime()
+  const at = (min: number) => new Date(d.getFullYear(), d.getMonth(), d.getDate(), 0, min).getTime()
   return { start: at(r.startMin), end: at(r.endMin) }
 }

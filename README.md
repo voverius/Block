@@ -63,6 +63,8 @@ npm run dev        # http://localhost:5173
 npm run test       # vitest
 npm run lint       # eslint
 npm run typecheck  # tsc --noEmit
+npm run format:check  # prettier, 100 columns (npm run format fixes)
+npm run check      # lint, typecheck and format:check
 npm run build      # production bundle and service worker in web/dist
 ```
 

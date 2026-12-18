@@ -28,7 +28,9 @@ export function createSync({ db, fetch: fetchFn, now = Date.now, onStatus }: Opt
 
   const set = async (patch: Partial<SyncStatus>) => {
     status = {
-      ...status, ...patch, pending: await db.outbox.count(),
+      ...status,
+      ...patch,
+      pending: await db.outbox.count(),
       lastSync: (await db.getMeta<number>('lastSync')) ?? null,
     }
     onStatus?.(status)
@@ -150,7 +152,9 @@ export function createSync({ db, fetch: fetchFn, now = Date.now, onStatus }: Opt
       }
       again = false
       return out
-    })().finally(() => { running = null })
+    })().finally(() => {
+      running = null
+    })
     return running
   }
 
@@ -175,13 +179,19 @@ export function createSync({ db, fetch: fetchFn, now = Date.now, onStatus }: Opt
 
   /** Browser wiring: on start, every 30 s, on `online` and after edits. */
   function start(subscribe: (fn: () => void) => () => void): () => void {
-    const tick = () => { if (navigator.onLine) void sync(); else void set({ state: 'offline' }) }
+    const tick = () => {
+      if (navigator.onLine) void sync()
+      else void set({ state: 'offline' })
+    }
     const timer = setInterval(tick, 30_000)
     const onOnline = () => void sync()
     const onOffline = () => void set({ state: 'offline' })
     window.addEventListener('online', onOnline)
     window.addEventListener('offline', onOffline)
-    const unsub = subscribe(() => { void set({}); schedule() })
+    const unsub = subscribe(() => {
+      void set({})
+      schedule()
+    })
     tick()
     return () => {
       clearInterval(timer)
@@ -192,5 +202,14 @@ export function createSync({ db, fetch: fetchFn, now = Date.now, onStatus }: Opt
     }
   }
 
-  return { sync, push, pull, fullResync, start, schedule, status: () => status, refresh: () => set({}) }
+  return {
+    sync,
+    push,
+    pull,
+    fullResync,
+    start,
+    schedule,
+    status: () => status,
+    refresh: () => set({}),
+  }
 }

@@ -14,17 +14,33 @@ interface Props {
 export function AddLine({ label, button, onAdd, autoFocus, onDone, icon }: Props) {
   const [v, setV] = useState('')
   return (
-    <form className={icon ? 'addline action-row' : 'addline'} onSubmit={(e) => {
-      e.preventDefault()
-      if (v.trim()) void onAdd(v.trim()).then(() => setV(''))
-    }}>
+    <form
+      className={icon ? 'addline action-row' : 'addline'}
+      onSubmit={(e) => {
+        e.preventDefault()
+        if (v.trim()) void onAdd(v.trim()).then(() => setV(''))
+      }}
+    >
       {icon}
-      <input aria-label={label} placeholder={label} value={v} autoFocus={autoFocus}
+      <input
+        aria-label={label}
+        placeholder={label}
+        value={v}
+        autoFocus={autoFocus}
         onChange={(e) => setV(e.target.value)}
         onKeyDown={(e) => {
-          if (e.key === 'Escape' && onDone) { e.stopPropagation(); e.preventDefault(); onDone() }
-        }} />
-      {(!icon || v.trim()) && <button className="btn" type="submit">{button}</button>}
+          if (e.key === 'Escape' && onDone) {
+            e.stopPropagation()
+            e.preventDefault()
+            onDone()
+          }
+        }}
+      />
+      {(!icon || v.trim()) && (
+        <button className="btn" type="submit">
+          {button}
+        </button>
+      )}
     </form>
   )
 }

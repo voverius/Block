@@ -1,7 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import {
-  formatChip, monthGrid, quickPicks, withDay, withTime,
-} from './dates'
+import { formatChip, monthGrid, quickPicks, withDay, withTime } from './dates'
 
 // Friday 18 Dec 2026, 16:56 local.
 const NOW = new Date(2026, 11, 18, 16, 56).getTime()
@@ -15,7 +13,13 @@ describe('quickPicks', () => {
   const by = (k: string) => ymd(picks.find((p) => p.key === k)!.at)
   it('matches the owner ClickUp from a Friday', () => {
     expect(picks.map((p) => p.label)).toEqual([
-      'Today', 'Later', 'Tomorrow', 'This weekend', 'Next week', 'Next weekend', '2 weeks',
+      'Today',
+      'Later',
+      'Tomorrow',
+      'This weekend',
+      'Next week',
+      'Next weekend',
+      '2 weeks',
       '4 weeks',
     ])
     expect(by('today')).toEqual([2026, 12, 18, 0, 0])

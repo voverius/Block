@@ -1,4 +1,8 @@
-export interface UndoEntry { id: number; label: string; run: () => Promise<void> }
+export interface UndoEntry {
+  id: number
+  label: string
+  run: () => Promise<void>
+}
 
 /** Bounded LIFO stack of reversible actions. */
 export function createUndo(limit = 50) {
@@ -21,7 +25,9 @@ export function createUndo(limit = 50) {
     size: () => stack.length,
     subscribe(fn: (e: UndoEntry | null) => void) {
       listeners.add(fn)
-      return () => { listeners.delete(fn) }
+      return () => {
+        listeners.delete(fn)
+      }
     },
   }
 }
