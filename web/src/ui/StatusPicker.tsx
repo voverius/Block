@@ -1,0 +1,72 @@
+import { useState } from 'react'
+import { STATUSES, advance, statusLabel, statusPillColor, toggleComplete } from '../lib/status'
+import type { Status } from '../lib/types'
+import { Popover } from './Popover'
+
+interface Props {
+  status: Status
+  onChange: (s: Status) => void
+  open: boolean
+  onOpenChange: (open: boolean) => void
+  /** Compact: pill only (subtask rows). */
+  compact?: boolean
+}
+
+export function StatusPicker({ status, onChange, open, onOpenChange, compact }: Props) {
+  const [q, setQ] = useState('')
+  const next = advance(status)
+  const color = statusPillColor(status)
+  const close = () => { onOpenChange(false); setQ('') }
+  const shown = STATUSES.filter((s) => s.label.toLowerCase().includes(q.trim().toLowerCase()))
+  const group = (closed: boolean, title: string) => {
+    const rows = shown.filter((s) => s.closed === closed)
+    return rows.length > 0 && (
+      <>
+        <div className="pop-title">{title}</div>
+        {rows.map((s) => (
+          <button key={s.key} type="button" className="pop-row" role="option"
+            aria-selected={s.key === status}
+            onClick={() => { onChange(s.key); close() }}>
+            <span className="dot" style={{ background: s.color }} />
+            {s.label}
+            {s.key === status && <span className="spacer check">✓</span>}
+          </button>
+        ))}
+      </>
+    )
+  }
+  return (
+    <span className="status-picker">
+      <span className="pill" style={{ background: color }}>
+        <button type="button" className="pill-main" aria-label={`Status: ${statusLabel(status)}`}
+          aria-haspopup="dialog" aria-expanded={open} onClick={() => onOpenChange(!open)}>
+          {statusLabel(status)}
+        </button>
+        {!compact && next && (
+          <button type="button" className="pill-next" aria-label={`Advance to ${statusLabel(next)}`}
+            title={`Move to ${statusLabel(next)}`} onClick={() => onChange(next)}>›</button>
+        )}
+      </span>
+      {!compact && (
+        <button type="button" className="btn icon complete-btn"
+          aria-label={status === 'complete' ? 'Reopen task' : 'Mark complete'}
+          aria-pressed={status === 'complete'} onClick={() => onChange(toggleComplete(status))}>
+          ✓
+        </button>
+      )}
+      {open && (
+        <Popover label="Choose status" onClose={close} className="status-pop">
+          <input autoFocus aria-label="Search statuses" placeholder="Search…" value={q}
+            onChange={(e) => setQ(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && shown[0]) { onChange(shown[0].key); close() }
+            }} />
+          <div role="listbox" aria-label="Statuses">
+            {group(false, 'Statuses')}
+            {group(true, 'Closed')}
+          </div>
+        </Popover>
+      )}
+    </span>
+  )
+}

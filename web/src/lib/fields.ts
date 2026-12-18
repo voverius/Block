@@ -107,3 +107,22 @@ export function newFieldConfig(
   if (type === 'rating' || type === 'emoji') return { count }
   return null
 }
+
+export const optionNames = (def: { type: string; config: unknown }): string[] =>
+  def.type === 'labels' ? labelOptions(def).map((o) => o.label) : dropDownOptions(def).map((o) => o.name)
+
+/** New config after the option names were edited; options keeping their name keep id and colour. */
+export function rebuildConfig(
+  def: { type: string; config: unknown }, names: string[], newId: () => string,
+): unknown {
+  if (def.type !== 'drop_down' && def.type !== 'labels') return def.config
+  const old = rawOptions(def)
+  const key = def.type === 'labels' ? 'label' : 'name'
+  const options = names.map((name, orderindex) => {
+    const prev = old.find((o) => String(o[key] ?? o.name ?? o.label ?? '') === name)
+    const base = { id: String(prev?.id ?? newId()), [key]: name,
+      ...(typeof prev?.color === 'string' ? { color: prev.color } : {}) }
+    return def.type === 'labels' ? base : { ...base, orderindex }
+  })
+  return { ...obj(def.config), options }
+}

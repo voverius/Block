@@ -5,15 +5,22 @@ interface Props {
   onClose: () => void
   children: ReactNode
   wide?: boolean
+  full?: boolean
 }
 
-export function Modal({ title, onClose, children, wide }: Props) {
+export function Modal({ title, onClose, children, wide, full }: Props) {
   const ref = useRef<HTMLDivElement>(null)
   useEffect(() => {
+    // Leave through blur so an open text field commits its draft (autosave).
+    const close = () => {
+      const active = document.activeElement
+      if (active instanceof HTMLElement && ref.current?.contains(active)) active.blur()
+      onClose()
+    }
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.stopPropagation()
-        onClose()
+        close()
       }
     }
     document.addEventListener('keydown', onKey)
@@ -21,9 +28,13 @@ export function Modal({ title, onClose, children, wide }: Props) {
     return () => document.removeEventListener('keydown', onKey)
   }, [onClose])
   return (
-    <div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className={`modal${wide ? ' wide' : ''}`} role="dialog" aria-modal="true"
-        aria-label={title} tabIndex={-1} ref={ref}>
+    <div className="overlay" onMouseDown={(e) => {
+      if (e.target !== e.currentTarget) return
+      if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
+      onClose()
+    }}>
+      <div className={`modal${wide ? ' wide' : ''}${full ? ' full' : ''}`} role="dialog"
+        aria-modal="true" aria-label={title} tabIndex={-1} ref={ref}>
         {children}
       </div>
     </div>

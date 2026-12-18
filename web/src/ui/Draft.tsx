@@ -1,4 +1,4 @@
-import { useEffect, useState, type CSSProperties } from 'react'
+import { useEffect, useState, type CSSProperties, type KeyboardEventHandler } from 'react'
 
 interface Props {
   value: string
@@ -10,6 +10,7 @@ interface Props {
   placeholder?: string
   autoFocus?: boolean
   style?: CSSProperties
+  onKeyDownCapture?: KeyboardEventHandler
 }
 
 /** Text control that edits a local draft and commits on blur or Enter. */

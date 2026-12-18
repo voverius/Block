@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
-  dropDownOptions, dropDownSelection, emojiGlyph, encodeDropDown, newFieldConfig, toggleLabel, labelOptions, ratingMax, relevantDefs, toBool, toNumber,
+  dropDownOptions, dropDownSelection, emojiGlyph, encodeDropDown, newFieldConfig, optionNames, rebuildConfig, toggleLabel, labelOptions, ratingMax, relevantDefs, toBool, toNumber,
 } from './fields'
 
 describe('fields', () => {
@@ -78,5 +78,27 @@ describe('field value encoding', () => {
     expect(lab.options[0]!.label).toBe('A')
     expect(newFieldConfig('rating', [], () => 'id', 3)).toEqual({ count: 3 })
     expect(newFieldConfig('text', [], () => 'id')).toBeNull()
+  })
+})
+
+describe('editing a definition', () => {
+  const def = { type: 'drop_down', config: { options: [
+    { id: 'x', name: 'A', orderindex: 0, color: '#fff' }, { id: 'y', name: 'B', orderindex: 1 },
+  ] } }
+  it('lists option names', () => {
+    expect(optionNames(def)).toEqual(['A', 'B'])
+  })
+  it('keeps ids of options that keep their name and reorders by position', () => {
+    const cfg = rebuildConfig(def, ['B', 'C', 'A'], () => 'new') as {
+      options: { id: string; name: string; orderindex: number; color?: string }[]
+    }
+    expect(cfg.options.map((o) => [o.id, o.name, o.orderindex])).toEqual([
+      ['y', 'B', 0], ['new', 'C', 1], ['x', 'A', 2],
+    ])
+    expect(cfg.options[2]!.color).toBe('#fff')
+  })
+  it('leaves other types untouched', () => {
+    expect(rebuildConfig({ type: 'rating', config: { count: 3 } }, [], () => 'n'))
+      .toEqual({ count: 3 })
   })
 })
