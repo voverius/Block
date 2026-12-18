@@ -1,5 +1,12 @@
 import { useState } from 'react'
-import { STATUSES, advance, statusLabel, statusPillColor, toggleComplete } from '../lib/status'
+import {
+  STATUSES,
+  advance,
+  statusLabel,
+  statusPillColor,
+  toggleComplete,
+  type StatusPalette,
+} from '../lib/status'
 import type { Status } from '../lib/types'
 import { Popover } from './Popover'
 import { Check, ChevronRight } from './icons'
@@ -11,12 +18,24 @@ interface Props {
   onOpenChange: (open: boolean) => void
   /** Compact: pill only (subtask rows). */
   compact?: boolean
+  /** Colours of the task's space, folder or list; the built-in ones when absent. */
+  palette?: StatusPalette
+  /** Colour of the pill, when the task's own ClickUp status has one. */
+  color?: string
 }
 
-export function StatusPicker({ status, onChange, open, onOpenChange, compact }: Props) {
+export function StatusPicker({
+  status,
+  onChange,
+  open,
+  onOpenChange,
+  compact,
+  palette,
+  color: own,
+}: Props) {
   const [q, setQ] = useState('')
   const next = advance(status)
-  const color = statusPillColor(status)
+  const color = own ?? palette?.[status] ?? statusPillColor(status)
   const close = () => {
     onOpenChange(false)
     setQ('')
@@ -40,7 +59,7 @@ export function StatusPicker({ status, onChange, open, onOpenChange, compact }: 
                 close()
               }}
             >
-              <span className="dot" style={{ background: s.color }} />
+              <span className="dot" style={{ background: palette?.[s.key] ?? s.color }} />
               {s.label}
               {s.key === status && <Check size={14} className="spacer check" />}
             </button>

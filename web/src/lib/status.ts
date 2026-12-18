@@ -36,3 +36,60 @@ export function statusStamps(
 ): { closed_at: number | null; done_at: number | null } {
   return { closed_at: isClosed(s) ? now : null, done_at: s === 'complete' ? now : null }
 }
+
+/** A status definition of a space, folder or list (the `statuses` table). */
+export interface StatusRow {
+  container_id: string
+  name: string
+  color: string | null
+  type: string | null
+  position: number
+  deleted_at: number | null
+}
+
+/** Block's status for a ClickUp status name and type; the importer applies the same rules. */
+export function mapStatus(name: string, type: string | null): Status {
+  const n = name.trim().toLowerCase()
+  if (n === 'cancelled' || n === 'canceled') return 'cancelled'
+  if (type === 'done' || type === 'closed') return 'complete'
+  if (type === 'custom' || n === 'in progress') return 'in_progress'
+  return 'todo'
+}
+
+/** The status rows in force at the end of `path` (space first): the deepest container with any. */
+export function rowsForPath(rows: StatusRow[], path: string[]): StatusRow[] {
+  for (const id of [...path].reverse()) {
+    const own = rows.filter((r) => r.container_id === id && r.deleted_at === null)
+    if (own.length) return own.sort((a, b) => a.position - b.position)
+  }
+  return []
+}
+
+const sameName = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase()
+
+/**
+ * Colour of a status inside a container's status rows. A task's own ClickUp status wins while
+ * it still maps to the task's status; otherwise the row named like the status, then the first
+ * row mapping to it; then the built-in colour.
+ */
+export function statusColorIn(
+  rows: StatusRow[],
+  status: Status,
+  sourceStatus: string | null,
+): string {
+  const matching = rows.filter((r) => r.color && mapStatus(r.name, r.type) === status)
+  const own = sourceStatus ? matching.find((r) => sameName(r.name, sourceStatus)) : undefined
+  const named = matching.find((r) => sameName(r.name, info(status).label))
+  return (own ?? named ?? matching[0])?.color ?? statusPillColor(status)
+}
+
+export type StatusPalette = Record<Status, string>
+
+export function statusPalette(rows: StatusRow[]): StatusPalette {
+  return {
+    todo: statusColorIn(rows, 'todo', null),
+    in_progress: statusColorIn(rows, 'in_progress', null),
+    cancelled: statusColorIn(rows, 'cancelled', null),
+    complete: statusColorIn(rows, 'complete', null),
+  }
+}

@@ -16,6 +16,8 @@ export interface Container extends Stamped {
   position: number
   archived: Flag
   source_kind: 'space' | 'folder' | 'list' | null
+  /** ClickUp's hidden folder holding a space's own lists; shown as a normal folder. */
+  hidden?: Flag
 }
 
 export interface Item extends Stamped {
@@ -134,6 +136,29 @@ export interface Reminder extends Stamped {
   fired_at: number | null
 }
 
+/** Status definition of a space, folder or list (migration 0006); read-only here. */
+export interface StatusDef extends Stamped {
+  id: string
+  container_id: string
+  name: string
+  color: string | null
+  type: string | null
+  position: number
+}
+
+/** Task dependency or link (migration 0006); read-only here. */
+export interface ItemLink extends Stamped {
+  item_id: string
+  other_item_id: string
+  kind: 'depends_on' | 'linked'
+}
+
+/** Container a custom field is available on (migration 0006); read-only here. */
+export interface FieldLocation extends Stamped {
+  field_def_id: string
+  container_id: string
+}
+
 export interface TableMap {
   containers: Container
   items: Item
@@ -149,6 +174,9 @@ export interface TableMap {
   attachments: Attachment
   recurrences: Recurrence
   reminders: Reminder
+  statuses: StatusDef
+  item_links: ItemLink
+  field_locations: FieldLocation
 }
 export type TableName = keyof TableMap
 
@@ -167,6 +195,9 @@ export const TABLES: TableName[] = [
   'attachments',
   'recurrences',
   'reminders',
+  'statuses',
+  'item_links',
+  'field_locations',
 ]
 
 // Primary key columns per table; junction tables use a composite key.
@@ -185,6 +216,9 @@ export const KEY_COLUMNS: Record<TableName, string[]> = {
   attachments: ['id'],
   recurrences: ['id'],
   reminders: ['id'],
+  statuses: ['id'],
+  item_links: ['item_id', 'other_item_id', 'kind'],
+  field_locations: ['field_def_id', 'container_id'],
 }
 
 export type AnyRow = Stamped & Record<string, unknown>

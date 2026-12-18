@@ -1,7 +1,7 @@
 import { useMemo, useState, type ReactNode } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db } from '../data/db'
-import { useContainers, useEntries, useItems, useNow, usePersisted } from '../app'
+import { useContainers, useEntries, useItems, useNow, usePersisted, useStatusColors } from '../app'
 import { store } from '../data/store'
 import { formatDuration, toDateInput } from '../lib/format'
 import {
@@ -9,12 +9,13 @@ import {
   emojiGlyph,
   labelOptions,
   ratingMax,
+  relevantDefs,
   toBool,
   toNumber,
 } from '../lib/fields'
 import { groupByStatus, type ListNode } from '../lib/list'
-import { STATUSES, isClosed, statusLabel, statusPillColor } from '../lib/status'
-import { descendantIds, liveContainerIds } from '../lib/tree'
+import { STATUSES, isClosed, statusLabel } from '../lib/status'
+import { containerPath, descendantIds, liveContainerIds } from '../lib/tree'
 import type { FieldDef, Status } from '../lib/types'
 import { runningEntries } from '../lib/timer'
 import {
@@ -100,8 +101,10 @@ function FieldCell({ def, value }: { def: FieldDef; value: unknown }) {
 export function ListView({ selected, onOpen }: Props) {
   const containers = useContainers()
   const items = useItems()
+  const statusColors = useStatusColors()
   const entries = useEntries()
   const defs = useLiveQuery(() => db.field_defs.toArray(), [], [])
+  const locations = useLiveQuery(() => db.field_locations.toArray(), [], [])
   const [showClosed, setShowClosed] = usePersisted('block.list.showClosed', false)
   const [folded, setFolded] = usePersisted<string[]>('block.list.folded', ['cancelled', 'complete'])
   const [openTrees, setOpenTrees] = useState<Set<string>>(new Set())
@@ -163,13 +166,25 @@ export function ListView({ selected, onOpen }: Props) {
         used.set(v.field_def_id, (used.get(v.field_def_id) ?? 0) + 1)
       }
     }
-    return defs
-      .filter((d) => d.deleted_at === null && used.has(d.id))
+    // Fields of the lists shown here, of their ancestors and descendants (data derived if none).
+    const near = selected
+      ? new Set([...containerPath(containers, selected), ...scope])
+      : new Set(containers.map((c) => c.id))
+    const fits = relevantDefs(
+      defs.filter((d) => d.deleted_at === null),
+      near,
+      new Set(),
+      new Set(used.keys()),
+      locations,
+    )
+    return fits
+      .filter((d) => used.has(d.id))
       .sort((a, b) => (used.get(b.id) ?? 0) - (used.get(a.id) ?? 0) || a.name.localeCompare(b.name))
       .slice(0, MAX_FIELDS)
       .sort((a, b) => a.name.localeCompare(b.name))
-  }, [defs, values])
+  }, [defs, values, locations, containers, selected, scope])
 
+  const palette = statusColors.paletteOf(selected)
   const runningIds = new Set(running.map((e) => e.item_id))
   const listId =
     container && containers.every((c) => c.parent_id !== container.id) ? container.id : null
@@ -222,7 +237,7 @@ export function ListView({ selected, onOpen }: Props) {
               aria-label={isClosed(i.status) ? `Reopen ${i.name}` : `Complete ${i.name}`}
               onClick={() => void store.setStatus(i.id, isClosed(i.status) ? 'todo' : 'complete')}
             >
-              <StatusIcon status={i.status} size={14} />
+              <StatusIcon status={i.status} color={statusColors.colorOf(i)} size={14} />
             </button>
             <button className={`lv-title${depth === 0 ? ' top' : ''}`} onClick={() => onOpen(i.id)}>
               {i.name}
@@ -325,10 +340,10 @@ export function ListView({ selected, onOpen }: Props) {
                       <span
                         className="lv-badge"
                         style={{
-                          background: g.status === 'todo' ? '#2e2e2e' : statusPillColor(g.status),
+                          background: g.status === 'todo' ? '#2e2e2e' : palette[g.status],
                         }}
                       >
-                        <StatusIcon status={g.status} size={12} />
+                        <StatusIcon status={g.status} color={palette[g.status]} size={12} />
                         {label}
                       </span>
                       <span className="lv-gcount">{g.roots.length}</span>
@@ -363,7 +378,7 @@ export function ListView({ selected, onOpen }: Props) {
                             })
                           }}
                         >
-                          <StatusIcon status={g.status} size={14} />
+                          <StatusIcon status={g.status} color={palette[g.status]} size={14} />
                           <input
                             autoFocus
                             aria-label="Task name"

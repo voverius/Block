@@ -32,8 +32,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `web` - Shift+. (task timer) and Alt+Shift+. / Alt+Shift+, match the typed character as well as
   the key position, so they work on other keyboard layouts; the `?` help lists all task and timer
   shortcuts
+- `web` - subtasks can be reordered by dragging in the task view
+- `web` - deleting a space, folder or list that has contents asks first and names the counts
+  (folders, lists, tasks); an empty one is deleted directly
+- `web` - a list's menu no longer offers "Create list" or "Create folder", a folder offers lists
+  only, a space both; lists have no "+" button
+- `web` - the recurrence popover closes after Save
 
 ### Added
+- `web` - status colours come from the `statuses` table of the task's list, folder or space
+  (nearest with rows) in the pickers, list view, task view and unscheduled panel; the built-in
+  colours remain the fallback
+- `web` - dependencies and links (`item_links`) are shown read-only in the task view as
+  "Waiting on", "Blocking" and "Linked tasks"
+- `web` - custom fields follow `field_locations` and `field_defs.container_id` (a list inherits
+  those of its ancestors); definitions without a location keep the data-derived rule
 - `web` - Prettier (100 columns) with `format` and `format:check` scripts; `npm run check` runs
   lint, typecheck and the format check
 - `sync` - every database has a random `db_id` (migration 0007), returned by `GET` and `POST

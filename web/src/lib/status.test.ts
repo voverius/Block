@@ -1,5 +1,17 @@
 import { describe, expect, it } from 'vitest'
-import { STATUSES, advance, isClosed, statusLabel, statusStamps, toggleComplete } from './status'
+import {
+  STATUSES,
+  advance,
+  isClosed,
+  mapStatus,
+  rowsForPath,
+  statusColorIn,
+  statusLabel,
+  statusPalette,
+  statusStamps,
+  toggleComplete,
+  type StatusRow,
+} from './status'
 
 describe('statuses', () => {
   it('lists the ClickUp order with colours', () => {
@@ -34,5 +46,67 @@ describe('statuses', () => {
   })
   it('labels', () => {
     expect(statusLabel('in_progress')).toBe('IN PROGRESS')
+  })
+})
+
+describe('status colours from the statuses table', () => {
+  const row = (container_id: string, name: string, color: string, type: string, position = 0) =>
+    ({ container_id, name, color, type, position, deleted_at: null }) as StatusRow
+  const rows = [
+    row('space', 'to do', '#111111', 'open'),
+    row('space', 'in progress', '#222222', 'custom', 1),
+    row('space', 'complete', '#333333', 'closed', 2),
+    row('list', 'to do', '#444444', 'open'),
+    row('list', 'someday', '#555555', 'custom', 1),
+    row('list', 'released', '#666666', 'closed', 2),
+    row('list', 'dropped', '#777777', 'deleted-looks', 3),
+  ]
+
+  it('maps ClickUp names and types onto the four statuses like the importer', () => {
+    expect(mapStatus('Cancelled', 'done')).toBe('cancelled')
+    expect(mapStatus('canceled', 'closed')).toBe('cancelled')
+    expect(mapStatus('released', 'closed')).toBe('complete')
+    expect(mapStatus('someday', 'custom')).toBe('in_progress')
+    expect(mapStatus('In Progress', 'open')).toBe('in_progress')
+    expect(mapStatus('to be paid', 'open')).toBe('todo')
+  })
+  it('uses the statuses of the nearest container on the path that has any', () => {
+    expect(rowsForPath(rows, ['space', 'folder', 'list']).map((r) => r.color)).toContain('#555555')
+    expect(rowsForPath(rows, ['space', 'folder']).map((r) => r.color)).toContain('#222222')
+    expect(rowsForPath(rows, ['other'])).toEqual([])
+  })
+  it('ignores deleted rows', () => {
+    const gone = [{ ...row('list', 'x', '#999999', 'open'), deleted_at: 5 }, ...rows]
+    expect(rowsForPath(gone, ['list']).some((r) => r.name === 'x')).toBe(false)
+  })
+  it('colours a task by its own ClickUp status when it still matches the status', () => {
+    const list = rowsForPath(rows, ['space', 'list'])
+    expect(statusColorIn(list, 'in_progress', 'someday')).toBe('#555555')
+    expect(statusColorIn(list, 'complete', 'Released')).toBe('#666666')
+  })
+  it('ignores a ClickUp status the task has moved away from', () => {
+    const list = rowsForPath(rows, ['space', 'list'])
+    expect(statusColorIn(list, 'complete', 'someday')).toBe('#666666')
+  })
+  it('colours a status by the container row that carries its name, else the first match', () => {
+    const space = rowsForPath(rows, ['space'])
+    expect(statusColorIn(space, 'in_progress', null)).toBe('#222222')
+    const list = rowsForPath(rows, ['list'])
+    expect(statusColorIn(list, 'in_progress', null)).toBe('#555555')
+    expect(statusColorIn(list, 'todo', null)).toBe('#444444')
+  })
+  it('falls back to the built-in colour', () => {
+    expect(statusColorIn([], 'cancelled', null)).toBe('#d21e24')
+    expect(statusColorIn(rowsForPath(rows, ['space']), 'cancelled', null)).toBe('#d21e24')
+    expect(statusColorIn(rowsForPath(rows, ['space']), 'todo', 'gone')).toBe('#111111')
+  })
+  it('builds a palette of the four statuses', () => {
+    const p = statusPalette(rowsForPath(rows, ['space']))
+    expect(p).toEqual({
+      todo: '#111111',
+      in_progress: '#222222',
+      cancelled: '#d21e24',
+      complete: '#333333',
+    })
   })
 })

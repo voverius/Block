@@ -115,8 +115,13 @@ export function SubtaskIcon({ size = 12, ...rest }: P) {
 }
 
 /** Status glyph as in ClickUp lists: dashed ring open, half ring in progress, filled closed. */
-export function StatusIcon({ status, size = 13, ...rest }: P & { status: Status }) {
-  const c = statusPillColor(status)
+export function StatusIcon({
+  status,
+  size = 13,
+  color,
+  ...rest
+}: P & { status: Status; color?: string }) {
+  const c = color ?? statusPillColor(status)
   return (
     <svg width={size} height={size} viewBox="0 0 14 14" aria-hidden {...rest}>
       {status === 'todo' && (

@@ -74,6 +74,44 @@ describe('relevantDefs', () => {
   })
 })
 
+describe('relevantDefs with field locations', () => {
+  const d = (id: string, container_id: string | null) => ({ id, container_id }) as never
+  const loc = (field_def_id: string, container_id: string, deleted_at: number | null = null) => ({
+    field_def_id,
+    container_id,
+    deleted_at,
+  })
+  const ids = (defs: { id: string }[]) => defs.map((x) => x.id)
+  it('shows a def on the lists of its locations and below them', () => {
+    const defs = [d('a', 'space'), d('b', 'other'), d('c', null)]
+    const locations = [loc('a', 'space'), loc('b', 'other'), loc('c', 'folder')]
+    const scope = new Set(['list', 'folder', 'space'])
+    const out = relevantDefs(defs, scope, new Set(), new Set(), locations)
+    expect(ids(out)).toEqual(['a', 'c'])
+  })
+  it('lets locations override the def container', () => {
+    const defs = [d('a', 'list')]
+    const out = relevantDefs(defs, new Set(['list']), new Set(), new Set(), [loc('a', 'else')])
+    expect(out).toEqual([])
+  })
+  it('ignores deleted locations and falls back to the def container then', () => {
+    const defs = [d('a', 'list')]
+    const locations = [loc('a', 'else', 9)]
+    const out = relevantDefs(defs, new Set(['list']), new Set(), new Set(), locations)
+    expect(ids(out)).toEqual(['a'])
+  })
+  it('keeps the data derived rule for a def with no location and no container', () => {
+    const defs = [d('a', null), d('b', null), d('c', null)]
+    const out = relevantDefs(defs, new Set(['list']), new Set(['a']), new Set(['b']), [])
+    expect(ids(out)).toEqual(['a', 'b'])
+  })
+  it('always shows a def the task has a value for', () => {
+    const defs = [d('a', 'x')]
+    const out = relevantDefs(defs, new Set(['list']), new Set(['a']), new Set(), [loc('a', 'y')])
+    expect(ids(out)).toEqual(['a'])
+  })
+})
+
 describe('field value encoding', () => {
   const def = {
     config: {

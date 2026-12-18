@@ -10,10 +10,11 @@ import {
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db } from '../data/db'
 import { store } from '../data/store'
-import { useContainers, useNow } from '../app'
+import { useContainers, useNow, useStatusColors } from '../app'
 import { formatClock, formatDuration, fromLocalInput, toLocalInput } from '../lib/format'
 import { containerPath } from '../lib/tree'
 import { relevantDefs } from '../lib/fields'
+import { linksOf } from '../lib/links'
 import { formatEstimate, parseEstimate } from '../lib/estimate'
 import { renderMarkdown } from '../lib/markdown'
 import { isClosed } from '../lib/status'
@@ -67,7 +68,7 @@ const named = <P,>(mods: Record<string, () => Promise<Record<string, unknown>>>,
   const load = Object.values(mods)[0]
   return load ? lazy(() => load().then((m) => ({ default: m[key] as ComponentType<P> }))) : null
 }
-const RecurrenceEditor = named<{ itemId: string }>(
+const RecurrenceEditor = named<{ itemId: string; onDone?: () => void }>(
   import.meta.glob('./RecurrenceEditor.tsx') as Record<
     string,
     () => Promise<Record<string, unknown>>
@@ -92,6 +93,7 @@ interface Props {
 
 export function TaskPanel({ itemId, onClose, onOpen }: Props) {
   const containers = live(useContainers())
+  const statusColors = useStatusColors()
   const [pop, setPop] = useState<Pop>(null)
   const [full, setFull] = useState(false)
   const [addingSub, setAddingSub] = useState(false)
@@ -103,7 +105,7 @@ export function TaskPanel({ itemId, onClose, onOpen }: Props) {
     const item = await db.items.get(itemId)
     if (!item) return null
     const all = live(await db.items.toArray())
-    const [entries, links, tags, lists, listItems, defs, values, comments, atts] =
+    const [entries, links, tags, lists, listItems, defs, values, comments, atts, locations, deps] =
       await Promise.all([
         db.time_entries.where('item_id').equals(itemId).toArray(),
         db.item_tags.where('item_id').equals(itemId).toArray(),
@@ -114,6 +116,11 @@ export function TaskPanel({ itemId, onClose, onOpen }: Props) {
         db.field_values.where('item_id').equals(itemId).toArray(),
         db.comments.where('item_id').equals(itemId).toArray(),
         db.attachments.where('item_id').equals(itemId).toArray(),
+        db.field_locations.toArray(),
+        Promise.all([
+          db.item_links.where('item_id').equals(itemId).toArray(),
+          db.item_links.where('other_item_id').equals(itemId).toArray(),
+        ]).then(([a, b]) => [...a, ...b]),
       ])
     const siblings = await db.items.where('container_id').equals(item.container_id).primaryKeys()
     const used = await db.field_values.where('item_id').anyOf(siblings).toArray()
@@ -130,6 +137,8 @@ export function TaskPanel({ itemId, onClose, onOpen }: Props) {
       values,
       comments,
       atts,
+      locations,
+      deps,
       usedInList,
     }
   }, [itemId])
@@ -199,6 +208,8 @@ export function TaskPanel({ itemId, onClose, onOpen }: Props) {
     )
   }
   const { entries, links, tags, lists, listItems, defs, values, comments, atts, usedInList } = data
+  const { locations, deps } = data
+  const taskLinks = linksOf(deps, item.id)
   const path = containerPath(containers, item.container_id).map((id) => ({
     id,
     name: containers.find((c) => c.id === id)?.name ?? '?',
@@ -217,7 +228,7 @@ export function TaskPanel({ itemId, onClose, onOpen }: Props) {
   const parent = all.find((i) => i.id === item.parent_item_id)
   const scope = new Set([item.container_id, ...containerPath(containers, item.container_id)])
   const ownValues = new Set(live(values).map((v) => v.field_def_id))
-  const myDefs = relevantDefs(live(defs), scope, ownValues, usedInList)
+  const myDefs = relevantDefs(live(defs), scope, ownValues, usedInList, locations)
   const valueOf = (defId: string) =>
     values.find((v) => v.field_def_id === defId && v.deleted_at === null)?.value
   const shownDefs = [...myDefs].sort((a, b) => a.name.localeCompare(b.name))
@@ -312,7 +323,11 @@ export function TaskPanel({ itemId, onClose, onOpen }: Props) {
               {parent && (
                 <button className="parent-link" onClick={() => onOpen(parent.id)}>
                   <span className="muted">Subtask of</span>
-                  <StatusIcon status={parent.status} size={12} />
+                  <StatusIcon
+                    status={parent.status}
+                    color={statusColors.colorOf(parent)}
+                    size={12}
+                  />
                   <span>{parent.name}</span>
                 </button>
               )}
@@ -333,6 +348,8 @@ export function TaskPanel({ itemId, onClose, onOpen }: Props) {
                     'Status',
                     <StatusPicker
                       status={item.status}
+                      palette={statusColors.paletteOf(item.container_id)}
+                      color={statusColors.colorOf(item)}
                       {...pick('status')}
                       onChange={(s) => void store.setStatus(item.id, s)}
                     />,
@@ -347,11 +364,13 @@ export function TaskPanel({ itemId, onClose, onOpen }: Props) {
                         {...pick('date')}
                         onChange={(p) => void update(p)}
                         recurrence={
-                          RecurrenceEditor ? (
-                            <Suspense fallback={null}>
-                              <RecurrenceEditor itemId={item.id} />
-                            </Suspense>
-                          ) : undefined
+                          RecurrenceEditor
+                            ? (done) => (
+                                <Suspense fallback={null}>
+                                  <RecurrenceEditor itemId={item.id} onDone={done} />
+                                </Suspense>
+                              )
+                            : undefined
                         }
                       />
                       {left && (
@@ -531,6 +550,36 @@ export function TaskPanel({ itemId, onClose, onOpen }: Props) {
                   </button>
                 )}
               </section>
+              {(
+                [
+                  ['Waiting on', taskLinks.waitingOn],
+                  ['Blocking', taskLinks.blocking],
+                  ['Linked tasks', taskLinks.linked],
+                ] as const
+              ).map(([title, ids]) => {
+                const tasks = ids.map((id) => all.find((i) => i.id === id)).filter((i) => !!i)
+                return (
+                  tasks.length > 0 && (
+                    <section key={title} className="action-block" aria-label={title}>
+                      <div className="muted small">{title}</div>
+                      <ul className="plain">
+                        {tasks.map((t) => (
+                          <li key={t.id}>
+                            <button className="link" onClick={() => onOpen(t.id)}>
+                              <StatusIcon
+                                status={t.status}
+                                color={statusColors.colorOf(t)}
+                                size={12}
+                              />{' '}
+                              {t.name}
+                            </button>
+                          </li>
+                        ))}
+                      </ul>
+                    </section>
+                  )
+                )
+              })}
               <section className="action-block" aria-label="Checklists">
                 {live(lists)
                   .sort((a, b) => a.position - b.position)

@@ -191,6 +191,16 @@ describe('pull', () => {
     expect((await db.containers.toArray()).map((c) => c.id)).toEqual(['fresh'])
     expect((await db.meta.get('rev'))?.value).toBe(1)
   })
+  it('mirrors the read-only ClickUp tables: statuses, links and field locations', async () => {
+    const stamp = { created_at: 1, updated_at: 1, deleted_at: null }
+    server.seed('statuses', { id: 's1', container_id: 'c', name: 'to do', ...stamp })
+    server.seed('item_links', { item_id: 'a', other_item_id: 'b', kind: 'depends_on', ...stamp })
+    server.seed('field_locations', { field_def_id: 'f', container_id: 'c', ...stamp })
+    await sync.pull()
+    expect(await db.statuses.toArray()).toHaveLength(1)
+    expect(await db.item_links.get(['a', 'b', 'depends_on'])).toMatchObject({ kind: 'depends_on' })
+    expect(await db.field_locations.get(['f', 'c'])).toMatchObject({ container_id: 'c' })
+  })
   it('stores the database id and pulls incrementally while it stays the same', async () => {
     server.seed('containers', remoteContainer('a', 10))
     await sync.pull()

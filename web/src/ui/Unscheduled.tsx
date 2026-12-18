@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Draggable } from '@fullcalendar/interaction'
-import { useContainers, useIsMobile, useItems, useNow, usePersisted } from '../app'
+import { useContainers, useIsMobile, useItems, useNow, usePersisted, useStatusColors } from '../app'
 import { store } from '../data/store'
 import { isClosed } from '../lib/calendar'
 import { partitionTasks, sortTasks, type SortKey } from '../lib/panel'
@@ -42,6 +42,7 @@ const fmtDue = (ms: number | null) =>
 export function Unscheduled({ selected, onOpen, filters = NO_FILTERS }: Props) {
   const containers = useContainers()
   const items = useItems()
+  const statusColors = useStatusColors()
   const now = useNow(60_000)
   const mobile = useIsMobile()
   // Open by default like ClickUp; phones keep their own state, collapsed by default.
@@ -230,7 +231,7 @@ export function Unscheduled({ selected, onOpen, filters = NO_FILTERS }: Props) {
                   title={isClosed(i.status) ? 'Reopen' : 'Complete'}
                   onClick={() => toggleDone(i)}
                 >
-                  <StatusIcon status={i.status} />
+                  <StatusIcon status={i.status} color={statusColors.colorOf(i)} />
                 </button>
                 <button className="up-name" onClick={() => onOpen(i.id)}>
                   {i.parent_item_id && <SubtaskIcon size={12} className="up-sub" />}

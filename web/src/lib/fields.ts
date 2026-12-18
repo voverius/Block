@@ -66,21 +66,30 @@ export function emojiGlyph(def: { config: unknown }): string {
 }
 
 /**
- * Field definitions worth showing on a task. Defs scoped to a container show inside its
- * scope; global ones only when this task has a value or another task of its list does.
+ * Field definitions worth showing on a task. A def with field locations shows on the lists
+ * under any of them (`scope` is the task's container and its ancestors). Without locations it
+ * follows its own container; a global one shows only when this task has a value or another
+ * task of its list does.
  */
 export function relevantDefs<T extends { id: string; container_id: string | null }>(
   defs: T[],
   scope: Set<string>,
   own: Set<string>,
   usedInList: Set<string>,
+  locations: { field_def_id: string; container_id: string; deleted_at: number | null }[] = [],
 ): T[] {
-  return defs.filter(
-    (d) =>
-      (d.container_id === null
-        ? own.has(d.id) || usedInList.has(d.id)
-        : scope.has(d.container_id)) || own.has(d.id),
-  )
+  const located = new Map<string, string[]>()
+  for (const l of locations) {
+    if (l.deleted_at !== null) continue
+    located.set(l.field_def_id, [...(located.get(l.field_def_id) ?? []), l.container_id])
+  }
+  return defs.filter((d) => {
+    if (own.has(d.id)) return true
+    const where = located.get(d.id)
+    if (where) return where.some((c) => scope.has(c))
+    if (d.container_id === null) return usedInList.has(d.id)
+    return scope.has(d.container_id)
+  })
 }
 
 /** A drop down stores the orderindex of the chosen option, as ClickUp does. */

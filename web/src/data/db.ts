@@ -32,6 +32,9 @@ export class BlockDB extends Dexie {
   declare attachments: Tables['attachments']
   declare recurrences: Tables['recurrences']
   declare reminders: Tables['reminders']
+  declare statuses: Tables['statuses']
+  declare item_links: Tables['item_links']
+  declare field_locations: Tables['field_locations']
 
   constructor(name = 'block') {
     super(name)
@@ -54,6 +57,11 @@ export class BlockDB extends Dexie {
     this.version(4).stores({
       recurrences: 'id, item_id',
       reminders: 'id, item_id',
+    })
+    this.version(5).stores({
+      statuses: 'id, container_id',
+      item_links: '[item_id+other_item_id+kind], item_id, other_item_id',
+      field_locations: '[field_def_id+container_id], container_id',
     })
   }
 

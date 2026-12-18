@@ -1,8 +1,9 @@
-import { useEffect, useState, useSyncExternalStore } from 'react'
+import { useEffect, useMemo, useState, useSyncExternalStore } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db } from './data/db'
 import { store } from './data/store'
 import { createSync, type SyncStatus } from './data/sync'
+import { makeStatusColors } from './lib/statusColors'
 
 let status: SyncStatus = { state: 'idle', pending: 0, lastSync: null }
 const listeners = new Set<() => void>()
@@ -85,3 +86,10 @@ export function usePersisted<T>(key: string, initial: T): [T, (v: T) => void] {
 export const useContainers = () => useLiveQuery(() => db.containers.toArray(), [], [])
 export const useItems = () => useLiveQuery(() => db.items.toArray(), [], [])
 export const useEntries = () => useLiveQuery(() => db.time_entries.toArray(), [], [])
+
+/** Status colours of the synced `statuses` table: `colorOf(item)` and `paletteOf(containerId)`. */
+export function useStatusColors() {
+  const rows = useLiveQuery(() => db.statuses.toArray(), [], [])
+  const containers = useContainers()
+  return useMemo(() => makeStatusColors(rows, containers), [rows, containers])
+}
