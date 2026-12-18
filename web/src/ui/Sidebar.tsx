@@ -1,6 +1,9 @@
 import { useMemo, useState, type DragEvent } from 'react'
 import {
   buildContainerTree,
+  canCreate,
+  containerContents,
+  containerKind,
   containerLabel,
   descendantIds,
   liveContainerIds,
@@ -14,6 +17,7 @@ import { makeActions } from '../data/actions'
 import { usePersisted, useContainers, useItems } from '../app'
 import type { Container } from '../lib/types'
 import { ContextMenu, Picker, type MenuItem } from './ContextMenu'
+import { Modal } from './Modal'
 import {
   Caret,
   ChevronDown,
@@ -68,8 +72,19 @@ type Menu = { id: string; x: number; y: number } | { id: null; x: number; y: num
 type Move = { id: string; x: number; y: number }
 type Drop = { id: string; place: DropPlace } | null
 
-const kindOf = (c: Container, hasKids: boolean) =>
-  c.parent_id === null ? 'space' : (c.source_kind ?? (hasKids ? 'folder' : 'list'))
+type Deleting = { id: string; name: string; folders: number; lists: number; tasks: number }
+
+const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
+
+/** "2 folders, 5 lists and 130 tasks", leaving out what is zero. */
+const describeContents = (d: Deleting) => {
+  const parts = [
+    d.folders && plural(d.folders, 'folder'),
+    d.lists && plural(d.lists, 'list'),
+    d.tasks && plural(d.tasks, 'task'),
+  ].filter(Boolean)
+  return parts.length > 1 ? `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}` : parts[0]
+}
 
 export function Sidebar({ selected, onSelect, onCollapse }: Props) {
   const containers = useContainers()
@@ -84,6 +99,7 @@ export function Sidebar({ selected, onSelect, onCollapse }: Props) {
   const [adding, setAdding] = useState<Adding | null>(null)
   const [dragId, setDragId] = useState<string | null>(null)
   const [drop, setDrop] = useState<Drop>(null)
+  const [deleting, setDeleting] = useState<Deleting | null>(null)
 
   const tree = useMemo(
     () => buildContainerTree(containers, showArchived),
@@ -126,17 +142,29 @@ export function Sidebar({ selected, onSelect, onCollapse }: Props) {
     }
   }
 
+  const askDelete = (c: Container) => {
+    const contents = containerContents(live, items, c.id)
+    if (contents.folders + contents.lists + contents.tasks === 0) {
+      void actions.deleteContainer(c.id)
+    } else setDeleting({ id: c.id, name: c.name, ...contents })
+  }
+
   const menuItems = (c: Container): MenuItem[] => {
     const hasKids = live.some((x) => x.parent_id === c.id)
     const isSpace = c.parent_id === null
+    const kind = containerKind(c, hasKids)
     return [
       {
         label: favs.includes(c.id) ? 'Remove from favorites' : 'Add to favorites',
         onClick: () => toggleFav(c.id),
       },
       { label: 'Rename', onClick: () => setRenaming(c.id) },
-      { label: 'Create list', onClick: () => startAdd({ parentId: c.id, kind: 'list' }) },
-      { label: 'Create folder', onClick: () => startAdd({ parentId: c.id, kind: 'folder' }) },
+      ...(canCreate(kind, 'list')
+        ? [{ label: 'Create list', onClick: () => startAdd({ parentId: c.id, kind: 'list' }) }]
+        : []),
+      ...(canCreate(kind, 'folder')
+        ? [{ label: 'Create folder', onClick: () => startAdd({ parentId: c.id, kind: 'folder' }) }]
+        : []),
       {
         label: 'Color & Icon',
         children: PALETTE.map((p) => ({
@@ -162,7 +190,7 @@ export function Sidebar({ selected, onSelect, onCollapse }: Props) {
       {
         label: hasKids ? 'Delete with contents' : 'Delete',
         danger: true,
-        onClick: () => void actions.deleteContainer(c.id),
+        onClick: () => askDelete(c),
       },
     ]
   }
@@ -215,7 +243,7 @@ export function Sidebar({ selected, onSelect, onCollapse }: Props) {
     )
 
   const renderRow = (c: Container, kids: number, depth: number, fav = false) => {
-    const kind = kindOf(c, kids > 0)
+    const kind = containerKind(c, kids > 0)
     const open = expanded.includes(c.id)
     const count = counts.get(c.id)
     const canOpen = kids > 0 && !fav
@@ -314,7 +342,7 @@ export function Sidebar({ selected, onSelect, onCollapse }: Props) {
           >
             <Ellipsis size={16} />
           </button>
-          {!fav && (
+          {!fav && kind !== 'list' && (
             <button
               className="icon-btn"
               aria-label={`Add inside ${c.name}`}
@@ -356,6 +384,12 @@ export function Sidebar({ selected, onSelect, onCollapse }: Props) {
 
   const menuTarget = menu?.id ? live.find((c) => c.id === menu.id) : undefined
   const addTarget = menu && menu.id === null ? live.find((c) => c.id === menu.add) : undefined
+  const addKind = addTarget
+    ? containerKind(
+        addTarget,
+        live.some((x) => x.parent_id === addTarget.id),
+      )
+    : 'space'
   const blocked = moving ? descendantIds(live, moving.id).add(moving.id) : new Set<string>()
   const moveOptions = live.filter((c) => !blocked.has(c.id) && !c.archived)
 
@@ -481,12 +515,44 @@ export function Sidebar({ selected, onSelect, onCollapse }: Props) {
           onClose={() => setMenu(null)}
           items={[
             { label: 'List', onClick: () => startAdd({ parentId: addTarget.id, kind: 'list' }) },
-            {
-              label: 'Folder',
-              onClick: () => startAdd({ parentId: addTarget.id, kind: 'folder' }),
-            },
+            ...(canCreate(addKind, 'folder')
+              ? [
+                  {
+                    label: 'Folder',
+                    onClick: () => startAdd({ parentId: addTarget.id, kind: 'folder' }),
+                  },
+                ]
+              : []),
           ]}
         />
+      )}
+      {deleting && (
+        <Modal title="Delete" onClose={() => setDeleting(null)}>
+          <div className="form">
+            <h2>Delete {deleting.name}?</h2>
+            <p>
+              This also deletes {describeContents(deleting)}. You can undo it right after with
+              Ctrl+Z.
+            </p>
+            <div className="rec-row">
+              <button type="button" className="btn" onClick={() => setDeleting(null)}>
+                Cancel
+              </button>
+              <span className="spacer" />
+              <button
+                type="button"
+                className="btn primary"
+                autoFocus
+                onClick={() => {
+                  void actions.deleteContainer(deleting.id)
+                  setDeleting(null)
+                }}
+              >
+                Delete
+              </button>
+            </div>
+          </div>
+        </Modal>
       )}
       {moving && (
         <Picker<Container>

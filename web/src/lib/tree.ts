@@ -2,6 +2,43 @@ import type { Container } from './types'
 
 const live = (c: Container) => c.deleted_at === null
 
+export type ContainerKind = 'space' | 'folder' | 'list'
+
+export function containerKind(c: Container, hasKids: boolean): ContainerKind {
+  return c.parent_id === null ? 'space' : (c.source_kind ?? (hasKids ? 'folder' : 'list'))
+}
+
+/** Spaces hold folders and lists, folders hold lists, lists hold only tasks. */
+export function canCreate(parent: ContainerKind, child: 'folder' | 'list'): boolean {
+  return parent === 'space' || (parent === 'folder' && child === 'list')
+}
+
+export interface Contents {
+  folders: number
+  lists: number
+  tasks: number
+}
+
+/** What deleting a container takes with it: live folders, lists and tasks below (and in) it. */
+export function containerContents(
+  containers: Container[],
+  items: { container_id: string; deleted_at: number | null }[],
+  id: string,
+): Contents {
+  const liveAll = containers.filter(live)
+  const below = [...descendantIds(liveAll, id)]
+  const parents = new Set(liveAll.map((x) => x.parent_id))
+  const out: Contents = { folders: 0, lists: 0, tasks: 0 }
+  for (const cid of below) {
+    const x = liveAll.find((y) => y.id === cid)!
+    if (containerKind(x, parents.has(x.id)) === 'folder') out.folders += 1
+    else out.lists += 1
+  }
+  const holders = new Set([id, ...below])
+  out.tasks = items.filter((i) => i.deleted_at === null && holders.has(i.container_id)).length
+  return out
+}
+
 export function spaceOf(containers: Container[], id: string): Container | undefined {
   const byId = new Map(containers.map((c) => [c.id, c]))
   let cur = byId.get(id)

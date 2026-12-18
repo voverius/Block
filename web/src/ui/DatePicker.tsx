@@ -24,8 +24,11 @@ interface Props {
   open: boolean
   onOpenChange: (open: boolean) => void
   now: number
-  /** "Set Recurring" content (the recurrence editor); the row is hidden when absent. */
-  recurrence?: ReactNode
+  /**
+   * "Set Recurring" content (the recurrence editor); the row is hidden when absent. `done`
+   * closes the whole popover once the rule is saved, removed or cancelled.
+   */
+  recurrence?: (done: () => void) => ReactNode
 }
 
 type Which = 'start_at' | 'due_at'
@@ -212,7 +215,14 @@ export function DatePicker({ value, onChange, open, onOpenChange, now, recurrenc
               </div>
             </div>
           </div>
-          {recurrence && showRecurring && <div className="recurring-slot">{recurrence}</div>}
+          {recurrence && showRecurring && (
+            <div className="recurring-slot">
+              {recurrence(() => {
+                setShowRecurring(false)
+                onOpenChange(false)
+              })}
+            </div>
+          )}
         </Popover>
       )}
     </span>

@@ -2,6 +2,9 @@ import { describe, expect, it } from 'vitest'
 import {
   archivedIds,
   buildContainerTree,
+  canCreate,
+  containerContents,
+  containerKind,
   containerLabel,
   containerPath,
   descendantIds,
@@ -165,5 +168,52 @@ describe('sidebar helpers', () => {
     expect(live.has('x')).toBe(false)
     expect(live.has('y')).toBe(false)
     expect(containerLabel(tree, 'l1')).toBe('w / f / l1')
+  })
+})
+
+describe('container kinds', () => {
+  it('knows a space, a folder and a list', () => {
+    expect(containerKind(c('s', null), true)).toBe('space')
+    expect(containerKind(c('f', 's', { source_kind: 'folder' }), false)).toBe('folder')
+    expect(containerKind(c('l', 's', { source_kind: 'list' }), false)).toBe('list')
+    expect(containerKind(c('x', 's'), true)).toBe('folder')
+    expect(containerKind(c('y', 's'), false)).toBe('list')
+  })
+  it('lets spaces hold folders and lists, folders hold lists, lists hold nothing', () => {
+    expect(canCreate('space', 'folder')).toBe(true)
+    expect(canCreate('space', 'list')).toBe(true)
+    expect(canCreate('folder', 'list')).toBe(true)
+    expect(canCreate('folder', 'folder')).toBe(false)
+    expect(canCreate('list', 'list')).toBe(false)
+    expect(canCreate('list', 'folder')).toBe(false)
+  })
+})
+
+describe('containerContents', () => {
+  const all = [
+    c('s', null),
+    c('f', 's', { source_kind: 'folder' }),
+    c('l1', 'f', { source_kind: 'list' }),
+    c('l2', 's', { source_kind: 'list' }),
+    c('gone', 's', { source_kind: 'list', deleted_at: 5 }),
+    c('other', null),
+  ]
+  const item = (id: string, container_id: string, deleted_at: number | null = null) =>
+    ({ id, container_id, deleted_at }) as never
+  const items = [
+    item('a', 'l1'),
+    item('b', 'l1'),
+    item('c', 'l2'),
+    item('d', 'l1', 9),
+    item('e', 'gone'),
+    item('z', 'other'),
+  ]
+  it('counts the folders, lists and live tasks below a container', () => {
+    expect(containerContents(all, items, 's')).toEqual({ folders: 1, lists: 2, tasks: 3 })
+    expect(containerContents(all, items, 'f')).toEqual({ folders: 0, lists: 1, tasks: 2 })
+  })
+  it('counts the tasks of a list itself', () => {
+    expect(containerContents(all, items, 'l1')).toEqual({ folders: 0, lists: 0, tasks: 2 })
+    expect(containerContents(all, items, 'other')).toEqual({ folders: 0, lists: 0, tasks: 1 })
   })
 })

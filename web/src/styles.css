@@ -1072,3 +1072,6 @@ table.lv { border-collapse: collapse; min-width: 100%; font-size: 14px; }
   overflow: hidden;
   text-overflow: ellipsis; white-space: nowrap; }
 .qc .fp-list { max-height: 240px; }
+.subtask.dragging { opacity: .4; }
+.subtask.over-before { box-shadow: 0 -2px 0 var(--teal); }
+.subtask.over-after { box-shadow: 0 2px 0 var(--teal); }
