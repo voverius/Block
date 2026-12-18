@@ -47,3 +47,77 @@ describe('timer', () => {
     expect(remainingLabel(done, 10)).toBeNull()
   })
 })
+
+import {
+  applyEntryText, groupByDay, planResume, planToggle, trackedMs,
+} from './timer'
+
+const H = 3_600_000
+const at2 = (d: number, h: number, m = 0) => new Date(2026, 11, d, h, m).getTime()
+
+describe('taskless and resumed timers', () => {
+  it('starts a taskless timer with notes and billable carried over', () => {
+    const plan = planStart([], null, 100, 'n', { description: 'plan', billable: 1 })
+    expect(plan.start).toMatchObject({ item_id: null, description: 'plan', billable: 1 })
+  })
+  it('does nothing when a taskless timer is already running', () => {
+    expect(planStart([e('a', null as never, 1, null)], null, 9, 'n')).toEqual({ stop: [], start: null })
+  })
+  it('resumes the most recently finished entry on its task', () => {
+    const old = { ...e('old', 'a', 100, 200), description: 'n1' }
+    const last = { ...e('last', 'b', 300, 900), description: 'n2', billable: 1 as const }
+    const deleted = { ...e('del', 'c', 950, 990), deleted_at: 1 }
+    const plan = planResume([old, last, deleted], 2000, 'new')
+    expect(plan.start).toMatchObject({ item_id: 'b', description: 'n2', billable: 1, start_at: 2000 })
+  })
+  it('has nothing to resume without finished entries', () => {
+    expect(planResume([e('r', 'a', 1, null)], 5, 'n')).toEqual({ stop: [], start: null })
+  })
+  it('toggles: stops when running, otherwise starts without a task', () => {
+    expect(planToggle([e('a', 'x', 1000, null)], 5000, 'n').stop[0]).toMatchObject({ end_at: 5000 })
+    expect(planToggle([e('a', 'x', 1000, null)], 5000, 'n').start).toBeNull()
+    expect(planToggle([], 5000, 'n').start).toMatchObject({ item_id: null, start_at: 5000 })
+  })
+})
+
+describe('trackedMs', () => {
+  it('sums finished entries and counts a running one up to now, ignoring deleted', () => {
+    const list = [e('a', 'x', 0, H), e('b', 'x', 2 * H, null), { ...e('c', 'x', 0, H), deleted_at: 1 }]
+    expect(trackedMs(list, 3 * H)).toBe(2 * H)
+  })
+})
+
+describe('groupByDay', () => {
+  it('groups newest first by local start day with totals', () => {
+    const list = [
+      e('a', 'x', at2(9, 16, 58), at2(9, 18, 28)),
+      e('b', 'x', at2(9, 9), at2(9, 10)),
+      e('c', 'y', at2(18, 8), at2(18, 8, 30)),
+    ]
+    const g = groupByDay(list, at2(18, 12))
+    expect(g.map((d) => [d.key, d.totalMs, d.entries.map((x) => x.id)])).toEqual([
+      ['2026-12-18', 30 * 60_000, ['c']],
+      ['2026-12-09', 2.5 * H, ['a', 'b']],
+    ])
+  })
+  it('adds the running entry so far to its day and skips deleted rows', () => {
+    const g = groupByDay([e('r', 'x', at2(18, 8), null), { ...e('d', 'x', at2(18, 1), at2(18, 2)), deleted_at: 3 }], at2(18, 9))
+    expect(g).toHaveLength(1)
+    expect(g[0]).toMatchObject({ totalMs: H, entries: [{ id: 'r' }] })
+  })
+})
+
+describe('applyEntryText', () => {
+  const day = at2(18, 0)
+  const form = { start: at2(18, 16), end: at2(18, 17) }
+  it('a duration keeps the start and moves the end', () => {
+    expect(applyEntryText('1h 30m', form, day)).toEqual({ start: at2(18, 16), end: at2(18, 17, 30) })
+  })
+  it('a range sets both ends, across midnight too', () => {
+    expect(applyEntryText('3:30pm-5pm', form, day)).toEqual({ start: at2(18, 15, 30), end: at2(18, 17) })
+    expect(applyEntryText('23:00-01:00', form, day)).toEqual({ start: at2(18, 23), end: at2(19, 1) })
+  })
+  it('is null for text that is neither', () => {
+    expect(applyEntryText('later', form, day)).toBeNull()
+  })
+})

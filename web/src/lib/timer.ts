@@ -1,5 +1,6 @@
 import type { Item, TimeEntry } from './types'
-import { formatDuration } from './format'
+import { formatDuration, pad2 } from './format'
+import { parseDuration, parseTimeRange, rangeToTimes } from './duration'
 import { isClosed } from './status'
 
 export function runningEntries(entries: TimeEntry[]): TimeEntry[] {
@@ -15,9 +16,14 @@ export interface StartPlan {
   start: TimeEntry | null
 }
 
+export interface StartOpts {
+  description?: string | null
+  billable?: 0 | 1
+}
+
 /** Single running timer rule: starting a task stops every other running entry. */
 export function planStart(
-  entries: TimeEntry[], itemId: string, now: number, newId: string,
+  entries: TimeEntry[], itemId: string | null, now: number, newId: string, opts: StartOpts = {},
 ): StartPlan {
   const running = runningEntries(entries)
   if (running.some((e) => e.item_id === itemId)) return { stop: [], start: null }
@@ -25,10 +31,80 @@ export function planStart(
     stop: running.map((e) => stopEntry(e, now)),
     start: {
       id: newId, item_id: itemId, start_at: now, end_at: null, duration_ms: null,
-      description: null, billable: 0, source: 'timer', created_at: now, updated_at: now,
-      deleted_at: null,
+      description: opts.description ?? null, billable: opts.billable ?? 0, source: 'timer',
+      created_at: now, updated_at: now, deleted_at: null,
     },
   }
+}
+
+/** The finished entry that ended last. */
+export function lastFinished(entries: TimeEntry[]): TimeEntry | undefined {
+  return entries.filter((e) => e.end_at !== null && e.deleted_at === null)
+    .reduce<TimeEntry | undefined>((a, b) => (a && a.end_at! >= b.end_at! ? a : b), undefined)
+}
+
+/** Alt+Shift+, : a new timer on the last entry's task, notes and billable flag. */
+export function planResume(entries: TimeEntry[], now: number, newId: string): StartPlan {
+  const last = lastFinished(entries)
+  if (!last) return { stop: [], start: null }
+  return planStart(entries, last.item_id, now, newId, {
+    description: last.description, billable: last.billable,
+  })
+}
+
+/** Alt+Shift+. : stop the running timer, or start one without a task. */
+export function planToggle(entries: TimeEntry[], now: number, newId: string): StartPlan {
+  const running = runningEntries(entries)
+  if (running.length > 0) return { stop: running.map((e) => stopEntry(e, now)), start: null }
+  return planStart(entries, null, now, newId)
+}
+
+export function trackedMs(entries: TimeEntry[], now: number): number {
+  return entries.reduce((sum, e) => {
+    if (e.deleted_at !== null) return sum
+    if (e.end_at === null) return sum + Math.max(0, now - e.start_at)
+    return sum + (e.duration_ms ?? Math.max(0, e.end_at - e.start_at))
+  }, 0)
+}
+
+export interface DayGroup {
+  key: string
+  dayStart: number
+  totalMs: number
+  entries: TimeEntry[]
+}
+
+/** Entries by the local day they started, newest day first, each day newest entry first. */
+export function groupByDay(entries: TimeEntry[], now: number): DayGroup[] {
+  const days = new Map<string, DayGroup>()
+  for (const e of entries) {
+    if (e.deleted_at !== null) continue
+    const d = new Date(e.start_at)
+    const key = `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`
+    const g = days.get(key) ??
+      { key, dayStart: new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime(), totalMs: 0, entries: [] }
+    g.entries.push(e)
+    g.totalMs += trackedMs([e], now)
+    days.set(key, g)
+  }
+  return [...days.values()]
+    .sort((a, b) => b.dayStart - a.dayStart)
+    .map((g) => ({ ...g, entries: g.entries.sort((a, b) => b.start_at - a.start_at) }))
+}
+
+export interface EntryTimes {
+  start: number
+  end: number
+}
+
+/** Typed duration moves the end; a typed range sets both ends on the form's day. */
+export function applyEntryText(
+  text: string, form: EntryTimes, dayStartMs: number, dayMs?: number,
+): EntryTimes | null {
+  const range = parseTimeRange(text)
+  if (range) return rangeToTimes(range, dayStartMs)
+  const ms = parseDuration(text, dayMs)
+  return ms === null ? null : { start: form.start, end: form.start + ms }
 }
 
 export function remainingLabel(
