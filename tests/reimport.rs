@@ -166,3 +166,18 @@ async fn removed_checklist_items_and_checklists_are_soft_deleted() {
     assert_eq!(deleted(&env.pool, "checklists").await, 1);
     assert_eq!(deleted(&env.pool, "checklist_items").await, 2);
 }
+
+#[tokio::test]
+async fn a_cancelled_closed_status_keeps_its_source_name() {
+    let env = env().await;
+    let mut cancelled = task(&[], None, false);
+    cancelled["status"] = json!({"status": "cancelled", "type": "closed"});
+    run_with(&env.pool, cancelled, None, NOW_MS).await;
+    let source: String =
+        sqlx::query_scalar("SELECT source_status FROM items WHERE clickup_id = ?1")
+            .bind("t1")
+            .fetch_one(&env.pool)
+            .await
+            .unwrap();
+    assert_eq!(source, "cancelled");
+}
