@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 
 ## [Unreleased]
+### Fixed
+- `schema` - migration 0003 maps items imported as `complete` with a `cancelled`/`canceled`
+  `source_status` to status `cancelled` (rev bumped, so synced clients pull the change)
+- `web` - reports list time entries without a task under a "No task" root, so totals match
+  ClickUp, and planned time counts timed blocks only instead of every wall hour of a multi-day item
+- `web` - creating a task no longer narrows the calendar to the new task's list
+- `web` - right-clicking a calendar block opens its context menu again
+
 ### Added
 - `push` - Web Push reminders: migration 0005 (server-only VAPID key and subscriptions),
   `GET /api/push/key`, `POST /api/push/subscribe` and `/unsubscribe`, and a 30 s scheduler

@@ -3,7 +3,7 @@ import FullCalendar from '@fullcalendar/react'
 import timeGridPlugin from '@fullcalendar/timegrid'
 import dayGridPlugin from '@fullcalendar/daygrid'
 import interactionPlugin from '@fullcalendar/interaction'
-import type { DatesSetArg, EventContentArg } from '@fullcalendar/core'
+import type { DatesSetArg, EventContentArg, EventMountArg } from '@fullcalendar/core'
 import { useContainers, useEntries, useIsMobile, useItems, useNow, usePersisted } from '../app'
 import { store } from '../data/store'
 import { makeActions } from '../data/actions'
@@ -211,12 +211,21 @@ export function CalendarView({ selected, onOpen, onNotice, onCreated, onClearSco
     const item = byIdRef.current.get(id)
     if (item) itemMenu.open(item, x, y)
   }
+  const openItemMenuRef = useRef(openItemMenu)
+  openItemMenuRef.current = openItemMenu
+  // FullCalendar paints ::before/::after layers over a block, so the pointer never reaches
+  // the inner content: the context menu is bound to the block element itself.
+  const mountEvent = (arg: EventMountArg) => {
+    arg.el.addEventListener('contextmenu', (e) => {
+      e.preventDefault()
+      openItemMenuRef.current((arg.event.extendedProps as Ext).itemId, e.clientX, e.clientY)
+    })
+  }
 
   const content = (arg: EventContentArg) => {
     const x = arg.event.extendedProps as Ext
     return (
-      <div className={`blk${x.small ? ' small' : ''}${x.flat ? ' flat' : ''}`}
-        onContextMenu={(e) => { e.preventDefault(); openItemMenu(x.itemId, e.clientX, e.clientY) }}>
+      <div className={`blk${x.small ? ' small' : ''}${x.flat ? ' flat' : ''}`}>
         <span className="stripe" style={{ background: statusColor(x.status) }} />
         <div className="blk-body">
           <div className="blk-title">{x.sub && <span aria-hidden>↳ </span>}{arg.event.title}</div>
@@ -332,6 +341,7 @@ export function CalendarView({ selected, onOpen, onNotice, onCreated, onClearSco
             )}
             events={events}
             eventContent={content}
+            eventDidMount={mountEvent}
             datesSet={(a: DatesSetArg) => {
               setTitle(a.view.title)
               setRange({ start: a.start.getTime(), end: a.end.getTime() })
@@ -379,7 +389,9 @@ export function CalendarView({ selected, onOpen, onNotice, onCreated, onClearSco
         <QuickCreate x={create.x} y={create.y} range={create.range} selected={selected}
           onNotice={onNotice}
           onClose={() => { setCreate(null); api()?.unselect() }}
-          onCreated={(_id, container) => onCreated(container)} />
+          onCreated={(_id, container) => {
+            if (scope && !scope.has(container)) onCreated(container)
+          }} />
       )}
       {itemMenu.node}
     </div>
