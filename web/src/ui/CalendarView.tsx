@@ -18,6 +18,8 @@ import { ContextMenu, type MenuItem } from './ContextMenu'
 import { useItemMenu } from './ItemMenu'
 import { QuickCreate, type Range } from './QuickCreate'
 import { Unscheduled } from './Unscheduled'
+import { useGhosts } from '../lib/useGhosts'
+import { tracking, type Ghost } from '../data/tracking'
 
 interface Props {
   selected: string | null
@@ -35,6 +37,7 @@ interface Ext {
   running: boolean
   range: string
   flat: boolean
+  ghost?: Ghost
 }
 
 type ViewName = 'timeGridDay' | 'timeGridFourDay' | 'timeGridWeek' | 'dayGridMonth'
@@ -109,6 +112,7 @@ export function CalendarView({ selected, onOpen, onNotice, onCreated, onClearSco
   }, [containers, selected])
   const scopeName = containers.find((c) => c.id === selected)?.name
 
+  const ghosts = useGhosts(range.start - DAY, range.end + DAY)
   const events = useMemo(() => {
     const lo = range.start - DAY
     const hi = range.end + DAY
@@ -134,8 +138,25 @@ export function CalendarView({ selected, onOpen, onNotice, onCreated, onClearSco
         classNames: o.fadePast && span.end < now ? ['is-past'] : [], extendedProps: ext,
       })
     }
+    for (const g of ghosts) {
+      const head = items.find((x) => x.id === g.headId)
+      const col = head && colors.get(head.container_id)
+      const span = itemSpan({ start_at: g.start_at, due_at: g.due_at })
+      if (!head || !col || !span || (scope && !scope.has(head.container_id))) continue
+      const { start, end, allDay } = span
+      const c = blockColors(o.colorBy === 'list' ? (col.own ?? col.space) : col.space)
+      out.push({
+        id: `ghost:${g.key}`, title: g.name, start: new Date(start), end: new Date(end), allDay,
+        backgroundColor: 'transparent', borderColor: c.fill, textColor: '#e6e6e6', editable: false,
+        classNames: ['is-ghost'],
+        extendedProps: {
+          itemId: head.id, status: 'todo' as Status, small: end - start < 30 * 60_000, sub: false,
+          running: false, flat: allDay, range: '', ghost: g,
+        },
+      })
+    }
     return out
-  }, [items, colors, scope, range, o.showClosed, o.colorBy, o.fadePast, o.h24, now, runningItems])
+  }, [ghosts, items, colors, scope, range, o.showClosed, o.colorBy, o.fadePast, o.h24, now, runningItems])
 
   const api = () => ref.current?.getApi()
   const changeView = (v: ViewName) => { setView(v); api()?.changeView(v) }
@@ -325,7 +346,11 @@ export function CalendarView({ selected, onOpen, onNotice, onCreated, onClearSco
                 : { start: t, end: t + 3_600_000, allDay: false }
               openCreate(c.jsEvent.clientX, c.jsEvent.clientY, r)
             }}
-            eventClick={(c) => onOpen(c.event.id)}
+            eventClick={(c) => {
+              const g = (c.event.extendedProps as Ext).ghost
+              if (g) void tracking.materialise(g).then((i) => i && onOpen(i.id))
+              else onOpen(c.event.id)
+            }}
             eventDrop={(c) => changed(c.event.id, c.event, 'Moved task')}
             eventResize={(c) => changed(c.event.id, c.event, 'Resized task')}
             eventDragStart={() => setDragging(true)}

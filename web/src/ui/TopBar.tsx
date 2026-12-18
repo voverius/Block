@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db } from '../data/db'
 import { tracking } from '../data/tracking'
+import { ReminderHost } from './ReminderDialog'
 import { TrackTimePanel } from './TrackTimePanel'
 import { useNow, useSyncStatus } from '../app'
 import { formatClock } from '../lib/format'
@@ -51,6 +52,7 @@ export function TimerPill({ onOpen }: { onOpen: (id: string) => void }) {
         </div>
       )}
       {panel && <TrackTimePanel onClose={() => setPanel(false)} />}
+      <ReminderHost />
     </>
   )
 }

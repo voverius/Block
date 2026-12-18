@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db } from '../data/db'
 import { tracking } from '../data/tracking'
@@ -74,3 +74,18 @@ export function ReminderDialog({ itemId, onClose }: { itemId: string | null; onC
 }
 
 export default ReminderDialog
+
+/** Open the reminder dialog for a task (or a free reminder) from anywhere. */
+export const openReminders = (itemId: string | null) =>
+  window.dispatchEvent(new CustomEvent('block:reminders', { detail: { itemId } }))
+
+/** Mounted once (top bar): listens for openReminders and shows the dialog. */
+export function ReminderHost() {
+  const [target, setTarget] = useState<{ itemId: string | null } | null>(null)
+  useEffect(() => {
+    const on = (e: Event) => setTarget((e as CustomEvent<{ itemId: string | null }>).detail)
+    window.addEventListener('block:reminders', on)
+    return () => window.removeEventListener('block:reminders', on)
+  }, [])
+  return target ? <ReminderDialog itemId={target.itemId} onClose={() => setTarget(null)} /> : null
+}

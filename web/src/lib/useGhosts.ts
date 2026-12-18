@@ -1,0 +1,20 @@
+import { useEffect, useState } from 'react'
+import { useLiveQuery } from 'dexie-react-hooks'
+import { db } from '../data/db'
+import { tracking, type Ghost } from '../data/tracking'
+
+/** Future (not yet created) occurrences of recurring tasks that fall inside [from, to). */
+export function useGhosts(from: number, to: number): Ghost[] {
+  const [out, setOut] = useState<Ghost[]>([])
+  // Re-plan whenever a rule, a head task or an occurrence changes.
+  const stamp = useLiveQuery(async () => {
+    const [r, i] = await Promise.all([db.recurrences.toArray(), db.items.toArray()])
+    return `${r.map((x) => x.rev ?? x.updated_at).join()}|${i.length}|${Math.max(0, ...i.map((x) => x.updated_at))}`
+  }, [], '')
+  useEffect(() => {
+    let live = true
+    void tracking.ghosts(from, to).then((g) => live && setOut(g))
+    return () => { live = false }
+  }, [from, to, stamp])
+  return out
+}

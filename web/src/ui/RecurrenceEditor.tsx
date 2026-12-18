@@ -23,7 +23,7 @@ const UNIT_LABELS: [UnitChoice, string][] = [
 const timeText = (min: number | null) => (min === null ? '' : `${pad2(Math.floor(min / 60))}:${pad2(min % 60)}`)
 
 /** Dates > "Set Recurring": the recurrence rule of one task (ClickUp "Recur task"). */
-export default function RecurrenceEditor({ itemId, onDone }: { itemId: string; onDone?: () => void }) {
+export function RecurrenceEditor({ itemId, onDone }: { itemId: string; onDone?: () => void }) {
   const item = useLiveQuery(() => db.items.get(itemId), [itemId])
   const current = useLiveQuery(() => tracking.recurrenceOf(itemId), [itemId])
   const [rule, setRule] = useState<RecurrenceRule>(DEFAULT_RULE)
@@ -45,6 +45,17 @@ export default function RecurrenceEditor({ itemId, onDone }: { itemId: string; o
     setLoaded(true)
   }, [current, item, loaded])
 
+  const day = new Date(item?.start_at ?? item?.due_at ?? Date.now())
+  const presets: [string, Partial<RecurrenceRule>][] = [
+    ['Daily', { every: 1, unit: 'day', weekdays: [], trigger: 'schedule' }],
+    ['Weekdays', { every: 1, unit: 'week', weekdays: [1, 2, 3, 4, 5], trigger: 'schedule' }],
+    ['Weekly', { every: 1, unit: 'week', weekdays: [day.getDay()], trigger: 'schedule' }],
+    ['Monthly', { every: 1, unit: 'month', weekdays: [], trigger: 'schedule' }],
+    ['Weekly after completion', {
+      every: 1, unit: 'week', weekdays: [day.getDay()], trigger: 'complete', action: 'reopen',
+      reopenStatus: 'todo', timeMin: day.getHours() * 60 + day.getMinutes(),
+    }],
+  ]
   const set = (p: Partial<RecurrenceRule>) => setRule((r) => ({ ...r, ...p }))
   const unitChoice: UnitChoice = rule.trigger === 'complete' && rule.unit === 'day' ? 'days_after' : rule.unit
   const setUnit = (u: UnitChoice) => {
@@ -75,6 +86,15 @@ export default function RecurrenceEditor({ itemId, onDone }: { itemId: string; o
           <button type="button" className="icon-btn red" aria-label="Remove recurrence"
             onClick={() => void tracking.clearRecurrence(itemId).then(() => onDone?.())}>🗑</button>
         )}
+      </div>
+      <div className="rem-presets" aria-label="Presets">
+        {presets.map(([label, p]) => (
+          <button key={label} type="button" className="btn" onClick={() => {
+            setRule({ ...rule, ...p })
+            setTimeInput(timeText(p.timeMin ?? rule.timeMin))
+            if (p.trigger === 'complete') setMore(true)
+          }}>{label}</button>
+        ))}
       </div>
       <div className="rec-row">
         Every
@@ -178,3 +198,5 @@ export default function RecurrenceEditor({ itemId, onDone }: { itemId: string; o
     </form>
   )
 }
+
+export default RecurrenceEditor
