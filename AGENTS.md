@@ -18,7 +18,13 @@ project knowledge outside this repository.
 - Agents never merge pull requests and never push to `develop` or `master`.
 
 ## Layout
-- `src/lib.rs` exposes `cli`, `clickup` and `db`; `src/main.rs` is the thin binary.
+- `src/lib.rs` exposes `backup`, `cli`, `clickup`, `db`, `server` and `sync`; `src/main.rs` is the
+  thin binary.
+- `src/server.rs` is the Axum router (health, sync, static files), `src/sync.rs` the pull and push
+  logic over the `TABLES` whitelist, `src/backup.rs` the `VACUUM INTO` backup and its retention.
+- `Dockerfile`, `docker-compose.yml` and `deploy/` hold the production deployment. Migration 0002
+  gives every synced table a `rev`; a new synced table needs the same column, triggers and an entry
+  in `sync::TABLES`.
 - `src/db.rs` opens the SQLite file and runs the migrations in `migrations/`.
 - `src/clickup/` holds `client` (HTTP, throttle, retries), `parse` (tolerant ClickUp values and
   status mapping), `store` (upserts) and `import` (the orchestration).

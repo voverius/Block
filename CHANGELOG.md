@@ -8,6 +8,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 ### Added
+- `sync` - migration 0002: a global `rev` on every synced table, bumped by triggers on each insert
+  and update (importer writes included), and `updated_at`/`deleted_at` on the tag junction tables
+- `serve` - `block serve`: Axum server with `GET /api/health`, `GET`/`POST /api/sync` (last
+  writer wins on `updated_at`, soft deletes, whitelisted tables and columns) and SPA static files
+- `backup` - `block backup --dir`: `VACUUM INTO` snapshots, newest 30 days plus the first of each
+  month kept
+- `deploy` - `Dockerfile`, `docker-compose.yml` with Tailscale serve, the app and a nightly backup
 - `schema` - SQLite data model as an embedded sqlx migration: containers, items, time entries,
   tags, checklists, custom fields, comments, attachments and the `clickup_raw` layer
 - `import` - `block import clickup`, a re-runnable ClickUp importer: hierarchy including archived

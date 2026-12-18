@@ -39,6 +39,41 @@ YYYY-MM-DD` for the first time entries, `--rate-limit` (requests per minute, def
 
 [//]: # (---)
 
+## Serve and sync
+```bash
+docker compose -f docker-compose.dev.yml run --rm dev cargo run -- serve --addr 127.0.0.1:8080
+```
+- `GET /api/health` returns `{"ok":true}`
+- `GET /api/sync?since=<rev>` returns `{"rev", "changes": {table: [rows]}}` for rows with a higher
+  `rev`, soft-deleted rows included, `clickup_raw` excluded
+- `POST /api/sync` takes `{"changes": {table: [rows]}}`; per row the newer `updated_at` wins (a tie
+  is accepted), deletes are soft through `deleted_at`, `clickup_id` and `rev` are ignored, and the
+  whole push is one transaction. Errors are `{"error": "..."}` with a 4xx status
+- Every other path serves the web app from `--static-dir` (default `web/dist`) with an
+  `index.html` fallback, when the directory exists
+
+There is no authentication: reach it only through Tailscale.
+
+`block backup --dir <path>` writes a timestamped `VACUUM INTO` copy and prunes Block's own
+`block-YYYYMMDD-HHMMSS.db` files: the newest backup of each of the last 30 days is kept, plus the
+first backup of every month.
+
+[//]: # (---)
+
+## Deploy
+`docker-compose.yml` runs three services: `tailscale` (hostname `block`, HTTPS 443 proxied to the
+app through `deploy/tailscale-serve.json`), `block` (shares the Tailscale network) and `backup`
+(runs `block backup` every 24 hours).
+```bash
+cp .env.example .env   # set TS_AUTHKEY on the first start and BLOCK_BACKUP_DIR
+docker compose up -d --build
+```
+`BLOCK_BACKUP_DIR` is a host directory and must be writable by uid 1000, the image user. The
+database lives in the `data` volume at `/data/block.db`. To use an existing database, copy it
+there before the first start. The image builds `web/` when `web/package.json` exists.
+
+[//]: # (---)
+
 ## Data
 Ids are UUIDv7 text, timestamps are milliseconds since the epoch in UTC. Imported rows carry a
 `clickup_id`, and every fetched object is kept verbatim in `clickup_raw`. The schema lives in

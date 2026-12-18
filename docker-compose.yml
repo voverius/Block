@@ -1,0 +1,43 @@
+services:
+  tailscale:
+    image: tailscale/tailscale
+    hostname: block
+    environment:
+      TS_AUTHKEY: ${TS_AUTHKEY:-}
+      TS_STATE_DIR: /var/lib/tailscale
+      TS_SERVE_CONFIG: /config/tailscale-serve.json
+      TS_USERSPACE: "true"
+    volumes:
+      - tailscale:/var/lib/tailscale
+      - ./deploy/tailscale-serve.json:/config/tailscale-serve.json:ro
+    restart: unless-stopped
+
+  block:
+    build: .
+    image: block:latest
+    network_mode: service:tailscale
+    depends_on:
+      - tailscale
+    volumes:
+      - data:/data
+    restart: unless-stopped
+
+  backup:
+    image: block:latest
+    depends_on:
+      - block
+    volumes:
+      - data:/data
+      - ${BLOCK_BACKUP_DIR:?set BLOCK_BACKUP_DIR in .env}:/backups
+    entrypoint: ["sh", "-c"]
+    command:
+      - |
+        while true; do
+          block backup --dir /backups || echo "backup failed" >&2
+          sleep 86400
+        done
+    restart: unless-stopped
+
+volumes:
+  data:
+  tailscale:
