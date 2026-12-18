@@ -76,3 +76,66 @@ export function archivedIds(containers: Container[]): Set<string> {
   }
   return out
 }
+
+export type DropPlace = 'before' | 'after' | 'inside'
+export interface Reposition { id: string; parent_id: string | null; position: number }
+
+/**
+ * Changes needed to drop `dragId` next to or into `targetId`: the dragged container plus any
+ * sibling whose position shifts. Null when the drop is not allowed; empty when nothing changes.
+ */
+export function planMove(
+  containers: Container[], dragId: string, targetId: string, place: DropPlace,
+): Reposition[] | null {
+  const live_ = containers.filter(live)
+  const drag = live_.find((c) => c.id === dragId)
+  const target = live_.find((c) => c.id === targetId)
+  if (!drag || !target || dragId === targetId) return null
+  if (descendantIds(live_, dragId).has(targetId)) return null
+  const parent = place === 'inside' ? target.id : target.parent_id
+  const dragIsSpace = drag.parent_id === null
+  if ((parent === null) !== dragIsSpace) return null
+  const sibs = live_.filter((c) => c.parent_id === parent && c.id !== dragId).sort(byOrder)
+  const at = place === 'inside' ? sibs.length
+    : sibs.findIndex((c) => c.id === targetId) + (place === 'after' ? 1 : 0)
+  const order = [...sibs.slice(0, at), drag, ...sibs.slice(at)]
+  const out: Reposition[] = []
+  order.forEach((c, i) => {
+    const position = i + 1
+    if (c.parent_id !== parent || c.position !== position) {
+      out.push({ id: c.id, parent_id: parent, position })
+    }
+  })
+  return out
+}
+
+/** Open (not closed, archived or deleted) task count per container, direct children only. */
+export function openCounts(
+  items: { container_id: string; status: string; archived: number; deleted_at: number | null }[],
+): Map<string, number> {
+  const m = new Map<string, number>()
+  for (const i of items) {
+    if (i.deleted_at !== null || i.archived || i.status === 'complete' || i.status === 'cancelled') {
+      continue
+    }
+    m.set(i.container_id, (m.get(i.container_id) ?? 0) + 1)
+  }
+  return m
+}
+
+/** Containers that are not deleted and have no deleted ancestor. */
+export function liveContainerIds(containers: Container[]): Set<string> {
+  const dead = new Set<string>()
+  for (const c of containers) {
+    if (!live(c)) {
+      dead.add(c.id)
+      descendantIds(containers, c.id).forEach((d) => dead.add(d))
+    }
+  }
+  return new Set(containers.filter((c) => !dead.has(c.id)).map((c) => c.id))
+}
+
+export function containerLabel(containers: Container[], id: string): string {
+  const byId = new Map(containers.map((c) => [c.id, c]))
+  return containerPath(containers, id).map((p) => byId.get(p)?.name ?? '').join(' / ')
+}

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
-  archivedIds, buildContainerTree, containerPath, descendantIds, spaceOf,
+  archivedIds, buildContainerTree, containerLabel, containerPath, descendantIds, liveContainerIds,
+  openCounts, planMove, spaceOf,
 } from './tree'
 import type { Container } from './types'
 
@@ -54,5 +55,63 @@ describe('container tree', () => {
   it('treats everything under an archived container as archived', () => {
     const list = [c('a', null, { archived: 1 }), c('b', 'a'), c('c', null)]
     expect([...archivedIds(list)].sort()).toEqual(['a', 'b'])
+  })
+})
+
+describe('sidebar helpers', () => {
+  const t = (id: string, parent: string | null, position: number, extra: Partial<Container> = {}) =>
+    c(id, parent, { position, ...extra })
+  const tree = [
+    t('w', null, 1), t('p', null, 2), t('f', 'w', 1, { source_kind: 'folder' }),
+    t('l1', 'f', 1, { source_kind: 'list' }), t('l2', 'f', 2, { source_kind: 'list' }),
+    t('l3', 'w', 2, { source_kind: 'list' }),
+  ]
+  const patch = (r: ReturnType<typeof planMove>) =>
+    Object.fromEntries((r ?? []).map((p) => [p.id, [p.parent_id, p.position]]))
+
+  it('reorders before and after a sibling', () => {
+    expect(patch(planMove(tree, 'l2', 'l1', 'before'))).toEqual({ l2: ['f', 1], l1: ['f', 2] })
+    expect(patch(planMove(tree, 'l1', 'l2', 'after'))).toEqual({ l2: ['f', 1], l1: ['f', 2] })
+  })
+  it('moves into another container as the last child', () => {
+    expect(patch(planMove(tree, 'l3', 'f', 'inside'))).toEqual({ l3: ['f', 3] })
+  })
+  it('moves between parents and renumbers the target siblings', () => {
+    expect(patch(planMove(tree, 'l1', 'l3', 'before')))
+      .toEqual({ l1: ['w', 2], l3: ['w', 3] })
+  })
+  it('keeps spaces at the top and lists out of the top level', () => {
+    expect(planMove(tree, 'w', 'p', 'inside')).toBeNull()
+    expect(planMove(tree, 'l1', 'w', 'before')).toBeNull()
+    expect(patch(planMove(tree, 'p', 'w', 'before'))).toEqual({ p: [null, 1], w: [null, 2] })
+  })
+  it('refuses to move a container into itself or its own subtree', () => {
+    expect(planMove(tree, 'f', 'l1', 'inside')).toBeNull()
+    expect(planMove(tree, 'f', 'f', 'after')).toBeNull()
+  })
+  it('returns nothing when the position does not change', () => {
+    expect(planMove(tree, 'l1', 'l2', 'before')).toEqual([])
+  })
+
+  it('counts open tasks per container', () => {
+    const it = (id: string, container_id: string, status: string, extra = {}) =>
+      ({ id, container_id, status, archived: 0, deleted_at: null, ...extra })
+    const m = openCounts([
+      it('a', 'l1', 'todo'), it('b', 'l1', 'in_progress'), it('c', 'l1', 'complete'),
+      it('d', 'l1', 'cancelled'), it('e', 'l2', 'todo', { archived: 1 }),
+      it('f', 'l2', 'todo', { deleted_at: 5 }), it('g', 'l3', 'todo'),
+    ])
+    expect(m.get('l1')).toBe(2)
+    expect(m.get('l2')).toBeUndefined()
+    expect(m.get('l3')).toBe(1)
+  })
+
+  it('lists live containers and labels them by path', () => {
+    const gone = [...tree, t('x', 'w', 9, { deleted_at: 3 }), t('y', 'x', 1)]
+    const live = liveContainerIds(gone)
+    expect(live.has('l1')).toBe(true)
+    expect(live.has('x')).toBe(false)
+    expect(live.has('y')).toBe(false)
+    expect(containerLabel(tree, 'l1')).toBe('w / f / l1')
   })
 })
