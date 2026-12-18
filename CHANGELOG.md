@@ -14,8 +14,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   ClickUp, and planned time counts timed blocks only instead of every wall hour of a multi-day item
 - `web` - creating a task no longer narrows the calendar to the new task's list
 - `web` - right-clicking a calendar block opens its context menu again
+- `web` - the calendar settings (gear) menu opens under the gear instead of off screen
+- `web` - the task panel no longer lists a task's tags twice
+- `web` - Shift+. (task timer) and Alt+Shift+. / Alt+Shift+, match the typed character as well as
+  the key position, so they work on other keyboard layouts; the `?` help lists all task and timer
+  shortcuts
 
 ### Added
+- `serve` - gzip and brotli response compression (tower-http `CompressionLayer`); the full sync
+  payload of the imported workspace drops from 6.4 MB to 0.73 MB (gzip) or 0.63 MB (br)
 - `push` - Web Push reminders: migration 0005 (server-only VAPID key and subscriptions),
   `GET /api/push/key`, `POST /api/push/subscribe` and `/unsubscribe`, and a 30 s scheduler
   (`BLOCK_PUSH_INTERVAL`, `BLOCK_PUSH_SUBJECT`) that pushes due rows of the synced `reminders`
