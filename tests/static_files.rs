@@ -68,7 +68,11 @@ async fn the_shell_and_service_worker_are_never_cached() {
     let dir = site();
     std::fs::write(dir.path().join("sw.js"), "self").unwrap();
     for uri in ["/", "/index.html", "/calendar/2026-12-18", "/sw.js"] {
-        assert_eq!(cache_control(dir.path(), uri).await.as_deref(), Some("no-cache"), "{uri}");
+        assert_eq!(
+            cache_control(dir.path(), uri).await.as_deref(),
+            Some("no-cache"),
+            "{uri}"
+        );
     }
 }
 
@@ -78,7 +82,9 @@ async fn hashed_assets_are_cached_for_a_year() {
     std::fs::create_dir(dir.path().join("assets")).unwrap();
     std::fs::write(dir.path().join("assets/index-abc123.js"), "1").unwrap();
     assert_eq!(
-        cache_control(dir.path(), "/assets/index-abc123.js").await.as_deref(),
+        cache_control(dir.path(), "/assets/index-abc123.js")
+            .await
+            .as_deref(),
         Some("public, max-age=31536000, immutable")
     );
 }
