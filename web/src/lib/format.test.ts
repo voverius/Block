@@ -5,6 +5,8 @@ describe('format', () => {
   it('formats durations compactly', () => {
     expect(formatDuration(0)).toBe('0m')
     expect(formatDuration(43 * 60_000 + 12_000)).toBe('43m')
+    expect(formatDuration(43 * 60_000 + 40_000, true)).toBe('44m')
+    expect(formatDuration(259 * 3_600_000 + 21 * 60_000 + 55_000, true)).toBe('259h 22m')
     expect(formatDuration(3_600_000)).toBe('1h')
     expect(formatDuration(5_700_000)).toBe('1h 35m')
   })

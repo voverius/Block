@@ -1,5 +1,7 @@
-export function formatDuration(ms: number): string {
-  const totalMin = Math.floor(Math.max(0, ms) / 60_000)
+/** "1h 5m"; whole minutes are cut off, or rounded to the nearest one with `round`. */
+export function formatDuration(ms: number, round = false): string {
+  const min = Math.max(0, ms) / 60_000
+  const totalMin = round ? Math.round(min) : Math.floor(min)
   const h = Math.floor(totalMin / 60)
   const m = totalMin % 60
   if (h === 0) return `${m}m`

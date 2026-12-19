@@ -27,6 +27,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   calendar and reports open from the rail, or from the header icons on phones
 - `web` - list and board are touch-friendly: sticky Name column, 40px hit areas, scrollable tabs
 ### Fixed
+- `web` - the list footer matches ClickUp: a formula column is evaluated from each row's own
+  tracked time (not the stored value, which includes subtasks) and time sums round to the nearest
+  minute; status groups follow ClickUp's direction (1 is ascending, -1 reverses)
 - `serve` - `index.html`, the service worker and other unhashed files are served with
   `Cache-Control: no-cache` (hashed `/assets/` files are immutable for a year), so a deploy shows
   on the next load instead of an old bundle

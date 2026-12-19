@@ -1,4 +1,5 @@
 import { dropDownOptions, dropDownSelection, labelOptions, toNumber } from './fields'
+import { evalFormula } from './formula'
 import { isClosed, mapStatus, statusLabel, type StatusRow } from './status'
 import type { FieldDef, Item, View } from './types'
 
@@ -386,7 +387,7 @@ function groupDefs(o: BuildOptions, items: Item[]): Def[] {
         defs.push({ key: n.trim().toLowerCase(), label: n, color: null, statusName: n })
       }
     }
-    return dir === -1 ? defs : [...defs].reverse()
+    return dir === -1 ? [...defs].reverse() : defs
   }
   if (grouping.field === 'priority') {
     const defs = PRIORITY_GROUPS.map((p) => ({
@@ -524,7 +525,7 @@ export function buildGroups(items: Item[], o: BuildOptions): Group[] {
 }
 
 const groupDefsNatural = (o: BuildOptions, items: Item[]): Def[] => {
-  const natural = { ...o, view: { ...o.view, grouping: { ...o.view.grouping, dir: -1 } } }
+  const natural = { ...o, view: { ...o.view, grouping: { ...o.view.grouping, dir: 1 } } }
   return groupDefs(natural, items)
 }
 
@@ -552,9 +553,26 @@ export const CALC_LABELS: Record<string, string> = {
   count_filled: 'Filled',
 }
 
+/**
+ * The value a column calculation takes of a task. ClickUp's formula cells of a parent can
+ * include its subtasks' time, but its footer sums each row's own value, so a formula this
+ * file can evaluate is recomputed from the row's own tracked time.
+ */
+function calcValue(i: Item, field: string, d: Data): number | string | null {
+  if (field.startsWith('cf:')) {
+    const def = d.defs.get(field.slice(3))
+    const cfg = def?.type === 'formula' ? (def.config as { formula?: unknown } | null) : null
+    if (typeof cfg?.formula === 'string') {
+      const own = evalFormula(cfg.formula, (d.tracked.get(i.id) ?? 0) / 3_600_000)
+      if (own !== null) return own
+    }
+  }
+  return fieldValue(i, field, d)
+}
+
 /** The value of a column calculation over items, or null when it does not apply. */
 export function calculate(op: string, col: Col, items: Item[], d: Data): number | null {
-  const vals = items.map((i) => fieldValue(i, col.field, d))
+  const vals = items.map((i) => calcValue(i, col.field, d))
   const nums = vals.filter((v): v is number => typeof v === 'number')
   const filled = vals.filter((v) => v !== null).length
   switch (op) {

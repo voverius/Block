@@ -53,7 +53,7 @@ const statusRows = [
 const settings = (over: Record<string, unknown> = {}, opts: Record<string, unknown> = {}) => ({
   columns: [],
   filters: { fields: [], op: 'AND', search: '', show_closed: false },
-  grouping: { field: 'status', dir: -1, collapsed: [] },
+  grouping: { field: 'status', dir: 1, collapsed: [] },
   sorting: [],
   settings: { show_subtasks: 2, show_closed_subtasks: true, ...opts },
   ...over,
@@ -125,8 +125,10 @@ describe('buildGroups on Release - Current', () => {
       groups.find((g) => g.key === 'complete')!.roots[0]!.children.map((c) => c.item.id),
     ).toEqual(['dynamic'])
   })
-  it('reverses the status order for dir 1', () => {
-    const groups = buildGroups(rows, opts(settings({ grouping: { field: 'status', dir: 1 } })))
+  it('lists statuses ascending for dir 1 and reverses them for dir -1', () => {
+    const up = buildGroups(rows, opts(settings({ grouping: { field: 'status', dir: 1 } })))
+    expect(up.map((g) => g.key)).toEqual(['to do', 'in progress'])
+    const groups = buildGroups(rows, opts(settings({ grouping: { field: 'status', dir: -1 } })))
     expect(groups.map((g) => g.key)).toEqual(['in progress', 'to do'])
   })
 })
@@ -255,5 +257,37 @@ describe('views of a location and columns', () => {
     expect(calculate('count_empty', col, rows, data)).toBe(1)
     expect(calculate('sum', col, rows, data)).toBe(14)
     expect(calculate('sum', col, [item('c')], data)).toBeNull()
+  })
+  it('sums a formula from each row own tracked time, not the stored parent rollup', () => {
+    const def = {
+      id: 'price',
+      type: 'formula',
+      config: { formula: 'ROUND(TASK_TIME_TRACKED_HOURS * 50, 0)' },
+    } as FieldDef
+    const hours = (h: number) => h * 3_600_000
+    const d: Data = {
+      values: new Map([
+        ['p|price', 1150],
+        ['k|price', 1150],
+      ]),
+      defs: new Map([['price', def]]),
+      tracked: new Map([
+        ['k', hours(23)],
+        ['x', hours(0.5)],
+      ]),
+    }
+    const col = { field: 'cf:price', label: 'Price', kind: 'number', width: 1, calc: null } as const
+    const rows = [item('p'), item('k', { parent_item_id: 'p' }), item('x')]
+    expect(calculate('sum', col, rows, d)).toBe(1150 + 25)
+  })
+  it('falls back to stored values for formulas it cannot evaluate', () => {
+    const def = { id: 'f', type: 'formula', config: { formula: 'IF(a, 1, 2)' } } as FieldDef
+    const d: Data = {
+      values: new Map([['a|f', 7]]),
+      defs: new Map([['f', def]]),
+      tracked: new Map(),
+    }
+    const col = { field: 'cf:f', label: 'F', kind: 'number', width: 1, calc: null } as const
+    expect(calculate('sum', col, [item('a')], d)).toBe(7)
   })
 })

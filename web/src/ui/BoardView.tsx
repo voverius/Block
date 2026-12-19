@@ -36,7 +36,7 @@ export function BoardView({ view, rows, byId, names, listId, statusRows, onOpen 
       buildGroups(rows, {
         view: {
           ...view,
-          grouping: { field: 'status', dir: -1, collapsed: [] },
+          grouping: { field: 'status', dir: 1, collapsed: [] },
           showEmptyStatuses: !view.filters.fields.length,
         },
         data,

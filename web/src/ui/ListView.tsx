@@ -421,7 +421,7 @@ export function ListView({
     if (v === null) return null
     const text =
       c.kind === 'duration'
-        ? formatDuration(v)
+        ? formatDuration(v, true)
         : c.kind === 'date'
           ? shortDate(v, now)
           : v.toLocaleString('en-US', { maximumFractionDigits: 2 })

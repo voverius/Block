@@ -33,7 +33,7 @@ const fallback = (selected: string | null): ParsedView =>
     type: 'list',
     position: 0,
     settings: {
-      grouping: { field: 'status', dir: -1, collapsed: [] },
+      grouping: { field: 'status', dir: 1, collapsed: [] },
       settings: { show_subtasks: 2, show_closed_subtasks: true },
     },
   })
