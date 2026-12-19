@@ -68,6 +68,9 @@ export function toDateInput(ms: number): string {
   return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`
 }
 
+/** "2025-12-04": the ISO day of list and board date cells, like ClickUp's. */
+export const isoDate = toDateInput
+
 /** Local midnight of an <input type="date"> value. */
 export function fromDateInput(v: string): number | null {
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(v)

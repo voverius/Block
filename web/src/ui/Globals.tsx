@@ -9,7 +9,7 @@ import { QuickCreate } from './QuickCreate'
 
 interface Props {
   view: string
-  onView: (v: 'calendar' | 'list' | 'reports' | 'settings') => void
+  onView: (v: 'home' | 'calendar' | 'list' | 'reports' | 'settings') => void
   selected: string | null
   onSelect: (id: string | null) => void
   onOpen: (itemId: string) => void
@@ -158,6 +158,7 @@ function Palette({
 
   const cmds = useMemo<Cmd[]>(
     () => [
+      { label: 'Go to Home', run: () => onView('home') },
       { label: 'Go to Calendar', hint: 'C', run: () => onView('calendar') },
       { label: 'Go to List', hint: 'L', run: () => onView('list') },
       { label: 'Go to Reports', run: () => onView('reports') },

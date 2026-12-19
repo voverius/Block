@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { formatClock, formatDuration, parseDayText } from './format'
+import { formatClock, formatDuration, isoDate, parseDayText } from './format'
 
 describe('format', () => {
   it('formats durations compactly', () => {
@@ -48,5 +48,12 @@ describe('parseDayText', () => {
   it('rejects text that is not a date', () => {
     expect(parseDayText('tomorrowish', ref)).toBeNull()
     expect(parseDayText('Feb 31', ref)).toBeNull()
+  })
+})
+
+describe('isoDate', () => {
+  it('formats local days as YYYY-MM-DD, also in other years', () => {
+    expect(isoDate(new Date(2025, 11, 4, 23, 59).getTime())).toBe('2025-12-04')
+    expect(isoDate(new Date(2026, 0, 5).getTime())).toBe('2026-01-05')
   })
 })

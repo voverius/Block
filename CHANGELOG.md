@@ -8,6 +8,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 ### Added
+- `web` - Home is the landing page (rail Home button, phone drawer Home entry and header icon): a
+  cockpit with a Now card (running timer with location, elapsed time and Stop, or a task picker to
+  start one, plus the next block today), Today's timed blocks tinted by space with planned and
+  tracked time and a current time marker, a "planned · tracked" day summary, Overdue and due today
+  (complete, move to today, "Reschedule all to today" with undo, collapse remembered), Routines
+  (this week's done/total per recurring series), tracked hours this week by space (Monday first)
+  and a Next 7 days strip that opens the calendar on the tapped day. Space chips (All, Work,
+  Sabbath, Personal; remembered) filter every section. Two columns on desktop, one on phones
 - `web` - the Reports page is a ClickUp-style Time Reporting dashboard of cards ("This Month -
   Overall" by space and "- By Project" by list, then This Week, Last Month, Last Week and the
   years 2026 to 2021), tracked time as H:MM:SS with a totals row and "No Results" when empty. Each
@@ -27,6 +35,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   calendar and reports open from the rail, or from the header icons on phones
 - `web` - list and board are touch-friendly: sticky Name column, 40px hit areas, scrollable tabs
 ### Fixed
+- `web` - list dates read as ISO `2025-12-04` like ClickUp's (cells and the footer "Earliest")
+- `web` - on phones the list's Name column is wider, location and parent labels are hidden and a
+  row shows its "..." button only after it is tapped; long press (or right click) opens the menu
 - `web` - the list footer matches ClickUp: a formula column is evaluated from each row's own
   tracked time (not the stored value, which includes subtasks) and time sums round to the nearest
   minute; status groups follow ClickUp's direction (1 is ascending, -1 reverses)

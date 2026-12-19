@@ -19,6 +19,7 @@ import {
   scrollTimeFor,
 } from '../lib/calendar'
 import { blockColors, statusColor } from '../lib/colors'
+import { takeCalendarDay } from '../lib/calendarGoto'
 import { calendarBus, type Action } from '../lib/shortcuts'
 import { runningEntries } from '../lib/timer'
 import { archivedIds, descendantIds, liveContainerIds, spaceOf } from '../lib/tree'
@@ -269,6 +270,16 @@ export function CalendarView({ selected, onOpen, onNotice, onCreated, onClearSco
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [],
   )
+
+  useEffect(() => {
+    const go = () => {
+      const day = takeCalendarDay()
+      if (day !== null) api()?.gotoDate(new Date(day))
+    }
+    go()
+    window.addEventListener('block:calendar-day', go)
+    return () => window.removeEventListener('block:calendar-day', go)
+  }, [])
 
   const touch = useRef<{ x: number; y: number } | null>(null)
   const onTouchStart = (e: TouchEvent) => {

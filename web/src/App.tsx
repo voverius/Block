@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { useContainers, useIsMobile, usePersisted } from './app'
+import { Home } from './ui/Home'
 import { CalendarView } from './ui/CalendarView'
 import { Globals, openPalette } from './ui/Globals'
 import { LocationView } from './ui/LocationView'
@@ -12,6 +13,7 @@ import { SyncIndicator, TimerFab } from './ui/TimerFab'
 import { useTimerShortcuts } from './lib/timerShortcuts'
 import { useReminderScheduler } from './lib/useReminders'
 import { containerPath } from './lib/tree'
+import { requestCalendarDay } from './lib/calendarGoto'
 import {
   CalendarDays,
   ChartColumn,
@@ -24,10 +26,11 @@ import {
 } from './ui/icons'
 
 /** 'list' is the selected location with its imported views; the rest open from the rail. */
-type View = 'calendar' | 'list' | 'reports' | 'settings'
+type View = 'home' | 'calendar' | 'list' | 'reports' | 'settings'
 export function App() {
   const mobile = useIsMobile()
-  const [view, setView] = usePersisted<View>('block.view', 'calendar')
+  // Home is where the app opens; the other views are reached from it.
+  const [view, setView] = useState<View>('home')
   const [selected, setSelected] = usePersisted<string | null>('block.selected', null)
   const [openId, setOpenId] = useState<string | null>(null)
   const [drawer, setDrawer] = useState(false)
@@ -83,15 +86,15 @@ export function App() {
               <Menu size={18} />
             </button>
             <button
-              className={`rail-btn${view !== 'settings' ? ' home' : ''}`}
+              className={`rail-btn${view === 'home' ? ' home' : ''}`}
               aria-label="Home"
               title="Home"
-              onClick={() => setView('calendar')}
+              onClick={() => setView('home')}
             >
               <House size={18} />
             </button>
             <button
-              className="rail-btn"
+              className={`rail-btn${view === 'calendar' ? ' on' : ''}`}
               aria-label="Planner"
               title="Planner"
               onClick={() => setView('calendar')}
@@ -126,6 +129,9 @@ export function App() {
                 {mobile ? (
                   <>
                     <nav className="drawer-nav" aria-label="Apps">
+                      <button className="dn-btn" onClick={() => go('home')}>
+                        <House size={18} /> Home
+                      </button>
                       <button className="dn-btn" onClick={() => go('calendar')}>
                         <CalendarDays size={18} /> Planner
                       </button>
@@ -159,11 +165,21 @@ export function App() {
             <LocationHeader
               selected={selected}
               mobile={mobile}
+              title={view === 'home' ? 'Home' : null}
               onMenu={() => setDrawer(true)}
               onSettings={() => setView('settings')}
               onView={setView}
             />
             <div className="view">
+              {view === 'home' && (
+                <Home
+                  onOpen={setOpenId}
+                  onCalendar={(day) => {
+                    requestCalendarDay(day)
+                    setView('calendar')
+                  }}
+                />
+              )}
               {view === 'calendar' && (
                 <CalendarView
                   selected={selected}
@@ -204,22 +220,25 @@ export function App() {
 function LocationHeader({
   selected,
   mobile,
+  title,
   onMenu,
   onSettings,
   onView,
 }: {
   selected: string | null
   mobile: boolean
+  title: string | null
   onMenu: () => void
   onSettings: () => void
   onView: (v: View) => void
 }) {
   const containers = useContainers()
-  const path = selected
-    ? containerPath(containers, selected)
-        .map((id) => containers.find((c) => c.id === id))
-        .filter((c) => !!c)
-    : []
+  const path =
+    selected && !title
+      ? containerPath(containers, selected)
+          .map((id) => containers.find((c) => c.id === id))
+          .filter((c) => !!c)
+      : []
   return (
     <div className="loc-head">
       {mobile && (
@@ -228,7 +247,7 @@ function LocationHeader({
         </button>
       )}
       <nav className="loc-crumbs" aria-label="Location">
-        {path.length === 0 && <span className="loc-name">All Tasks</span>}
+        {path.length === 0 && <span className="loc-name">{title ?? 'All Tasks'}</span>}
         {path.map((c, i) => (
           <span key={c.id} className="loc-crumb">
             {i > 0 && (
@@ -249,6 +268,9 @@ function LocationHeader({
       </nav>
       {mobile && (
         <div className="loc-tools">
+          <button className="loc-btn" aria-label="Home" title="Home" onClick={() => onView('home')}>
+            <House size={16} />
+          </button>
           <button
             className="loc-btn"
             aria-label="Calendar"

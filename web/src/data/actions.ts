@@ -1,6 +1,7 @@
 import type { Store } from './store'
 import { undoStack, type createUndo } from '../lib/undo'
 import { descendantIds, planMove, type DropPlace } from '../lib/tree'
+import { dateToToday } from '../lib/home'
 import type { Container, Item } from '../lib/types'
 
 type Undo = ReturnType<typeof createUndo>
@@ -29,6 +30,27 @@ export function makeActions(store: Store, undo: Undo = undoStack) {
     undo.push(label, async () => {
       await store.update('items', id, { start_at: old.start_at, due_at: old.due_at })
     })
+  }
+
+  /** Moves overdue tasks so they end today (one undo entry); returns how many moved. */
+  async function moveToToday(ids: string[], now = store.now()): Promise<number> {
+    const moved: Item[] = []
+    for (const id of ids) {
+      const old = await db.items.get(id)
+      const to = old && old.deleted_at === null ? dateToToday(old, now) : null
+      if (!old || !to) continue
+      await store.update('items', id, to)
+      moved.push(old)
+    }
+    if (moved.length === 0) return 0
+    undo.push(
+      moved.length === 1 ? 'Moved task to today' : `Moved ${moved.length} tasks to today`,
+      async () => {
+        for (const o of moved)
+          await store.update('items', o.id, { start_at: o.start_at, due_at: o.due_at })
+      },
+    )
+    return moved.length
   }
 
   const unschedule = (id: string) =>
@@ -193,6 +215,7 @@ export function makeActions(store: Store, undo: Undo = undoStack) {
   return {
     createTask,
     setDates,
+    moveToToday,
     unschedule,
     renameItem,
     archiveItem,

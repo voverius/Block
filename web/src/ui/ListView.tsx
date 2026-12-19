@@ -3,7 +3,7 @@ import { useLiveQuery } from 'dexie-react-hooks'
 import { db } from '../data/db'
 import { useEntries, useNow, usePersisted, useStatusColors } from '../app'
 import { store } from '../data/store'
-import { formatDuration, toDateInput } from '../lib/format'
+import { formatDuration, isoDate, toDateInput } from '../lib/format'
 import {
   dropDownSelection,
   emojiGlyph,
@@ -53,15 +53,6 @@ import {
 } from './icons'
 
 const NAME_WIDTH = 350
-
-const shortDate = (ms: number, now: number) => {
-  const d = new Date(ms)
-  const opts: Intl.DateTimeFormatOptions =
-    d.getFullYear() === new Date(now).getFullYear()
-      ? { month: 'short', day: 'numeric' }
-      : { month: 'short', day: 'numeric', year: '2-digit' }
-  return d.toLocaleDateString('en-US', opts)
-}
 
 /** A custom field value in a table cell, ClickUp style. */
 function FieldCell({ def, value }: { def: FieldDef; value: unknown }) {
@@ -155,6 +146,8 @@ export function ListView({
   const [colsOpen, setColsOpen] = useState(false)
   const [adding, setAdding] = useState<string | null>(null)
   const [name, setName] = useState('')
+  // The row that was tapped last: on phones only it shows its "..." button.
+  const [active, setActive] = useState<string | null>(null)
 
   const running = runningEntries(entries)
   const now = useNow(1000, running.length > 0)
@@ -297,7 +290,7 @@ export function ListView({
                   : c.field === 'dateClosed'
                     ? i.closed_at
                     : i.done_at
-        return ms === null ? <Calendar size={14} className="lv-ghost" /> : shortDate(ms, now)
+        return ms === null ? <Calendar size={14} className="lv-ghost" /> : isoDate(ms)
       }
       case 'priority':
         return i.priority ? (
@@ -350,7 +343,17 @@ export function ListView({
     const showParent = parent && depth === 0 && (separate || effective.showParentNames)
     const where = effective.showTaskLocations ? names.get(i.container_id) : null
     return [
-      <tr key={i.id} className="lv-row">
+      <tr
+        key={i.id}
+        className={`lv-row${active === i.id ? ' act' : ''}`}
+        onClick={() => setActive(i.id)}
+        onContextMenu={(e) => {
+          // Long press on touch screens, right click with a mouse.
+          e.preventDefault()
+          setActive(i.id)
+          itemMenu.open(i, e.clientX, e.clientY)
+        }}
+      >
         <td className="lv-name" style={{ paddingLeft: 12 + depth * 22 }}>
           <span className="lv-name-in">
             {n.children.length > 0 ? (
@@ -423,7 +426,7 @@ export function ListView({
       c.kind === 'duration'
         ? formatDuration(v, true)
         : c.kind === 'date'
-          ? shortDate(v, now)
+          ? isoDate(v)
           : v.toLocaleString('en-US', { maximumFractionDigits: 2 })
     return (
       <span className="lv-calc">

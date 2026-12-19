@@ -147,3 +147,33 @@ describe('container actions', () => {
     expect(items.find((x) => x.name === 'kid')?.parent_item_id).toBe(np.id)
   })
 })
+
+describe('move to today', () => {
+  const day = (d: number, h = 0) => new Date(2026, 11, d, h).getTime()
+  const now = day(19, 10)
+  it('moves overdue tasks to today in one undo step', async () => {
+    const s = await store.createContainer({ name: 'W', parent_id: null })
+    const a = await store.createItem({ container_id: s.id, name: 'A', due_at: day(15) })
+    const b = await store.createItem({
+      container_id: s.id,
+      name: 'B',
+      start_at: day(17, 9),
+      due_at: day(17, 10),
+    })
+    const c = await store.createItem({ container_id: s.id, name: 'C', due_at: day(19) })
+    expect(await act.moveToToday([a.id, b.id, c.id], now)).toBe(2)
+    expect(await item(a.id)).toMatchObject({ due_at: day(19) })
+    expect(await item(b.id)).toMatchObject({ start_at: day(19, 9), due_at: day(19, 10) })
+    expect(await item(c.id)).toMatchObject({ due_at: day(19) })
+    expect(undo.size()).toBe(1)
+    expect(await undo.undo()).toBe('Moved 2 tasks to today')
+    expect(await item(a.id)).toMatchObject({ due_at: day(15) })
+    expect(await item(b.id)).toMatchObject({ start_at: day(17, 9), due_at: day(17, 10) })
+  })
+  it('does nothing and registers no undo when nothing is overdue', async () => {
+    const s = await store.createContainer({ name: 'W', parent_id: null })
+    const c = await store.createItem({ container_id: s.id, name: 'C', due_at: day(19) })
+    expect(await act.moveToToday([c.id], now)).toBe(0)
+    expect(undo.size()).toBe(0)
+  })
+})
