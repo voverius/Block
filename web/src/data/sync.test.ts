@@ -201,6 +201,22 @@ describe('pull', () => {
     expect(await db.item_links.get(['a', 'b', 'depends_on'])).toMatchObject({ kind: 'depends_on' })
     expect(await db.field_locations.get(['f', 'c'])).toMatchObject({ container_id: 'c' })
   })
+  it('mirrors ClickUp views with their settings object', async () => {
+    const stamp = { created_at: 1, updated_at: 1, deleted_at: null }
+    server.seed('views', {
+      id: 'v1',
+      clickup_id: 'x-1',
+      location_kind: 'list',
+      location_id: 'c',
+      name: 'Release',
+      type: 'list',
+      position: 0,
+      settings: { grouping: { field: 'status', dir: -1, collapsed: [] } },
+      ...stamp,
+    })
+    await sync.pull()
+    expect(await db.views.get('v1')).toMatchObject({ settings: { grouping: { dir: -1 } } })
+  })
   it('stores the database id and pulls incrementally while it stays the same', async () => {
     server.seed('containers', remoteContainer('a', 10))
     await sync.pull()

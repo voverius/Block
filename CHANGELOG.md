@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 
 ## [Unreleased]
+### Changed
+- `web` - a location opens its imported ClickUp views (tab row only when there are several, last
+  choice remembered per location) instead of the Calendar/List/Time Reporting tabs; list views
+  follow the view settings (grouping, collapsed groups, columns and widths, closed and subtask
+  visibility, filters, sort, footer calculations) and board views show a column per status; the
+  calendar and reports open from the rail, or from the header icons on phones
+- `web` - list and board are touch-friendly: sticky Name column, 40px hit areas, scrollable tabs
 ### Fixed
 - `serve` - `index.html`, the service worker and other unhashed files are served with
   `Cache-Control: no-cache` (hashed `/assets/` files are immutable for a year), so a deploy shows

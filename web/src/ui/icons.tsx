@@ -68,6 +68,8 @@ export {
   Calendar,
   CircleDot,
   Layers,
+  Columns3,
+  SquareKanban,
 } from 'lucide-react'
 
 type P = SVGProps<SVGSVGElement> & { size?: number }

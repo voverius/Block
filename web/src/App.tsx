@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { useContainers, useIsMobile, usePersisted } from './app'
 import { CalendarView } from './ui/CalendarView'
 import { Globals } from './ui/Globals'
-import { ListView } from './ui/ListView'
+import { LocationView } from './ui/LocationView'
 import { Reports } from './ui/Reports'
 import { Settings } from './ui/Settings'
 import { Sidebar, SpaceAvatar } from './ui/Sidebar'
@@ -14,7 +14,6 @@ import { useReminderScheduler } from './lib/useReminders'
 import { containerPath } from './lib/tree'
 import {
   CalendarDays,
-  CalendarTile,
   ChartColumn,
   Folder,
   House,
@@ -23,12 +22,8 @@ import {
   Settings as Gear,
 } from './ui/icons'
 
+/** 'list' is the selected location with its imported views; the rest open from the rail. */
 type View = 'calendar' | 'list' | 'reports' | 'settings'
-const TABS: [View, string, ReactNode][] = [
-  ['calendar', 'Calendar', <CalendarTile key="c" />],
-  ['list', 'List', <ListChecks key="l" size={16} />],
-  ['reports', 'Time Reporting', <ChartColumn key="r" size={16} />],
-]
 export function App() {
   const mobile = useIsMobile()
   const [view, setView] = usePersisted<View>('block.view', 'calendar')
@@ -64,6 +59,7 @@ export function App() {
 
   const select = (id: string | null) => {
     setSelected(id)
+    if (id !== null) setView('list')
     setDrawer(false)
   }
   const toggleSidebar = () => (mobile ? setDrawer((d) => !d) : setSideHidden(!sideHidden))
@@ -132,21 +128,8 @@ export function App() {
               mobile={mobile}
               onMenu={() => setDrawer(true)}
               onSettings={() => setView('settings')}
+              onView={setView}
             />
-            <div className="tabs" role="tablist">
-              {TABS.map(([v, l, icon]) => (
-                <button
-                  key={v}
-                  role="tab"
-                  aria-selected={view === v}
-                  className={view === v ? 'on' : ''}
-                  onClick={() => setView(v)}
-                >
-                  {icon}
-                  <span>{l}</span>
-                </button>
-              ))}
-            </div>
             <div className="view">
               {view === 'calendar' && (
                 <CalendarView
@@ -157,7 +140,7 @@ export function App() {
                   onClearScope={() => select(null)}
                 />
               )}
-              {view === 'list' && <ListView selected={selected} onOpen={setOpenId} />}
+              {view === 'list' && <LocationView selected={selected} onOpen={setOpenId} />}
               {view === 'reports' && <Reports />}
               {view === 'settings' && <Settings />}
             </div>
@@ -190,11 +173,13 @@ function LocationHeader({
   mobile,
   onMenu,
   onSettings,
+  onView,
 }: {
   selected: string | null
   mobile: boolean
   onMenu: () => void
   onSettings: () => void
+  onView: (v: View) => void
 }) {
   const containers = useContainers()
   const path = selected
@@ -231,6 +216,22 @@ function LocationHeader({
       </nav>
       {mobile && (
         <div className="loc-tools">
+          <button
+            className="loc-btn"
+            aria-label="Calendar"
+            title="Calendar"
+            onClick={() => onView('calendar')}
+          >
+            <CalendarDays size={16} />
+          </button>
+          <button
+            className="loc-btn"
+            aria-label="Time Reporting"
+            title="Time Reporting"
+            onClick={() => onView('reports')}
+          >
+            <ChartColumn size={16} />
+          </button>
           <SyncIndicator onClick={onSettings} />
           <button className="loc-btn" aria-label="Settings" title="Settings" onClick={onSettings}>
             <Gear size={16} />

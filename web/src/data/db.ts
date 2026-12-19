@@ -35,6 +35,7 @@ export class BlockDB extends Dexie {
   declare statuses: Tables['statuses']
   declare item_links: Tables['item_links']
   declare field_locations: Tables['field_locations']
+  declare views: Tables['views']
 
   constructor(name = 'block') {
     super(name)
@@ -62,6 +63,9 @@ export class BlockDB extends Dexie {
       statuses: 'id, container_id',
       item_links: '[item_id+other_item_id+kind], item_id, other_item_id',
       field_locations: '[field_def_id+container_id], container_id',
+    })
+    this.version(6).stores({
+      views: 'id, location_id',
     })
   }
 

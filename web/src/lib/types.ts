@@ -159,6 +159,18 @@ export interface FieldLocation extends Stamped {
   container_id: string
 }
 
+/** A ClickUp view of a location (migration 0008); read-only here. `settings` is JSON. */
+export interface View extends Stamped {
+  id: string
+  clickup_id: string
+  location_kind: 'team' | 'space' | 'folder' | 'list'
+  location_id: string | null
+  name: string
+  type: 'list' | 'board' | 'calendar' | 'other'
+  position: number
+  settings: unknown
+}
+
 export interface TableMap {
   containers: Container
   items: Item
@@ -177,6 +189,7 @@ export interface TableMap {
   statuses: StatusDef
   item_links: ItemLink
   field_locations: FieldLocation
+  views: View
 }
 export type TableName = keyof TableMap
 
@@ -198,6 +211,7 @@ export const TABLES: TableName[] = [
   'statuses',
   'item_links',
   'field_locations',
+  'views',
 ]
 
 // Primary key columns per table; junction tables use a composite key.
@@ -219,6 +233,7 @@ export const KEY_COLUMNS: Record<TableName, string[]> = {
   statuses: ['id'],
   item_links: ['item_id', 'other_item_id', 'kind'],
   field_locations: ['field_def_id', 'container_id'],
+  views: ['id'],
 }
 
 export type AnyRow = Stamped & Record<string, unknown>
