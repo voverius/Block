@@ -30,6 +30,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `web` - the list footer matches ClickUp: a formula column is evaluated from each row's own
   tracked time (not the stored value, which includes subtasks) and time sums round to the nearest
   minute; status groups follow ClickUp's direction (1 is ascending, -1 reverses)
+- `web` - phones: a search button in the header and the drawer, Planner, Time Reporting and
+  Settings in the drawer, calendar opens on a day and long-press takes 350 ms, no week numbers in
+  the month view, 40 px touch targets, the drawer and scrim sit above the timer button, bottom
+  padding keeps content clear of it, no keyboard hints or auto-focused pickers on touch, task
+  picker shows location and day, Force full resync sits apart, apple-touch-icon added
 - `serve` - `index.html`, the service worker and other unhashed files are served with
   `Cache-Control: no-cache` (hashed `/assets/` files are immutable for a year), so a deploy shows
   on the next load instead of an old bundle

@@ -1,3 +1,4 @@
+import { isTouch } from '../lib/touch'
 import { useDismissOnScroll } from './ContextMenu'
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 
@@ -32,8 +33,10 @@ export function Popover({ onClose, children, className = '', label }: Props) {
   useDismissOnScroll(ref, onClose)
 
   // Hidden until positioned, so autoFocus cannot take effect at mount: focus the field now.
+  // Not on touch: the soft keyboard would cover the list being picked from.
   useEffect(() => {
-    if (pos) ref.current?.querySelector<HTMLElement>('input[autofocus], input:not([type])')?.focus()
+    if (pos && !isTouch())
+      ref.current?.querySelector<HTMLElement>('input[autofocus], input:not([type])')?.focus()
   }, [pos !== null]) // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {

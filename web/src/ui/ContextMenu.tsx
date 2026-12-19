@@ -1,4 +1,5 @@
 import { Check, ChevronRight } from './icons'
+import { isTouch } from '../lib/touch'
 import { shouldDismissOnScroll, wheelOverFixedLayerCloses } from '../lib/dismiss'
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 
@@ -124,7 +125,7 @@ function Entries({ items, onClose }: { items: MenuItem[]; onClose: () => void })
             {m.dot && <span className="cm-dot" style={{ background: m.dot }} />}
             <span className="cm-label">{m.label}</span>
             {m.check && <Check size={14} className="cm-check" />}
-            {m.hint && <span className="cm-hint">{m.hint}</span>}
+            {m.hint && !isTouch() && <span className="cm-hint">{m.hint}</span>}
             {m.children && <ChevronRight size={14} className="cm-hint" />}
           </button>
           {m.children && open === i && (

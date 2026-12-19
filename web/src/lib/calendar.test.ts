@@ -4,6 +4,7 @@ import {
   applyChange,
   calendarTitle,
   dayStart,
+  defaultCalendarView,
   fmtRange,
   fmtTime,
   isClosed,
@@ -144,5 +145,12 @@ describe('calendarTitle', () => {
     expect(calendarTitle('timeGridFourDay', at(30, 0), new Date(2027, 0, 3).getTime())).toBe(
       'December 30 - January 2',
     )
+  })
+})
+
+describe('defaultCalendarView', () => {
+  it('opens a single day on phones and a week elsewhere', () => {
+    expect(defaultCalendarView(true)).toBe('timeGridDay')
+    expect(defaultCalendarView(false)).toBe('timeGridWeek')
   })
 })

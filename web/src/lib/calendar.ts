@@ -119,3 +119,7 @@ export function calendarTitle(view: string, start: number, end: number): string 
   const md = { month: 'long', day: 'numeric' } as const
   return `${long(start, md)} - ${long(addDays(end, -1), md)}`
 }
+
+/** The calendar view a fresh install opens: a day on phones, where a week is unreadable. */
+export const defaultCalendarView = (narrow: boolean) =>
+  narrow ? ('timeGridDay' as const) : ('timeGridWeek' as const)

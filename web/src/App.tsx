@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { useContainers, useIsMobile, usePersisted } from './app'
 import { CalendarView } from './ui/CalendarView'
-import { Globals } from './ui/Globals'
+import { Globals, openPalette } from './ui/Globals'
 import { LocationView } from './ui/LocationView'
 import { Reports } from './ui/Reports'
 import { Settings } from './ui/Settings'
@@ -19,6 +19,7 @@ import {
   House,
   ListChecks,
   Menu,
+  Search,
   Settings as Gear,
 } from './ui/icons'
 
@@ -60,6 +61,10 @@ export function App() {
   const select = (id: string | null) => {
     setSelected(id)
     if (id !== null) setView('list')
+    setDrawer(false)
+  }
+  const go = (v: View) => {
+    setView(v)
     setDrawer(false)
   }
   const toggleSidebar = () => (mobile ? setDrawer((d) => !d) : setSideHidden(!sideHidden))
@@ -118,7 +123,35 @@ export function App() {
             <>
               {mobile && <div className="scrim" onClick={() => setDrawer(false)} />}
               <div className={mobile ? 'drawer' : 'side-wrap'}>
-                <Sidebar selected={selected} onSelect={select} onCollapse={toggleSidebar} />
+                {mobile ? (
+                  <>
+                    <nav className="drawer-nav" aria-label="Apps">
+                      <button className="dn-btn" onClick={() => go('calendar')}>
+                        <CalendarDays size={18} /> Planner
+                      </button>
+                      <button className="dn-btn" onClick={() => go('reports')}>
+                        <ChartColumn size={18} /> Time Reporting
+                      </button>
+                      <button
+                        className="dn-btn"
+                        onClick={() => {
+                          setDrawer(false)
+                          openPalette()
+                        }}
+                      >
+                        <Search size={18} /> Search
+                      </button>
+                      <button className="dn-btn" onClick={() => go('settings')}>
+                        <Gear size={18} /> Settings
+                      </button>
+                    </nav>
+                    <div className="drawer-body">
+                      <Sidebar selected={selected} onSelect={select} onCollapse={toggleSidebar} />
+                    </div>
+                  </>
+                ) : (
+                  <Sidebar selected={selected} onSelect={select} onCollapse={toggleSidebar} />
+                )}
               </div>
             </>
           )}
@@ -231,6 +264,9 @@ function LocationHeader({
             onClick={() => onView('reports')}
           >
             <ChartColumn size={16} />
+          </button>
+          <button className="loc-btn" aria-label="Search" title="Search" onClick={openPalette}>
+            <Search size={16} />
           </button>
           <SyncIndicator onClick={onSettings} />
           <button className="loc-btn" aria-label="Settings" title="Settings" onClick={onSettings}>

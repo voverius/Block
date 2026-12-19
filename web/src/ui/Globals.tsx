@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { useContainers, useItems } from '../app'
 import { calendarBus, keyInfo, resolveShortcut, SHORTCUT_HELP, type Action } from '../lib/shortcuts'
 import { searchAll } from '../lib/panel'
+import { isTouch } from '../lib/touch'
 import { undoStack } from '../lib/undo'
 import { useEscape } from './ContextMenu'
 import { QuickCreate } from './QuickCreate'
@@ -255,7 +256,9 @@ function Palette({
               >
                 <span className="pal-kind">{r.kind ?? 'command'}</span>
                 <span className="pal-label">{r.label}</span>
-                {r.hint && <span className="muted small pal-hint">{r.hint}</span>}
+                {r.hint && (r.kind === 'item' || r.kind === 'container' || !isTouch()) && (
+                  <span className="muted small pal-hint">{r.hint}</span>
+                )}
               </button>
             </li>
           ))}

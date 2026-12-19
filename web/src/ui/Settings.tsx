@@ -28,6 +28,8 @@ export function Settings() {
         <button className="btn" onClick={() => void syncer.sync()} disabled={busy}>
           Sync now
         </button>
+      </div>
+      <div className="form-actions danger-zone">
         <button className="btn danger" onClick={() => void full()} disabled={busy}>
           Force full resync
         </button>

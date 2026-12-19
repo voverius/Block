@@ -11,6 +11,7 @@ import { makeActions } from '../data/actions'
 import {
   applyChange,
   calendarTitle,
+  defaultCalendarView,
   fmtRange,
   fmtTime,
   isClosed,
@@ -102,6 +103,9 @@ const ACTION_VIEW: Partial<Record<Action, ViewName>> = {
   'cal-month': 'dayGridMonth',
 }
 
+/** Touch hold before a block drags or a range is drawn; FullCalendar's default is 1s. */
+export const TOUCH_HOLD_MS = 350
+
 const actions = makeActions(store)
 const DAY = 86_400_000
 
@@ -113,10 +117,7 @@ export function CalendarView({ selected, onOpen, onNotice, onCreated, onClearSco
   const entries = useEntries()
   const [opts, setOpts] = usePersisted<Opts>('block.cal.opts', DEFAULTS)
   const o = { ...DEFAULTS, ...opts }
-  const [view, setView] = usePersisted<ViewName>(
-    'block.cal.view',
-    mobile ? 'timeGridDay' : 'timeGridWeek',
-  )
+  const [view, setView] = usePersisted<ViewName>('block.cal.view', defaultCalendarView(mobile))
   const [title, setTitle] = useState('')
   const [range, setRange] = useState(() => ({
     start: Date.now() - 7 * DAY,
@@ -566,7 +567,7 @@ export function CalendarView({ selected, onOpen, onNotice, onCreated, onClearSco
             firstDay={1}
             weekends={o.weekends}
             nowIndicator
-            weekNumbers={o.weekNumbers}
+            weekNumbers={o.weekNumbers && !(mobile && view === 'dayGridMonth')}
             weekNumberCalculation="ISO"
             weekNumberContent={(a) => (
               <span className="wn">
@@ -589,6 +590,9 @@ export function CalendarView({ selected, onOpen, onNotice, onCreated, onClearSco
             eventMinHeight={15}
             eventShortHeight={30}
             selectable
+            longPressDelay={TOUCH_HOLD_MS}
+            selectLongPressDelay={TOUCH_HOLD_MS}
+            eventLongPressDelay={TOUCH_HOLD_MS}
             selectMirror
             selectMinDistance={4}
             editable

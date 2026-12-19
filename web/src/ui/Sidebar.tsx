@@ -1,4 +1,5 @@
 import { useMemo, useState, type DragEvent } from 'react'
+import { isTouch } from '../lib/touch'
 import {
   buildContainerTree,
   canCreate,
@@ -465,7 +466,7 @@ export function Sidebar({ selected, onSelect, onCollapse }: Props) {
               ))}
               {favRows.length === 0 && (
                 <li className="side-empty">
-                  <Star size={14} /> Right-click a list to add it
+                  <Star size={14} /> {isTouch() ? 'Long-press' : 'Right-click'} a list to add it
                 </li>
               )}
             </ul>

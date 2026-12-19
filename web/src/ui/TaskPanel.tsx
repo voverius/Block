@@ -31,6 +31,7 @@ import { Modal } from './Modal'
 import { StatusPicker } from './StatusPicker'
 import { Subtasks } from './Subtasks'
 import { TagPicker, tagStyle } from './TagPicker'
+import { isTouch, withKeys } from '../lib/touch'
 import { Popover } from './Popover'
 import { SpaceAvatar } from './Sidebar'
 import {
@@ -268,7 +269,7 @@ export function TaskPanel({ itemId, onClose, onOpen }: Props) {
             className="hbtn"
             aria-label="Previous task"
             disabled={!neighbours.prev}
-            title="Previous task (Ctrl+Shift+Up)"
+            title={withKeys('Previous task', 'Ctrl+Shift+Up')}
             onClick={() => neighbours.prev && onOpen(neighbours.prev.id)}
           >
             <ChevronUp size={16} />
@@ -277,7 +278,7 @@ export function TaskPanel({ itemId, onClose, onOpen }: Props) {
             className="hbtn"
             aria-label="Next task"
             disabled={!neighbours.next}
-            title="Next task (Ctrl+Shift+Down)"
+            title={withKeys('Next task', 'Ctrl+Shift+Down')}
             onClick={() => neighbours.next && onOpen(neighbours.next.id)}
           >
             <ChevronDown size={16} />
@@ -727,7 +728,7 @@ export function TaskPanel({ itemId, onClose, onOpen }: Props) {
                 }}
               />
               <div className="composer-bar">
-                <span className="muted small">Ctrl+Enter to send</span>
+                {!isTouch() && <span className="muted small">Ctrl+Enter to send</span>}
                 <button type="submit" className="btn save" disabled={!comment.trim()}>
                   Comment
                 </button>
