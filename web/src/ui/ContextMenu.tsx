@@ -1,4 +1,5 @@
 import { Check, ChevronRight } from './icons'
+import { shouldDismissOnScroll, wheelOverFixedLayerCloses } from '../lib/dismiss'
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 
 export interface MenuItem {
@@ -67,6 +68,34 @@ function useOutside(ref: React.RefObject<HTMLElement | null>, onClose: () => voi
   }, [ref, onClose])
 }
 
+/**
+ * Scrolling the page behind a floating layer closes it, so the layer never floats away from
+ * its anchor. A wheel over a short fixed layer closes it too instead of being swallowed.
+ */
+export function useDismissOnScroll(ref: React.RefObject<HTMLElement | null>, onClose: () => void) {
+  useEffect(() => {
+    const onScroll = (e: Event) => {
+      if (shouldDismissOnScroll(ref.current, e.target)) onClose()
+    }
+    const onWheel = (e: WheelEvent) => {
+      const el = ref.current
+      if (
+        el &&
+        el.contains(e.target as Node) &&
+        wheelOverFixedLayerCloses(el.scrollHeight, el.clientHeight)
+      ) {
+        onClose()
+      }
+    }
+    window.addEventListener('scroll', onScroll, true)
+    window.addEventListener('wheel', onWheel, { passive: true })
+    return () => {
+      window.removeEventListener('scroll', onScroll, true)
+      window.removeEventListener('wheel', onWheel)
+    }
+  }, [ref, onClose])
+}
+
 function Entries({ items, onClose }: { items: MenuItem[]; onClose: () => void }) {
   const [open, setOpen] = useState<number | null>(null)
   return (
@@ -112,6 +141,7 @@ function Entries({ items, onClose }: { items: MenuItem[]; onClose: () => void })
 export function ContextMenu({ x, y, items, chips, onClose }: Props) {
   const { ref, pos } = useClamp(x, y)
   useOutside(ref, onClose)
+  useDismissOnScroll(ref, onClose)
   useEscape(onClose)
   return (
     <div ref={ref} className="cm" role="menu" style={pos} onContextMenu={(e) => e.preventDefault()}>
@@ -154,6 +184,7 @@ export function Picker<T>({ x, y, title, options, label, dot, onPick, onClose }:
   const [q, setQ] = useState('')
   const [sel, setSel] = useState(0)
   useOutside(ref, onClose)
+  useDismissOnScroll(ref, onClose)
   useEscape(onClose)
   const shown = options
     .filter((o) => label(o).toLowerCase().includes(q.toLowerCase()))
@@ -232,6 +263,7 @@ export function TextPopover({
   const { ref, pos } = useClamp<HTMLFormElement>(x, y)
   const [v, setV] = useState(initial)
   useOutside(ref, onClose)
+  useDismissOnScroll(ref, onClose)
   useEscape(onClose)
   return (
     <form

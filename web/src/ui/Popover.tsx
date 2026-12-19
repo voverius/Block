@@ -1,3 +1,4 @@
+import { useDismissOnScroll } from './ContextMenu'
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 
 interface Props {
@@ -27,6 +28,8 @@ export function Popover({ onClose, children, className = '', label }: Props) {
     const top = below + h > window.innerHeight - 8 ? Math.max(8, a.top - h - 4) : below
     setPos({ left, top })
   }, [])
+
+  useDismissOnScroll(ref, onClose)
 
   // Hidden until positioned, so autoFocus cannot take effect at mount: focus the field now.
   useEffect(() => {
