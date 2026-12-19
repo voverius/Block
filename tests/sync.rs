@@ -373,3 +373,23 @@ async fn db_id_survives_reopening_the_database() {
     let after = block::db::open(&path).await.unwrap();
     assert_eq!(block::sync::pull(&after, 0).await.unwrap()["db_id"], first);
 }
+
+#[tokio::test]
+async fn report_cards_sync_with_their_json_config_and_a_rev() {
+    let app = app().await;
+    let card = json!({"id": "c1", "title": "2025", "position": 1.0,
+        "config": {"levels": ["space", "task"], "planned": true},
+        "created_at": 1, "updated_at": 5});
+    let (status, pushed) = app.push(json!({"report_cards": [card]})).await;
+    assert_eq!(status, StatusCode::OK, "{pushed}");
+    let pulled = app.pull(0).await;
+    let rows = pulled["changes"]["report_cards"].as_array().unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["config"]["levels"], json!(["space", "task"]));
+    assert_eq!(rows[0]["rev"], pulled["rev"]);
+    let edit = json!({"id": "c1", "title": "2025 b", "position": 1.0, "config": {},
+        "created_at": 1, "updated_at": 9});
+    app.push(json!({"report_cards": [edit]})).await;
+    let again = app.pull(pushed["rev"].as_i64().unwrap()).await;
+    assert_eq!(again["changes"]["report_cards"][0]["title"], "2025 b");
+}

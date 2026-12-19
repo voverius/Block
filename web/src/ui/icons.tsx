@@ -23,6 +23,7 @@ export {
   ListChecks,
   Lock,
   Maximize2,
+  Download,
   Minimize2,
   Mic,
   PanelRightOpen,

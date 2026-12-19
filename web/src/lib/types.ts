@@ -171,6 +171,14 @@ export interface View extends Stamped {
   settings: unknown
 }
 
+/** Dashboard card of the Reports page (migration 0009); `config` is a `CardConfig`. */
+export interface ReportCard extends Stamped {
+  id: string
+  title: string
+  position: number
+  config: unknown
+}
+
 export interface TableMap {
   containers: Container
   items: Item
@@ -190,6 +198,7 @@ export interface TableMap {
   item_links: ItemLink
   field_locations: FieldLocation
   views: View
+  report_cards: ReportCard
 }
 export type TableName = keyof TableMap
 
@@ -212,6 +221,7 @@ export const TABLES: TableName[] = [
   'item_links',
   'field_locations',
   'views',
+  'report_cards',
 ]
 
 // Primary key columns per table; junction tables use a composite key.
@@ -234,6 +244,7 @@ export const KEY_COLUMNS: Record<TableName, string[]> = {
   item_links: ['item_id', 'other_item_id', 'kind'],
   field_locations: ['field_def_id', 'container_id'],
   views: ['id'],
+  report_cards: ['id'],
 }
 
 export type AnyRow = Stamped & Record<string, unknown>

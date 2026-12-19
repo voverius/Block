@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 
 ## [Unreleased]
+### Added
+- `web` - the Reports page is a ClickUp-style Time Reporting dashboard of cards ("This Month -
+  Overall" by space and "- By Project" by list, then This Week, Last Month, Last Week and the
+  years 2026 to 2021), tracked time as H:MM:SS with a totals row and "No Results" when empty. Each
+  card has a date chip (This week, Last week, This month, Last month, This year, Today, Yesterday,
+  Last 30 days, Rolling period, Range), a group menu (Space, Folder, List or Task, then Task or
+  None, and an optional Planned column with timed blocks only), chevron drill-down down to time
+  entries that persists, and refresh, full screen, CSV export, rename, duplicate, delete (with
+  undo), wide, drag reorder and Move up/down. The page has + Card, Auto layout and export. Cards
+  stack in one column on phones with 40 px targets and a visible card menu instead of hover icons
+- `schema` - migration 0009 adds the synced `report_cards` table (title, position, JSON config)
+  with rev triggers; the client seeds the default card set once with stable ids
 ### Changed
 - `web` - a location opens its imported ClickUp views (tab row only when there are several, last
   choice remembered per location) instead of the Calendar/List/Time Reporting tabs; list views
