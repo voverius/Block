@@ -1,0 +1,475 @@
+import { describe, expect, it } from 'vitest'
+
+// Node re-reads TZ when it is assigned, so the tests run in Madrid wherever they start.
+;(globalThis as unknown as { process: { env: Record<string, string> } }).process.env.TZ =
+  'Europe/Madrid'
+import {
+  blocksOn,
+  dateToToday,
+  daySummary,
+  dueDay,
+  makeScope,
+  nextBlock,
+  daysOverdue,
+  overdueAndToday,
+  routines,
+  weekBySpace,
+  type GhostLike,
+  HOUR_PX,
+  hourText,
+  shadedRanges,
+  timelineScroll,
+  MIN_BLOCK_PX,
+  placeBlocks,
+  timeTop,
+  timelineWindow,
+  windowHeight,
+} from './home'
+import { occurrenceId } from './recurrence'
+import type { Container, Item, Recurrence, TimeEntry } from './types'
+
+const at = (d: number, h = 0, m = 0) => new Date(2026, 11, d, h, m).getTime() // Dec 2026
+const H = 3_600_000
+// Sat Dec 19 2026 10:00; the week runs Mon Dec 14 to Sun Dec 20.
+const NOW = at(19, 10)
+
+const stamp = { created_at: 1, updated_at: 1, deleted_at: null }
+const space = (id: string, name: string, color: string, position: number): Container => ({
+  ...stamp,
+  id,
+  parent_id: null,
+  name,
+  color,
+  position,
+  archived: 0,
+  source_kind: 'space',
+})
+const list = (id: string, parent: string, name: string): Container => ({
+  ...stamp,
+  id,
+  parent_id: parent,
+  name,
+  color: null,
+  position: 1,
+  archived: 0,
+  source_kind: 'list',
+})
+const item = (id: string, container: string, p: Partial<Item> = {}): Item => ({
+  ...stamp,
+  id,
+  container_id: container,
+  parent_item_id: null,
+  name: id,
+  description: null,
+  description_md: null,
+  status: 'todo',
+  source_status: null,
+  start_at: null,
+  due_at: null,
+  time_estimate_ms: null,
+  position: 1,
+  archived: 0,
+  closed_at: null,
+  done_at: null,
+  ...p,
+})
+const entry = (
+  id: string,
+  itemId: string | null,
+  start: number,
+  end: number | null,
+): TimeEntry => ({
+  ...stamp,
+  id,
+  item_id: itemId,
+  start_at: start,
+  end_at: end,
+  duration_ms: end === null ? null : end - start,
+  description: null,
+  billable: 0,
+  source: null,
+})
+
+const containers = [
+  space('w', 'Work', '#12a594', 1),
+  space('s', 'Sabbath', '#7b68ee', 2),
+  space('p', 'Personal', '#FCB410', 3),
+  list('wl', 'w', 'Coding'),
+  list('sl', 's', 'Study'),
+]
+const scopeAll = makeScope(containers, 'all')
+
+describe('scope', () => {
+  it('lists spaces in order and resolves colour and path', () => {
+    expect(scopeAll.spaces.map((s) => s.name)).toEqual(['Work', 'Sabbath', 'Personal'])
+    expect(scopeAll.color('wl')).toBe('#12a594')
+    expect(scopeAll.where('wl')).toBe('Coding')
+    expect(scopeAll.where('w')).toBe('Work')
+  })
+  it('filters by space and ignores an unknown or deleted space', () => {
+    const work = makeScope(containers, 'w')
+    expect(work.keeps('wl')).toBe(true)
+    expect(work.keeps('sl')).toBe(false)
+    expect(makeScope(containers, 'gone').keeps('sl')).toBe(true)
+    const dead = containers.map((c) => (c.id === 's' ? { ...c, deleted_at: 5 } : c))
+    expect(makeScope(dead, 'all').keeps('sl')).toBe(false)
+  })
+})
+
+describe('overdue and due today', () => {
+  const items = [
+    item('old', 'wl', { due_at: at(15) }),
+    item('older', 'sl', { due_at: at(10, 9) }),
+    item('todayDate', 'wl', { due_at: at(19) }),
+    item('todayBlock', 'wl', { start_at: at(19, 14), due_at: at(19, 15) }),
+    item('tomorrow', 'wl', { due_at: at(20) }),
+    item('done', 'wl', { due_at: at(15), status: 'complete' }),
+    item('cancelled', 'wl', { due_at: at(15), status: 'cancelled' }),
+    item('deleted', 'wl', { due_at: at(15), deleted_at: 9 }),
+    item('nodate', 'wl'),
+    item('allday', 'wl', { start_at: at(18), due_at: at(19) }),
+  ]
+  it('splits open tasks by due day, oldest first', () => {
+    const r = overdueAndToday(items, scopeAll, NOW)
+    expect(r.overdue.map((i) => i.id)).toEqual(['older', 'old', 'allday'])
+    expect(r.today.map((i) => i.id)).toEqual(['todayDate', 'todayBlock'])
+  })
+  it('keeps only the picked space', () => {
+    const r = overdueAndToday(items, makeScope(containers, 's'), NOW)
+    expect(r.overdue.map((i) => i.id)).toEqual(['older'])
+    expect(r.today).toEqual([])
+  })
+  it('treats the last day of an all day span as its due day', () => {
+    expect(dueDay({ start_at: at(18), due_at: at(19) })).toBe(at(18))
+    expect(dueDay({ start_at: null, due_at: at(19, 17) })).toBe(at(19))
+    expect(dueDay({ start_at: null, due_at: null })).toBeNull()
+  })
+  it('shifts overdue dates to today keeping length and time of day', () => {
+    expect(dateToToday({ start_at: null, due_at: at(15) }, NOW)).toEqual({
+      start_at: null,
+      due_at: at(19),
+    })
+    expect(dateToToday({ start_at: at(17, 9), due_at: at(17, 10, 30) }, NOW)).toEqual({
+      start_at: at(19, 9),
+      due_at: at(19, 10, 30),
+    })
+    expect(dateToToday({ start_at: at(18), due_at: at(19) }, NOW)).toEqual({
+      start_at: at(19),
+      due_at: at(20),
+    })
+    expect(dateToToday({ start_at: null, due_at: at(19) }, NOW)).toBeNull()
+    expect(dateToToday({ start_at: null, due_at: null }, NOW)).toBeNull()
+  })
+})
+
+describe('today blocks', () => {
+  const items = [
+    item('b2', 'sl', { start_at: at(19, 14), due_at: at(19, 15, 30) }),
+    item('b1', 'wl', { start_at: at(19, 9), due_at: at(19, 11) }),
+    item('tomorrow', 'wl', { start_at: at(20, 9), due_at: at(20, 10) }),
+    item('allday', 'wl', { start_at: at(19), due_at: at(20) }),
+    item('cancelled', 'wl', { start_at: at(19, 12), due_at: at(19, 13), status: 'cancelled' }),
+    item('done', 'wl', { start_at: at(19, 7), due_at: at(19, 8), status: 'complete' }),
+  ]
+  const entries = [
+    entry('e1', 'b1', at(19, 9), at(19, 9, 45)),
+    entry('e2', 'b1', at(19, 9, 50), null), // running until NOW (10:00)
+    entry('e3', 'b1', at(18, 20), at(18, 21)), // another day
+    entry('e4', 'b2', at(19, 14), at(19, 14, 30)),
+  ]
+  const data = { items, entries }
+  it('lists timed blocks in time order with the time tracked on the task that day', () => {
+    const b = blocksOn(data, [], scopeAll, at(19), NOW)
+    expect(b.map((x) => x.key)).toEqual(['done', 'b1', 'b2'])
+    expect(b.find((x) => x.key === 'b1')?.trackedMs).toBe(45 * 60_000 + 10 * 60_000)
+    expect(b.find((x) => x.key === 'b2')?.trackedMs).toBe(30 * 60_000)
+    expect(b.find((x) => x.key === 'done')?.closed).toBe(true)
+  })
+  it('includes ghost occurrences and honours the space filter', () => {
+    const ghost: GhostLike = {
+      key: 'g',
+      seriesId: 'r',
+      headId: 'b1',
+      name: 'Gym',
+      start_at: at(19, 18),
+      due_at: at(19, 19),
+    }
+    expect(blocksOn(data, [ghost], scopeAll, at(19), NOW).map((x) => x.key)).toContain('g')
+    const work = makeScope(containers, 'w')
+    expect(blocksOn(data, [ghost], work, at(19), NOW).map((x) => x.key)).toEqual([
+      'done',
+      'b1',
+      'g',
+    ])
+  })
+  it('picks the next open block after now', () => {
+    const b = blocksOn(data, [], scopeAll, at(19), NOW)
+    expect(nextBlock(b, NOW)?.key).toBe('b2')
+    expect(nextBlock(b, at(19, 16))).toBeUndefined()
+  })
+  it('sums planned and tracked time of the day', () => {
+    const b = blocksOn(data, [], scopeAll, at(19), NOW)
+    const stray = entry('e5', null, at(19, 8), at(19, 8, 30))
+    const s = daySummary({ items, entries: [...entries, stray] }, b, scopeAll, at(19), NOW)
+    expect(s.plannedMs).toBe(1 * H + 2 * H + 90 * 60_000)
+    expect(s.trackedMs).toBe(55 * 60_000 + 30 * 60_000 + 30 * 60_000)
+    const work = makeScope(containers, 'w')
+    const sw = daySummary(
+      { items, entries: [...entries, stray] },
+      b.filter((x) => x.key !== 'b2'),
+      work,
+      at(19),
+      NOW,
+    )
+    expect(sw.trackedMs).toBe(55 * 60_000)
+  })
+})
+
+describe('week by space', () => {
+  const items = [item('a', 'wl'), item('b', 'sl')]
+  const entries = [
+    entry('1', 'a', at(14, 9), at(14, 11)), // Monday, Work 2h
+    entry('2', 'b', at(18, 9), at(18, 10)), // Sabbath 1h
+    entry('3', 'a', at(13, 22), at(13, 23)), // previous Sunday: outside
+    entry('4', null, at(19, 8), at(19, 8, 30)), // no task
+    entry('5', 'a', at(19, 9, 30), null), // running, 30 min until NOW
+  ]
+  it('totals the Monday first week per space', () => {
+    const w = weekBySpace({ items, entries }, scopeAll, NOW)
+    expect(w.rows.map((r) => [r.name, r.ms])).toEqual([
+      ['Work', 2 * H + 30 * 60_000],
+      ['Sabbath', 1 * H],
+      ['Personal', 0],
+      ['No task', 30 * 60_000],
+    ])
+    expect(w.totalMs).toBe(4 * H)
+  })
+  it('shows only the picked space', () => {
+    const w = weekBySpace({ items, entries }, makeScope(containers, 's'), NOW)
+    expect(w.rows.map((r) => r.name)).toEqual(['Sabbath'])
+    expect(w.totalMs).toBe(1 * H)
+  })
+})
+
+describe('week total', () => {
+  it('equals the sum of the minute rows shown', () => {
+    const items = [item('a', 'wl'), item('b', 'sl')]
+    const entries = [
+      entry('1', 'a', at(15, 9), at(15, 9, 1) + 40_000),
+      entry('2', 'b', at(15, 10), at(15, 10, 1) + 40_000),
+      entry('3', null, at(16, 10), at(16, 10, 1) + 40_000),
+    ]
+    const w = weekBySpace({ items, entries }, scopeAll, NOW)
+    expect(w.totalMs).toBe(w.rows.reduce((a, r) => a + r.ms, 0))
+    expect(w.totalMs).toBe(3 * 60_000)
+  })
+})
+
+describe('routines', () => {
+  const rule = { every: 1, unit: 'week', weekdays: [1, 3, 5], timeMin: 18 * 60, action: 'create' }
+  const rec = (itemId: string): Recurrence => ({
+    ...stamp,
+    id: 'series',
+    item_id: itemId,
+    rule,
+    anchor_at: at(7, 18), // Monday Dec 7
+    generated: 0,
+  })
+  it('counts this weeks done and scheduled occurrences', () => {
+    // Mon 14 and Wed 16 are complete, Fri 18 is the current task, still open.
+    const items = [
+      item('gym', 'wl', { name: 'Gym', start_at: at(18, 18), due_at: at(18, 19) }),
+      item('mon', 'wl', { status: 'complete' }),
+      item('wed', 'wl', { status: 'complete' }),
+    ]
+    items[1] = { ...items[1]!, id: occurrenceId('series', at(14, 18)) }
+    items[2] = { ...items[2]!, id: occurrenceId('series', at(16, 18)) }
+    const r = routines({ containers, items, entries: [], recurrences: [rec('gym')] }, scopeAll, NOW)
+    expect(r).toHaveLength(1)
+    expect(r[0]).toMatchObject({ name: 'Gym', itemId: 'gym', done: 2, total: 3 })
+  })
+  it('counts occurrences the series moved past as done, and filters by space', () => {
+    const items = [item('gym', 'wl', { name: 'Gym', start_at: at(18, 18), due_at: at(18, 19) })]
+    const data = { containers, items, entries: [], recurrences: [rec('gym')] }
+    expect(routines(data, scopeAll, NOW)[0]).toMatchObject({ done: 2, total: 3 })
+    expect(routines(data, makeScope(containers, 's'), NOW)).toEqual([])
+    const done = { ...data, items: [{ ...items[0]!, status: 'complete' as const }] }
+    expect(routines(done, scopeAll, NOW)[0]).toMatchObject({ done: 3, total: 3 })
+  })
+  it('counts a completed occurrence that is not at the rule time', () => {
+    // Today is Sat Dec 19; a copy of today's Gym was completed at another time than the rule's.
+    const daily = { ...rule, unit: 'day', weekdays: [], timeMin: 7 * 60 }
+    const r = { ...rec('gym'), rule: daily, anchor_at: at(14, 7) }
+    const items = [
+      item('gym', 'wl', { name: 'Gym', start_at: at(14, 7), due_at: at(14, 8) }),
+      item('old', 'wl', { name: 'gym', status: 'complete', start_at: at(19, 7, 5) }),
+    ]
+    const out = routines({ containers, items, entries: [], recurrences: [r] }, scopeAll, NOW)
+    expect(out[0]).toMatchObject({ done: 1, total: 7 })
+  })
+  it('counts completions of an after-completion series this week', () => {
+    const r = { ...rec('gym'), rule: { ...rule, trigger: 'complete' } }
+    const items = [
+      item('gym', 'wl', { name: 'Gym', start_at: at(20, 18), due_at: at(20, 19) }),
+      item('prev', 'wl', {
+        name: 'Gym',
+        status: 'complete',
+        start_at: at(19, 18),
+        done_at: at(19, 19),
+      }),
+    ]
+    const out = routines({ containers, items, entries: [], recurrences: [r] }, scopeAll, NOW)
+    expect(out[0]).toMatchObject({ done: 1, total: 2 })
+  })
+  it('skips deleted series', () => {
+    const items = [item('gym', 'wl', { start_at: at(18, 18), due_at: at(18, 19) })]
+    const dead = { ...rec('gym'), deleted_at: 3 }
+    expect(
+      routines({ containers, items, entries: [], recurrences: [dead] }, scopeAll, NOW),
+    ).toEqual([])
+  })
+})
+
+describe('days overdue', () => {
+  it('counts whole days past the due day and never goes negative', () => {
+    expect(daysOverdue({ start_at: null, due_at: at(16) }, NOW)).toBe(3)
+    expect(daysOverdue({ start_at: null, due_at: at(18, 23) }, NOW)).toBe(1)
+    expect(daysOverdue({ start_at: null, due_at: at(19, 8) }, NOW)).toBe(0)
+    expect(daysOverdue({ start_at: null, due_at: at(21) }, NOW)).toBe(0)
+    expect(daysOverdue({ start_at: null, due_at: null }, NOW)).toBe(0)
+  })
+})
+
+describe('today timeline', () => {
+  const day = new Date(2026, 11, 19).getTime()
+  const t = (h: number, m = 0) => new Date(2026, 11, 19, h, m).getTime()
+  const work = { start: 7 * 60, end: 18 * 60 }
+  const blk = (sh: number, sm: number, eh: number, em: number) => ({
+    start: t(sh, sm),
+    end: t(eh, em),
+  })
+
+  it('windows to the working hours, widened for blocks outside them', () => {
+    expect(timelineWindow(work, [], day)).toEqual({ fromMin: 420, toMin: 1080 })
+    expect(timelineWindow({ start: 450, end: 1050 }, [], day)).toEqual({
+      fromMin: 420,
+      toMin: 1080,
+    })
+    expect(timelineWindow(work, [blk(6, 30, 7, 0), blk(19, 0, 20, 15)], day)).toEqual({
+      fromMin: 360,
+      toMin: 1260,
+    })
+    expect(timelineWindow(work, [], day, true)).toEqual({ fromMin: 0, toMin: 1440 })
+  })
+
+  it('positions a block by its start and sizes it by its duration', () => {
+    const w = timelineWindow(work, [], day)
+    const [p] = placeBlocks([blk(7, 0, 7, 30)], day, w)
+    expect(p).toMatchObject({ top: 0, height: HOUR_PX / 2, col: 0, cols: 1 })
+    const [q] = placeBlocks([blk(9, 30, 11, 0)], day, w)
+    expect(q!.top).toBeCloseTo(2.5 * HOUR_PX)
+    expect(q!.height).toBeCloseTo(1.5 * HOUR_PX)
+  })
+
+  it('never draws a block shorter than the minimum', () => {
+    const w = timelineWindow(work, [], day)
+    expect(placeBlocks([blk(8, 0, 8, 5)], day, w)[0]!.height).toBe(MIN_BLOCK_PX)
+  })
+
+  it('puts overlapping blocks side by side and lets later ones reuse columns', () => {
+    const w = timelineWindow(work, [], day)
+    const p = placeBlocks([blk(9, 0, 10, 0), blk(9, 30, 10, 30), blk(10, 0, 11, 0)], day, w)
+    expect(p.map((x) => [x.col, x.cols])).toEqual([
+      [0, 2],
+      [1, 2],
+      [0, 2],
+    ])
+    const lone = placeBlocks([blk(12, 0, 13, 0)], day, w)
+    expect(lone[0]).toMatchObject({ col: 0, cols: 1 })
+  })
+
+  it('places the now line on the same scale, and nowhere outside the day', () => {
+    const w = timelineWindow(work, [], day)
+    expect(timeTop(t(7, 0), day, w)).toBe(0)
+    expect(timeTop(t(12, 30), day, w)).toBeCloseTo(5.5 * HOUR_PX)
+    expect(timeTop(t(12, 30), day, timelineWindow(work, [], day, true))).toBeCloseTo(12.5 * HOUR_PX)
+    expect(timeTop(day - 1, day, w)).toBeNull()
+    expect(timeTop(day + 86_400_000, day, w)).toBeNull()
+    expect(windowHeight(w)).toBe(11 * HOUR_PX)
+  })
+})
+
+describe('timeline helpers', () => {
+  const day = new Date(2026, 11, 18).getTime() // a Friday
+  const work = { days: [1, 2, 3, 4, 5], start: 420, end: 1080 }
+  it('labels hours in the chosen format', () => {
+    expect(hourText(7, true)).toBe('7:00')
+    expect(hourText(0, false)).toBe('12 am')
+    expect(hourText(13, false)).toBe('1 pm')
+  })
+  it('shades what is outside working time', () => {
+    expect(shadedRanges({ fromMin: 0, toMin: 1440 }, work, day)).toEqual([
+      { fromMin: 0, toMin: 420 },
+      { fromMin: 1080, toMin: 1440 },
+    ])
+    expect(shadedRanges({ fromMin: 420, toMin: 1080 }, work, day)).toEqual([])
+    const sat = new Date(2026, 11, 19).getTime()
+    expect(shadedRanges({ fromMin: 420, toMin: 1080 }, work, sat)).toEqual([
+      { fromMin: 420, toMin: 1080 },
+    ])
+  })
+  it('scrolls to an hour before now, or to the top outside working hours', () => {
+    const w = { fromMin: 420, toMin: 1080 }
+    expect(timelineScroll(day + 12 * 3_600_000, day, w, work)).toBe(
+      (12 * 60 - 60 - 420) * (HOUR_PX / 60),
+    )
+    expect(timelineScroll(day + 7.5 * 3_600_000, day, w, work)).toBe(0)
+    expect(timelineScroll(day + 22 * 3_600_000, day, w, work)).toBe(0)
+    expect(timelineScroll(day + 22 * 3_600_000, day, { fromMin: 0, toMin: 1440 }, work)).toBe(
+      7 * HOUR_PX,
+    )
+  })
+})
+
+describe('timeline on daylight saving days', () => {
+  const work = { start: 7 * 60, end: 18 * 60 }
+  it('puts 07:00 at the 07:00 position on the day the clocks go forward', () => {
+    const day = new Date(2026, 2, 29).getTime() // 02:00 becomes 03:00
+    const t = (h: number, m = 0) => new Date(2026, 2, 29, h, m).getTime()
+    const w = timelineWindow(work, [], day)
+    expect(w).toEqual({ fromMin: 420, toMin: 1080 })
+    const [p] = placeBlocks([{ start: t(7), end: t(8) }], day, w)
+    expect(p).toMatchObject({ top: 0, height: HOUR_PX })
+    expect(timeTop(t(7), day, w)).toBe(0)
+    expect(timeTop(t(12, 30), day, w)).toBeCloseTo(5.5 * HOUR_PX)
+    expect(timelineScroll(t(12), day, w, work)).toBe((12 * 60 - 60 - 420) * (HOUR_PX / 60))
+  })
+  it('keeps late evening in place on the day the clocks go back', () => {
+    const day = new Date(2026, 9, 25).getTime() // 03:00 becomes 02:00
+    const full = timelineWindow(work, [], day, true)
+    expect(timeTop(new Date(2026, 9, 25, 23, 30).getTime(), day, full)).toBeCloseTo(23.5 * HOUR_PX)
+    expect(timeTop(new Date(2026, 9, 25, 12, 0).getTime(), day, full)).toBeCloseTo(12 * HOUR_PX)
+  })
+})
+
+describe('week start setting', () => {
+  const items = [item('a', 'wl')]
+  const entries = [
+    entry('1', 'a', at(13, 22), at(13, 23)), // Sunday Dec 13
+    entry('2', 'a', at(14, 9), at(14, 10)), // Monday Dec 14
+  ]
+  it('counts a Sunday first week from Sunday', () => {
+    const mon = weekBySpace({ items, entries }, scopeAll, NOW)
+    expect(mon.totalMs).toBe(1 * H)
+    const sun = weekBySpace({ items, entries }, scopeAll, NOW, 0)
+    expect(sun.totalMs).toBe(2 * H)
+  })
+  it('counts routine occurrences of a Sunday first week', () => {
+    const rule = { every: 1, unit: 'week', weekdays: [0], timeMin: 18 * 60, action: 'create' }
+    const rec = { ...stamp, id: 'series', item_id: 'g', rule, anchor_at: at(13, 18), generated: 0 }
+    const head = item('g', 'wl', { name: 'Gym', start_at: at(18, 18), due_at: at(18, 19) })
+    const data = { containers, items: [head], entries: [], recurrences: [rec as Recurrence] }
+    expect(routines(data, scopeAll, NOW)[0]).toMatchObject({ done: 0, total: 1 }) // Sun 20
+    expect(routines(data, scopeAll, NOW, 0)[0]).toMatchObject({ done: 1, total: 1 }) // Sun 13
+  })
+})

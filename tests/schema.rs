@@ -1,0 +1,253 @@
+use sqlx::Row;
+
+async fn open_temp() -> (tempfile::TempDir, sqlx::SqlitePool) {
+    let dir = tempfile::tempdir().unwrap();
+    let pool = block::db::open(&dir.path().join("nested").join("block.db"))
+        .await
+        .unwrap();
+    (dir, pool)
+}
+
+#[tokio::test]
+async fn open_creates_the_file_and_runs_migrations() {
+    let (_dir, pool) = open_temp().await;
+    let names: Vec<String> = sqlx::query("SELECT name FROM sqlite_master WHERE type = 'table'")
+        .fetch_all(&pool)
+        .await
+        .unwrap()
+        .iter()
+        .map(|row| row.get("name"))
+        .collect();
+    for table in [
+        "containers",
+        "items",
+        "time_entries",
+        "tags",
+        "item_tags",
+        "time_entry_tags",
+        "checklists",
+        "checklist_items",
+        "field_defs",
+        "field_values",
+        "comments",
+        "attachments",
+        "clickup_raw",
+    ] {
+        assert!(names.contains(&table.to_string()), "missing table {table}");
+    }
+}
+
+#[tokio::test]
+async fn open_twice_is_a_noop() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("block.db");
+    block::db::open(&path).await.unwrap();
+    block::db::open(&path).await.unwrap();
+}
+
+#[tokio::test]
+async fn item_status_is_limited_to_four_values() {
+    let (_dir, pool) = open_temp().await;
+    sqlx::query(
+        "INSERT INTO containers (id, name, created_at, updated_at) VALUES ('c', 'n', 0, 0)",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let insert = |status: &'static str| {
+        let pool = pool.clone();
+        async move {
+            sqlx::query(
+                "INSERT INTO items (id, container_id, name, status, created_at, updated_at) \
+                 VALUES (?, 'c', 'n', ?, 0, 0)",
+            )
+            .bind(status)
+            .bind(status)
+            .execute(&pool)
+            .await
+        }
+    };
+    assert!(insert("in_progress").await.is_ok());
+    assert!(insert("cancelled").await.is_ok());
+    assert!(insert("blocked").await.is_err());
+}
+
+#[tokio::test]
+async fn clickup_id_is_unique_but_native_rows_may_omit_it() {
+    let (_dir, pool) = open_temp().await;
+    let insert = |id: &'static str, clickup_id: Option<&'static str>| {
+        let pool = pool.clone();
+        async move {
+            sqlx::query(
+                "INSERT INTO containers (id, name, clickup_id, created_at, updated_at) \
+                 VALUES (?, 'n', ?, 0, 0)",
+            )
+            .bind(id)
+            .bind(clickup_id)
+            .execute(&pool)
+            .await
+        }
+    };
+    assert!(insert("a", None).await.is_ok());
+    assert!(insert("b", None).await.is_ok());
+    assert!(insert("c", Some("x")).await.is_ok());
+    assert!(insert("d", Some("x")).await.is_err());
+}
+
+#[tokio::test]
+async fn migration_0003_keeps_items_children_indexes_and_rev_triggers() {
+    let dir = tempfile::tempdir().unwrap();
+    let options = sqlx::sqlite::SqliteConnectOptions::new()
+        .filename(dir.path().join("old.db"))
+        .create_if_missing(true)
+        .foreign_keys(true);
+    let pool = sqlx::sqlite::SqlitePoolOptions::new()
+        .max_connections(1)
+        .connect_with(options)
+        .await
+        .unwrap();
+    let mut old = sqlx::migrate!("./migrations");
+    old.migrations = old
+        .migrations
+        .iter()
+        .filter(|m| m.version <= 2)
+        .cloned()
+        .collect();
+    old.run(&pool).await.unwrap();
+    for sql in [
+        "INSERT INTO containers (id, name, created_at, updated_at) VALUES ('c', 'n', 1, 1)",
+        "INSERT INTO items (id, container_id, name, status, clickup_id, created_at, updated_at) \
+         VALUES ('p', 'c', 'parent', 'complete', 'cu1', 1, 1)",
+        "INSERT INTO items (id, container_id, parent_item_id, name, created_at, updated_at) \
+         VALUES ('k', 'c', 'p', 'kid', 2, 2)",
+        "INSERT INTO time_entries (id, item_id, start_at, created_at, updated_at) \
+         VALUES ('t', 'p', 1, 1, 1)",
+        "INSERT INTO checklists (id, item_id, name, created_at, updated_at) \
+         VALUES ('cl', 'k', 'x', 1, 1)",
+    ] {
+        sqlx::query(sql).execute(&pool).await.unwrap();
+    }
+    let before: Vec<(String, i64)> = sqlx::query_as("SELECT id, rev FROM items ORDER BY id")
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+    sqlx::migrate!("./migrations").run(&pool).await.unwrap();
+
+    let after: Vec<(String, i64)> = sqlx::query_as("SELECT id, rev FROM items ORDER BY id")
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+    assert_eq!(before, after);
+    let broken = sqlx::query("PRAGMA foreign_key_check")
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+    assert!(broken.is_empty());
+    let kids: i64 = sqlx::query_scalar("SELECT count(*) FROM items WHERE parent_item_id = 'p'")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(kids, 1);
+    let objects: Vec<String> = sqlx::query_scalar(
+        "SELECT name FROM sqlite_master WHERE tbl_name = 'items' AND name LIKE 'items_%' \
+         ORDER BY name",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    for name in [
+        "items_container",
+        "items_parent",
+        "items_rev",
+        "items_rev_ins",
+        "items_rev_upd",
+        "items_start",
+    ] {
+        assert!(objects.contains(&name.to_string()), "missing {name}");
+    }
+    let counter: i64 = sqlx::query_scalar("SELECT value FROM rev_counter")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE items SET name = 'renamed' WHERE id = 'k'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let rev: i64 = sqlx::query_scalar("SELECT rev FROM items WHERE id = 'k'")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(rev, counter + 1);
+    let dup = sqlx::query(
+        "INSERT INTO items (id, container_id, name, clickup_id, created_at, updated_at) \
+         VALUES ('d', 'c', 'dup', 'cu1', 1, 1)",
+    )
+    .execute(&pool)
+    .await;
+    assert!(dup.is_err());
+}
+
+#[tokio::test]
+async fn migration_0003_maps_cancelled_source_statuses_and_leaves_others() {
+    let dir = tempfile::tempdir().unwrap();
+    let options = sqlx::sqlite::SqliteConnectOptions::new()
+        .filename(dir.path().join("old.db"))
+        .create_if_missing(true)
+        .foreign_keys(true);
+    let pool = sqlx::sqlite::SqlitePoolOptions::new()
+        .max_connections(1)
+        .connect_with(options)
+        .await
+        .unwrap();
+    let mut old = sqlx::migrate!("./migrations");
+    old.migrations = old
+        .migrations
+        .iter()
+        .filter(|m| m.version <= 2)
+        .cloned()
+        .collect();
+    old.run(&pool).await.unwrap();
+    sqlx::query(
+        "INSERT INTO containers (id, name, created_at, updated_at) VALUES ('c', 'n', 1, 1)",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    for (id, source) in [
+        ("a", Some("cancelled")),
+        ("b", Some("Canceled")),
+        ("c2", Some("CANCELLED")),
+        ("d", Some("complete")),
+        ("e", None),
+    ] {
+        sqlx::query(
+            "INSERT INTO items (id, container_id, name, status, source_status, created_at, \
+             updated_at) VALUES (?, 'c', 'x', 'complete', ?, 1, 1)",
+        )
+        .bind(id)
+        .bind(source)
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+    let counter: i64 = sqlx::query_scalar("SELECT value FROM rev_counter")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    sqlx::migrate!("./migrations").run(&pool).await.unwrap();
+
+    let rows: Vec<(String, String, i64)> =
+        sqlx::query_as("SELECT id, status, rev FROM items ORDER BY id")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    let status = |id: &str| rows.iter().find(|r| r.0 == id).unwrap().1.clone();
+    assert_eq!(status("a"), "cancelled");
+    assert_eq!(status("b"), "cancelled");
+    assert_eq!(status("c2"), "cancelled");
+    assert_eq!(status("d"), "complete");
+    assert_eq!(status("e"), "complete");
+    let rev = |id: &str| rows.iter().find(|r| r.0 == id).unwrap().2;
+    assert!(rev("a") > counter && rev("b") > counter && rev("c2") > counter);
+    assert!(rev("d") <= counter && rev("e") <= counter);
+}

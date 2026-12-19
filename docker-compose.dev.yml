@@ -1,0 +1,40 @@
+services:
+  init:
+    image: rust:1-bookworm
+    user: "0:0"
+    environment:
+      RUSTUP_HOME: /rustup
+    command:
+      - sh
+      - -c
+      - |
+        [ -d /rustup/toolchains ] || cp -a /usr/local/rustup/. /rustup/
+        rustup component add clippy rustfmt
+        chown -R ${UID:-1000}:${GID:-1000} /cargo /target /rustup
+    volumes:
+      - cargo:/cargo
+      - target:/target
+      - rustup:/rustup
+
+  dev:
+    image: rust:1-bookworm
+    user: "${UID:-1000}:${GID:-1000}"
+    working_dir: /app
+    environment:
+      CARGO_HOME: /cargo
+      CARGO_TARGET_DIR: /target
+      RUSTUP_HOME: /rustup
+      HOME: /cargo
+    volumes:
+      - ./:/app
+      - cargo:/cargo
+      - target:/target
+      - rustup:/rustup
+    depends_on:
+      init:
+        condition: service_completed_successfully
+
+volumes:
+  cargo:
+  target:
+  rustup:
