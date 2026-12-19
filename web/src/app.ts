@@ -3,6 +3,7 @@ import { useLiveQuery } from 'dexie-react-hooks'
 import { db } from './data/db'
 import { store } from './data/store'
 import { createSync, type SyncStatus } from './data/sync'
+import { readStored, writeStored } from './lib/persist'
 import { makeStatusColors } from './lib/statusColors'
 
 let status: SyncStatus = { state: 'idle', pending: 0, lastSync: null }
@@ -65,20 +66,19 @@ export function useIsMobile(): boolean {
   )
 }
 
+/** State kept in localStorage; it is read again when `key` changes (per location state). */
 export function usePersisted<T>(key: string, initial: T): [T, (v: T) => void] {
-  const [v, setV] = useState<T>(() => {
-    try {
-      const raw = localStorage.getItem(key)
-      return raw === null ? initial : (JSON.parse(raw) as T)
-    } catch {
-      return initial
-    }
-  })
+  const [s, setS] = useState(() => ({ key, v: readStored(key, initial) }))
+  let cur = s
+  if (s.key !== key) {
+    cur = { key, v: readStored(key, initial) }
+    setS(cur)
+  }
   return [
-    v,
+    cur.v,
     (next: T) => {
-      setV(next)
-      localStorage.setItem(key, JSON.stringify(next))
+      setS({ key, v: next })
+      writeStored(key, next)
     },
   ]
 }

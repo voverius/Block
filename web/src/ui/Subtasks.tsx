@@ -1,6 +1,7 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { store } from '../data/store'
-import { useStatusColors } from '../app'
+import { usePersisted, useStatusColors } from '../app'
+import { toggleIn } from '../lib/persist'
 import { isClosed } from '../lib/status'
 import { subtaskPosition } from '../lib/subtasks'
 import type { Item } from '../lib/types'
@@ -18,7 +19,9 @@ interface Props {
 
 export function Subtasks({ parent, all, onOpen, adding, onAddingChange }: Props) {
   const statusColors = useStatusColors()
-  const [collapsed, setCollapsed] = useState<Set<string>>(new Set())
+  // Collapsed subtask rows, kept for every task panel (subtask ids are unique).
+  const [collapsedIds, setCollapsedIds] = usePersisted<string[]>('block.subtasks.collapsed', [])
+  const collapsed = useMemo(() => new Set(collapsedIds), [collapsedIds])
   const [picker, setPicker] = useState<string | null>(null)
   const [addUnder, setAddUnder] = useState<string | null>(null)
   const [drag, setDrag] = useState<string | null>(null)
@@ -52,11 +55,7 @@ export function Subtasks({ parent, all, onOpen, adding, onAddingChange }: Props)
     if (drag && position !== null) void store.update('items', drag, { position })
     endDrag()
   }
-  const toggle = (id: string) => {
-    const next = new Set(collapsed)
-    if (!next.delete(id)) next.add(id)
-    setCollapsed(next)
-  }
+  const toggle = (id: string) => setCollapsedIds(toggleIn(collapsedIds, id))
   const render = (id: string, depth: number) =>
     depth > 12
       ? []

@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react'
-import { useContainers, useEntries, useItems, useNow } from '../app'
+import { useContainers, useEntries, useItems, useNow, usePersisted } from '../app'
+import { toggleIn } from '../lib/persist'
 import { toCsv } from '../lib/csv'
 import { formatClock, toLocalInput } from '../lib/format'
 import {
@@ -65,7 +66,7 @@ function ReportCard({
   data: Parameters<typeof buildReport>[0]
 }) {
   const [tab, setTab] = useState<'overall' | 'project'>('overall')
-  const [open, setOpen] = useState<string | null>(null)
+  const [open, setOpen] = usePersisted<string | null>(`block.reports.open.${title}`, null)
   /* eslint-disable-next-line react-hooks/exhaustive-deps */
   const tree = useMemo(() => buildReport(data, range, now), [data, range.from, range.to, now])
   const total = tree.reduce((a, n) => a + n.trackedMs, 0)
@@ -171,7 +172,8 @@ export function Reports() {
   const [kind, setKind] = useState<Kind>('week')
   const [anchor, setAnchor] = useState(() => Date.now())
   const [custom, setCustom] = useState<Range>(() => rangeFor('week', Date.now()))
-  const [expanded, setExpanded] = useState<Set<string>>(new Set())
+  const [expandedIds, setExpandedIds] = usePersisted<string[]>('block.reports.expanded', [])
+  const expanded = useMemo(() => new Set(expandedIds), [expandedIds])
 
   const range = kind === 'custom' ? custom : rangeFor(kind, anchor)
   const tree = useMemo(
@@ -196,11 +198,7 @@ export function Reports() {
     else d.setFullYear(d.getFullYear() + dir)
     setAnchor(d.getTime())
   }
-  const toggle = (id: string) => {
-    const n = new Set(expanded)
-    if (!n.delete(id)) n.add(id)
-    setExpanded(n)
-  }
+  const toggle = (id: string) => setExpandedIds(toggleIn(expandedIds, id))
   const exportCsv = () => {
     const out = [
       ['Level', 'Type', 'Name', 'Tracked (min)', 'Planned (min)', 'Share of parent (%)'],

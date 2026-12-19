@@ -1,4 +1,5 @@
 import { useMemo, useState, type ReactNode } from 'react'
+import { locationKey, toggleIn } from '../lib/persist'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db } from '../data/db'
 import { useContainers, useEntries, useItems, useNow, usePersisted, useStatusColors } from '../app'
@@ -106,9 +107,16 @@ export function ListView({ selected, onOpen }: Props) {
   const defs = useLiveQuery(() => db.field_defs.toArray(), [], [])
   const locations = useLiveQuery(() => db.field_locations.toArray(), [], [])
   const [showClosed, setShowClosed] = usePersisted('block.list.showClosed', false)
-  const [folded, setFolded] = usePersisted<string[]>('block.list.folded', ['cancelled', 'complete'])
-  const [openTrees, setOpenTrees] = useState<Set<string>>(new Set())
-  const [expandAll, setExpandAll] = usePersisted('block.list.expanded', true)
+  const [folded, setFolded] = usePersisted<string[]>(locationKey('block.list.folded', selected), [
+    'cancelled',
+    'complete',
+  ])
+  // Task rows whose subtasks differ from the expand all default, kept per location.
+  const [toggledTrees, setToggledTrees] = usePersisted<string[]>(
+    locationKey('block.list.trees', selected),
+    [],
+  )
+  const [expandAll, setExpandAll] = usePersisted(locationKey('block.list.expanded', selected), true)
   const [adding, setAdding] = useState<Status | null>(null)
   const [name, setName] = useState('')
   const running = runningEntries(entries)
@@ -197,15 +205,9 @@ export function ListView({ selected, onOpen }: Props) {
     ...groups,
   ].sort((a, b) => order(a.status) - order(b.status))
 
-  const toggleFold = (k: string) =>
-    setFolded(folded.includes(k) ? folded.filter((f) => f !== k) : [...folded, k])
-  const treeOpen = (id: string) => (expandAll ? !openTrees.has(id) : openTrees.has(id))
-  const toggleTree = (id: string) => {
-    const next = new Set(openTrees)
-    if (next.has(id)) next.delete(id)
-    else next.add(id)
-    setOpenTrees(next)
-  }
+  const toggleFold = (k: string) => setFolded(toggleIn(folded, k))
+  const treeOpen = (id: string) => toggledTrees.includes(id) !== expandAll
+  const toggleTree = (id: string) => setToggledTrees(toggleIn(toggledTrees, id))
   const cols = columns.length + 4
 
   const row = (n: ListNode, depth: number): ReactNode[] => {
@@ -292,7 +294,7 @@ export function ListView({ selected, onOpen }: Props) {
           aria-pressed={expandAll}
           onClick={() => {
             setExpandAll(!expandAll)
-            setOpenTrees(new Set())
+            setToggledTrees([])
           }}
         >
           <SubtaskIcon size={13} /> {expandAll ? 'Expanded' : 'Collapsed'}

@@ -10,7 +10,7 @@ import {
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db } from '../data/db'
 import { store } from '../data/store'
-import { useContainers, useNow, useStatusColors } from '../app'
+import { useContainers, useNow, usePersisted, useStatusColors } from '../app'
 import { formatClock, formatDuration, fromLocalInput, toLocalInput } from '../lib/format'
 import { containerPath } from '../lib/tree'
 import { relevantDefs } from '../lib/fields'
@@ -98,7 +98,7 @@ export function TaskPanel({ itemId, onClose, onOpen }: Props) {
   const [full, setFull] = useState(false)
   const [addingSub, setAddingSub] = useState(false)
   const [preview, setPreview] = useState(true)
-  const [fieldsOpen, setFieldsOpen] = useState(true)
+  const [fieldsOpen, setFieldsOpen] = usePersisted('block.panel.fieldsOpen', true)
   const [managing, setManaging] = useState(false)
   const [comment, setComment] = useState('')
   const data = useLiveQuery(async () => {
