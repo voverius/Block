@@ -84,18 +84,6 @@ export function applyChange(i: Schedulable, ev: Change, old: Span): Dates {
   }
 }
 
-/** Dates for an item dropped from a list onto the grid or the all day row. */
-export function scheduleRange(i: Schedulable, at: number, allDay: boolean): Dates {
-  if (allDay) {
-    const start = dayStart(at)
-    return { start_at: start, due_at: addDays(start, 1) }
-  }
-  const own = i.start_at !== null && i.due_at !== null ? i.due_at - i.start_at : 0
-  const len = own >= QUARTER && own < 86_400_000 ? own : defaultLength(i)
-  const start = snap(at)
-  return { start_at: start, due_at: start + len }
-}
-
 export function fmtTime(ms: number, h24: boolean): string {
   const d = new Date(ms)
   const mm = String(d.getMinutes()).padStart(2, '0')

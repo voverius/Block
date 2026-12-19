@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { partitionTasks, searchAll, sortTasks } from './panel'
+import { searchAll } from './panel'
 import type { Container, Item } from './types'
 
 const it_ = (id: string, extra: Partial<Item> = {}): Item => ({
@@ -35,53 +35,6 @@ const ct = (id: string, name: string, parent: string | null = null, extra = {}):
   updated_at: 1,
   deleted_at: null,
   ...extra,
-})
-
-describe('partitionTasks', () => {
-  const now = 1000
-  const items = [
-    it_('none'),
-    it_('done', { status: 'complete' }),
-    it_('late', { start_at: 100, due_at: 500 }),
-    it_('lateDone', { due_at: 500, status: 'complete' }),
-    it_('future', { start_at: 2000, due_at: 3000 }),
-    it_('arch', { archived: 1 }),
-    it_('del', { deleted_at: 3 }),
-    it_('other', { container_id: 'zz' }),
-  ]
-  it('splits unscheduled (closed included) from open overdue', () => {
-    const p = partitionTasks(items, new Set(['l']), now)
-    expect(p.unscheduled.map((i) => i.id).sort()).toEqual(['done', 'none'])
-    expect(p.overdue.map((i) => i.id)).toEqual(['late'])
-  })
-  it('treats a null scope as everything live', () => {
-    const p = partitionTasks(items, null, now)
-    expect(p.unscheduled.map((i) => i.id)).toContain('other')
-  })
-})
-
-describe('sortTasks', () => {
-  const list = [
-    it_('b', { name: 'Bravo', status: 'complete', created_at: 3 }),
-    it_('a', { name: 'alpha', status: 'todo', created_at: 2 }),
-    it_('c', { name: 'Charlie', status: 'in_progress', created_at: 1 }),
-  ]
-  it('sorts by status order then name', () => {
-    expect(sortTasks(list, 'status', 'asc').map((i) => i.id)).toEqual(['a', 'c', 'b'])
-    expect(sortTasks(list, 'status', 'desc').map((i) => i.id)).toEqual(['b', 'c', 'a'])
-  })
-  it('sorts by name ignoring case and by creation', () => {
-    expect(sortTasks(list, 'name', 'asc').map((i) => i.id)).toEqual(['a', 'b', 'c'])
-    expect(sortTasks(list, 'created', 'desc').map((i) => i.id)).toEqual(['b', 'a', 'c'])
-  })
-  it('sorts by priority, urgent first and unset last', () => {
-    const p = [
-      it_('n', { priority: null }),
-      it_('low', { priority: 4 }),
-      it_('urg', { priority: 1 }),
-    ]
-    expect(sortTasks(p, 'priority', 'asc').map((i) => i.id)).toEqual(['urg', 'low', 'n'])
-  })
 })
 
 describe('searchAll', () => {

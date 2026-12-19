@@ -7,13 +7,13 @@ import { TrackTimePanel } from './TrackTimePanel'
 import { useNow, useSyncStatus } from '../app'
 import { formatClock } from '../lib/format'
 import { remainingLabel } from '../lib/timer'
-import { CloudAlert, CloudCheck, CloudOff, Play, RefreshCw, Square, Timer } from './icons'
+import { CloudAlert, CloudCheck, CloudOff, RefreshCw, Square, Timer } from './icons'
 
 /** Opens the Track Time panel from anywhere (menus, shortcuts). */
 export const openTrackTime = () => window.dispatchEvent(new Event('block:track-time'))
 
-/** Top bar timer: the Track Time icon, or a live chip while a timer runs. */
-export function TimerChip({ onOpen }: { onOpen: (id: string) => void }) {
+/** Floating timer button: the Track Time icon, or the elapsed time while a timer runs. */
+export function TimerFab({ onOpen }: { onOpen: (id: string) => void }) {
   const [panel, setPanel] = useState(false)
   const run = useLiveQuery(
     async () => {
@@ -41,53 +41,35 @@ export function TimerChip({ onOpen }: { onOpen: (id: string) => void }) {
   const left = run?.item ? remainingLabel(run.item, now) : null
   return (
     <span className="timer-anchor">
-      {run ? (
-        <span className="timer-chip running" role="status">
+      {run && (
+        <span className="fab-meta">
           <button
-            className="tc-name"
+            className="fab-name"
+            title="Open the timed task"
             onClick={() => (run.item ? onOpen(run.item.id) : setPanel(true))}
           >
             {run.item?.name ?? 'Timer'}
           </button>
-          <button className="tc-time" aria-label="Open Track Time" onClick={() => setPanel(!panel)}>
-            {elapsed}
-          </button>
           {left && <span className={`tc-left${left.endsWith('over') ? ' over' : ''}`}>{left}</span>}
-          <button
-            className="tc-btn stop"
-            aria-label="Stop timer"
-            title="Stop timer"
-            onClick={() => void tracking.stopTimer()}
-          >
-            <Square size={8} fill="currentColor" />
-          </button>
         </span>
-      ) : panel ? (
-        <span className="timer-chip">
-          <button
-            className="tc-time idle"
-            aria-label="Close Track Time"
-            onClick={() => setPanel(false)}
-          >
-            0:00:00
-          </button>
-          <button
-            className="tc-btn"
-            aria-label="Start timer"
-            title="Start timer"
-            onClick={() => void tracking.startTimer(null)}
-          >
-            <Play size={9} fill="currentColor" />
-          </button>
-        </span>
-      ) : (
+      )}
+      <button
+        className={`timer-fab${run ? ' running' : ''}`}
+        aria-label={run ? `Timer running ${elapsed}. Open Track Time` : 'Track Time'}
+        title={run ? 'Open Track Time' : 'Track Time'}
+        aria-expanded={panel}
+        onClick={() => setPanel(!panel)}
+      >
+        {run ? <span className="fab-time">{elapsed}</span> : <Timer size={22} />}
+      </button>
+      {run && (
         <button
-          className="tb-icon"
-          aria-label="Track Time"
-          title="Track Time"
-          onClick={() => setPanel(true)}
+          className="fab-stop"
+          aria-label="Stop timer"
+          title="Stop timer"
+          onClick={() => void tracking.stopTimer()}
         >
-          <Timer size={16} />
+          <Square size={9} fill="currentColor" />
         </button>
       )}
       {panel && <TrackTimePanel onClose={() => setPanel(false)} />}
@@ -96,7 +78,13 @@ export function TimerChip({ onOpen }: { onOpen: (id: string) => void }) {
   )
 }
 
-export function SyncIndicator() {
+export function SyncIndicator({
+  onClick,
+  showText = false,
+}: {
+  onClick?: () => void
+  showText?: boolean
+}) {
   const s = useSyncStatus()
   const text =
     s.state === 'offline'
@@ -118,14 +106,14 @@ export function SyncIndicator() {
           ? RefreshCw
           : CloudCheck
   return (
-    <span
+    <button
       className={`sync ${kind}`}
       title={s.error ? `${text}: ${s.error}` : text}
-      role="status"
-      aria-label={text}
+      aria-label={`${text}. Open sync settings`}
+      onClick={onClick}
     >
       <Icon size={16} />
-      {kind !== 'ok' && <span className="sync-text">{text}</span>}
-    </span>
+      {showText && kind !== 'ok' && <span className="sync-text">{text}</span>}
+    </button>
   )
 }

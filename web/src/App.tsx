@@ -1,14 +1,14 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import { useContainers, useIsMobile, usePersisted } from './app'
 import { CalendarView } from './ui/CalendarView'
-import { Globals, openPalette } from './ui/Globals'
+import { Globals } from './ui/Globals'
 import { ListView } from './ui/ListView'
 import { Reports } from './ui/Reports'
 import { Settings } from './ui/Settings'
 import { Sidebar, SpaceAvatar } from './ui/Sidebar'
 import { TaskPanel } from './ui/TaskPanel'
 import { Tooltips } from './ui/Tooltip'
-import { SyncIndicator, TimerChip } from './ui/TopBar'
+import { SyncIndicator, TimerFab } from './ui/TimerFab'
 import { useTimerShortcuts } from './lib/timerShortcuts'
 import { useReminderScheduler } from './lib/useReminders'
 import { containerPath } from './lib/tree'
@@ -16,14 +16,11 @@ import {
   CalendarDays,
   CalendarTile,
   ChartColumn,
-  ChevronDown,
   Folder,
   House,
   ListChecks,
   Menu,
-  Search,
   Settings as Gear,
-  SquarePen,
 } from './ui/icons'
 
 type View = 'calendar' | 'list' | 'reports' | 'settings'
@@ -32,12 +29,6 @@ const TABS: [View, string, ReactNode][] = [
   ['list', 'List', <ListChecks key="l" size={16} />],
   ['reports', 'Time Reporting', <ChartColumn key="r" size={16} />],
 ]
-const PINS: [View, string, ReactNode][] = [
-  ['calendar', 'Time Blocking: Weekly', <CalendarDays key="c" size={14} />],
-  ['list', 'Tasks', <ListChecks key="l" size={14} />],
-  ['reports', 'Time Reporting', <ChartColumn key="r" size={14} />],
-]
-
 export function App() {
   const mobile = useIsMobile()
   const [view, setView] = usePersisted<View>('block.view', 'calendar')
@@ -79,79 +70,17 @@ export function App() {
 
   return (
     <div className="app">
-      <header className="topbar">
-        <div className="tb-row">
-          <div className="tb-left">
-            {mobile ? (
-              <button className="tb-icon" aria-label="Open sidebar" onClick={() => setDrawer(true)}>
-                <Menu size={16} />
-              </button>
-            ) : (
-              <button
-                className="ws-switch"
-                aria-label="Toggle sidebar"
-                title="Toggle sidebar"
-                onClick={toggleSidebar}
-              >
-                <span className="ws-logo" aria-hidden>
-                  B
-                </span>
-                <ChevronDown size={14} className="ws-chev" />
-              </button>
-            )}
-            <button
-              className="tb-icon"
-              aria-label="Calendar"
-              title="Calendar"
-              onClick={() => setView('calendar')}
-            >
-              <CalendarDays size={16} />
-            </button>
-          </div>
-          <button className="search-pill" onClick={openPalette} aria-label="Search (Ctrl K)">
-            <Search size={14} />
-            <span>Search</span>
-            <kbd>Ctrl K</kbd>
-          </button>
-          <div className="tb-right">
-            <button
-              className="tb-icon"
-              aria-label="Create task"
-              title="Create task"
-              onClick={() => window.dispatchEvent(new Event('block:create-task'))}
-            >
-              <SquarePen size={16} />
-            </button>
-            <TimerChip onOpen={setOpenId} />
-            <SyncIndicator />
-            <button
-              className={`avatar-btn${view === 'settings' ? ' on' : ''}`}
-              aria-label="Settings"
-              title="Settings"
-              onClick={() => setView('settings')}
-            >
-              N
-            </button>
-          </div>
-        </div>
-        {!mobile && (
-          <nav className="pins" aria-label="Pinned">
-            {PINS.map(([v, label, icon]) => (
-              <button
-                key={label}
-                className={`pin${view === v ? ' on' : ''}`}
-                onClick={() => setView(v)}
-              >
-                {icon}
-                <span>{label}</span>
-              </button>
-            ))}
-          </nav>
-        )}
-      </header>
       <div className="frame">
         {!mobile && (
           <nav className="rail" aria-label="Apps">
+            <button
+              className="rail-btn"
+              aria-label="Toggle sidebar"
+              title="Toggle sidebar"
+              onClick={toggleSidebar}
+            >
+              <Menu size={18} />
+            </button>
             <button
               className={`rail-btn${view !== 'settings' ? ' home' : ''}`}
               aria-label="Home"
@@ -177,6 +106,7 @@ export function App() {
               <ChartColumn size={18} />
             </button>
             <span className="spacer" />
+            <SyncIndicator onClick={() => setView('settings')} />
             <button
               className={`rail-btn${view === 'settings' ? ' on' : ''}`}
               aria-label="Settings"
@@ -197,7 +127,12 @@ export function App() {
             </>
           )}
           <main className="content">
-            <LocationHeader selected={selected} />
+            <LocationHeader
+              selected={selected}
+              mobile={mobile}
+              onMenu={() => setDrawer(true)}
+              onSettings={() => setView('settings')}
+            />
             <div className="tabs" role="tablist">
               {TABS.map(([v, l, icon]) => (
                 <button
@@ -239,6 +174,7 @@ export function App() {
         onToggleSidebar={toggleSidebar}
         onNotice={setNotice}
       />
+      <TimerFab onOpen={setOpenId} />
       {notice && (
         <div className="toast" role="alert">
           {notice}
@@ -249,7 +185,17 @@ export function App() {
   )
 }
 
-function LocationHeader({ selected }: { selected: string | null }) {
+function LocationHeader({
+  selected,
+  mobile,
+  onMenu,
+  onSettings,
+}: {
+  selected: string | null
+  mobile: boolean
+  onMenu: () => void
+  onSettings: () => void
+}) {
   const containers = useContainers()
   const path = selected
     ? containerPath(containers, selected)
@@ -258,6 +204,11 @@ function LocationHeader({ selected }: { selected: string | null }) {
     : []
   return (
     <div className="loc-head">
+      {mobile && (
+        <button className="loc-btn loc-menu" aria-label="Open sidebar" onClick={onMenu}>
+          <Menu size={16} />
+        </button>
+      )}
       <nav className="loc-crumbs" aria-label="Location">
         {path.length === 0 && <span className="loc-name">All Tasks</span>}
         {path.map((c, i) => (
@@ -278,6 +229,14 @@ function LocationHeader({ selected }: { selected: string | null }) {
           </span>
         ))}
       </nav>
+      {mobile && (
+        <div className="loc-tools">
+          <SyncIndicator onClick={onSettings} />
+          <button className="loc-btn" aria-label="Settings" title="Settings" onClick={onSettings}>
+            <Gear size={16} />
+          </button>
+        </div>
+      )}
     </div>
   )
 }

@@ -25,7 +25,6 @@ export {
   Maximize2,
   Minimize2,
   Mic,
-  PanelRightClose,
   PanelRightOpen,
   Pause,
   Pencil,

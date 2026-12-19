@@ -8,12 +8,10 @@ import {
   fmtTime,
   isClosed,
   itemSpan,
-  scheduleRange,
   scrollTimeFor,
   snap,
 } from './calendar'
 
-const H = 3_600_000
 const M = 60_000
 const at = (d: number, h: number, m = 0) => new Date(2026, 11, d, h, m).getTime()
 
@@ -103,35 +101,6 @@ describe('applyChange', () => {
       start_at: null,
       due_at: at(7, 15),
     })
-  })
-})
-
-describe('scheduleRange', () => {
-  it('uses the estimate, then one hour, for unscheduled items', () => {
-    const base = { start_at: null, due_at: null }
-    expect(scheduleRange({ ...base, time_estimate_ms: 2 * H }, at(1, 9, 5), false)).toEqual({
-      start_at: at(1, 9),
-      due_at: at(1, 11),
-    })
-    expect(scheduleRange({ ...base, time_estimate_ms: 5 * M }, at(1, 9), false).due_at).toBe(
-      at(1, 10),
-    )
-    expect(scheduleRange({ ...base, time_estimate_ms: null }, at(1, 9), false).due_at).toBe(
-      at(1, 10),
-    )
-  })
-  it('keeps the length of an overdue block', () => {
-    const r = scheduleRange(
-      { start_at: at(1, 9), due_at: at(1, 9, 30), time_estimate_ms: null },
-      at(3, 14),
-      false,
-    )
-    expect(r).toEqual({ start_at: at(3, 14), due_at: at(3, 14, 30) })
-  })
-  it('schedules a whole day on the all day row', () => {
-    expect(
-      scheduleRange({ start_at: null, due_at: null, time_estimate_ms: null }, at(4, 13), true),
-    ).toEqual({ start_at: at(4, 0), due_at: at(5, 0) })
   })
 })
 

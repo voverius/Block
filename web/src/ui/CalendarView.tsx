@@ -15,7 +15,6 @@ import {
   fmtTime,
   isClosed,
   itemSpan,
-  scheduleRange,
   scrollTimeFor,
 } from '../lib/calendar'
 import { blockColors, statusColor } from '../lib/colors'
@@ -26,7 +25,6 @@ import type { Status } from '../lib/types'
 import { ContextMenu, type MenuItem } from './ContextMenu'
 import { useItemMenu } from './ItemMenu'
 import { QuickCreate, type Range } from './QuickCreate'
-import { Unscheduled } from './Unscheduled'
 import { useGhosts } from '../lib/useGhosts'
 import { filterCount, matchesFilters, NO_FILTERS, type ViewFilters } from '../lib/filters'
 import { FilterMenu } from './FilterMenu'
@@ -595,7 +593,6 @@ export function CalendarView({ selected, onOpen, onNotice, onCreated, onClearSco
             selectMinDistance={4}
             editable
             eventResizableFromStart
-            droppable
             dayHeaderContent={(a) =>
               a.view.type === 'dayGridMonth' ? (
                 a.text
@@ -660,35 +657,10 @@ export function CalendarView({ selected, onOpen, onNotice, onCreated, onClearSco
             eventDrop={(c) => changed(c.event.id, c.event, 'Moved task')}
             eventResize={(c) => changed(c.event.id, c.event, 'Resized task')}
             eventDragStart={() => setDragging(true)}
-            eventDragStop={(info) => {
-              setDragging(false)
-              const panel = document.querySelector('.unsched')?.getBoundingClientRect()
-              const { clientX: x, clientY: y } = info.jsEvent
-              if (
-                panel &&
-                x >= panel.left &&
-                x <= panel.right &&
-                y >= panel.top &&
-                y <= panel.bottom
-              ) {
-                void actions.unschedule(info.event.id)
-              }
-            }}
-            drop={(d) => {
-              const id = d.draggedEl.dataset.itemId
-              const item = id ? byIdRef.current.get(id) : undefined
-              if (id && item) {
-                void actions.setDates(
-                  id,
-                  scheduleRange(item, d.date.getTime(), d.allDay),
-                  'Scheduled task',
-                )
-              }
-            }}
+            eventDragStop={() => setDragging(false)}
           />
         </div>
       </div>
-      <Unscheduled selected={selected} onOpen={onOpen} filters={filters} />
       {create && (
         <QuickCreate
           x={create.x}

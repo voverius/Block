@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db } from '../data/db'
 import { tracking } from '../data/tracking'
@@ -158,11 +158,6 @@ export function TrackTimePanel({ onClose }: { onClose: () => void }) {
   const [editId, setEditId] = useState<string | null>(null)
 
   const box = useRef<HTMLElement>(null)
-  const [pos, setPos] = useState<{ top: number; right: number } | null>(null)
-  useLayoutEffect(() => {
-    const a = box.current?.parentElement?.getBoundingClientRect()
-    if (a) setPos({ top: a.bottom + 11, right: Math.max(8, window.innerWidth - a.right - 40) })
-  }, [])
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape' || document.querySelector('.overlay')) return
@@ -192,13 +187,7 @@ export function TrackTimePanel({ onClose }: { onClose: () => void }) {
 
   return (
     <>
-      <aside
-        ref={box}
-        className="tt-panel"
-        role="dialog"
-        aria-label="Track Time"
-        style={pos ?? { visibility: 'hidden' }}
-      >
+      <aside ref={box} className="tt-panel" role="dialog" aria-label="Track Time">
         <GoalBar total={todayTotal} goal={goal} onGoal={setGoal} />
         {running && <RunningTimer key={running.id} entry={running} now={now} />}
         <EntryForm
