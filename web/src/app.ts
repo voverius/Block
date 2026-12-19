@@ -4,6 +4,7 @@ import { db } from './data/db'
 import { store } from './data/store'
 import { createSync, type SyncStatus } from './data/sync'
 import { readStored, writeStored } from './lib/persist'
+import { shownState } from './lib/syncAlert'
 import { makeStatusColors } from './lib/statusColors'
 
 let status: SyncStatus = { state: 'idle', pending: 0, lastSync: null }
@@ -39,7 +40,11 @@ export function useSyncStatus(): SyncStatus {
       window.removeEventListener('offline', down)
     }
   }, [])
-  return { ...s, pending, state: !online ? 'offline' : s.state }
+  return {
+    ...s,
+    pending,
+    state: !online ? 'offline' : (shownState(s.state, pending) as SyncStatus['state']),
+  }
 }
 
 /** Current time, re-rendering every `ms` while active. */

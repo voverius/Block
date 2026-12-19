@@ -319,3 +319,37 @@ describe('timer through the store', () => {
     expect((await db.time_entries.where('item_id').equals(b.id).first())?.duration_ms).toBe(5000)
   })
 })
+
+describe('draining the outbox', () => {
+  it('sends edits made while a run is in flight before it settles', async () => {
+    const c = await space()
+    let edited = false
+    server.state.onPost = async () => {
+      if (edited) return
+      edited = true
+      clock = 2000
+      await store.update('containers', c.id, { name: 'Edited mid-run' })
+    }
+    const out = await sync.sync()
+    expect(out).toMatchObject({ state: 'synced', pending: 0 })
+    expect(await db.outbox.count()).toBe(0)
+    expect(server.state.posts).toHaveLength(2)
+  })
+  it('does not hang on a request that never answers, and retries after', async () => {
+    await space()
+    let hang = true
+    const slow = (async (url: string, init?: RequestInit) => {
+      if (hang)
+        return new Promise<Response>((_, rej) =>
+          init?.signal?.addEventListener('abort', () => rej(new DOMException('x', 'AbortError'))),
+        )
+      return server.fetchFn(url, init)
+    }) as unknown as typeof fetch
+    const s2 = createSync({ db, fetch: slow, now: () => clock, timeoutMs: 20, retryMs: 10 })
+    const first = await s2.sync()
+    expect(first).toMatchObject({ state: 'offline', error: 'Timed out', pending: 1 })
+    hang = false
+    await new Promise((r) => setTimeout(r, 120))
+    expect(s2.status()).toMatchObject({ state: 'synced', pending: 0 })
+  })
+})

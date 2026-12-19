@@ -3,8 +3,7 @@ export type Action =
   | 'palette'
   | 'help'
   | 'undo'
-  | 'toggle-sidebar'
-  | 'clear-scope'
+  | 'toggle-explorer'
   | 'go-calendar'
   | 'go-list'
   | 'cal-day'
@@ -38,7 +37,6 @@ const PLAIN: Record<string, Action> = {
   '.': 'cal-today',
   c: 'go-calendar',
   l: 'go-list',
-  '-': 'clear-scope',
   '?': 'help',
 }
 
@@ -49,7 +47,7 @@ export function resolveShortcut(e: KeyInfo): Action | null {
     if (key === 'k') return 'palette'
     if (e.editable) return null
     if (key === 'z' && !e.shift) return 'undo'
-    if (key === '\\') return 'toggle-sidebar'
+    if (key === '\\') return 'toggle-explorer'
     return null
   }
   if (e.editable || e.alt || mod) return null
@@ -72,10 +70,21 @@ export function createBus() {
 /** Calendar actions travel over this bus from the global key handler to the calendar. */
 export const calendarBus = createBus()
 
+/** Whether typing into `el` edits text: a field, a select or an editable element. */
+export const isEditable = (el: Element | null | undefined): boolean =>
+  !!el &&
+  ((el as HTMLElement).isContentEditable ||
+    ['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName) ||
+    !!el.closest?.('[contenteditable=""], [contenteditable="true"]'))
+
+/**
+ * The key event as the shortcut table reads it. A key counts as typing when its target or the
+ * focused element is editable, so single-key shortcuts never fire while a field has focus.
+ */
 export const keyInfo = (e: KeyboardEvent): KeyInfo => {
-  const t = e.target as HTMLElement | null
-  const editable =
-    !!t && (t.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(t.tagName))
+  const t = e.target as Element | null
+  const active = typeof document === 'undefined' ? null : document.activeElement
+  const editable = isEditable(t) || isEditable(active)
   return {
     key: e.key,
     ctrl: e.ctrlKey,
@@ -99,13 +108,11 @@ export const SHORTCUT_HELP: [string, string][] = [
   ['.', 'Jump to today'],
   ['C', 'Calendar view'],
   ['L', 'List view'],
-  ['-', 'Clear sidebar scope'],
   ['Ctrl Z', 'Undo move, resize, delete'],
-  ['Ctrl \\', 'Show or hide sidebar'],
+  ['Ctrl \\', 'Show or hide the spaces explorer'],
   ['Esc', 'Close'],
   ['Shift S', 'Task: status'],
   ['Shift D', 'Task: dates'],
-  ['Shift L', 'Task: tags'],
   ['Shift T', 'Task: add subtask'],
   ['Shift .', 'Task: start or stop timer'],
   ['Ctrl Shift Up / Down', 'Task: previous or next task'],

@@ -57,3 +57,28 @@ describe('isoDate', () => {
     expect(isoDate(new Date(2026, 0, 5).getTime())).toBe('2026-01-05')
   })
 })
+
+import { formatHoursExact, formatLabourHours, formatMoney, formatMoneyExact } from './format'
+
+describe('money and labour hours', () => {
+  it('formats whole euros with en grouping and no cents', () => {
+    expect(formatMoney(1519000)).toBe('€15,190')
+    expect(formatMoney(123450)).toBe('€1,235')
+    expect(formatMoney(0)).toBe('€0')
+    expect(formatMoney(-500)).toBe('-€5')
+    expect(formatMoney(-20)).toBe('€0')
+    expect(formatMoney(10000, 'USD')).toBe('USD 100')
+  })
+  it('keeps the cents in the exact style only when there are any', () => {
+    expect(formatMoneyExact(123450)).toBe('€1,234.50')
+    expect(formatMoneyExact(627200)).toBe('€6,272')
+  })
+  it('formats whole labour hours and exact durations', () => {
+    expect(formatLabourHours(31)).toBe('31h')
+    expect(formatLabourHours(1746)).toBe('1,746h')
+    expect(formatLabourHours(30.5)).toBe('30.5h')
+    expect(formatLabourHours(0)).toBe('0h')
+    expect(formatHoursExact(30.79)).toBe('30h 47m')
+    expect(formatHoursExact(40.5)).toBe('40h 30m')
+  })
+})

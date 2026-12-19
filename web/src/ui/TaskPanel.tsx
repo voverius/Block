@@ -1,87 +1,92 @@
-import {
-  Suspense,
-  lazy,
-  useEffect,
-  useMemo,
-  useState,
-  type ComponentType,
-  type ReactNode,
-} from 'react'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db } from '../data/db'
 import { store } from '../data/store'
+import { useSettings } from '../data/settings'
 import { useContainers, useNow, usePersisted, useStatusColors } from '../app'
-import { formatClock, formatDuration, fromLocalInput, toLocalInput } from '../lib/format'
-import { containerPath } from '../lib/tree'
+import { containerKind, containerPath } from '../lib/tree'
+import { rowsForPath } from '../lib/status'
+import { statusNameOf } from '../lib/views'
+import { dropStatus } from '../lib/listDnd'
 import { relevantDefs } from '../lib/fields'
 import { linksOf } from '../lib/links'
-import { formatEstimate, parseEstimate } from '../lib/estimate'
 import { renderMarkdown } from '../lib/markdown'
-import { isClosed } from '../lib/status'
 import { toggleTaskTimer } from '../lib/timerShortcuts'
-import { remainingLabel, trackedMs } from '../lib/timer'
-import type { Item, TimeEntry } from '../lib/types'
+import type { Item } from '../lib/types'
 import { Checklist } from './Checklist'
 import { AddLine } from './AddLine'
 import { DatePicker } from './DatePicker'
 import { Draft } from './Draft'
+import { inSlash, type SlashConfig } from './SlashField'
+import { makeActions } from '../data/actions'
+import type { SlashId } from '../lib/slash'
 import { FieldEditor } from './FieldEditor'
 import { FieldManager } from './FieldManager'
 import { Modal } from './Modal'
+import { openReminders } from './ReminderDialog'
+import { Popover } from './Popover'
+import { RecurrenceEditor } from './RecurrenceEditor'
+import { SeriesSection, SeriesSuggestionRow } from './SeriesSuggestion'
+import { ListPick, ParentPick, noteRecentList } from './SlashPickers'
+import { tracking } from '../data/tracking'
 import { StatusPicker } from './StatusPicker'
 import { Subtasks } from './Subtasks'
-import { TagPicker, tagStyle } from './TagPicker'
-import { isTouch, withKeys } from '../lib/touch'
-import { Popover } from './Popover'
+import { TimeEntries, TrackTime } from './TimeEntries'
+import { withKeys } from '../lib/touch'
+import { formatRoute, router } from '../lib/route'
+import { copyText } from '../lib/copy'
 import { SpaceAvatar } from './Sidebar'
 import {
-  ChevronDown,
-  ChevronUp,
-  CircleUser,
-  Clock,
-  Folder,
-  Hourglass,
-  ListChecks,
-  Maximize2,
-  Minimize2,
-  Play,
-  PriorityFlag,
-  PRIORITIES,
-  priorityInfo,
-  SquareCheckBig,
-  Square,
-  StatusIcon,
-  SubtaskIcon,
-  Tag,
-  Timer,
-  X,
+  Bell,
   Calendar,
   Caret,
-  Plus,
-  Paperclip,
-  Sigma,
-  Repeat,
+  ChevronDown,
+  ChevronUp,
   CircleDot,
+  Copy,
+  Ellipsis,
+  Folder,
+  FolderInput,
+  ListChecks,
+  Paperclip,
+  Link,
+  Plus,
+  Repeat,
+  SquareCheckBig,
+  StatusIcon,
+  SubtaskIcon,
+  Timer,
+  Trash2,
+  X,
 } from './icons'
 
-// Optional components owned by other areas: rendered only when their file exists.
-const named = <P,>(mods: Record<string, () => Promise<Record<string, unknown>>>, key: string) => {
-  const load = Object.values(mods)[0]
-  return load ? lazy(() => load().then((m) => ({ default: m[key] as ComponentType<P> }))) : null
-}
-const RecurrenceEditor = named<{ itemId: string; onDone?: () => void }>(
-  import.meta.glob('./RecurrenceEditor.tsx') as Record<
-    string,
-    () => Promise<Record<string, unknown>>
-  >,
-  'RecurrenceEditor',
-)
-const TimeEntries = named<{ itemId: string }>(
-  import.meta.glob('./TimeEntries.tsx') as Record<string, () => Promise<Record<string, unknown>>>,
-  'TimeEntries',
-)
+type Pop = 'status' | 'date' | 'track' | 'move' | 'menu' | 'parent' | null
 
-type Pop = 'status' | 'date' | 'tag' | 'priority' | null
+const actions = makeActions(store)
+const TASK_IDS: SlashId[] = [
+  'move',
+  'status',
+  'due',
+  'start',
+  'today',
+  'closed',
+  'subtask',
+  'block',
+  'waiting',
+  'checklist',
+]
+const DESC_IDS: SlashId[] = [
+  ...TASK_IDS.filter((i) => i !== 'checklist'),
+  'h1',
+  'h2',
+  'h3',
+  'bullets',
+  'numbered',
+  'checkbox',
+  'quote',
+  'code',
+  'divider',
+]
 
 const live = <T extends { deleted_at: number | null }>(rows: T[]) =>
   rows.filter((r) => r.deleted_at === null)
@@ -90,78 +95,83 @@ interface Props {
   itemId: string
   onClose: () => void
   onOpen: (id: string) => void
+  /** Opens a space, folder or list (the breadcrumb segments); plain text when absent. */
+  onNavigate?: (containerId: string) => void
 }
 
-export function TaskPanel({ itemId, onClose, onOpen }: Props) {
+/**
+ * The task view: a ~720px modal on desktop, a full-screen sheet with a sticky header on phones.
+ * One column: parent link, title, Status / Dates / Track time, fields, description, subtasks,
+ * checklists and time entries.
+ */
+export function TaskPanel({ itemId, onClose, onOpen, onNavigate }: Props) {
   const containers = live(useContainers())
   const statusColors = useStatusColors()
+  const settings = useSettings()
   const [pop, setPop] = useState<Pop>(null)
-  const [full, setFull] = useState(false)
   const [addingSub, setAddingSub] = useState(false)
+  const [newList, setNewList] = useState<string | null>(null)
   const [preview, setPreview] = useState(true)
   const [fieldsOpen, setFieldsOpen] = usePersisted('block.panel.fieldsOpen', true)
   const [managing, setManaging] = useState(false)
-  const [comment, setComment] = useState('')
   const data = useLiveQuery(async () => {
     const item = await db.items.get(itemId)
     if (!item) return null
     const all = live(await db.items.toArray())
-    const [entries, links, tags, lists, listItems, defs, values, comments, atts, locations, deps] =
-      await Promise.all([
-        db.time_entries.where('item_id').equals(itemId).toArray(),
-        db.item_tags.where('item_id').equals(itemId).toArray(),
-        db.tags.toArray(),
-        db.checklists.where('item_id').equals(itemId).toArray(),
-        db.checklist_items.toArray(),
-        db.field_defs.toArray(),
-        db.field_values.where('item_id').equals(itemId).toArray(),
-        db.comments.where('item_id').equals(itemId).toArray(),
-        db.attachments.where('item_id').equals(itemId).toArray(),
-        db.field_locations.toArray(),
-        Promise.all([
-          db.item_links.where('item_id').equals(itemId).toArray(),
-          db.item_links.where('other_item_id').equals(itemId).toArray(),
-        ]).then(([a, b]) => [...a, ...b]),
-      ])
+    const [lists, listItems, defs, values, atts, locations, deps, statuses] = await Promise.all([
+      db.checklists.where('item_id').equals(itemId).toArray(),
+      db.checklist_items.toArray(),
+      db.field_defs.toArray(),
+      db.field_values.where('item_id').equals(itemId).toArray(),
+      db.attachments.where('item_id').equals(itemId).toArray(),
+      db.field_locations.toArray(),
+      Promise.all([
+        db.item_links.where('item_id').equals(itemId).toArray(),
+        db.item_links.where('other_item_id').equals(itemId).toArray(),
+      ]).then(([a, b]) => [...a, ...b]),
+      db.statuses.toArray(),
+    ])
     const siblings = await db.items.where('container_id').equals(item.container_id).primaryKeys()
     const used = await db.field_values.where('item_id').anyOf(siblings).toArray()
     const usedInList = new Set(used.filter((v) => v.deleted_at === null).map((v) => v.field_def_id))
     return {
       item,
       all,
-      entries,
-      links,
-      tags,
       lists,
       listItems,
       defs,
       values,
-      comments,
       atts,
       locations,
       deps,
       usedInList,
+      statuses,
     }
   }, [itemId])
-  const running = useLiveQuery(
-    async () =>
-      (await db.time_entries.toArray()).filter((e) => e.end_at === null && e.deleted_at === null),
-    [],
-    [],
-  )
-  const now = useNow(1000, running.length > 0)
+  const series = useLiveQuery(() => tracking.recurrenceOf(itemId), [itemId])
+  const [copied, setCopied] = useState<'ok' | 'failed' | null>(null)
+  const listId = data?.item.container_id
+  useEffect(() => {
+    if (listId) noteRecentList(listId)
+  }, [listId])
+  // Re-render each minute so "Today" and relative dates stay right while the view is open.
+  const now = useNow(60_000)
 
   const item = data?.item
   const all = data?.all
-  const isRunning = !!item && running.some((e) => e.item_id === item.id)
-  // Prev/next walk the tasks of the same container in list order.
+  // Prev/next walk the task's siblings (same list and parent) in list order.
   const neighbours = useMemo(() => {
     if (!item || !all) return { prev: null as Item | null, next: null as Item | null }
     const sibs = all
-      .filter((i) => i.container_id === item.container_id && !i.parent_item_id)
+      .filter(
+        (i) =>
+          i.container_id === item.container_id &&
+          i.parent_item_id === item.parent_item_id &&
+          !i.archived,
+      )
       .sort((a, b) => a.position - b.position)
     const at = sibs.findIndex((i) => i.id === item.id)
-    return { prev: sibs[at - 1] ?? null, next: sibs[at + 1] ?? null }
+    return { prev: at > 0 ? sibs[at - 1]! : null, next: sibs[at + 1] ?? null }
   }, [item, all])
 
   useEffect(() => {
@@ -187,7 +197,7 @@ export function TaskPanel({ itemId, onClose, onOpen }: Props) {
       }
       if (e.code === 'KeyS') open('status')
       else if (e.code === 'KeyD') open('date')
-      else if (e.code === 'KeyL') open('tag')
+      else if (e.code === 'KeyM') open('move')
       else if (e.code === 'KeyT') {
         claim()
         setAddingSub(true)
@@ -208,716 +218,455 @@ export function TaskPanel({ itemId, onClose, onOpen }: Props) {
       </Modal>
     )
   }
-  const { entries, links, tags, lists, listItems, defs, values, comments, atts, usedInList } = data
-  const { locations, deps } = data
+  const { lists, listItems, defs, values, atts, usedInList, locations, deps, statuses } = data
   const taskLinks = linksOf(deps, item.id)
-  const path = containerPath(containers, item.container_id).map((id) => ({
-    id,
-    name: containers.find((c) => c.id === id)?.name ?? '?',
-  }))
   const update = (patch: Partial<Item>) => store.update('items', item.id, patch)
-  const blocked = new Set([item.id])
-  for (let grew = true; grew;) {
-    grew = false
-    for (const i of all) {
-      if (i.parent_item_id && blocked.has(i.parent_item_id) && !blocked.has(i.id)) {
-        blocked.add(i.id)
-        grew = true
-      }
-    }
-  }
   const parent = all.find((i) => i.id === item.parent_item_id)
-  const scope = new Set([item.container_id, ...containerPath(containers, item.container_id)])
+  const slash = (ids: SlashId[], extra?: Partial<SlashConfig>): SlashConfig => ({
+    ids,
+    dates: { start_at: item.start_at, due_at: item.due_at },
+    excludeTask: item.id,
+    containerId: item.container_id,
+    onApply: (a) =>
+      a.kind === 'subtask' ? setAddingSub(true) : void actions.applySlash(item.id, a),
+    ...extra,
+  })
+  const pathIds = containerPath(containers, item.container_id)
+  const statusRows = rowsForPath(statuses, pathIds)
+  const pickStatus = (id: string, name: string) =>
+    void actions.setNamedStatus([id], dropStatus(name, statusRows))
+  const scope = new Set([item.container_id, ...pathIds])
   const ownValues = new Set(live(values).map((v) => v.field_def_id))
   const myDefs = relevantDefs(live(defs), scope, ownValues, usedInList, locations)
   const valueOf = (defId: string) =>
     values.find((v) => v.field_def_id === defId && v.deleted_at === null)?.value
   const shownDefs = [...myDefs].sort((a, b) => a.name.localeCompare(b.name))
-  const tagById = new Map(live(tags).map((t) => [t.id, t]))
-  const attached = new Set(live(links).map((l) => l.tag_id))
-  const itemTags = [...attached].map((id) => tagById.get(id)).filter((t) => !!t)
-  const left = remainingLabel(item, now)
-  const tracked = trackedMs(entries, now)
   const desc = item.description_md ?? item.description ?? ''
-  const hist = [
-    ...live(comments).map((c) => ({ id: c.id, at: c.created_at, who: c.author, text: c.text })),
-  ].sort((a, b) => a.at - b.at)
-  const remaining = item.time_estimate_ms === null ? null : item.time_estimate_ms - tracked
-  const pathRows = path.map((p) => containers.find((c) => c.id === p.id)).filter((c) => !!c)
+  const pathRows = pathIds.map((id) => containers.find((c) => c.id === id)).filter((c) => !!c)
   const space = pathRows[0]
   const pick = (p: Exclude<Pop, null>) => ({
     open: pop === p,
     onOpenChange: (o: boolean) => setPop(o ? p : null),
   })
+  const close = () => setPop(null)
 
   const prop = (icon: ReactNode, name: string, body: ReactNode) => (
-    <div className="prop">
-      <span className="prop-name">
+    <div className="tp-prop">
+      <span className="tp-label">
         {icon}
         {name}
       </span>
-      <span className="prop-val">{body}</span>
+      <span className="tp-val">{body}</span>
     </div>
   )
-  const empty = <span className="empty">Empty</span>
+  const menuRow = (icon: ReactNode, label: string, run: () => void, danger = false) => (
+    <button
+      type="button"
+      role="menuitem"
+      className={`pop-row${danger ? ' red' : ''}`}
+      onClick={run}
+    >
+      {icon}
+      {label}
+    </button>
+  )
 
   return (
-    <Modal title={item.name} onClose={onClose} wide full={full}>
-      <div className="panel">
-        <header className="panel-head">
-          <button
-            className="hbtn"
-            aria-label="Previous task"
-            disabled={!neighbours.prev}
-            title={withKeys('Previous task', 'Ctrl+Shift+Up')}
-            onClick={() => neighbours.prev && onOpen(neighbours.prev.id)}
-          >
-            <ChevronUp size={16} />
-          </button>
-          <button
-            className="hbtn"
-            aria-label="Next task"
-            disabled={!neighbours.next}
-            title={withKeys('Next task', 'Ctrl+Shift+Down')}
-            onClick={() => neighbours.next && onOpen(neighbours.next.id)}
-          >
-            <ChevronDown size={16} />
-          </button>
-          <nav className="crumbs" aria-label="Location">
-            {pathRows.map((c, i) => (
-              <span key={c.id} className="crumb">
-                {i > 0 && <span className="crumb-sep">/</span>}
-                {i === 0 ? (
-                  <SpaceAvatar space={c} size={16} />
-                ) : c.source_kind === 'folder' ? (
-                  <Folder size={14} />
-                ) : (
-                  <ListChecks size={14} style={{ color: space?.color ?? undefined }} />
-                )}
-                <span>{c.name}</span>
-              </span>
-            ))}
-          </nav>
-          <span className="spacer" />
-          <button
-            className="hbtn"
-            aria-label={full ? 'Collapse task' : 'Expand task'}
-            aria-pressed={full}
-            title={full ? 'Exit full screen' : 'Full screen'}
-            onClick={() => setFull(!full)}
-          >
-            {full ? <Minimize2 size={15} /> : <Maximize2 size={15} />}
-          </button>
-          <button className="hbtn" aria-label="Close" title="Close (Esc)" onClick={onClose}>
-            <X size={18} />
-          </button>
-        </header>
-
-        <div className="panel-body">
-          <div className="panel-main">
-            <div className="panel-col">
-              <div className="type-row">
-                <span className="type-chip">
-                  <StatusIcon status="todo" size={12} /> Task
-                </span>
-              </div>
-              {parent && (
-                <button className="parent-link" onClick={() => onOpen(parent.id)}>
-                  <span className="muted">Subtask of</span>
-                  <StatusIcon
-                    status={parent.status}
-                    color={statusColors.colorOf(parent)}
-                    size={12}
-                  />
-                  <span>{parent.name}</span>
-                </button>
-              )}
-              <div className="title-row">
-                {item.parent_item_id && <SubtaskIcon size={18} className="title-sub" />}
-                <Draft
-                  className="title-input"
-                  label="Name"
-                  value={item.name}
-                  onCommit={(v) => v.trim() && void update({ name: v.trim() })}
-                />
-              </div>
-
-              <div className="prop-grid">
-                <div className="prop-col">
-                  {prop(
-                    <CircleDot size={15} className="pi" />,
-                    'Status',
-                    <StatusPicker
-                      status={item.status}
-                      palette={statusColors.paletteOf(item.container_id)}
-                      color={statusColors.colorOf(item)}
-                      {...pick('status')}
-                      onChange={(s) => void store.setStatus(item.id, s)}
-                    />,
-                  )}
-                  {prop(
-                    <Calendar size={15} className="pi" />,
-                    'Dates',
-                    <>
-                      <DatePicker
-                        value={{ start_at: item.start_at, due_at: item.due_at }}
-                        now={now}
-                        {...pick('date')}
-                        onChange={(p) => void update(p)}
-                        recurrence={
-                          RecurrenceEditor
-                            ? (done) => (
-                                <Suspense fallback={null}>
-                                  <RecurrenceEditor itemId={item.id} onDone={done} />
-                                </Suspense>
-                              )
-                            : undefined
-                        }
-                      />
-                      {left && (
-                        <span className={`left${left.endsWith('over') ? ' over' : ''}`}>
-                          {left}
-                        </span>
-                      )}
-                    </>,
-                  )}
-                  {prop(
-                    <Hourglass size={15} className="pi" />,
-                    'Time estimate',
-                    <EstimateInput
-                      ms={item.time_estimate_ms}
-                      onCommit={(ms) => void update({ time_estimate_ms: ms })}
-                    />,
-                  )}
-                  {prop(
-                    <Clock size={15} className="pi" />,
-                    'Time remaining',
-                    remaining === null ? (
-                      empty
-                    ) : (
-                      <span className={remaining < 0 ? 'red' : ''}>
-                        {remaining < 0
-                          ? `${formatDuration(-remaining)} over`
-                          : formatDuration(remaining)}
-                      </span>
-                    ),
-                  )}
-                </div>
-                <div className="prop-col">
-                  {prop(
-                    <CircleUser size={15} className="pi" />,
-                    'Assignees',
-                    <span className="assignee">
-                      <span className="me">N</span>Me
-                    </span>,
-                  )}
-                  {prop(
-                    <PriorityFlag priority={null} size={15} className="pi" />,
-                    'Priority',
-                    <PriorityPicker
-                      value={item.priority ?? null}
-                      {...pick('priority')}
-                      onChange={(v) => void update({ priority: v })}
-                    />,
-                  )}
-                  {prop(
-                    <Timer size={15} className="pi" />,
-                    'Track time',
-                    <button
-                      className={`track${isRunning ? ' on' : ''}`}
-                      title="Start or stop (Shift+.)"
-                      onClick={() =>
-                        void (isRunning ? store.stopTimer() : store.startTimer(item.id))
-                      }
-                    >
-                      {isRunning ? (
-                        <Square size={9} fill="currentColor" />
-                      ) : (
-                        <Play size={9} fill="currentColor" />
-                      )}
-                      <span>
-                        {isRunning ? 'Stop' : tracked > 0 ? formatDuration(tracked) : 'Start'}
-                      </span>
-                    </button>,
-                  )}
-                  {prop(
-                    <Tag size={15} className="pi" />,
-                    'Tags',
-                    <span className="chips">
-                      {itemTags.map((t) => (
-                        <span key={t.id} className="chip" style={tagStyle(t)}>
-                          {t.name}
-                          <button
-                            className="icon-btn"
-                            aria-label={`Remove tag ${t.name}`}
-                            onClick={() => void store.removeTag(item.id, t.id)}
-                          >
-                            <X size={11} />
-                          </button>
-                        </span>
-                      ))}
-                      <TagPicker
-                        itemId={item.id}
-                        tags={live(tags)}
-                        attached={attached}
-                        {...pick('tag')}
-                      />
-                    </span>,
-                  )}
-                </div>
-              </div>
-
-              <section className="desc-block" aria-label="Description">
-                {preview ? (
-                  <div
-                    className={`md${desc ? '' : ' placeholder'}`}
-                    role="button"
-                    tabIndex={0}
-                    aria-label="Edit description"
-                    onClick={(e) => {
-                      if (!(e.target as HTMLElement).closest('a')) setPreview(false)
-                    }}
-                    onKeyDown={(e) => e.key === 'Enter' && setPreview(false)}
-                    dangerouslySetInnerHTML={{
-                      __html: desc ? renderMarkdown(desc) : '<p>Add description</p>',
-                    }}
-                  />
-                ) : (
-                  <Draft
-                    multiline
-                    autoFocus
-                    label="Description (markdown)"
-                    className="desc"
-                    placeholder="Write in markdown"
-                    value={desc}
-                    onCommit={(v) => {
-                      void update({ description_md: v })
-                      setPreview(true)
-                    }}
-                  />
-                )}
-              </section>
-
-              <section className="fields-block" aria-label="Fields">
-                <div className="block-head">
+    <Modal title={item.name} onClose={onClose} className="task-modal">
+      <header className="tp-head">
+        <button
+          className="hbtn"
+          aria-label="Previous task"
+          disabled={!neighbours.prev}
+          title={withKeys('Previous task', 'Ctrl+Shift+Up')}
+          onClick={() => neighbours.prev && onOpen(neighbours.prev.id)}
+        >
+          <ChevronUp size={16} />
+        </button>
+        <button
+          className="hbtn"
+          aria-label="Next task"
+          disabled={!neighbours.next}
+          title={withKeys('Next task', 'Ctrl+Shift+Down')}
+          onClick={() => neighbours.next && onOpen(neighbours.next.id)}
+        >
+          <ChevronDown size={16} />
+        </button>
+        <nav className="tp-crumbs" aria-label="Location">
+          {pathRows.map((c, i) => {
+            const kind = containerKind(
+              c,
+              containers.some((k) => k.parent_id === c.id),
+            )
+            const icon =
+              i === 0 ? (
+                <SpaceAvatar space={c} size={16} />
+              ) : kind === 'folder' ? (
+                <Folder size={14} />
+              ) : (
+                <ListChecks size={14} style={{ color: c.color ?? space?.color ?? undefined }} />
+              )
+            return (
+              <span key={c.id} className={`tp-crumb${i === pathRows.length - 1 ? ' cur' : ''}`}>
+                {i > 0 && <span className="tp-sep">/</span>}
+                {onNavigate ? (
                   <button
-                    className="block-toggle"
-                    aria-expanded={fieldsOpen}
-                    onClick={() => setFieldsOpen(!fieldsOpen)}
+                    className="tp-crumb-btn"
+                    title={`Open ${c.name}`}
+                    onClick={() => onNavigate(c.id)}
                   >
-                    <Caret open={fieldsOpen} size={9} /> Fields
+                    {icon}
+                    <span className="tp-crumb-name">{c.name}</span>
                   </button>
-                  <span className="spacer" />
-                  <button
-                    className="hbtn"
-                    aria-label="Manage fields"
-                    title="Manage fields"
-                    onClick={() => setManaging(true)}
-                  >
-                    <Plus size={15} />
-                  </button>
-                </div>
-                {fieldsOpen && (
-                  <div className="fields">
-                    {shownDefs.map((d) => (
-                      <FieldEditor
-                        key={d.id}
-                        def={d}
-                        value={valueOf(d.id)}
-                        onChange={(v) => void store.setFieldValue(item.id, d.id, v)}
-                      />
-                    ))}
-                    {shownDefs.length === 0 && (
-                      <p className="empty pad-l">No fields on this list.</p>
-                    )}
-                  </div>
-                )}
-              </section>
-              {managing && (
-                <FieldManager containerId={item.container_id} onClose={() => setManaging(false)} />
-              )}
-
-              <section className="action-block" aria-label="Subtasks">
-                <Subtasks
-                  parent={item}
-                  all={all}
-                  onOpen={onOpen}
-                  adding={addingSub}
-                  onAddingChange={setAddingSub}
-                />
-                {!addingSub && (
-                  <button className="action-row" onClick={() => setAddingSub(true)}>
-                    <SubtaskIcon size={15} /> Add subtask
-                  </button>
-                )}
-              </section>
-              {(
-                [
-                  ['Waiting on', taskLinks.waitingOn],
-                  ['Blocking', taskLinks.blocking],
-                  ['Linked tasks', taskLinks.linked],
-                ] as const
-              ).map(([title, ids]) => {
-                const tasks = ids.map((id) => all.find((i) => i.id === id)).filter((i) => !!i)
-                return (
-                  tasks.length > 0 && (
-                    <section key={title} className="action-block" aria-label={title}>
-                      <div className="muted small">{title}</div>
-                      <ul className="plain">
-                        {tasks.map((t) => (
-                          <li key={t.id}>
-                            <button className="link" onClick={() => onOpen(t.id)}>
-                              <StatusIcon
-                                status={t.status}
-                                color={statusColors.colorOf(t)}
-                                size={12}
-                              />{' '}
-                              {t.name}
-                            </button>
-                          </li>
-                        ))}
-                      </ul>
-                    </section>
-                  )
-                )
-              })}
-              <section className="action-block" aria-label="Checklists">
-                {live(lists)
-                  .sort((a, b) => a.position - b.position)
-                  .map((l) => (
-                    <Checklist
-                      key={l.id}
-                      id={l.id}
-                      name={l.name}
-                      items={live(listItems).filter((i) => i.checklist_id === l.id)}
-                    />
-                  ))}
-                <AddLine
-                  label="Create checklist"
-                  button="Add checklist"
-                  icon={<SquareCheckBig size={15} />}
-                  onAdd={(n) => store.createChecklist(item.id, n)}
-                />
-              </section>
-              <section className="action-block" aria-label="Time entries">
-                <div className="block-head">
-                  <span className="block-title">
-                    <Sigma size={15} /> Time tracked
-                  </span>
-                </div>
-                {TimeEntries ? (
-                  <Suspense fallback={null}>
-                    <TimeEntries itemId={item.id} />
-                  </Suspense>
                 ) : (
-                  <Entries itemId={item.id} entries={live(entries)} now={now} />
-                )}
-              </section>
-              {live(atts).length > 0 && (
-                <section className="action-block" aria-label="Attachments">
-                  <div className="block-head">
-                    <span className="block-title">
-                      <Paperclip size={15} /> Attachments
-                    </span>
-                  </div>
-                  <ul className="atts">
-                    {live(atts).map((a) => (
-                      <li key={a.id}>
-                        {a.url ? (
-                          <a href={a.url} target="_blank" rel="noreferrer">
-                            {a.title ?? a.url}
-                          </a>
-                        ) : (
-                          (a.title ?? 'Attachment')
-                        )}
-                      </li>
-                    ))}
-                  </ul>
-                </section>
-              )}
-              <details className="move">
-                <summary>
-                  <Repeat size={14} /> Move to another list or parent
-                </summary>
-                <div className="props">
-                  <label>
-                    List
-                    <select
-                      value={item.container_id}
-                      onChange={(e) => void update({ container_id: e.target.value })}
-                    >
-                      {containers.map((c) => (
-                        <option key={c.id} value={c.id}>
-                          {containerPath(containers, c.id)
-                            .map((id) => containers.find((x) => x.id === id)?.name)
-                            .join(' / ')}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                  <label>
-                    Parent task
-                    <select
-                      value={item.parent_item_id ?? ''}
-                      onChange={(e) => void update({ parent_item_id: e.target.value || null })}
-                    >
-                      <option value="">None</option>
-                      {all
-                        .filter((i) => i.container_id === item.container_id && !blocked.has(i.id))
-                        .map((i) => (
-                          <option key={i.id} value={i.id}>
-                            {i.name}
-                          </option>
-                        ))}
-                    </select>
-                  </label>
-                </div>
-              </details>
-            </div>
-          </div>
-
-          <aside className="panel-side" aria-label="Activity">
-            <header className="side-title">
-              <strong>Activity</strong>
-              <span className="muted">
-                Created{' '}
-                {new Date(item.created_at).toLocaleDateString('en-US', {
-                  month: 'short',
-                  day: 'numeric',
-                })}
-              </span>
-            </header>
-            <div className="feed">
-              {isClosed(item.status) && item.done_at && (
-                <p className="feed-row">
-                  <span>
-                    <b>You</b> closed this task
+                  <span className="tp-crumb-btn">
+                    {icon}
+                    <span className="tp-crumb-name">{c.name}</span>
                   </span>
-                  <time>{feedTime(item.done_at)}</time>
-                </p>
-              )}
-              {hist.map((c) => (
-                <div key={c.id} className="comment">
-                  <div className="comment-head">
-                    <span className="me">{(c.who ?? '?').slice(0, 1).toUpperCase()}</span>
-                    <b>{c.who ?? 'Unknown'}</b>
-                    <time>{feedTime(c.at)}</time>
-                  </div>
-                  <p>{c.text}</p>
-                </div>
-              ))}
-              {hist.length === 0 && !item.done_at && <p className="feed-empty">No activity yet.</p>}
-            </div>
-            <form
-              className="composer"
-              onSubmit={(e) => {
-                e.preventDefault()
-                void store.addComment(item.id, comment)
-                setComment('')
-              }}
+                )}
+              </span>
+            )
+          })}
+          <span className="tp-anchor">
+            <button
+              className="hbtn"
+              aria-label="Move task"
+              aria-haspopup="dialog"
+              aria-expanded={pop === 'move'}
+              title={withKeys('Move task', 'Shift+M')}
+              onClick={() => setPop(pop === 'move' ? null : 'move')}
             >
-              <textarea
-                aria-label="Write a comment"
-                placeholder="Write a comment..."
-                value={comment}
-                rows={2}
-                onChange={(e) => setComment(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' && (e.ctrlKey || e.metaKey))
-                    e.currentTarget.form?.requestSubmit()
+              <FolderInput size={15} />
+            </button>
+            {pop === 'move' && (
+              <ListPick
+                current={item.container_id}
+                onClose={close}
+                onPick={(id) => {
+                  close()
+                  const from = item.container_id
+                  void actions.moveItem(item.id, id).then(() => {
+                    // The address names the list the task sat in: follow it to the new one.
+                    if (router.current().locationId === from) {
+                      router.patch({ locationId: id, viewId: null })
+                    }
+                  })
                 }}
               />
-              <div className="composer-bar">
-                {!isTouch() && <span className="muted small">Ctrl+Enter to send</span>}
-                <button type="submit" className="btn save" disabled={!comment.trim()}>
-                  Comment
-                </button>
+            )}
+          </span>
+        </nav>
+        <span className="tp-anchor">
+          <button
+            className="hbtn"
+            aria-label="Task actions"
+            aria-haspopup="menu"
+            aria-expanded={pop === 'menu'}
+            onClick={() => setPop(pop === 'menu' ? null : 'menu')}
+          >
+            <Ellipsis size={16} />
+          </button>
+          {pop === 'menu' && (
+            <Popover label="Task actions" className="tp-menu" onClose={close}>
+              <div role="menu">
+                {menuRow(
+                  <Link size={15} />,
+                  copied === 'ok' ? 'Copied!' : copied === 'failed' ? "Couldn't copy" : 'Copy link',
+                  () => {
+                    const url = `${location.origin}${location.pathname}${formatRoute({
+                      dest: 'folders',
+                      kind: 'list',
+                      locationId: item.container_id,
+                      taskId: item.id,
+                    })}`
+                    void copyText(url).then((ok) => {
+                      setCopied(ok ? 'ok' : 'failed')
+                      setTimeout(() => {
+                        setCopied(null)
+                        close()
+                      }, 900)
+                    })
+                  },
+                )}
+                {menuRow(<Bell size={15} />, 'Remind me…', () => {
+                  close()
+                  openReminders(item.id)
+                })}
+                {menuRow(<FolderInput size={15} />, 'Move to…', () => setPop('move'))}
+                {menuRow(<SubtaskIcon size={15} />, 'Change parent…', () => setPop('parent'))}
+                {menuRow(<Copy size={15} />, 'Duplicate', () => {
+                  close()
+                  void actions.duplicateItem(item.id).then((c) => c && onOpen(c.id))
+                })}
+                {menuRow(
+                  <Trash2 size={15} />,
+                  'Delete',
+                  () => {
+                    close()
+                    void actions.deleteItem(item.id).then(onClose)
+                  },
+                  true,
+                )}
               </div>
-            </form>
-          </aside>
-        </div>
-      </div>
-    </Modal>
-  )
-}
-
-const feedTime = (ms: number) => {
-  const d = new Date(ms)
-  const today = new Date().toDateString() === d.toDateString()
-  return today
-    ? d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })
-    : d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
-}
-
-function PriorityPicker({
-  value,
-  onChange,
-  open,
-  onOpenChange,
-}: {
-  value: number | null
-  onChange: (v: number | null) => void
-  open: boolean
-  onOpenChange: (o: boolean) => void
-}) {
-  const info = priorityInfo(value)
-  return (
-    <span className="date-picker">
-      <button
-        type="button"
-        className="prop-btn"
-        aria-haspopup="listbox"
-        aria-expanded={open}
-        aria-label={`Priority: ${info?.label ?? 'none'}`}
-        onClick={() => onOpenChange(!open)}
-      >
-        {info ? (
-          <>
-            <PriorityFlag priority={value} size={14} /> {info.label}
-          </>
-        ) : (
-          <span className="empty">Empty</span>
-        )}
-      </button>
-      {open && (
-        <Popover label="Choose priority" onClose={() => onOpenChange(false)}>
-          <div role="listbox" aria-label="Priority">
-            {PRIORITIES.map((p) => (
-              <button
-                key={p.value}
-                type="button"
-                className="pop-row"
-                role="option"
-                aria-selected={p.value === value}
-                onClick={() => {
-                  onChange(p.value)
-                  onOpenChange(false)
-                }}
-              >
-                <PriorityFlag priority={p.value} size={14} /> {p.label}
-              </button>
-            ))}
-            <button
-              type="button"
-              className="pop-row"
-              role="option"
-              aria-selected={value === null}
-              onClick={() => {
-                onChange(null)
-                onOpenChange(false)
+            </Popover>
+          )}
+          {pop === 'parent' && (
+            <ParentPick
+              itemId={item.id}
+              onClose={close}
+              onPick={(id) => {
+                close()
+                void actions.setParent(item.id, id)
               }}
+            />
+          )}
+        </span>
+        <button className="hbtn" aria-label="Close" title="Close (Esc)" onClick={onClose}>
+          <X size={18} />
+        </button>
+      </header>
+
+      <div className="tp-body">
+        {parent && (
+          <button className="tp-parent" onClick={() => onOpen(parent.id)}>
+            <span className="muted">Subtask of</span>
+            <StatusIcon status={parent.status} color={statusColors.colorOf(parent)} size={12} />
+            <span className="tp-parent-name">{parent.name}</span>
+          </button>
+        )}
+        <Draft
+          wrap
+          className="tp-title"
+          label="Name"
+          value={item.name}
+          slash={slash(TASK_IDS)}
+          onCommit={(v) => {
+            const name = v.replace(/\s*\n\s*/g, ' ').trim()
+            if (name) void actions.renameItem(item.id, name)
+          }}
+        />
+
+        <div className="tp-props">
+          {prop(
+            <CircleDot size={14} />,
+            'Status',
+            <StatusPicker
+              status={item.status}
+              rows={statusRows}
+              name={statusNameOf(item, statusRows)}
+              palette={statusColors.paletteOf(item.container_id)}
+              color={statusColors.colorOf(item)}
+              {...pick('status')}
+              onChange={(_, name) => pickStatus(item.id, name)}
+            />,
+          )}
+          {prop(
+            <Calendar size={14} />,
+            'Dates',
+            <>
+              <DatePicker
+                value={{ start_at: item.start_at, due_at: item.due_at }}
+                now={now}
+                timeFormat={settings.timeFormat}
+                weekStart={settings.weekStart}
+                {...pick('date')}
+                onChange={(p) => void update(p)}
+                recurrence={(done) => <RecurrenceEditor itemId={item.id} onDone={done} />}
+                extra={<SeriesSuggestionRow itemId={item.id} />}
+              />
+              {series && (
+                <span className="tp-repeat" title="Repeats" aria-label="Repeats">
+                  <Repeat size={14} />
+                </span>
+              )}
+            </>,
+          )}
+          {prop(
+            <Timer size={14} />,
+            'Track time',
+            <TrackTime itemId={item.id} {...pick('track')} />,
+          )}
+        </div>
+
+        <SeriesSection itemId={item.id} onOpen={onOpen} />
+
+        <section className="tp-section" aria-label="Fields">
+          <div className="tp-section-head">
+            <button
+              className="tp-toggle"
+              aria-expanded={fieldsOpen}
+              onClick={() => setFieldsOpen(!fieldsOpen)}
             >
-              <X size={14} /> Clear
+              <Caret open={fieldsOpen} size={8} />
+              <h3>Fields</h3>
+            </button>
+            <span className="spacer" />
+            <button
+              className="hbtn"
+              aria-label="Manage fields"
+              title="Manage fields"
+              onClick={() => setManaging(true)}
+            >
+              <Plus size={15} />
             </button>
           </div>
-        </Popover>
-      )}
-    </span>
-  )
-}
+          {fieldsOpen && (
+            <div className="tp-fields">
+              {shownDefs.map((d) => (
+                <FieldEditor
+                  key={d.id}
+                  def={d}
+                  value={valueOf(d.id)}
+                  onChange={(v) => void store.setFieldValue(item.id, d.id, v)}
+                />
+              ))}
+              {shownDefs.length === 0 && <p className="tp-none">No fields on this list.</p>}
+            </div>
+          )}
+        </section>
+        {managing && (
+          <FieldManager containerId={item.container_id} onClose={() => setManaging(false)} />
+        )}
 
-function EstimateInput({
-  ms,
-  onCommit,
-}: {
-  ms: number | null
-  onCommit: (ms: number | null) => void
-}) {
-  const [bad, setBad] = useState(false)
-  return (
-    <Draft
-      label="Time estimate"
-      className={bad ? 'invalid' : ''}
-      placeholder="Empty"
-      value={formatEstimate(ms)}
-      onCommit={(v) => {
-        const parsed = parseEstimate(v)
-        setBad(parsed === undefined)
-        if (parsed !== undefined) onCommit(parsed)
-      }}
-    />
-  )
-}
+        <section className="tp-section" aria-label="Description">
+          <div className="tp-section-head">
+            <h3>Description</h3>
+          </div>
+          {preview ? (
+            <div
+              className={`md tp-desc${desc ? '' : ' placeholder'}`}
+              role="button"
+              tabIndex={0}
+              aria-label="Edit description"
+              onClick={(e) => {
+                const link = (e.target as HTMLElement).closest<HTMLElement>('a')
+                if (link?.dataset.task) {
+                  e.preventDefault()
+                  onOpen(link.dataset.task)
+                } else if (!link) setPreview(false)
+              }}
+              onKeyDown={(e) => e.key === 'Enter' && setPreview(false)}
+              dangerouslySetInnerHTML={{
+                __html: desc ? renderMarkdown(desc) : '<p>Add description</p>',
+              }}
+            />
+          ) : (
+            <div
+              onBlur={(e) => {
+                const to = e.relatedTarget
+                if (!inSlash(to) && !(to instanceof Node && e.currentTarget.contains(to))) {
+                  setPreview(true)
+                }
+              }}
+            >
+              <Draft
+                multiline
+                autoFocus
+                label="Description (markdown)"
+                className="desc"
+                placeholder="Write in markdown, / for commands, @@ for tasks"
+                value={desc}
+                slash={slash(DESC_IDS, { mentions: true, markdown: true })}
+                onCommit={(v) => {
+                  void update({ description_md: v })
+                  setPreview(true)
+                }}
+              />
+            </div>
+          )}
+        </section>
 
-function Entries({ itemId, entries, now }: { itemId: string; entries: TimeEntry[]; now: number }) {
-  const [start, setStart] = useState(() => toLocalInput(Date.now() - 3_600_000))
-  const [end, setEnd] = useState(() => toLocalInput(Date.now()))
-  const s = fromLocalInput(start)
-  const e = fromLocalInput(end)
-  const valid = s !== null && e !== null && e > s
-  const total = trackedMs(entries, now)
-  return (
-    <div>
-      <p className="muted small">Total tracked {formatDuration(total)}</p>
-      <table className="entries">
-        <tbody>
-          {[...entries]
-            .sort((a, b) => b.start_at - a.start_at)
-            .map((x) => (
-              <tr key={x.id}>
-                <td>
-                  <Draft
-                    type="datetime-local"
-                    label="Entry start"
-                    value={toLocalInput(x.start_at)}
-                    onCommit={(v) => {
-                      const t = fromLocalInput(v)
-                      if (t !== null) void store.editEntry(x.id, t, x.end_at)
-                    }}
-                  />
-                </td>
-                <td>
-                  {x.end_at === null ? (
-                    <em className="running">running {formatClock(now - x.start_at)}</em>
-                  ) : (
-                    <Draft
-                      type="datetime-local"
-                      label="Entry end"
-                      value={toLocalInput(x.end_at)}
-                      onCommit={(v) => {
-                        const t = fromLocalInput(v)
-                        if (t !== null && t > x.start_at) void store.editEntry(x.id, x.start_at, t)
-                      }}
-                    />
-                  )}
-                </td>
-                <td className="num">{formatDuration((x.end_at ?? now) - x.start_at)}</td>
-                <td>
-                  <button
-                    className="icon-btn"
-                    aria-label="Delete time entry"
-                    onClick={() => void store.remove('time_entries', x.id)}
-                  >
-                    <X size={13} />
-                  </button>
-                </td>
-              </tr>
+        <Subtasks
+          parent={item}
+          statusRows={statusRows}
+          onStatus={pickStatus}
+          all={all}
+          onOpen={(id) => router.openTask(id, true)}
+          adding={addingSub}
+          onAddingChange={setAddingSub}
+          now={now}
+          timeFormat={settings.timeFormat}
+        />
+
+        {(
+          [
+            ['Waiting on', taskLinks.waitingOn],
+            ['Blocking', taskLinks.blocking],
+            ['Linked tasks', taskLinks.linked],
+          ] as const
+        ).map(([title, ids]) => {
+          const tasks = ids.map((id) => all.find((i) => i.id === id)).filter((i) => !!i)
+          return (
+            tasks.length > 0 && (
+              <section key={title} className="tp-section" aria-label={title}>
+                <div className="tp-section-head">
+                  <h3>{title}</h3>
+                </div>
+                <ul>
+                  {tasks.map((t) => (
+                    <li key={t.id}>
+                      <button className="tp-link-row" onClick={() => onOpen(t.id)}>
+                        <StatusIcon status={t.status} color={statusColors.colorOf(t)} size={13} />
+                        <span>{t.name}</span>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            )
+          )
+        })}
+
+        <section className="tp-section" aria-label="Checklists">
+          {live(lists).length > 0 && (
+            <div className="tp-section-head">
+              <h3>Checklists</h3>
+            </div>
+          )}
+          {live(lists)
+            .sort((a, b) => a.position - b.position)
+            .map((l) => (
+              <Checklist
+                key={l.id}
+                id={l.id}
+                name={l.name}
+                items={live(listItems).filter((i) => i.checklist_id === l.id)}
+                focusAdd={l.id === newList}
+              />
             ))}
-        </tbody>
-      </table>
-      <form
-        className="addline"
-        onSubmit={(ev) => {
-          ev.preventDefault()
-          if (valid) void store.addManualEntry(itemId, s, e)
-        }}
-      >
-        <input
-          type="datetime-local"
-          aria-label="New entry start"
-          value={start}
-          onChange={(ev) => setStart(ev.target.value)}
-        />
-        <input
-          type="datetime-local"
-          aria-label="New entry end"
-          value={end}
-          onChange={(ev) => setEnd(ev.target.value)}
-        />
-        <button className="btn" type="submit" disabled={!valid}>
-          Add time
-        </button>
-      </form>
-    </div>
+          <AddLine
+            label="Create checklist"
+            button="Add checklist"
+            icon={<SquareCheckBig size={14} />}
+            onAdd={(n) => store.createChecklist(item.id, n).then(setNewList)}
+          />
+        </section>
+
+        <TimeEntries itemId={item.id} />
+
+        {live(atts).length > 0 && (
+          <section className="tp-section" aria-label="Attachments">
+            <div className="tp-section-head">
+              <h3>
+                <Paperclip size={14} /> Attachments
+              </h3>
+            </div>
+            <ul className="atts">
+              {live(atts).map((a) => (
+                <li key={a.id}>
+                  {a.url ? (
+                    <a href={a.url} target="_blank" rel="noreferrer">
+                      {a.title ?? a.url}
+                    </a>
+                  ) : (
+                    (a.title ?? 'Attachment')
+                  )}
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+      </div>
+    </Modal>
   )
 }

@@ -1,7 +1,9 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
 import { useContainers, useItems } from '../app'
 import { calendarBus, keyInfo, resolveShortcut, SHORTCUT_HELP, type Action } from '../lib/shortcuts'
-import { searchAll } from '../lib/panel'
+import { rankMatches } from '../lib/match'
+import { HIT_GROUPS, searchAll, type HitGroup } from '../lib/panel'
+import { Folder, Layers, ListTodo, Search, SquareCheckBig } from './icons'
 import { isTouch } from '../lib/touch'
 import { undoStack } from '../lib/undo'
 import { useEscape } from './ContextMenu'
@@ -9,11 +11,11 @@ import { QuickCreate } from './QuickCreate'
 
 interface Props {
   view: string
-  onView: (v: 'home' | 'calendar' | 'list' | 'reports' | 'settings') => void
+  onView: (v: 'home' | 'calendar' | 'list' | 'reports' | 'budget' | 'settings') => void
   selected: string | null
-  onSelect: (id: string | null) => void
+  onSelect: (id: string) => void
   onOpen: (itemId: string) => void
-  onToggleSidebar: () => void
+  onToggleExplorer: () => void
   onNotice: (msg: string) => void
 }
 
@@ -71,11 +73,8 @@ export function Globals(p: Props) {
           setToast(label ? { text: `Undid: ${label}`, undo: false } : null)
           break
         }
-        case 'toggle-sidebar':
-          cur.onToggleSidebar()
-          break
-        case 'clear-scope':
-          cur.onSelect(null)
+        case 'toggle-explorer':
+          cur.onToggleExplorer()
           break
         case 'go-calendar':
           cur.onView('calendar')
@@ -126,6 +125,7 @@ export function Globals(p: Props) {
               }}
             >
               Undo
+              {!isTouch() && <kbd className="toast-kbd">Ctrl Z</kbd>}
             </button>
           )}
         </div>
@@ -138,6 +138,21 @@ interface Cmd {
   label: string
   hint?: string
   run: () => void
+}
+
+interface Row extends Cmd {
+  section: string
+  icon?: HitGroup
+  detail?: string
+  count?: number
+}
+
+function PalIcon({ kind }: { kind?: HitGroup }) {
+  if (kind === 'Lists') return <ListTodo size={14} />
+  if (kind === 'Folders') return <Folder size={14} />
+  if (kind === 'Spaces') return <Layers size={14} />
+  if (kind === 'Tasks') return <SquareCheckBig size={14} />
+  return <Search size={14} />
 }
 
 function Palette({
@@ -158,9 +173,10 @@ function Palette({
 
   const cmds = useMemo<Cmd[]>(
     () => [
-      { label: 'Go to Home', run: () => onView('home') },
       { label: 'Go to Calendar', hint: 'C', run: () => onView('calendar') },
-      { label: 'Go to List', hint: 'L', run: () => onView('list') },
+      { label: 'Go to Today', run: () => onView('home') },
+      { label: 'Go to Folders', hint: 'L', run: () => onView('list') },
+      { label: 'Go to Budget', run: () => onView('budget') },
       { label: 'Go to Reports', run: () => onView('reports') },
       { label: 'Go to Settings', run: () => onView('settings') },
       {
@@ -202,18 +218,25 @@ function Palette({
 
   const rows = useMemo(() => {
     const words = q.toLowerCase().split(/\s+/).filter(Boolean)
-    const cm = words.length
-      ? cmds.filter((c) => words.every((w) => c.label.toLowerCase().includes(w)))
-      : []
-    const hits = searchAll(q, items, containers).map<Cmd & { kind: string }>((h) => ({
-      kind: h.kind,
+    const commands = (list: Cmd[]): Row[] => list.map((c) => ({ ...c, section: 'Commands' }))
+    if (!words.length) return commands(cmds)
+    const hits = searchAll(q, items, containers).map<Row>((h) => ({
+      section: h.group,
+      icon: h.group,
       label: h.label,
       hint: h.hint,
+      detail: h.detail,
+      count: h.count,
       run: () => (h.kind === 'item' ? onOpen(h.id) : onSelect(h.id)),
     }))
-    const all: (Cmd & { kind?: string })[] = [...hits.slice(0, 20), ...cm]
-    return words.length ? all : cmds.map((c) => ({ ...c, kind: 'command' }))
+    const ordered = HIT_GROUPS.flatMap((g) => hits.filter((h) => h.section === g).slice(0, 8))
+    return [...ordered, ...commands(rankMatches(q, cmds, (c) => c.label))]
   }, [q, items, containers, cmds, onOpen, onSelect])
+
+  const selRef = useRef<HTMLButtonElement>(null)
+  useEffect(() => {
+    selRef.current?.scrollIntoView({ block: 'nearest' })
+  }, [sel, rows])
 
   const go = (r: Cmd | undefined) => {
     if (r) {
@@ -245,23 +268,36 @@ function Palette({
             if (e.key === 'Enter') go(rows[sel])
           }}
         />
-        <ul role="listbox">
+        <ul role="listbox" aria-label="Results">
           {rows.map((r, i) => (
-            <li key={`${r.kind}${r.label}${i}`}>
-              <button
-                role="option"
-                aria-selected={i === sel}
-                className={`pal-row${i === sel ? ' on' : ''}`}
-                onMouseEnter={() => setSel(i)}
-                onClick={() => go(r)}
-              >
-                <span className="pal-kind">{r.kind ?? 'command'}</span>
-                <span className="pal-label">{r.label}</span>
-                {r.hint && (r.kind === 'item' || r.kind === 'container' || !isTouch()) && (
-                  <span className="muted small pal-hint">{r.hint}</span>
-                )}
-              </button>
-            </li>
+            <Fragment key={`${r.section}${r.label}${i}`}>
+              {r.section !== rows[i - 1]?.section && (
+                <li role="presentation" className="pal-head">
+                  {r.section}
+                </li>
+              )}
+              <li>
+                <button
+                  role="option"
+                  ref={i === sel ? selRef : undefined}
+                  aria-selected={i === sel}
+                  tabIndex={-1}
+                  className={`pal-row${i === sel ? ' on' : ''}`}
+                  onMouseMove={() => i !== sel && setSel(i)}
+                  onClick={() => go(r)}
+                >
+                  <span className="pal-ico" aria-hidden>
+                    <PalIcon kind={r.icon} />
+                  </span>
+                  <span className="pal-label">{r.label}</span>
+                  {r.count && r.count > 1 && <span className="pal-badge">{r.count}</span>}
+                  {r.detail && <span className="pal-detail">{r.detail}</span>}
+                  {r.hint && (r.icon || !isTouch()) && (
+                    <span className="muted small pal-hint">{r.hint}</span>
+                  )}
+                </button>
+              </li>
+            </Fragment>
           ))}
         </ul>
         {q.trim() && !rows.length && <p className="muted pad">No results</p>}

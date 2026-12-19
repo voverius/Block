@@ -115,17 +115,26 @@ export interface EntryTimes {
   end: number
 }
 
-/** Typed duration moves the end; a typed range sets both ends on the form's day. */
+/**
+ * Typed duration moves the end, or with `endAt` ends there and moves the start (a new entry ends
+ * now; an edited one keeps its end, like ClickUp). A typed range sets both ends on the form's day.
+ */
 export function applyEntryText(
   text: string,
   form: EntryTimes,
   dayStartMs: number,
   dayMs?: number,
+  endAt?: number,
 ): EntryTimes | null {
   const range = parseTimeRange(text)
   if (range) return rangeToTimes(range, dayStartMs)
-  const ms = parseDuration(text, dayMs)
-  return ms === null ? null : { start: form.start, end: form.start + ms }
+  // A bare number is hours, as in ClickUp's "Enter time" ("45" is 45h).
+  const ms = parseDuration(text, dayMs, 'hours')
+  if (ms === null) return null
+  // `endAt` (a new entry): the duration ends there, like ClickUp's "1h 30m" ending now.
+  return endAt === undefined
+    ? { start: form.start, end: form.start + ms }
+    : { start: endAt - ms, end: endAt }
 }
 
 export function remainingLabel(
@@ -178,4 +187,11 @@ export function trackedWithSubtasks(
       now,
     ),
   }
+}
+
+/** Scrolling down tucks the floating button away; scrolling up, or a moment of rest, brings it back. */
+export function nextTuck(tucked: boolean, dy: number): boolean {
+  if (dy > 4) return true
+  if (dy < -4) return false
+  return tucked
 }

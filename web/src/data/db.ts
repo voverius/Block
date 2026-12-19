@@ -37,6 +37,8 @@ export class BlockDB extends Dexie {
   declare field_locations: Tables['field_locations']
   declare views: Tables['views']
   declare report_cards: Tables['report_cards']
+  declare expenses: Tables['expenses']
+  declare budget_settings: Tables['budget_settings']
 
   constructor(name = 'block') {
     super(name)
@@ -69,6 +71,7 @@ export class BlockDB extends Dexie {
       views: 'id, location_id',
     })
     this.version(7).stores({ report_cards: 'id, position' })
+    this.version(8).stores({ expenses: 'id, date, parent_id', budget_settings: 'id' })
   }
 
   tbl<T extends TableName>(name: T): Table<TableMap[T]> {

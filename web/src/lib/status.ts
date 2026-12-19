@@ -93,3 +93,45 @@ export function statusPalette(rows: StatusRow[]): StatusPalette {
     complete: statusColorIn(rows, 'complete', null),
   }
 }
+
+/** A location's statuses in sequence, or the built-in ones when it has none. */
+function sequence(rows: StatusRow[]): StatusRow[] {
+  const live = rows.filter((r) => r.deleted_at === null)
+  if (live.length) return [...live].sort((a, b) => a.position - b.position)
+  return STATUSES.map((x, position) => ({
+    container_id: '',
+    name: x.label,
+    color: null,
+    type: x.closed ? 'closed' : position === 0 ? 'open' : 'custom',
+    position,
+    deleted_at: null,
+  }))
+}
+
+/** The task view's status picker: ClickUp's Active, Done and Closed groups, each in sequence. */
+export function statusGroups(rows: StatusRow[]): { title: string; rows: StatusRow[] }[] {
+  const all = sequence(rows)
+  const groups = [
+    { title: 'Active', rows: all.filter((r) => r.type !== 'done' && r.type !== 'closed') },
+    { title: 'Done', rows: all.filter((r) => r.type === 'done') },
+    { title: 'Closed', rows: all.filter((r) => r.type === 'closed') },
+  ]
+  return groups.filter((g) => g.rows.length > 0)
+}
+
+/** The status after `name` in the picker's order; null at the end. */
+export function nextStatusName(rows: StatusRow[], name: string): string | null {
+  const all = statusGroups(rows).flatMap((g) => g.rows)
+  const at = all.findIndex((r) => sameName(r.name, name))
+  return at < 0 ? null : (all[at + 1]?.name ?? null)
+}
+
+/** The status the check button closes a task with. */
+export const closingStatusName = (rows: StatusRow[]): string =>
+  (
+    sequence(rows).find((r) => r.type === 'closed' && mapStatus(r.name, r.type) === 'complete') ??
+    sequence(rows).find((r) => mapStatus(r.name, r.type) === 'complete')
+  )?.name ?? 'COMPLETE'
+
+/** The status the check button reopens a task with: the first one. */
+export const openingStatusName = (rows: StatusRow[]): string => sequence(rows)[0]?.name ?? 'TO DO'

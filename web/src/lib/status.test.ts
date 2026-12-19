@@ -10,6 +10,10 @@ import {
   statusPalette,
   statusStamps,
   toggleComplete,
+  closingStatusName,
+  nextStatusName,
+  openingStatusName,
+  statusGroups,
   type StatusRow,
 } from './status'
 
@@ -108,5 +112,45 @@ describe('status colours from the statuses table', () => {
       cancelled: '#d21e24',
       complete: '#333333',
     })
+  })
+})
+
+describe('statusGroups (task view picker, ClickUp groups)', () => {
+  const row = (name: string, type: string, position: number): StatusRow => ({
+    container_id: 'L',
+    name,
+    color: null,
+    type,
+    position,
+    deleted_at: null,
+  })
+  const coding = [
+    row('TO DO', 'open', 0),
+    row('IN PROGRESS', 'custom', 1),
+    row('REVIEW', 'done', 3),
+    row('READY', 'custom', 2),
+    row('COMPLETE', 'closed', 4),
+  ]
+  it('groups the list statuses as Active, Done and Closed in sequence', () => {
+    expect(statusGroups(coding).map((g) => [g.title, g.rows.map((r) => r.name)])).toEqual([
+      ['Active', ['TO DO', 'IN PROGRESS', 'READY']],
+      ['Done', ['REVIEW']],
+      ['Closed', ['COMPLETE']],
+    ])
+  })
+  it('falls back to the built-in statuses', () => {
+    expect(statusGroups([]).flatMap((g) => g.rows.map((r) => r.name))).toEqual([
+      'TO DO',
+      'IN PROGRESS',
+      'CANCELLED',
+      'COMPLETE',
+    ])
+  })
+  it('names the next status and the closing one', () => {
+    expect(nextStatusName(coding, 'IN PROGRESS')).toBe('READY')
+    expect(nextStatusName(coding, 'COMPLETE')).toBeNull()
+    expect(closingStatusName(coding)).toBe('COMPLETE')
+    expect(openingStatusName(coding)).toBe('TO DO')
+    expect(closingStatusName([])).toBe('COMPLETE')
   })
 })

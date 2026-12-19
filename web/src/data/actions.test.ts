@@ -4,20 +4,26 @@ import { BlockDB } from './db'
 import { makeStore, type Store } from './store'
 import { makeActions } from './actions'
 import { createUndo } from '../lib/undo'
+import { makeTracking } from './tracking'
+import { DEFAULT_RULE } from '../lib/recurrence'
+import { dropStatus } from '../lib/listDnd'
 
 let n = 0
 let store: Store
 let undo: ReturnType<typeof createUndo>
 let act: ReturnType<typeof makeActions>
+let clock = 1000
+/** How long an on-schedule completion settles before its series moves on (ClickUp: ~1 min). */
+const SETTLE = 61_000
 
 beforeEach(async () => {
   n += 1
   const db = new BlockDB(`actions-${n}`)
-  let t = 1000
+  clock = 1000
   let id = 0
   store = makeStore(
     db,
-    () => ++t,
+    () => ++clock,
     () => `id${++id}`,
   )
   undo = createUndo()
@@ -87,6 +93,37 @@ describe('item actions', () => {
     await act.renameItem(i.id, '  New  ')
     expect((await item(i.id))?.name).toBe('New')
   })
+  it('moves a task with its subtasks, and a subtask out of its parent', async () => {
+    const a = await store.createContainer({ name: 'A', parent_id: null })
+    const b = await store.createContainer({ name: 'B', parent_id: null })
+    const p = await store.createItem({ container_id: a.id, name: 'p' })
+    const k = await store.createItem({ container_id: a.id, name: 'k', parent_item_id: p.id })
+    const g = await store.createItem({ container_id: a.id, name: 'g', parent_item_id: k.id })
+    await act.moveItem(p.id, b.id)
+    expect((await item(k.id))?.container_id).toBe(b.id)
+    expect((await item(g.id))?.container_id).toBe(b.id)
+    await undo.undo()
+    expect((await item(g.id))?.container_id).toBe(a.id)
+    await act.moveItem(k.id, b.id)
+    expect(await item(k.id)).toMatchObject({ container_id: b.id, parent_item_id: null })
+    expect((await item(g.id))?.container_id).toBe(b.id)
+    await undo.undo()
+    expect(await item(k.id)).toMatchObject({ container_id: a.id, parent_item_id: p.id })
+  })
+  it('changes and removes the parent, refusing a loop', async () => {
+    const a = await store.createContainer({ name: 'A', parent_id: null })
+    const p = await store.createItem({ container_id: a.id, name: 'p' })
+    const k = await store.createItem({ container_id: a.id, name: 'k', parent_item_id: p.id })
+    const o = await store.createItem({ container_id: a.id, name: 'o' })
+    expect(await act.setParent(p.id, k.id)).toBe(false)
+    expect(await act.setParent(p.id, p.id)).toBe(false)
+    expect(await act.setParent(k.id, o.id)).toBe(true)
+    expect((await item(k.id))?.parent_item_id).toBe(o.id)
+    expect(await act.setParent(k.id, null)).toBe(true)
+    expect((await item(k.id))?.parent_item_id).toBeNull()
+    expect(await undo.undo()).toBe('Made “k” a top-level task')
+    expect((await item(k.id))?.parent_item_id).toBe(o.id)
+  })
 })
 
 describe('container actions', () => {
@@ -99,6 +136,24 @@ describe('container actions', () => {
       parent_id: f.id,
       source_kind: 'list',
     })
+  })
+  it('seeds a new list with the four statuses and a copy keeps its own', async () => {
+    const s = await store.createContainer({ name: 'W', parent_id: null })
+    const l = await act.createChild(s.id, 'Gym', 'list')
+    const names = async (id: string) =>
+      (await store.db.statuses.where('container_id').equals(id).sortBy('position')).map(
+        (r) => r.name,
+      )
+    expect(await names(l.id)).toEqual(['TO DO', 'IN PROGRESS', 'CANCELLED', 'COMPLETE'])
+    await store.db.statuses
+      .where('container_id')
+      .equals(l.id)
+      .first()
+      .then((r) => store.update('statuses', r!.id, { name: 'READY' }))
+    const copy = await act.duplicateContainer(l.id)
+    expect(await names(copy!.id)).toEqual(['READY', 'IN PROGRESS', 'CANCELLED', 'COMPLETE'])
+    await undo.undo()
+    expect((await store.db.statuses.where('container_id').equals(l.id).toArray()).length).toBe(4)
   })
   it('applies a move plan and undoes it', async () => {
     const a = await store.createContainer({ name: 'A', parent_id: null })
@@ -175,5 +230,283 @@ describe('move to today', () => {
     const c = await store.createItem({ container_id: s.id, name: 'C', due_at: day(19) })
     expect(await act.moveToToday([c.id], now)).toBe(0)
     expect(undo.size()).toBe(0)
+  })
+})
+
+describe('slash commands', () => {
+  it('creates a task in the chosen list with the pending status and dates', async () => {
+    const s = await store.createContainer({ name: 'W', parent_id: null })
+    const a = await store.createContainer({ name: 'Coding', parent_id: s.id })
+    const b = await store.createContainer({ name: 'Admin', parent_id: s.id })
+    const i = await act.createTaskWith(
+      a.id,
+      'Ship',
+      { containerId: b.id, status: 'in_progress', due_at: 900 },
+      { start_at: 100, due_at: 200 },
+    )
+    expect(await item(i.id)).toMatchObject({
+      container_id: b.id,
+      status: 'in_progress',
+      start_at: 100,
+      due_at: 900,
+    })
+    await undo.undo()
+    expect((await item(i.id))?.deleted_at).not.toBeNull()
+  })
+  it('keeps the base dates and closes a task created as closed', async () => {
+    const s = await store.createContainer({ name: 'W', parent_id: null })
+    const i = await act.createTaskWith(
+      s.id,
+      'Done',
+      { status: 'complete' },
+      { start_at: 1, due_at: 2 },
+    )
+    expect(await item(i.id)).toMatchObject({ status: 'complete', start_at: 1, due_at: 2 })
+    expect((await item(i.id))?.done_at).not.toBeNull()
+  })
+  it('names the task and the change in the undo label', async () => {
+    const s = await store.createContainer({ name: 'W', parent_id: null })
+    const a = await store.createItem({ container_id: s.id, name: 'Replica' })
+    const b = await store.createItem({ container_id: s.id, name: 'Release' })
+    const to = { parent_item_id: null, container_id: s.id, position: 1 }
+    await act.dropTask(a.id, to, null)
+    expect(await undo.undo()).toBe('Reordered “Replica”')
+    await act.dropTask(a.id, { ...to, parent_item_id: b.id }, null)
+    expect(await undo.undo()).toBe('Made “Replica” a subtask of “Release”')
+    await act.dropTask(a.id, to, dropStatus('COMPLETE', []))
+    expect(await undo.undo()).toBe('Status changed')
+  })
+  it('applies move, status and dates to an existing task, each undoable', async () => {
+    const s = await store.createContainer({ name: 'W', parent_id: null })
+    const a = await store.createContainer({ name: 'A', parent_id: s.id })
+    const b = await store.createContainer({ name: 'B', parent_id: s.id })
+    const i = await store.createItem({ container_id: a.id, name: 'T', due_at: 50 })
+    await act.applySlash(i.id, { kind: 'move', containerId: b.id })
+    await act.applySlash(i.id, { kind: 'status', status: 'in_progress' })
+    await act.applySlash(i.id, { kind: 'dates', patch: { start_at: 10 } })
+    expect(await item(i.id)).toMatchObject({
+      container_id: b.id,
+      status: 'in_progress',
+      start_at: 10,
+      due_at: 50,
+    })
+    await undo.undo()
+    expect((await item(i.id))?.start_at).toBeNull()
+    await undo.undo()
+    expect((await item(i.id))?.status).toBe('todo')
+    await undo.undo()
+    expect((await item(i.id))?.container_id).toBe(a.id)
+  })
+  it('stores blocking and waiting-on links and a checklist', async () => {
+    const s = await store.createContainer({ name: 'W', parent_id: null })
+    const x = await store.createItem({ container_id: s.id, name: 'X' })
+    const y = await store.createItem({ container_id: s.id, name: 'Y' })
+    await act.applySlash(x.id, { kind: 'dependency', relation: 'waiting', taskId: y.id })
+    await act.applySlash(x.id, { kind: 'dependency', relation: 'blocking', taskId: y.id })
+    await act.applySlash(x.id, { kind: 'dependency', relation: 'blocking', taskId: x.id })
+    const links = await store.db.item_links.toArray()
+    expect(links.map((l) => [l.item_id, l.other_item_id, l.kind])).toEqual(
+      expect.arrayContaining([
+        [x.id, y.id, 'depends_on'],
+        [y.id, x.id, 'depends_on'],
+      ]),
+    )
+    expect(links).toHaveLength(2)
+    await act.applySlash(x.id, { kind: 'checklist' })
+    expect(await store.db.checklists.where('item_id').equals(x.id).count()).toBe(1)
+  })
+})
+
+describe('status changes', () => {
+  const day = 86_400_000
+  const weekly = { ...DEFAULT_RULE, unit: 'week' as const }
+
+  it('undoes completing a recurring task, then completes it again', async () => {
+    const s = await store.createContainer({ name: 'W', parent_id: null })
+    const i = await store.createItem({ container_id: s.id, name: 'Pay', start_at: 10 * day })
+    const tr = makeTracking(store, () => `r${++n}`)
+    tr.register()
+    await tr.setRecurrence(i.id, { ...weekly, action: 'create' })
+    const series = (await tr.recurrenceOf(i.id))!
+    await act.applySlash(i.id, { kind: 'status', status: 'complete' })
+    clock += SETTLE
+    await tr.advanceSchedules()
+    const next = (await store.db.items.toArray()).find((x) => x.id !== i.id)!
+    expect(next.deleted_at).toBeNull()
+    await undo.undo()
+    expect(await item(i.id)).toMatchObject({ status: 'todo', closed_at: null, done_at: null })
+    expect((await item(next.id))?.deleted_at).not.toBeNull()
+    expect(await store.db.recurrences.get(series.id)).toMatchObject({
+      item_id: i.id,
+      generated: 0,
+    })
+    await act.setStatus(i.id, 'complete')
+    clock += SETTLE
+    await tr.advanceSchedules()
+    expect((await item(next.id))?.deleted_at).toBeNull()
+    expect((await store.db.recurrences.get(series.id))?.item_id).toBe(next.id)
+  })
+  it('undo removes the subtasks a created occurrence copied', async () => {
+    const s = await store.createContainer({ name: 'W', parent_id: null })
+    const i = await store.createItem({ container_id: s.id, name: 'Pay', start_at: 10 * day })
+    await store.createItem({ container_id: s.id, name: 'Step', parent_item_id: i.id })
+    const tr = makeTracking(store, () => `r${++n}`)
+    tr.register()
+    await tr.setRecurrence(i.id, { ...weekly, action: 'create' })
+    await act.setStatus(i.id, 'complete')
+    clock += SETTLE
+    await tr.advanceSchedules()
+    const live = async () => (await store.db.items.toArray()).filter((x) => x.deleted_at === null)
+    expect((await live()).map((x) => x.name).sort()).toEqual(['Pay', 'Pay', 'Step', 'Step'])
+    await undo.undo()
+    expect((await live()).map((x) => x.name).sort()).toEqual(['Pay', 'Step'])
+  })
+  it('undoes a reopening recurrence back to the completed dates and count', async () => {
+    const s = await store.createContainer({ name: 'W', parent_id: null })
+    const i = await store.createItem({ container_id: s.id, name: 'Gym', start_at: 10 * day })
+    const tr = makeTracking(store, () => `r${++n}`)
+    tr.register()
+    await tr.setRecurrence(i.id, { ...weekly, action: 'reopen' })
+    await act.setStatus(i.id, 'complete')
+    expect(await item(i.id)).toMatchObject({ status: 'complete', start_at: 10 * day })
+    clock += SETTLE
+    await tr.advanceSchedules()
+    expect((await item(i.id))?.start_at).toBe(17 * day)
+    await undo.undo()
+    expect(await item(i.id)).toMatchObject({ status: 'todo', start_at: 10 * day })
+    expect((await tr.recurrenceOf(i.id))?.generated).toBe(0)
+  })
+})
+
+describe('status change toasts', () => {
+  const day = 86_400_000
+  const weekly = { ...DEFAULT_RULE, unit: 'week' as const }
+  const afterDone = { ...weekly, trigger: 'complete' as const }
+  it('names the new status and undoes it', async () => {
+    const s = await store.createContainer({ name: 'W', parent_id: null })
+    const i = await store.createItem({ container_id: s.id, name: 'Write' })
+    await act.setNamedStatus([i.id], { status: 'in_progress', source_status: 'IN PROGRESS' })
+    expect(undo.size()).toBe(1)
+    expect(await undo.undo()).toBe('Status changed')
+    expect((await item(i.id))?.status).toBe('todo')
+  })
+  it('says when a reopening series comes back', async () => {
+    const s = await store.createContainer({ name: 'W', parent_id: null })
+    const start = new Date(2026, 11, 20, 9).getTime()
+    const i = await store.createItem({ container_id: s.id, name: 'Gym', start_at: start })
+    const tr = makeTracking(store, () => `r${++n}`)
+    tr.register()
+    await tr.setRecurrence(i.id, { ...afterDone, action: 'reopen' })
+    clock = start
+    await act.setNamedStatus([i.id], { status: 'complete', source_status: 'COMPLETE' })
+    expect((await item(i.id))?.start_at).toBe(start + 7 * day)
+    expect(await undo.undo()).toBe('Status changed, next on Sun 27 Dec')
+    expect((await item(i.id))?.start_at).toBe(start)
+  })
+  it('says when a series creates its next task', async () => {
+    const s = await store.createContainer({ name: 'W', parent_id: null })
+    const start = new Date(2026, 11, 20, 9).getTime()
+    const i = await store.createItem({ container_id: s.id, name: 'Pay', start_at: start })
+    const tr = makeTracking(store, () => `r${++n}`)
+    tr.register()
+    await tr.setRecurrence(i.id, { ...afterDone, action: 'create' })
+    clock = start
+    await act.setNamedStatus([i.id], { status: 'complete', source_status: 'COMPLETE' })
+    expect(await undo.undo()).toBe('Status changed, next task created for Sun 27 Dec')
+  })
+  it('completes an on-schedule series without creating anything yet', async () => {
+    const s = await store.createContainer({ name: 'W', parent_id: null })
+    const start = new Date(2026, 11, 20, 9).getTime()
+    const i = await store.createItem({ container_id: s.id, name: 'Pay', start_at: start })
+    const tr = makeTracking(store, () => `r${++n}`)
+    tr.register()
+    await tr.setRecurrence(i.id, { ...weekly, action: 'create' })
+    await act.setNamedStatus([i.id], { status: 'complete', source_status: 'COMPLETE' })
+    expect(await store.db.items.count()).toBe(1)
+    expect(await undo.undo()).toBe('Status changed')
+  })
+  it('puts a bulk change on the undo stack as one step', async () => {
+    const s = await store.createContainer({ name: 'W', parent_id: null })
+    const a = await store.createItem({ container_id: s.id, name: 'A' })
+    const b = await store.createItem({ container_id: s.id, name: 'B' })
+    await act.setNamedStatus([a.id, b.id], { status: 'complete', source_status: null })
+    expect(undo.size()).toBe(1)
+    expect(await undo.undo()).toBe('Status changed on 2 tasks')
+    expect((await item(a.id))?.status).toBe('todo')
+    expect((await item(b.id))?.status).toBe('todo')
+  })
+  it('names the location status for a plain status change and undoes it', async () => {
+    const s = await store.createContainer({ name: 'W', parent_id: null })
+    const l = await store.createContainer({ name: 'L', parent_id: s.id })
+    const row = (name: string, type: string, position: number) => ({
+      id: `st-${name}`,
+      container_id: s.id,
+      name,
+      color: null,
+      type,
+      position,
+      created_at: 1,
+      updated_at: 1,
+      deleted_at: null,
+    })
+    await store.put('statuses', [row('to do', 'open', 0), row('shipped', 'closed', 1)])
+    const i = await store.createItem({ container_id: l.id, name: 'Ship' })
+    await act.setStatus(i.id, 'complete')
+    expect(await item(i.id)).toMatchObject({ status: 'complete', source_status: 'shipped' })
+    expect(undo.size()).toBe(1)
+    expect(await undo.undo()).toBe('Status changed')
+    expect(await item(i.id)).toMatchObject({ status: 'todo', source_status: null })
+  })
+})
+
+describe('fields', () => {
+  it('renames a custom field from its column and undoes it', async () => {
+    const s = await store.createContainer({ name: 'W', parent_id: null })
+    const def = await store.createFieldDef({
+      name: 'Band',
+      type: 'drop_down',
+      container_id: s.id,
+      config: null,
+    })
+    await act.renameField(def.id, '  Stage ')
+    expect((await store.db.field_defs.get(def.id))?.name).toBe('Stage')
+    await act.renameField(def.id, '   ')
+    expect(await undo.undo()).toBe('Renamed field')
+    expect((await store.db.field_defs.get(def.id))?.name).toBe('Band')
+  })
+})
+
+describe('list drops', () => {
+  it('moves the whole subtree to the other list and undoes it together', async () => {
+    const s = await store.createContainer({ name: 'W', parent_id: null })
+    const a = await store.createContainer({ name: 'A', parent_id: s.id })
+    const b = await store.createContainer({ name: 'B', parent_id: s.id })
+    const p = await store.createItem({ container_id: a.id, name: 'P' })
+    const c = await store.createItem({ container_id: a.id, name: 'C', parent_item_id: p.id })
+    const g = await store.createItem({ container_id: a.id, name: 'G', parent_item_id: c.id })
+    await act.dropTask(p.id, { parent_item_id: null, container_id: b.id, position: 5 }, null)
+    for (const id of [p.id, c.id, g.id]) expect((await item(id))?.container_id).toBe(b.id)
+    expect((await item(g.id))?.parent_item_id).toBe(c.id)
+    await undo.undo()
+    for (const id of [p.id, c.id, g.id]) expect((await item(id))?.container_id).toBe(a.id)
+    expect(await item(p.id)).toMatchObject({ position: p.position })
+  })
+  it('closes a task dropped into a native Complete group', async () => {
+    const s = await store.createContainer({ name: 'W', parent_id: null })
+    const i = await store.createItem({ container_id: s.id, name: 'T' })
+    const to = { parent_item_id: null, container_id: s.id, position: 1 }
+    await act.dropTask(i.id, to, dropStatus('COMPLETE', []))
+    expect(await item(i.id)).toMatchObject({ status: 'complete', source_status: null })
+    expect((await item(i.id))?.done_at).not.toBeNull()
+  })
+  it('undoes a status drop without stamping new completion dates', async () => {
+    const s = await store.createContainer({ name: 'W', parent_id: null })
+    const i = await store.createItem({ container_id: s.id, name: 'T' })
+    await store.update('items', i.id, { status: 'complete', closed_at: 7, done_at: 7 })
+    const to = { parent_item_id: null, container_id: s.id, position: 1 }
+    await act.dropTask(i.id, to, dropStatus('TO DO', []))
+    expect(await item(i.id)).toMatchObject({ status: 'todo', closed_at: null, done_at: null })
+    await undo.undo()
+    expect(await item(i.id)).toMatchObject({ status: 'complete', closed_at: 7, done_at: 7 })
   })
 })

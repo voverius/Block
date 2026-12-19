@@ -231,7 +231,10 @@ export function FieldEditor({ def, value, onChange, onSettings }: Props) {
       case 'formula':
         return (
           <span aria-label={def.name} className="muted" title="Calculated, read-only">
-            {empty ? '–' : String(value)}
+            {empty
+              ? '–'
+              : (toNumber(value)?.toLocaleString('en-US', { maximumFractionDigits: 2 }) ??
+                String(value))}
           </span>
         )
       default:

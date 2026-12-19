@@ -6,6 +6,7 @@ import {
   nextOccurrence,
   occurrenceId,
   occurrenceKey,
+  afterCompletionText,
   planCompletion,
   type RecurrenceRule,
 } from './recurrence'
@@ -77,6 +78,75 @@ describe('nextOccurrence', () => {
   })
 })
 
+describe('monthly options and weekends (ClickUp)', () => {
+  // Sat 19 Dec 2026 is the third Saturday of December.
+  const sat = at(2026, 12, 19)
+  it('repeats on the same weekday of the month', () => {
+    const r = rule({ unit: 'month', monthDay: 'weekday' })
+    expect(next(r, sat)).toBe(at(2027, 1, 16))
+    expect(next(r, sat, at(2027, 1, 16))).toBe(at(2027, 2, 20))
+  })
+  it('a fifth weekday becomes the last one', () => {
+    const r = rule({ unit: 'month', monthDay: 'weekday' })
+    expect(next(r, at(2026, 12, 29))).toBe(at(2027, 1, 26))
+  })
+  it('repeats on the first, last, first business and last business day', () => {
+    expect(next(rule({ unit: 'month', monthDay: 'first' }), sat)).toBe(at(2027, 1, 1))
+    expect(next(rule({ unit: 'month', monthDay: 'last' }), sat)).toBe(at(2026, 12, 31))
+    expect(next(rule({ unit: 'month', monthDay: 'first_business' }), sat)).toBe(at(2027, 1, 1))
+    const fb = rule({ unit: 'month', monthDay: 'first_business' })
+    expect(next(fb, sat, at(2027, 1, 1))).toBe(at(2027, 2, 1))
+    expect(next(fb, sat, at(2027, 4, 30))).toBe(at(2027, 5, 3))
+    expect(next(rule({ unit: 'month', monthDay: 'last_business' }), at(2027, 1, 5))).toBe(
+      at(2027, 1, 29),
+    )
+  })
+  it('moves a weekend date to the Friday before or the Monday after', () => {
+    const r = rule({ unit: 'month' })
+    // 19 Jan 2027 is a Tuesday; 19 Jun 2027 is a Saturday.
+    expect(next({ ...r, weekend: 'monday' }, at(2027, 5, 19))).toBe(at(2027, 6, 21))
+    expect(next({ ...r, weekend: 'friday' }, at(2027, 5, 19))).toBe(at(2027, 6, 18))
+    expect(next({ ...r, weekend: 'keep' }, at(2027, 5, 19))).toBe(at(2027, 6, 19))
+  })
+  it('describes the monthly options', () => {
+    expect(describeRule(rule({ unit: 'month', monthDay: 'last' }))).toMatch(
+      /^Repeats every month on the last day/,
+    )
+    expect(describeRule(rule({ unit: 'month', monthDay: 'weekday' }), sat)).toMatch(
+      /^Repeats every month on the third Saturday/,
+    )
+    expect(describeRule(rule({ unit: 'month', weekend: 'monday' }))).toMatch(
+      /or the Monday after if it's a weekend/,
+    )
+  })
+})
+
+describe('after completion', () => {
+  const r = rule({ unit: 'week', weekdays: [6], trigger: 'complete', timeMin: null })
+  it('summarises without a time', () => {
+    expect(afterCompletionText(r)).toBe('Repeats every week after completion')
+    expect(afterCompletionText({ ...r, every: 2, unit: 'day' })).toBe(
+      'Repeats every 2 days after completion',
+    )
+    expect(afterCompletionText({ ...r, unit: 'month' })).toBe(
+      'Repeats every month after completion',
+    )
+  })
+  it('keeps the task own time of day', () => {
+    const plan = planCompletion({
+      rule: r,
+      generated: 0,
+      anchorAt: at(2026, 12, 11, 9, 30),
+      item: { start_at: at(2026, 12, 11, 9, 30), due_at: at(2026, 12, 11, 10, 30) },
+      completedAt: at(2026, 12, 18, 19),
+    })
+    expect(plan).toMatchObject({
+      start_at: at(2026, 12, 19, 9, 30),
+      due_at: at(2026, 12, 19, 10, 30),
+    })
+  })
+})
+
 describe('planCompletion', () => {
   const gym = rule({
     unit: 'week',
@@ -100,6 +170,16 @@ describe('planCompletion', () => {
       generated: 1,
       status: 'todo',
     })
+  })
+
+  it('gives the next occurrence the rule duration, like the ghosts', () => {
+    const plan = planCompletion({
+      ...base,
+      rule: { ...gym, durationMin: 15 },
+      item: { start_at: at(2026, 12, 11, 18), due_at: at(2026, 12, 11, 18, 30) },
+      completedAt: at(2026, 12, 18, 19),
+    })
+    expect(plan).toMatchObject({ start_at: at(2026, 12, 25, 18), due_at: at(2026, 12, 25, 18, 15) })
   })
 
   it('moves to the following week when completed on the Friday itself, earlier in the day', () => {

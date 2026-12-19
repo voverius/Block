@@ -179,6 +179,33 @@ export interface ReportCard extends Stamped {
   config: unknown
 }
 
+export type ExpenseStatus = 'planned' | 'paid'
+export type ExpenseRepeat = 'none' | 'monthly' | 'yearly'
+/** `labour_recorded` is an imported labour month, `labour_adjust` a user override of one. */
+export type ExpenseKind = 'expense' | 'labour_recorded' | 'labour_adjust'
+
+/** A budget entry (migration 0010). `amount` is integer cents, `date` is YYYY-MM-DD. */
+export interface Expense extends Stamped {
+  id: string
+  date: string
+  amount: number
+  currency: string
+  category: string
+  name: string
+  status: ExpenseStatus
+  parent_id: string | null
+  notes: string | null
+  repeat: ExpenseRepeat
+  kind: ExpenseKind
+  hours: number | null
+}
+
+/** Keyed JSON setting of the Budget page (migration 0010); `id` is the key. */
+export interface BudgetSetting extends Stamped {
+  id: string
+  value: unknown
+}
+
 export interface TableMap {
   containers: Container
   items: Item
@@ -199,6 +226,8 @@ export interface TableMap {
   field_locations: FieldLocation
   views: View
   report_cards: ReportCard
+  expenses: Expense
+  budget_settings: BudgetSetting
 }
 export type TableName = keyof TableMap
 
@@ -222,6 +251,8 @@ export const TABLES: TableName[] = [
   'field_locations',
   'views',
   'report_cards',
+  'expenses',
+  'budget_settings',
 ]
 
 // Primary key columns per table; junction tables use a composite key.
@@ -245,6 +276,8 @@ export const KEY_COLUMNS: Record<TableName, string[]> = {
   field_locations: ['field_def_id', 'container_id'],
   views: ['id'],
   report_cards: ['id'],
+  expenses: ['id'],
+  budget_settings: ['id'],
 }
 
 export type AnyRow = Stamped & Record<string, unknown>

@@ -1,6 +1,11 @@
 import { Check, ChevronRight } from './icons'
 import { isTouch } from '../lib/touch'
-import { shouldDismissOnScroll, wheelOverFixedLayerCloses } from '../lib/dismiss'
+import {
+  inLayer,
+  shouldDismissOnScroll,
+  swallowNextClick,
+  wheelOverFixedLayerCloses,
+} from '../lib/dismiss'
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 
 export interface MenuItem {
@@ -33,7 +38,8 @@ interface Props {
 export function useEscape(onClose: () => void) {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
+      // An open slash menu or picker takes the key first (it closes only itself).
+      if (e.key === 'Escape' && !document.querySelector('.slash-menu, .slash-anchor')) {
         e.stopImmediatePropagation()
         e.preventDefault()
         onClose()
@@ -62,7 +68,10 @@ function useClamp<T extends HTMLElement = HTMLDivElement>(x: number, y: number) 
 function useOutside(ref: React.RefObject<HTMLElement | null>, onClose: () => void) {
   useEffect(() => {
     const down = (e: MouseEvent) => {
-      if (ref.current && !ref.current.contains(e.target as Node)) onClose()
+      if (ref.current && !ref.current.contains(e.target as Node)) {
+        swallowNextClick(window, inLayer)
+        onClose()
+      }
     }
     document.addEventListener('mousedown', down, true)
     return () => document.removeEventListener('mousedown', down, true)

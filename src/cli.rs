@@ -96,6 +96,9 @@ pub struct ClickupArgs {
     /// Only refresh views, from the spaces, folders and lists already imported
     #[arg(long)]
     pub views_only: bool,
+    /// Only rebuild the budget expenses from the budget list already stored; no token, no API
+    #[arg(long)]
+    pub budget_only: bool,
 }
 
 fn parse_since(text: &str) -> Result<i64, String> {
@@ -142,6 +145,10 @@ pub async fn run(cli: Cli) -> anyhow::Result<()> {
 }
 
 pub async fn import(args: ClickupArgs) -> anyhow::Result<Summary> {
+    if args.budget_only {
+        let pool = db::open(&args.db).await?;
+        return crate::clickup::budget::import(&pool, now_ms()?).await;
+    }
     let Some(token) = args.token.filter(|token| !token.is_empty()) else {
         bail!("set CLICKUP_TOKEN (in .env or the environment) or pass --token");
     };

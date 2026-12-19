@@ -72,3 +72,27 @@ export function useReminderScheduler(onNotice: (text: string) => void): void {
     }
   }, [onNotice])
 }
+
+/** Moves on-schedule recurring series along while the app is open (start, every 15 s, focus). */
+export function useSeriesScheduler(): void {
+  useEffect(() => {
+    let busy = false
+    const tick = async () => {
+      if (busy) return
+      busy = true
+      try {
+        await tracking.advanceSchedules()
+      } finally {
+        busy = false
+      }
+    }
+    void tick()
+    const t = setInterval(() => void tick(), CHECK_MS)
+    const onVis = () => document.visibilityState === 'visible' && void tick()
+    document.addEventListener('visibilitychange', onVis)
+    return () => {
+      clearInterval(t)
+      document.removeEventListener('visibilitychange', onVis)
+    }
+  }, [])
+}

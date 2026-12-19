@@ -9,8 +9,10 @@ import {
   fmtTime,
   isClosed,
   itemSpan,
+  blockMode,
   scrollTimeFor,
   snap,
+  weekNumber,
 } from './calendar'
 
 const M = 60_000
@@ -115,12 +117,26 @@ describe('time formatting', () => {
 })
 
 describe('scrollTimeFor', () => {
-  it('opens at 07:40, as ClickUp does, while now is visible', () => {
-    expect(scrollTimeFor(17 * 60, 16 * 60)).toBe('07:40:00')
+  it('leaves half an hour above the working start so its label shows in full', () => {
+    expect(scrollTimeFor(7 * 60 + 20, 7 * 60, 18 * 60, 600)).toBe('06:30:00')
+    expect(scrollTimeFor(13 * 60, 7 * 60, 18 * 60, 600)).toBe('06:30:00')
+    expect(scrollTimeFor(5 * 60, 7 * 60, 18 * 60, 600)).toBe('06:30:00')
+    expect(scrollTimeFor(9 * 60, 0, 18 * 60, 600)).toBe('00:00:00')
   })
-  it('follows now when it would be off screen', () => {
-    expect(scrollTimeFor(18 * 60 + 30, 10 * 60)).toBe('11:50:00')
-    expect(scrollTimeFor(23 * 60 + 50, 10 * 60)).toBe('14:00:00')
+  it('follows now, an hour above, once now is later than the window', () => {
+    expect(scrollTimeFor(20 * 60, 7 * 60, 18 * 60, 540)).toBe('19:00:00')
+    expect(scrollTimeFor(14 * 60, 7 * 60, 18 * 60, 360)).toBe('13:00:00')
+  })
+})
+
+describe('blockMode', () => {
+  it('shows only a title under 28px, a title with time up to 44px, then two lines', () => {
+    expect(blockMode(13)).toBe('tiny')
+    expect(blockMode(27)).toBe('tiny')
+    expect(blockMode(28)).toBe('one')
+    expect(blockMode(44)).toBe('one')
+    expect(blockMode(45)).toBe('two')
+    expect(blockMode(120)).toBe('two')
   })
 })
 
@@ -152,5 +168,38 @@ describe('defaultCalendarView', () => {
   it('opens a single day on phones and a week elsewhere', () => {
     expect(defaultCalendarView(true)).toBe('timeGridDay')
     expect(defaultCalendarView(false)).toBe('timeGridWeek')
+  })
+})
+
+describe('weekNumber', () => {
+  const wn = (y: number, m: number, d: number) => weekNumber(new Date(y, m - 1, d, 12))
+  it('makes the Monday-start week containing 1 January week 1', () => {
+    // 2026: 1 Jan is a Thursday, week 1 starts Mon 29 Dec 2025
+    expect(wn(2025, 12, 29)).toBe(1)
+    expect(wn(2026, 1, 1)).toBe(1)
+    expect(wn(2026, 1, 4)).toBe(1)
+    expect(wn(2026, 1, 5)).toBe(2)
+    expect(wn(2026, 12, 27)).toBe(52)
+    // 2027: 1 Jan is a Friday, week 1 starts Mon 28 Dec 2026
+    expect(wn(2026, 12, 28)).toBe(1)
+    expect(wn(2026, 12, 31)).toBe(1)
+    expect(wn(2027, 1, 3)).toBe(1)
+    expect(wn(2027, 1, 4)).toBe(2)
+    expect(wn(2027, 12, 26)).toBe(52)
+    // 2028: 1 Jan is a Saturday, week 1 starts Mon 27 Dec 2027; the year has 53 weeks
+    expect(wn(2027, 12, 27)).toBe(1)
+    expect(wn(2027, 12, 31)).toBe(1)
+    expect(wn(2028, 1, 2)).toBe(1)
+    expect(wn(2028, 1, 3)).toBe(2)
+    expect(wn(2028, 12, 31)).toBe(53)
+    // 2029: 1 Jan is a Monday
+    expect(wn(2029, 1, 1)).toBe(1)
+    expect(wn(2029, 1, 8)).toBe(2)
+  })
+  it('is not shifted by daylight saving changes', () => {
+    expect(wn(2026, 3, 29)).toBe(13)
+    expect(wn(2026, 3, 30)).toBe(14)
+    expect(wn(2026, 10, 25)).toBe(43)
+    expect(wn(2026, 10, 26)).toBe(44)
   })
 })

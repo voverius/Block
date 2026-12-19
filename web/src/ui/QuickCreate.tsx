@@ -5,6 +5,9 @@ import { makeActions } from '../data/actions'
 import { fmtRange } from '../lib/calendar'
 import { containerLabel, liveContainerIds } from '../lib/tree'
 import { useEscape } from './ContextMenu'
+import { PendingChips, usePending } from './PendingChips'
+import { SlashField } from './SlashField'
+import { withKeys } from '../lib/touch'
 import { ChevronDown, ListChecks } from './icons'
 
 const actions = makeActions(store)
@@ -41,6 +44,7 @@ export function QuickCreate({ x, y, range, selected, onClose, onCreated, onNotic
   const [chosen, setTarget] = useState('')
   const target = live.some((c) => c.id === chosen) ? chosen : pick
   const [name, setName] = useState('')
+  const { pending, apply, set: setPending } = usePending()
   const [listOpen, setListOpen] = useState(false)
   useEscape(onClose)
   const left = Math.max(4, Math.min(x, window.innerWidth - 300))
@@ -53,14 +57,11 @@ export function QuickCreate({ x, y, range, selected, onClose, onCreated, onNotic
       return
     }
     const title = name.trim() || 'New task'
-    const item = await actions.createTask(
-      target,
-      title,
-      range ? { start_at: range.start, due_at: range.end } : undefined,
-    )
-    setLast(target)
+    const base = range ? { start_at: range.start, due_at: range.end } : undefined
+    const item = await actions.createTaskWith(target, title, pending, base)
+    setLast(item.container_id)
     onClose()
-    onCreated?.(item.id, target)
+    onCreated?.(item.id, item.container_id)
   }
 
   return (
@@ -75,13 +76,23 @@ export function QuickCreate({ x, y, range, selected, onClose, onCreated, onNotic
           void submit()
         }}
       >
-        <input
+        <SlashField
           autoFocus
-          placeholder="Task name"
+          placeholder="Task name, / for commands"
           aria-label="Task name"
           value={name}
-          onChange={(e) => setName(e.target.value)}
+          onValueChange={setName}
+          submitOnCtrlEnter
+          slash={{
+            ids: ['move', 'status', 'due', 'start', 'today', 'closed'],
+            dates: {
+              start_at: pending.start_at ?? range?.start ?? null,
+              due_at: pending.due_at ?? range?.end ?? null,
+            },
+            onApply: (a) => (a.kind === 'move' ? setTarget(a.containerId) : apply(a)),
+          }}
         />
+        <PendingChips pending={pending} onChange={setPending} />
         {range && !range.allDay && (
           <span className="muted small">
             {new Date(range.start).toLocaleDateString('en-GB', {
@@ -133,7 +144,11 @@ export function QuickCreate({ x, y, range, selected, onClose, onCreated, onNotic
           <button type="button" className="btn" onClick={onClose}>
             Cancel
           </button>
-          <button type="submit" className="btn primary">
+          <button
+            type="submit"
+            className="btn primary"
+            title={withKeys('Create task', 'Ctrl+Enter')}
+          >
             Create
           </button>
         </div>

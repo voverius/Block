@@ -9,6 +9,7 @@ import {
   containerPath,
   descendantIds,
   liveContainerIds,
+  moveTargets,
   openCounts,
   planMove,
   spaceOf,
@@ -53,7 +54,7 @@ describe('container tree', () => {
       c('0192-a', null, { name: 'Work' }),
       c('0192-c', null, { name: 'Personal' }),
     ]
-    expect(buildContainerTree(list, false).map((n) => n.container.name)).toEqual([
+    expect(buildContainerTree(list).map((n) => n.container.name)).toEqual([
       'Work',
       'Sabbath',
       'Personal',
@@ -69,7 +70,7 @@ describe('container tree', () => {
       c('kids', 'sp', { position: 4 }),
       c('k1', 'kids'),
     ]
-    expect(buildContainerTree(list, false)[0]?.children.map((n) => n.container.id)).toEqual([
+    expect(buildContainerTree(list)[0]?.children.map((n) => n.container.id)).toEqual([
       'fold',
       'kids',
       'list1',
@@ -85,15 +86,17 @@ describe('container tree', () => {
       c('a2', 'a'),
       c('gone', 'a', { deleted_at: 5 }),
     ]
-    const t = buildContainerTree(list, false)
+    const t = buildContainerTree(list)
     expect(t.map((n) => n.container.id)).toEqual(['z', 'a', 'b'])
     expect(t[1]?.children.map((n) => n.container.id)).toEqual(['a2'])
-    const withArchived = buildContainerTree(list, true)
-    expect(withArchived[1]?.children.map((n) => n.container.id)).toEqual(['a1', 'a2'])
   })
   it('hides the children of an archived container', () => {
-    const t = buildContainerTree([c('a', null, { archived: 1 }), c('b', 'a')], false)
+    const t = buildContainerTree([c('a', null, { archived: 1 }), c('b', 'a')])
     expect(t).toEqual([])
+  })
+  it('hides ClickUp-hidden containers and everything below them', () => {
+    const list = [c('s', null), c('h', 's', { hidden: 1 }), c('hl', 'h'), c('v', 's')]
+    expect(buildContainerTree(list)[0]?.children.map((n) => n.container.id)).toEqual(['v'])
   })
   it('treats everything under an archived container as archived', () => {
     const list = [c('a', null, { archived: 1 }), c('b', 'a'), c('c', null)]
@@ -215,5 +218,22 @@ describe('containerContents', () => {
   it('counts the tasks of a list itself', () => {
     expect(containerContents(all, items, 'l1')).toEqual({ folders: 0, lists: 0, tasks: 2 })
     expect(containerContents(all, items, 'other')).toEqual({ folders: 0, lists: 0, tasks: 1 })
+  })
+})
+
+describe('container move targets', () => {
+  it('offers no archived, hidden or deleted branch, nor the container or its descendants', () => {
+    const list = [
+      c('s', null),
+      c('f', 's'),
+      c('fl', 'f'),
+      c('a', 's', { archived: 1 }),
+      c('al', 'a'),
+      c('h', 's', { hidden: 1 }),
+      c('hl', 'h'),
+      c('d', 's', { deleted_at: 3 }),
+      c('o', 's'),
+    ]
+    expect(moveTargets(list, 'f').map((x) => x.id)).toEqual(['s', 'o'])
   })
 })

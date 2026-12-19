@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db } from '../data/db'
 import { tracking, type Ghost } from '../data/tracking'
+import { applyGhostDurations, type RecurrenceRule } from './recurrence'
 
 /** Future (not yet created) occurrences of recurring tasks that fall inside [from, to). */
 export function useGhosts(from: number, to: number): Ghost[] {
@@ -18,7 +19,14 @@ export function useGhosts(from: number, to: number): Ghost[] {
   )
   useEffect(() => {
     let live = true
-    void tracking.ghosts(from, to).then((g) => live && setOut(g))
+    void (async () => {
+      const g = await tracking.ghosts(from, to)
+      const rules = new Map<string, RecurrenceRule>()
+      for (const r of await db.recurrences.toArray()) {
+        if (r.deleted_at === null) rules.set(r.id, tracking.readRule(r))
+      }
+      if (live) setOut(applyGhostDurations(g, rules))
+    })()
     return () => {
       live = false
     }

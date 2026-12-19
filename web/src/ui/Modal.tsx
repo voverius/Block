@@ -4,11 +4,11 @@ interface Props {
   title: string
   onClose: () => void
   children: ReactNode
-  wide?: boolean
-  full?: boolean
+  /** Extra class on the dialog, e.g. `task-modal` for the task view. */
+  className?: string
 }
 
-export function Modal({ title, onClose, children, wide, full }: Props) {
+export function Modal({ title, onClose, children, className }: Props) {
   const ref = useRef<HTMLDivElement>(null)
   useEffect(() => {
     // Leave through blur so an open text field commits its draft (autosave).
@@ -37,7 +37,7 @@ export function Modal({ title, onClose, children, wide, full }: Props) {
       }}
     >
       <div
-        className={`modal${wide ? ' wide' : ''}${full ? ' full' : ''}`}
+        className={className ? `modal ${className}` : 'modal'}
         role="dialog"
         aria-modal="true"
         aria-label={title}

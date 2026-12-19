@@ -27,18 +27,22 @@ export interface BlockColors {
   text: string
 }
 
-/** ClickUp's pastel block fills (the 300 shades) by hue family, light enough for dark text. */
+/**
+ * Block fills by hue family: ClickUp's pastels, one step deeper so they sit calmly on the dark
+ * theme. Every one keeps 4.5:1 or better against BLOCK_TEXT.
+ */
 const FILLS: [maxHue: number, fill: string][] = [
-  [15, '#ffccd2'],
-  [35, '#ffdcbf'],
-  [70, '#fdf4b3'],
-  [190, '#c0f0d4'],
-  [235, '#c7dcff'],
-  [300, '#d8caff'],
-  [340, '#fbcfe8'],
-  [360, '#ffccd2'],
+  [15, '#e8a3ac'],
+  [35, '#e6b48a'],
+  [70, '#d9c874'],
+  [190, '#86c4a2'],
+  [235, '#98b6e8'],
+  [300, '#b6a6e8'],
+  [340, '#e0a6cb'],
+  [360, '#e8a3ac'],
 ]
-const GREY_FILL = '#dcdfe4'
+export const BLOCK_TEXT = '#12171b'
+const GREY_FILL = '#b4bac3'
 
 function hueSat([r, g, b]: [number, number, number]): [number, number] {
   const max = Math.max(r, g, b)
@@ -49,12 +53,12 @@ function hueSat([r, g, b]: [number, number, number]): [number, number] {
   return [(h * 60 + 360) % 360, d / max]
 }
 
-/** Block fill from a space or list colour: the ClickUp pastel of its hue, dark text. */
+/** Block fill from a space or list colour: the muted pastel of its hue, dark text. */
 export function blockColors(spaceColor: string | null): BlockColors {
   const rgb = spaceColor ? parseHex(spaceColor) : null
   const [hue, sat] = rgb ? hueSat(rgb) : [0, 0]
   const fill = sat < 0.25 ? GREY_FILL : FILLS.find(([max]) => hue < max)![1]
-  return { fill, hover: mix(fill, '#2b343b', 0.08), text: '#2b343b' }
+  return { fill, hover: mix(fill, '#000000', 0.1), text: BLOCK_TEXT }
 }
 
 export const statusColor = (status: Status): string => statusPillColor(status)

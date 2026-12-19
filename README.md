@@ -36,7 +36,18 @@ docker compose -f docker-compose.dev.yml run --rm dev cargo run --release -- imp
 Options: `--db` (or `BLOCK_DB`), `--team` when the token sees several workspaces, `--since
 YYYY-MM-DD` for the first time entries, `--rate-limit` (requests per minute, default 100),
 `--base-url`, `--views-only` (refresh only the views of already imported spaces, folders
-and lists).
+and lists), `--budget-only` (rebuild only the Budget expenses from the ClickUp budget list
+already stored in the database; no token and no API calls).
+
+Budget: a full import also fills `expenses` from the ClickUp Budget list (a list with the Cost
+and Expense Type fields; raw payload stays in `clickup_raw`). To add the budget to an existing
+database, run the import offline. It is safe to repeat; it keeps your edits to notes and repeat,
+and never touches rows you added in the app:
+```bash
+docker compose -f docker-compose.dev.yml run --rm dev cargo run --release -- import clickup --budget-only --db /path/to/block.db
+```
+The Budget page (wallet icon) computes labour from time tracked in the Sabbath space (settable
+under Budget > Settings) times the hourly rate, unless ClickUp recorded an amount for the month.
 
 [//]: # (---)
 

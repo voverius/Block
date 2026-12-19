@@ -1,19 +1,31 @@
 import { useState } from 'react'
 import {
-  STATUSES,
-  advance,
+  closingStatusName,
+  mapStatus,
+  nextStatusName,
+  openingStatusName,
+  statusGroups,
   statusLabel,
   statusPillColor,
-  toggleComplete,
   type StatusPalette,
+  type StatusRow,
 } from '../lib/status'
 import type { Status } from '../lib/types'
 import { Popover } from './Popover'
-import { Check, ChevronRight } from './icons'
+import { matches } from '../lib/match'
+import { Check, ChevronRight, StatusIcon } from './icons'
 
 interface Props {
   status: Status
-  onChange: (s: Status) => void
+  /**
+   * Picks a status of the location by name (its ClickUp status), with the Block status it
+   * maps to.
+   */
+  onChange: (s: Status, name: string) => void
+  /** The location's statuses (ClickUp's list statuses); the built-in four when empty. */
+  rows?: StatusRow[]
+  /** The task's status name as shown; the built-in label when absent. */
+  name?: string
   open: boolean
   onOpenChange: (open: boolean) => void
   /** Compact: pill only (subtask rows). */
@@ -22,84 +34,110 @@ interface Props {
   palette?: StatusPalette
   /** Colour of the pill, when the task's own ClickUp status has one. */
   color?: string
+  /** A status circle instead of the pill (subtask rows of the task view). */
+  dot?: boolean
 }
 
 export function StatusPicker({
   status,
   onChange,
+  rows = [],
+  name: shownName,
   open,
   onOpenChange,
   compact,
   palette,
   color: own,
+  dot,
 }: Props) {
   const [q, setQ] = useState('')
-  const next = advance(status)
+  const name = shownName ?? statusLabel(status)
+  const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase()
+  const groups = statusGroups(rows)
+  const typeOf = (n: string) => groups.flatMap((g) => g.rows).find((r) => same(r.name, n))?.type
+  const pickName = (n: string) => onChange(mapStatus(n, typeOf(n) ?? null), n)
+  const next = nextStatusName(rows, name)
   const color = own ?? palette?.[status] ?? statusPillColor(status)
   const close = () => {
     onOpenChange(false)
     setQ('')
   }
-  const shown = STATUSES.filter((s) => s.label.toLowerCase().includes(q.trim().toLowerCase()))
-  const group = (closed: boolean, title: string) => {
-    const rows = shown.filter((s) => s.closed === closed)
-    return (
-      rows.length > 0 && (
-        <>
-          <div className="pop-title">{title}</div>
-          {rows.map((s) => (
-            <button
-              key={s.key}
-              type="button"
-              className="pop-row"
-              role="option"
-              aria-selected={s.key === status}
-              onClick={() => {
-                onChange(s.key)
-                close()
-              }}
-            >
-              <span className="dot" style={{ background: palette?.[s.key] ?? s.color }} />
-              {s.label}
-              {s.key === status && <Check size={14} className="spacer check" />}
-            </button>
-          ))}
-        </>
-      )
-    )
+  const shown = groups
+    .map((g) => ({ ...g, rows: g.rows.filter((r) => matches(q, r.name)) }))
+    .filter((g) => g.rows.length > 0)
+  const rowColor = (r: StatusRow) => {
+    const st = mapStatus(r.name, r.type)
+    return r.color ?? palette?.[st] ?? statusPillColor(st)
   }
+  const group = (title: string, list: StatusRow[]) => (
+    <div key={title}>
+      <div className="pop-title">{title}</div>
+      {list.map((r) => (
+        <button
+          key={r.name}
+          type="button"
+          className="pop-row"
+          role="option"
+          aria-selected={same(r.name, name)}
+          onClick={() => {
+            pickName(r.name)
+            close()
+          }}
+        >
+          <span className="dot" style={{ background: rowColor(r) }} />
+          {r.name.toUpperCase()}
+          {same(r.name, name) && <Check size={14} className="spacer check" />}
+        </button>
+      ))}
+    </div>
+  )
   return (
     <span className="status-picker">
-      <span className="pill" style={{ background: color }}>
+      {dot ? (
         <button
           type="button"
-          className="pill-main"
-          aria-label={`Status: ${statusLabel(status)}`}
+          className="status-dot"
+          aria-label={`Status: ${name.toUpperCase()}`}
           aria-haspopup="dialog"
           aria-expanded={open}
           onClick={() => onOpenChange(!open)}
         >
-          {statusLabel(status)}
+          <StatusIcon status={status} color={color} size={14} />
         </button>
-        {!compact && next && (
+      ) : (
+        <span className="pill" style={{ background: color, ['--pill' as string]: color }}>
           <button
             type="button"
-            className="pill-next"
-            aria-label={`Advance to ${statusLabel(next)}`}
-            title={`Move to ${statusLabel(next)}`}
-            onClick={() => onChange(next)}
+            className="pill-main"
+            aria-label={`Status: ${name.toUpperCase()}`}
+            aria-haspopup="dialog"
+            aria-expanded={open}
+            onClick={() => onOpenChange(!open)}
           >
-            <ChevronRight size={12} />
+            {name.toUpperCase()}
           </button>
-        )}
-      </span>
-      {!compact && (
+          {!compact && next && (
+            <button
+              type="button"
+              className="pill-next"
+              aria-label={`Advance to ${next.toUpperCase()}`}
+              title={`Move to ${next.toUpperCase()}`}
+              onClick={() => pickName(next)}
+            >
+              <ChevronRight size={12} />
+            </button>
+          )}
+        </span>
+      )}
+      {!compact && !dot && (
         <button
           type="button"
           className="btn icon complete-btn"
           aria-label={status === 'complete' ? 'Reopen task' : 'Mark complete'}
           aria-pressed={status === 'complete'}
-          onClick={() => onChange(toggleComplete(status))}
+          onClick={() =>
+            pickName(status === 'complete' ? openingStatusName(rows) : closingStatusName(rows))
+          }
         >
           <Check size={14} />
         </button>
@@ -113,15 +151,15 @@ export function StatusPicker({
             value={q}
             onChange={(e) => setQ(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === 'Enter' && shown[0]) {
-                onChange(shown[0].key)
+              const first = shown[0]?.rows[0]
+              if (e.key === 'Enter' && first) {
+                pickName(first.name)
                 close()
               }
             }}
           />
           <div role="listbox" aria-label="Statuses">
-            {group(false, 'Statuses')}
-            {group(true, 'Closed')}
+            {shown.map((g) => group(g.title, g.rows))}
           </div>
         </Popover>
       )}

@@ -32,7 +32,7 @@ pub struct Summary {
 const CHUNK_MS: i64 = 30 * 86_400_000;
 const DEFAULT_SINCE: &str = "2015-01-01";
 
-const TABLES: [&str; 17] = [
+const TABLES: [&str; 18] = [
     "containers",
     "items",
     "time_entries",
@@ -49,6 +49,7 @@ const TABLES: [&str; 17] = [
     "item_links",
     "field_locations",
     "views",
+    "expenses",
     "clickup_raw",
 ];
 
@@ -83,6 +84,7 @@ pub async fn run(
     importer.field_defs(&team).await?;
     importer.views(&team).await?;
     importer.tasks().await?;
+    super::budget::import(pool, options.now_ms).await?;
     importer.time_entries(&team, options).await?;
     importer.history(&team).await?;
     importer.summary().await

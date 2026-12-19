@@ -1,35 +1,47 @@
-import { useMemo, useState, type ReactNode } from 'react'
-import { useContainers } from '../app'
+import { useState, type ReactNode } from 'react'
 import { store } from '../data/store'
 import { makeActions } from '../data/actions'
-import { containerLabel, liveContainerIds } from '../lib/tree'
-import type { Container, Item } from '../lib/types'
+import type { Item } from '../lib/types'
 import { openReminders } from './ReminderDialog'
-import { ContextMenu, Picker, TextPopover, type MenuItem } from './ContextMenu'
+import { copyText } from '../lib/copy'
+import { ContextMenu, TextPopover, type MenuItem } from './ContextMenu'
+import { ListPick } from './SlashPickers'
 import { Archive, Bell, CalendarX, Copy, Pencil, Trash2, FolderInput } from 'lucide-react'
 
 const actions = makeActions(store)
 
+/** Shows a short line in the app's notice area (App listens). */
+export const NOTICE_EVENT = 'block:notice'
+
 export const itemLink = (id: string) => `${window.location.origin}/?task=${id}`
 
-type Mode = { kind: 'menu' | 'rename' | 'move'; x: number; y: number; item: Item }
+type Mode = {
+  kind: 'menu' | 'rename' | 'move'
+  x: number
+  y: number
+  item: Item
+  /** Entries a view adds at the top (the list's Add subtask and Change parent). */
+  extra?: MenuItem[]
+}
 
-const copy = (text: string) => {
-  void navigator.clipboard?.writeText(text)
+/** Copies and says so in the app's notice line. */
+const copy = (text: string, what: string) => {
+  void copyText(text).then((ok) =>
+    window.dispatchEvent(
+      new CustomEvent(NOTICE_EVENT, {
+        detail: ok ? `${what} copied` : `Couldn't copy the ${what}`,
+      }),
+    ),
+  )
 }
 
 /** Right-click and "..." menu for a task, shared by the calendar, panel and list. */
 export function useItemMenu(): {
-  open: (item: Item, x: number, y: number) => void
+  open: (item: Item, x: number, y: number, extra?: MenuItem[]) => void
   node: ReactNode
 } {
-  const containers = useContainers()
   const [mode, setMode] = useState<Mode | null>(null)
   const close = () => setMode(null)
-  const targets = useMemo(() => {
-    const ok = liveContainerIds(containers)
-    return containers.filter((c) => ok.has(c.id) && !c.archived)
-  }, [containers])
 
   const remind = (item: Item) => openReminders(item.id)
 
@@ -37,8 +49,10 @@ export function useItemMenu(): {
   if (mode?.kind === 'menu') {
     const { item, x, y } = mode
     const items: MenuItem[] = [
+      ...(mode.extra ?? []),
       {
         label: 'Rename',
+        sep: !!mode.extra?.length,
         icon: <Pencil size={14} />,
         onClick: () => setMode({ ...mode, kind: 'rename' }),
       },
@@ -79,9 +93,12 @@ export function useItemMenu(): {
         items={items}
         onClose={close}
         chips={[
-          { label: 'Copy link', onClick: () => copy(itemLink(item.id)) },
-          { label: 'Copy ID', onClick: () => copy(item.id) },
-          { label: 'New tab', onClick: () => window.open(itemLink(item.id), '_blank', 'noopener') },
+          { label: 'Copy link', onClick: () => copy(itemLink(item.id), 'Link') },
+          { label: 'Copy ID', onClick: () => copy(item.id, 'ID') },
+          {
+            label: 'Open in new tab',
+            onClick: () => window.open(itemLink(item.id), '_blank', 'noopener'),
+          },
         ]}
       />
     )
@@ -98,18 +115,19 @@ export function useItemMenu(): {
       />
     )
   } else if (mode?.kind === 'move') {
+    const { item } = mode
     node = (
-      <Picker<Container>
-        x={mode.x}
-        y={mode.y}
-        title="Move to"
-        options={targets}
-        label={(c) => containerLabel(targets, c.id)}
-        dot={(c) => c.color ?? undefined}
-        onClose={close}
-        onPick={(c) => void actions.moveItem(mode.item.id, c.id)}
-      />
+      <span className="lv-pick-anchor" style={{ left: mode.x, top: mode.y }}>
+        <ListPick
+          current={item.container_id}
+          onClose={close}
+          onPick={(id) => {
+            close()
+            void actions.moveItem(item.id, id)
+          }}
+        />
+      </span>
     )
   }
-  return { open: (item, x, y) => setMode({ kind: 'menu', x, y, item }), node }
+  return { open: (item, x, y, extra) => setMode({ kind: 'menu', x, y, item, extra }), node }
 }

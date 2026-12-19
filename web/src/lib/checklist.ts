@@ -50,3 +50,18 @@ export function moveTarget(
   else position = 1
   return { parent_id: parent, position }
 }
+
+/**
+ * The parent of the item being added after Tab (`in`: under the last item at its level) or
+ * Shift+Tab (`out`: one level up). Null is the top level.
+ */
+export function newItemParent(
+  items: CItem[],
+  parent: string | null,
+  dir: 'in' | 'out',
+): string | null {
+  if (dir === 'out') {
+    return parent === null ? null : (items.find((i) => i.id === parent)?.parent_id ?? null)
+  }
+  return siblings(items, parent).at(-1)?.id ?? parent
+}

@@ -2,7 +2,7 @@ import type { Table } from 'dexie'
 import { BlockDB, db as defaultDb } from './db'
 import { planStart, runningEntries, stopEntry } from '../lib/timer'
 import { rowKey } from '../lib/merge'
-import { statusStamps } from '../lib/status'
+import { STATUSES, statusStamps } from '../lib/status'
 import { uuidv7 } from '../lib/uuid'
 import {
   KEY_COLUMNS,
@@ -10,6 +10,7 @@ import {
   type FieldDef,
   type Item,
   type Status,
+  type StatusDef,
   type TableMap,
   type TableName,
   type TimeEntry,
@@ -97,6 +98,41 @@ export function makeStore(
     })
   }
 
+  /** Gives a container Block's own four statuses (the owner's set everywhere), or copies `from`. */
+  async function seedStatuses(containerId: string, from?: StatusDef[]): Promise<string[]> {
+    return tx(async () => {
+      const t = now()
+      const defs =
+        from ??
+        STATUSES.map((x, position) => ({
+          name: x.label,
+          color: x.color,
+          type:
+            position === 0
+              ? 'open'
+              : x.key === 'complete'
+                ? 'done'
+                : x.closed
+                  ? 'closed'
+                  : 'custom',
+          position,
+        }))
+      const rows: StatusDef[] = defs.map((d) => ({
+        id: newId(),
+        container_id: containerId,
+        name: d.name,
+        color: d.color,
+        type: d.type,
+        position: d.position,
+        created_at: t,
+        updated_at: t,
+        deleted_at: null,
+      }))
+      await writeRows('statuses', rows)
+      return rows.map((r) => r.id)
+    })
+  }
+
   async function createItem(p: {
     container_id: string
     name: string
@@ -142,7 +178,11 @@ export function makeStore(
   }
 
   /** Extension points owned by other modules, e.g. recurrence applies on completion. */
-  const hooks = { complete: [] as ((item: Item) => Promise<void>)[] }
+  const hooks = {
+    complete: [] as ((item: Item) => Promise<void>)[],
+    /** The timer rules (a stop under a minute is discarded) once tracking registers them. */
+    timer: null as { start(itemId: string): Promise<unknown>; stop(): Promise<void> } | null,
+  }
 
   async function put<T extends TableName>(table: T, rows: TableMap[T][]) {
     await tx(() => writeRows(table, rows))
@@ -226,12 +266,13 @@ export function makeStore(
     })
   }
 
-  async function createChecklist(itemId: string, name: string) {
+  async function createChecklist(itemId: string, name: string): Promise<string> {
+    const id = newId()
     await tx(async () => {
       const t = now()
       await writeRows('checklists', [
         {
-          id: newId(),
+          id,
           item_id: itemId,
           name,
           position: t,
@@ -241,6 +282,7 @@ export function makeStore(
         },
       ])
     })
+    return id
   }
 
   async function addComment(itemId: string, text: string) {
@@ -314,6 +356,7 @@ export function makeStore(
   }
 
   async function startTimer(itemId: string) {
+    if (hooks.timer) return void (await hooks.timer.start(itemId))
     await tx(async () => {
       const all = (await db.time_entries.toArray()).filter((e) => e.end_at === null)
       const plan = planStart(all, itemId, now(), newId())
@@ -323,6 +366,7 @@ export function makeStore(
   }
 
   async function stopTimer() {
+    if (hooks.timer) return hooks.timer.stop()
     await tx(async () => {
       const all = (await db.time_entries.toArray()).filter((e) => e.end_at === null)
       const rows = runningEntries(all).map((e) => stopEntry(e, now()))
@@ -342,6 +386,7 @@ export function makeStore(
     update,
     remove,
     createContainer,
+    seedStatuses,
     createItem,
     setStatus,
     addTag,

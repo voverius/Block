@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { createBus, resolveShortcut, type KeyInfo } from './shortcuts'
+import { createBus, isEditable, keyInfo, resolveShortcut, type KeyInfo } from './shortcuts'
 
 const k = (key: string, extra: Partial<KeyInfo> = {}): KeyInfo => ({
   key,
@@ -26,14 +26,13 @@ describe('resolveShortcut', () => {
     expect(resolveShortcut(k('.'))).toBe('cal-today')
     expect(resolveShortcut(k('c'))).toBe('go-calendar')
     expect(resolveShortcut(k('l'))).toBe('go-list')
-    expect(resolveShortcut(k('-'))).toBe('clear-scope')
     expect(resolveShortcut(k('?', { shift: true }))).toBe('help')
   })
   it('handles chords', () => {
     expect(resolveShortcut(k('k', { ctrl: true }))).toBe('palette')
     expect(resolveShortcut(k('k', { meta: true }))).toBe('palette')
     expect(resolveShortcut(k('z', { ctrl: true }))).toBe('undo')
-    expect(resolveShortcut(k('\\', { ctrl: true }))).toBe('toggle-sidebar')
+    expect(resolveShortcut(k('\\', { ctrl: true }))).toBe('toggle-explorer')
   })
   it('ignores plain keys while typing but keeps chords', () => {
     expect(resolveShortcut(k('t', { editable: true }))).toBeNull()
@@ -56,5 +55,29 @@ describe('bus', () => {
     off()
     bus.emit('cal-day')
     expect(got).toEqual(['cal-week'])
+  })
+})
+
+describe('typing never triggers single-key shortcuts', () => {
+  const el = (tagName: string, editable = false) =>
+    ({ tagName, isContentEditable: editable, closest: () => null }) as unknown as Element
+  it('treats fields, selects and editable elements as typing targets', () => {
+    expect(isEditable(el('INPUT'))).toBe(true)
+    expect(isEditable(el('TEXTAREA'))).toBe(true)
+    expect(isEditable(el('DIV', true))).toBe(true)
+    expect(isEditable(el('BUTTON'))).toBe(false)
+    expect(isEditable(null)).toBe(false)
+  })
+  it('reads a key aimed at the page as typing while a field has focus', () => {
+    const doc = { activeElement: el('INPUT') }
+    const was = (globalThis as { document?: unknown }).document
+    ;(globalThis as { document?: unknown }).document = doc
+    try {
+      const info = keyInfo({ key: 'c', target: el('BODY') } as unknown as KeyboardEvent)
+      expect(info.editable).toBe(true)
+      expect(resolveShortcut(info)).toBeNull()
+    } finally {
+      ;(globalThis as { document?: unknown }).document = was
+    }
   })
 })

@@ -393,3 +393,25 @@ async fn report_cards_sync_with_their_json_config_and_a_rev() {
     let again = app.pull(pushed["rev"].as_i64().unwrap()).await;
     assert_eq!(again["changes"]["report_cards"][0]["title"], "2025 b");
 }
+
+#[tokio::test]
+async fn a_view_edited_on_a_client_syncs_its_settings_and_keeps_its_clickup_id() {
+    let app = app().await;
+    sqlx::query(
+        "INSERT INTO views (id, clickup_id, location_kind, name, type, settings, created_at, \
+         updated_at) VALUES ('v1', 'cu-v1', 'team', 'Release', 'list', '{\"sorting\":[]}', 1, 1)",
+    )
+    .execute(&app.pool)
+    .await
+    .unwrap();
+    let edit = json!({"id": "v1", "clickup_id": null, "location_kind": "team",
+        "location_id": null, "name": "Release", "type": "list", "position": 0.0,
+        "settings": {"sorting": [{"field": "dueDate", "dir": -1}]},
+        "created_at": 1, "updated_at": 9, "deleted_at": null});
+    let (status, body) = app.push(json!({"views": [edit]})).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let pulled = app.pull(0).await;
+    let view = &pulled["changes"]["views"][0];
+    assert_eq!(view["settings"]["sorting"][0]["field"], "dueDate");
+    assert_eq!(view["clickup_id"], "cu-v1");
+}

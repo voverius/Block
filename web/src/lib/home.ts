@@ -1,7 +1,7 @@
 import { addDays, dayStart, itemSpan } from './calendar'
 import { containerPath, liveContainerIds, archivedIds } from './tree'
 import { DEFAULT_RULE, futureOccurrences, occurrenceId, type RecurrenceRule } from './recurrence'
-import { entryTrackedMs, overlapMs, rangeFor } from './report'
+import { entryTrackedMs, overlapMs } from './report'
 import { isClosed } from './status'
 import type { Container, Item, Recurrence, TimeEntry } from './types'
 
@@ -100,6 +100,12 @@ export function overdueAndToday(items: Item[], scope: Scope, now: number): Due {
   out.overdue.sort(byDue)
   out.today.sort(byDue)
   return out
+}
+
+/** Whole days between an item's due day and today; 0 when it is not late. */
+export function daysOverdue(i: Pick<Item, 'start_at' | 'due_at'>, now: number): number {
+  const d = dueDay(i)
+  return d === null ? 0 : Math.max(0, Math.round((dayStart(now) - d) / 86_400_000))
 }
 
 /** Dates after moving an overdue task so that it ends today; length and time of day are kept. */
@@ -225,13 +231,25 @@ export interface WeekRow {
   ms: number
 }
 
-/** Tracked time of the current week (Monday first) per space, and the total. */
+/** The local week around `now`, starting on `weekStart` (1 Monday, 0 Sunday). */
+export function weekRange(now: number, weekStart: 0 | 1 = 1): { from: number; to: number } {
+  const d = new Date(now)
+  const back = (d.getDay() + 7 - weekStart) % 7
+  const [y, m, day] = [d.getFullYear(), d.getMonth(), d.getDate()]
+  return {
+    from: new Date(y, m, day - back).getTime(),
+    to: new Date(y, m, day - back + 7).getTime(),
+  }
+}
+
+/** Tracked time of the current week per space, and the total. */
 export function weekBySpace(
   data: Pick<HomeData, 'items' | 'entries'>,
   scope: Scope,
   now: number,
+  weekStart: 0 | 1 = 1,
 ): { rows: WeekRow[]; totalMs: number } {
-  const range = rangeFor('week', now)
+  const range = weekRange(now, weekStart)
   const place = new Map(data.items.map((i) => [i.id, i.container_id]))
   const bySpace = new Map<string, number>()
   let none = 0
@@ -254,6 +272,8 @@ export function weekBySpace(
   if (scope.space === null && none > 0) {
     rows.push({ id: null, name: 'No task', color: NO_SPACE_COLOR, ms: none })
   }
+  // Rows show whole minutes; the total is the sum of what the rows show.
+  for (const r of rows) r.ms = Math.floor(r.ms / 60_000) * 60_000
   return { rows, totalMs: rows.reduce((a, r) => a + r.ms, 0) }
 }
 
@@ -270,12 +290,17 @@ export interface Routine {
 const readRule = (r: Recurrence): RecurrenceRule => ({ ...DEFAULT_RULE, ...(r.rule as object) })
 
 /**
- * Recurring series with their occurrences this week (Monday first). An occurrence counts as
+ * Recurring series with their occurrences this week (from the week start setting). An occurrence counts as
  * done when its task is complete, or when the series moved on past it (a reopened task keeps no
  * history, so a skipped occurrence reads as done too).
  */
-export function routines(data: HomeData, scope: Scope, now: number): Routine[] {
-  const week = rangeFor('week', now)
+export function routines(
+  data: HomeData,
+  scope: Scope,
+  now: number,
+  weekStart: 0 | 1 = 1,
+): Routine[] {
+  const week = weekRange(now, weekStart)
   const byId = new Map(data.items.map((i) => [i.id, i]))
   const out: Routine[] = []
   for (const r of data.recurrences) {
@@ -286,14 +311,28 @@ export function routines(data: HomeData, scope: Scope, now: number): Routine[] {
     const headAt = head.start_at ?? head.due_at
     let done = 0
     let total = 0
+    // Completed tasks of the series: the head and its created occurrences share name and list.
+    const same = data.items.filter(
+      (i) =>
+        i.deleted_at === null &&
+        !i.archived &&
+        i.status === 'complete' &&
+        i.container_id === head.container_id &&
+        i.name.trim().toLowerCase() === head.name.trim().toLowerCase(),
+    )
     if (rule.trigger === 'complete') {
-      // After completion rules have no calendar: this week's task only.
+      // After completion rules have no calendar: this week's completions and the open task.
       const d = dueDay(head)
       const inWeek = d !== null && d >= week.from && d < week.to
-      const closedNow = head.done_at !== null && head.done_at >= week.from && head.done_at < week.to
-      total = (inWeek && !isClosed(head.status) ? 1 : 0) + (closedNow ? 1 : 0)
-      done = closedNow ? 1 : 0
+      const closed = same.filter(
+        (i) => i.done_at !== null && i.done_at >= week.from && i.done_at < week.to,
+      )
+      done = closed.length
+      total = (inWeek && !isClosed(head.status) ? 1 : 0) + done
     } else {
+      const doneDays = new Set(
+        same.map((i) => i.start_at ?? i.due_at).map((t) => (t === null ? -1 : dayStart(t))),
+      )
       const times = futureOccurrences({
         rule,
         anchorAt: r.anchor_at,
@@ -305,15 +344,9 @@ export function routines(data: HomeData, scope: Scope, now: number): Routine[] {
       for (const t of times) {
         total += 1
         const own = byId.get(occurrenceId(r.id, t))
-        if (own) done += own.status === 'complete' ? 1 : 0
+        if (own?.status === 'complete' || doneDays.has(dayStart(t))) done += 1
+        else if (own) continue
         else if (headAt !== null && dayStart(t) < dayStart(headAt)) done += 1
-        else if (
-          headAt !== null &&
-          dayStart(t) === dayStart(headAt) &&
-          head.status === 'complete'
-        ) {
-          done += 1
-        }
       }
     }
     if (total > 0) {
@@ -330,29 +363,132 @@ export function routines(data: HomeData, scope: Scope, now: number): Routine[] {
   return out.sort((a, b) => a.name.localeCompare(b.name))
 }
 
-export interface DayCount {
-  day: number
-  blocks: number
-  due: number
+/** Today's timeline: pixels per hour, and the least a block is drawn tall. */
+export const HOUR_PX = 56
+export const MIN_BLOCK_PX = 20
+
+const MIN_MS = 60_000
+
+/** The minutes of the day a timeline shows. */
+export interface TimelineWindow {
+  fromMin: number
+  toMin: number
 }
 
 /**
- * Today and the six days after it: timed blocks (tasks and ghosts) and open tasks due without
- * a time of day (timed ones are already counted as blocks).
+ * Minutes on the local wall clock of `day` (0 to 1440), not minutes elapsed since midnight:
+ * on a daylight saving day those differ by an hour, and labels, blocks and the now line all
+ * read the wall clock. Before the day gives 0, after it 1440.
  */
-export function nextDays(
-  data: Pick<HomeData, 'items' | 'entries'>,
-  ghosts: GhostLike[],
-  scope: Scope,
+function minutesIn(ms: number, day: number): number {
+  if (ms <= day) return 0
+  if (ms >= addDays(day, 1)) return 1440
+  const d = new Date(ms)
+  return d.getHours() * 60 + d.getMinutes() + d.getSeconds() / 60 + d.getMilliseconds() / MIN_MS
+}
+
+/**
+ * The window of the day: the working hours (whole hours), widened to hold every block, or the
+ * full 24 hours.
+ */
+export function timelineWindow(
+  work: { start: number; end: number },
+  blocks: Pick<Block, 'start' | 'end'>[],
+  day: number,
+  full = false,
+): TimelineWindow {
+  if (full) return { fromMin: 0, toMin: 1440 }
+  let from = Math.floor(work.start / 60) * 60
+  let to = Math.ceil(work.end / 60) * 60
+  for (const b of blocks) {
+    from = Math.min(from, Math.floor(minutesIn(b.start, day) / 60) * 60)
+    to = Math.max(to, Math.ceil(minutesIn(b.end, day) / 60) * 60)
+  }
+  return { fromMin: Math.max(0, from), toMin: Math.min(1440, Math.max(to, from + 60)) }
+}
+
+export const windowHeight = (w: TimelineWindow, pxPerHour = HOUR_PX) =>
+  ((w.toMin - w.fromMin) / 60) * pxPerHour
+
+/** Offset in pixels of a moment inside the window; null when it is not on the day. */
+export function timeTop(
+  ms: number,
+  day: number,
+  w: TimelineWindow,
+  pxPerHour = HOUR_PX,
+): number | null {
+  const next = addDays(day, 1)
+  if (ms < day || ms >= next) return null
+  return ((minutesIn(ms, day) - w.fromMin) / 60) * pxPerHour
+}
+
+export interface Placed<T> {
+  block: T
+  top: number
+  height: number
+  /** Column inside a group of overlapping blocks, and how many columns the group has. */
+  col: number
+  cols: number
+}
+
+/** Blocks positioned and sized by their times; overlapping blocks share the width. */
+export function placeBlocks<T extends Pick<Block, 'start' | 'end'>>(
+  blocks: T[],
+  day: number,
+  w: TimelineWindow,
+  pxPerHour = HOUR_PX,
+): Placed<T>[] {
+  const sorted = [...blocks].sort((a, b) => a.start - b.start || a.end - b.end)
+  const out: Placed<T>[] = []
+  let group: Placed<T>[] = []
+  let groupEnd = -Infinity
+  const ends: number[] = []
+  const flush = () => {
+    for (const p of group) p.cols = ends.length
+    out.push(...group)
+    group = []
+    ends.length = 0
+  }
+  for (const b of sorted) {
+    const top = ((minutesIn(b.start, day) - w.fromMin) / 60) * pxPerHour
+    const bottom = ((minutesIn(b.end, day) - w.fromMin) / 60) * pxPerHour
+    if (b.start >= groupEnd) flush()
+    let col = ends.findIndex((e) => e <= b.start)
+    if (col < 0) col = ends.length
+    ends[col] = b.end
+    groupEnd = Math.max(groupEnd, b.end)
+    group.push({ block: b, top, height: Math.max(MIN_BLOCK_PX, bottom - top), col, cols: 1 })
+  }
+  flush()
+  return out
+}
+
+/** The label of an hour in the timeline gutter: "7:00" or "7 am". */
+export const hourText = (hour: number, h24: boolean) =>
+  h24 ? `${hour}:00` : `${hour % 12 || 12} ${hour < 12 ? 'am' : 'pm'}`
+
+/** The parts of the window outside working time: all of it on a day off. */
+export function shadedRanges(
+  w: TimelineWindow,
+  work: { days: number[]; start: number; end: number },
+  day: number,
+): TimelineWindow[] {
+  if (!work.days.includes(new Date(day).getDay())) return [w]
+  const out: TimelineWindow[] = []
+  if (w.fromMin < work.start) out.push({ fromMin: w.fromMin, toMin: Math.min(work.start, w.toMin) })
+  if (w.toMin > work.end) out.push({ fromMin: Math.max(work.end, w.fromMin), toMin: w.toMin })
+  return out
+}
+
+/** Where the timeline opens: an hour before now inside working hours, else the window's top. */
+export function timelineScroll(
   now: number,
-  n = 7,
-): DayCount[] {
-  const today = dayStart(now)
-  const open = openItems(data.items, scope)
-  return Array.from({ length: n }, (_, k) => {
-    const day = addDays(today, k)
-    const blocks = blocksOn(data, ghosts, scope, day, now).filter((b) => !b.closed).length
-    const due = open.filter((i) => !timed(i) && dueDay(i) === day).length
-    return { day, blocks, due }
-  })
+  day: number,
+  w: TimelineWindow,
+  work: { start: number; end: number },
+  pxPerHour = HOUR_PX,
+): number {
+  const nowMin = minutesIn(now, day)
+  const from = nowMin >= work.start && nowMin < work.end ? nowMin - 60 : work.start
+  return Math.max(0, ((from - w.fromMin) / 60) * pxPerHour)
 }

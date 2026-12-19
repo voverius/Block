@@ -94,3 +94,32 @@ export function parseDayText(text: string, refMs: number): string | null {
   if (d.getMonth() !== month) return null
   return toDateInput(d.getTime())
 }
+
+// --- money and labour hours (Budget) -------------------------------------------------------
+
+const group = (n: number) => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ',')
+const symbol = (currency: string) => (currency === 'EUR' ? '€' : `${currency} `)
+
+/** "€15,190": whole euros, no cents, the one money style of the app. Cents are in data. */
+export function formatMoney(cents: number, currency = 'EUR'): string {
+  const whole = Math.round(Math.abs(cents) / 100)
+  const sign = cents < 0 && whole > 0 ? '-' : ''
+  return `${sign}${symbol(currency)}${group(whole)}`
+}
+
+/** "€1,234.50": like `formatMoney` but keeps the cents when there are any (detail views). */
+export function formatMoneyExact(cents: number, currency = 'EUR'): string {
+  const abs = Math.abs(Math.round(cents))
+  const frac = abs % 100
+  const text = `${group(Math.floor(abs / 100))}${frac ? `.${String(frac).padStart(2, '0')}` : ''}`
+  return `${cents < 0 ? '-' : ''}${symbol(currency)}${text}`
+}
+
+/** "31h": labour hours, whole hours; a stored fraction keeps up to two decimals ("30.5h"). */
+export function formatLabourHours(hours: number): string {
+  const [whole = '0', frac] = String(Number(hours.toFixed(2))).split('.')
+  return `${group(Number(whole))}${frac ? `.${frac}` : ''}h`
+}
+
+/** "30h 47m": exact tracked hours as a duration. */
+export const formatHoursExact = (hours: number) => formatDuration(hours * 3_600_000, true)

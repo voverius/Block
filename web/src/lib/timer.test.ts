@@ -145,6 +145,25 @@ describe('applyEntryText', () => {
       end: at2(18, 17, 30),
     })
   })
+  it('a duration on a new entry ends at the given time', () => {
+    expect(applyEntryText('1h 30m', form, day, undefined, at2(18, 12))).toEqual({
+      start: at2(18, 10, 30),
+      end: at2(18, 12),
+    })
+  })
+  it('a bare number is hours, as in ClickUp', () => {
+    expect(applyEntryText('45', form, day, undefined, at2(18, 12))).toEqual({
+      start: at2(18, 12) - 45 * H,
+      end: at2(18, 12),
+    })
+    expect(applyEntryText('1.5', form, day)).toEqual({ start: at2(18, 16), end: at2(18, 17, 30) })
+  })
+  it('an edited duration keeps the end and moves the start', () => {
+    expect(applyEntryText('2h', form, day, undefined, form.end)).toEqual({
+      start: at2(18, 15),
+      end: at2(18, 17),
+    })
+  })
   it('a range sets both ends, across midnight too', () => {
     expect(applyEntryText('3:30pm-5pm', form, day)).toEqual({
       start: at2(18, 15, 30),
@@ -180,5 +199,16 @@ describe('subtask roll-up', () => {
       e('4', 'x', 0, 9 * H),
     ]
     expect(trackedWithSubtasks(list, items, 'a', 99 * H)).toEqual({ own: H, subtasks: 3 * H })
+  })
+})
+
+import { nextTuck } from './timer'
+
+describe('nextTuck', () => {
+  it('hides on scroll down, shows on scroll up, ignores jitter', () => {
+    expect(nextTuck(false, 30)).toBe(true)
+    expect(nextTuck(true, -30)).toBe(false)
+    expect(nextTuck(true, 2)).toBe(true)
+    expect(nextTuck(false, -2)).toBe(false)
   })
 })

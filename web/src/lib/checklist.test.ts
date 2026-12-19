@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { flatten, moveTarget, progress, type CItem } from './checklist'
+import { flatten, moveTarget, newItemParent, progress, type CItem } from './checklist'
 
 const it_ = (id: string, position: number, parent: string | null = null, done = 0): CItem => ({
   id,
@@ -30,5 +30,22 @@ describe('checklist', () => {
   })
   it('refuses to move an item under itself', () => {
     expect(moveTarget(items, 'a', 'a2', 0)).toBeNull()
+  })
+})
+
+describe('newItemParent (Tab and Shift+Tab while adding, like ClickUp)', () => {
+  const items = [it_('a', 1), it_('a1', 1, 'a'), it_('b', 2)]
+  it('Tab nests the new item under the previous one at its level', () => {
+    expect(newItemParent(items, null, 'in')).toBe('b')
+    expect(newItemParent(items, 'a', 'in')).toBe('a1')
+  })
+  it('Tab without a previous item keeps the level', () => {
+    expect(newItemParent([], null, 'in')).toBeNull()
+    expect(newItemParent(items, 'a1', 'in')).toBe('a1')
+  })
+  it('Shift+Tab moves the new item one level out', () => {
+    expect(newItemParent(items, 'a1', 'out')).toBe('a')
+    expect(newItemParent(items, 'a', 'out')).toBeNull()
+    expect(newItemParent(items, null, 'out')).toBeNull()
   })
 })

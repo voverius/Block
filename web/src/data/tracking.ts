@@ -1,11 +1,15 @@
 import { store as defaultStore, type Store } from './store'
 import {
+  DEFAULT_COPY,
   DEFAULT_RULE,
   futureOccurrences,
+  nextOccurrence,
   occurrenceId,
   planCompletion,
+  type CopyOptions,
   type RecurrenceRule,
 } from '../lib/recurrence'
+import { uuidv5 } from '../lib/uuid5'
 import { dueReminders, type Reminder, type ReminderSpec } from '../lib/reminders'
 import { statusStamps } from '../lib/status'
 import {
@@ -19,6 +23,19 @@ import {
 } from '../lib/timer'
 import type { Item, Recurrence, TimeEntry } from '../lib/types'
 import { uuidv7 } from '../lib/uuid'
+import { undoStack } from '../lib/undo'
+
+/**
+ * How long an on-schedule series waits after its task is completed before it moves on. ClickUp
+ * applies it about a minute later, not at the click, so an Undo in that time leaves nothing.
+ */
+export const SCHEDULE_SETTLE_MS = 60_000
+
+/** Namespace of the ids of rows a recurrence copies into its next task. */
+const COPY_NAMESPACE = 'b10c4e00-c0b1-5000-8000-0000000000c1'
+
+/** A timer shorter than this is not worth an entry. */
+export const MIN_ENTRY_MS = 60_000
 
 export interface EntryInput {
   item_id: string | null
@@ -39,11 +56,33 @@ export interface Ghost {
   name: string
 }
 
-export function makeTracking(store: Store, newId: () => string = uuidv7) {
+export function makeTracking(
+  store: Store,
+  newId: () => string = uuidv7,
+  undo: { push(label: string, run: () => Promise<void>): void } = undoStack,
+) {
   const { db, now, put } = store
 
+  /** Stopped entries to write: one under a minute is discarded (with an undo) instead of saved as 0m. */
+  async function settle(stopped: TimeEntry[]): Promise<TimeEntry[]> {
+    const short = stopped.filter((e) => (e.duration_ms ?? 0) < MIN_ENTRY_MS)
+    if (short.length) {
+      const first = short[0]!.item_id ? await db.items.get(short[0]!.item_id) : undefined
+      const on = first ? ` on “${first.name}”` : ''
+      undo.push(`Timer${on} under a minute — not saved`, async () => {
+        await put(
+          'time_entries',
+          short.map((e) => ({ ...e, deleted_at: null, updated_at: now() })),
+        )
+      })
+    }
+    return stopped.map((e) =>
+      (e.duration_ms ?? 0) < MIN_ENTRY_MS ? { ...e, deleted_at: e.end_at ?? now() } : e,
+    )
+  }
+
   async function apply(plan: StartPlan): Promise<string | null> {
-    const rows = [...plan.stop, ...(plan.start ? [plan.start] : [])]
+    const rows = [...(await settle(plan.stop)), ...(plan.start ? [plan.start] : [])]
     if (rows.length) await put('time_entries', rows)
     return plan.start?.id ?? null
   }
@@ -58,7 +97,7 @@ export function makeTracking(store: Store, newId: () => string = uuidv7) {
   }
 
   async function stopTimer() {
-    const rows = runningEntries(await allEntries()).map((e) => stopEntry(e, now()))
+    const rows = await settle(runningEntries(await allEntries()).map((e) => stopEntry(e, now())))
     if (rows.length) await put('time_entries', rows)
   }
 
@@ -150,8 +189,12 @@ export function makeTracking(store: Store, newId: () => string = uuidv7) {
     if (p.tags) await setTags(id, p.tags)
   }
 
+  /** Deletes at once, like ClickUp: no confirm, an Undo toast instead. */
   async function deleteEntry(id: string) {
     await store.remove('time_entries', id)
+    undo.push('Time entry deleted', async () => {
+      await store.update('time_entries', id, { deleted_at: null })
+    })
   }
 
   /** Changes when the running timer started; never into the future. */
@@ -206,9 +249,8 @@ export function makeTracking(store: Store, newId: () => string = uuidv7) {
     if (cur) await put('recurrences', [{ ...cur, deleted_at: now(), updated_at: now() }])
   }
 
-  async function onComplete(item: Item) {
-    const cur = await recurrenceOf(item.id)
-    if (!cur) return
+  /** A series moves on from its head task: reopens it with the next dates or creates the next. */
+  async function moveOn(cur: Recurrence, item: Item): Promise<boolean> {
     const t = now()
     const plan = planCompletion({
       rule: readRule(cur),
@@ -218,7 +260,7 @@ export function makeTracking(store: Store, newId: () => string = uuidv7) {
       completedAt: item.done_at ?? t,
       seriesId: cur.id,
     })
-    if (plan.kind === 'end') return
+    if (plan.kind === 'end') return false
     if (plan.kind === 'reopen') {
       await store.update('items', item.id, {
         status: plan.status,
@@ -227,35 +269,183 @@ export function makeTracking(store: Store, newId: () => string = uuidv7) {
         due_at: plan.due_at,
       })
       await put('recurrences', [{ ...cur, generated: plan.generated, updated_at: t }])
-      return
+      return true
     }
     const id = plan.id!
-    if (!(await db.items.get(id))) await cloneItem(item, id, plan.start_at, plan.due_at)
+    const known = await db.items.get(id)
+    // A deleted occurrence (e.g. an undone completion) comes back rather than ending the series.
+    if (!known || known.deleted_at !== null) {
+      await cloneItem(item, id, plan.start_at, plan.due_at, readRule(cur).copy)
+    }
     await put('recurrences', [{ ...cur, item_id: id, generated: plan.generated, updated_at: t }])
+    return true
   }
 
+  /** "When complete" series move on at the completion; on-schedule ones wait for the scheduler. */
+  async function onComplete(item: Item) {
+    const cur = await recurrenceOf(item.id)
+    if (cur && readRule(cur).trigger !== 'schedule') await moveOn(cur, item)
+  }
+
+  /**
+   * Moves on-schedule series along, like ClickUp: a completed task once the completion has
+   * settled, and any task, completed or not, once the day of its next occurrence has come (until
+   * then that occurrence is a ghost). Returns how many steps were taken.
+   */
+  async function advanceSchedules(): Promise<number> {
+    const t = now()
+    const midnight = (ms: number) => {
+      const d = new Date(ms)
+      return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()
+    }
+    let steps = 0
+    for (const first of (await db.recurrences.toArray()).filter((r) => r.deleted_at === null)) {
+      let cur: Recurrence | undefined = first
+      for (let guard = 0; cur && cur.deleted_at === null && guard < 400; guard++) {
+        const rule = readRule(cur)
+        const head = await db.items.get(cur.item_id)
+        if (rule.trigger !== 'schedule' || !head || head.deleted_at !== null) break
+        const settled = head.status === 'complete' && (head.done_at ?? t) <= t - SCHEDULE_SETTLE_MS
+        const headAt = head.start_at ?? head.due_at
+        const next =
+          headAt === null ? null : nextOccurrence(rule, cur.anchor_at, headAt, cur.generated)
+        const arrived = next !== null && midnight(next) <= t
+        if (!(settled || arrived) || !(await moveOn(cur, head))) break
+        steps++
+        cur = await db.recurrences.get(cur.id)
+      }
+    }
+    return steps
+  }
+
+  /**
+   * Copies a task for its next occurrence under `id`, with what the rule's include options say:
+   * description, subtasks (dates shifted along), checklists (unticked unless kept), field values,
+   * relationships and attachments. Copies get ids derived from `id`, so another device makes
+   * the same rows.
+   */
   async function cloneItem(
     from: Item,
     id: string,
     start: number | null,
     due: number | null,
+    copy: CopyOptions = DEFAULT_COPY,
   ): Promise<Item> {
     const t = now()
-    const copy: Item = {
-      ...from,
-      id,
-      status: 'todo',
+    const was = from.start_at ?? from.due_at
+    const delta = was === null ? 0 : (start ?? due ?? was) - was
+    const derive = (old: string) => uuidv5(`${id}|${old}`, COPY_NAMESPACE)
+    const fresh = (
+      it: Item,
+      newId: string,
+      parent: string | null,
+      s: number | null,
+      d: number | null,
+    ) => ({
+      ...it,
+      id: newId,
+      parent_item_id: parent,
+      status: 'todo' as const,
       source_status: null,
-      start_at: start,
-      due_at: due,
+      start_at: s,
+      due_at: d,
       closed_at: null,
       done_at: null,
-      position: t,
       created_at: t,
       updated_at: t,
       deleted_at: null,
+    })
+    const copyItem: Item = {
+      ...fresh(from, id, from.parent_item_id, start, due),
+      position: t,
+      ...(copy.description ? {} : { description: null, description_md: null }),
     }
-    await put('items', [copy])
+    const rows: Item[] = [copyItem]
+    const ids = new Map([[from.id, id]])
+    if (copy.subtasks) {
+      const all = await db.items.toArray()
+      const walk = (parent: string) => {
+        for (const k of all.filter((i) => i.parent_item_id === parent && i.deleted_at === null)) {
+          const nid = derive(k.id)
+          ids.set(k.id, nid)
+          const move = (ms: number | null) =>
+            ms === null || !copy.remapSubtaskDates ? ms : ms + delta
+          rows.push({
+            ...fresh(k, nid, ids.get(parent)!, move(k.start_at), move(k.due_at)),
+            ...(copy.description ? {} : { description: null, description_md: null }),
+          })
+          walk(k.id)
+        }
+      }
+      walk(from.id)
+    }
+    await put('items', rows)
+    const stamp = { created_at: t, updated_at: t, deleted_at: null }
+    for (const [oldId, newId] of ids) {
+      if (copy.checklists) {
+        const lists = (await db.checklists.where('item_id').equals(oldId).toArray()).filter(
+          (c) => c.deleted_at === null,
+        )
+        for (const c of lists) {
+          const cid = derive(c.id)
+          await put('checklists', [{ ...c, id: cid, item_id: newId, ...stamp }])
+          const its = (
+            await db.checklist_items.where('checklist_id').equals(c.id).toArray()
+          ).filter((i) => i.deleted_at === null)
+          if (its.length) {
+            await put(
+              'checklist_items',
+              its.map((i) => ({
+                ...i,
+                id: derive(i.id),
+                checklist_id: cid,
+                parent_id: i.parent_id === null ? null : derive(i.parent_id),
+                resolved: copy.keepChecked ? i.resolved : (0 as const),
+                ...stamp,
+              })),
+            )
+          }
+        }
+      }
+      if (copy.fields) {
+        const vals = (await db.field_values.where('item_id').equals(oldId).toArray()).filter(
+          (v) => v.deleted_at === null,
+        )
+        if (vals.length)
+          await put(
+            'field_values',
+            vals.map((v) => ({ ...v, item_id: newId, ...stamp })),
+          )
+      }
+      if (copy.attachments) {
+        const atts = (await db.attachments.where('item_id').equals(oldId).toArray()).filter(
+          (a) => a.deleted_at === null,
+        )
+        if (atts.length) {
+          await put(
+            'attachments',
+            atts.map((a) => ({ ...a, id: derive(a.id), item_id: newId, ...stamp })),
+          )
+        }
+      }
+    }
+    if (copy.relationships) {
+      const links = [
+        ...(await db.item_links.where('item_id').equals(from.id).toArray()),
+        ...(await db.item_links.where('other_item_id').equals(from.id).toArray()),
+      ].filter((l) => l.deleted_at === null)
+      if (links.length) {
+        await put(
+          'item_links',
+          links.map((l) => ({
+            ...l,
+            item_id: l.item_id === from.id ? id : l.item_id,
+            other_item_id: l.other_item_id === from.id ? id : l.other_item_id,
+            ...stamp,
+          })),
+        )
+      }
+    }
     const links = (await db.item_tags.where('item_id').equals(from.id).toArray()).filter(
       (l) => l.deleted_at === null,
     )
@@ -270,7 +460,7 @@ export function makeTracking(store: Store, newId: () => string = uuidv7) {
         })),
       )
     }
-    return copy
+    return copyItem
   }
 
   /** Future occurrences in [from, to] that no task exists for yet (nor a deleted one). */
@@ -312,7 +502,10 @@ export function makeTracking(store: Store, newId: () => string = uuidv7) {
     const head = await db.items.get(g.headId)
     if (!head) return undefined
     const id = occurrenceId(g.seriesId, g.at)
-    return (await db.items.get(id)) ?? cloneItem(head, id, g.start_at, g.due_at)
+    const s = (await db.recurrences.get(g.seriesId)) ?? undefined
+    return (
+      (await db.items.get(id)) ?? cloneItem(head, id, g.start_at, g.due_at, s && readRule(s).copy)
+    )
   }
 
   // Reminders
@@ -359,6 +552,7 @@ export function makeTracking(store: Store, newId: () => string = uuidv7) {
     if (registered) return
     registered = true
     store.hooks.complete.push(onComplete)
+    store.hooks.timer = { start: (id) => startTimer(id), stop: stopTimer }
   }
 
   return {
@@ -383,6 +577,7 @@ export function makeTracking(store: Store, newId: () => string = uuidv7) {
     deleteReminder,
     takeDueReminders,
     onComplete,
+    advanceSchedules,
     register,
   }
 }

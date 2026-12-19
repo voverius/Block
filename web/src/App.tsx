@@ -1,44 +1,100 @@
-import { useCallback, useEffect, useState } from 'react'
+import { Fragment, useCallback, useEffect, useState } from 'react'
+import { router } from './lib/route'
+import { useRoute } from './lib/useRoute'
+import type { Dest } from './lib/route'
 import { useContainers, useIsMobile, usePersisted } from './app'
 import { Home } from './ui/Home'
 import { CalendarView } from './ui/CalendarView'
 import { Globals, openPalette } from './ui/Globals'
 import { LocationView } from './ui/LocationView'
 import { Reports } from './ui/Reports'
+import { Budget } from './ui/Budget'
 import { Settings } from './ui/Settings'
+import { isTouchDevice } from './lib/touch'
 import { Sidebar, SpaceAvatar } from './ui/Sidebar'
 import { TaskPanel } from './ui/TaskPanel'
 import { Tooltips } from './ui/Tooltip'
 import { SyncIndicator, TimerFab } from './ui/TimerFab'
 import { useTimerShortcuts } from './lib/timerShortcuts'
-import { useReminderScheduler } from './lib/useReminders'
-import { containerPath } from './lib/tree'
-import { requestCalendarDay } from './lib/calendarGoto'
+import { useReminderScheduler, useSeriesScheduler } from './lib/useReminders'
+import { NOTICE_EVENT } from './ui/ItemMenu'
+import { containerKind, containerPath } from './lib/tree'
+import type { SettingsSection } from './ui/Settings'
 import {
+  CalendarCheck,
   CalendarDays,
   ChartColumn,
   Folder,
-  House,
+  FolderTree,
   ListChecks,
   Menu,
   Search,
   Settings as Gear,
+  Wallet,
 } from './ui/icons'
 
+const TITLES: Partial<Record<View, string>> = {
+  home: 'Today',
+  calendar: 'Calendar',
+  reports: 'Reports',
+  budget: 'Budget',
+  settings: 'Settings',
+}
+
+const VIEW_OF: Record<Dest, View> = {
+  calendar: 'calendar',
+  today: 'home',
+  folders: 'list',
+  budget: 'budget',
+  reports: 'reports',
+  settings: 'settings',
+}
+const DEST_OF: Record<View, Dest> = {
+  calendar: 'calendar',
+  home: 'today',
+  list: 'folders',
+  budget: 'budget',
+  reports: 'reports',
+  settings: 'settings',
+}
+
 /** 'list' is the selected location with its imported views; the rest open from the rail. */
-type View = 'home' | 'calendar' | 'list' | 'reports' | 'settings'
+type View = 'home' | 'calendar' | 'list' | 'reports' | 'budget' | 'settings'
+
+/** The five destinations, in the order of the rail and the phone's bottom bar. */
+const NAV: { view: View; label: string; Icon: typeof CalendarDays }[] = [
+  { view: 'calendar', label: 'Calendar', Icon: CalendarDays },
+  { view: 'home', label: 'Today', Icon: CalendarCheck },
+  { view: 'list', label: 'Folders', Icon: FolderTree },
+  { view: 'budget', label: 'Budget', Icon: Wallet },
+  { view: 'reports', label: 'Reports', Icon: ChartColumn },
+]
+
 export function App() {
   const mobile = useIsMobile()
-  // Home is where the app opens; the other views are reached from it.
-  const [view, setView] = useState<View>('home')
-  const [selected, setSelected] = usePersisted<string | null>('block.selected', null)
-  const [openId, setOpenId] = useState<string | null>(null)
+  const containers = useContainers()
+  // The address says where we are; the calendar is where the app opens.
+  const route = useRoute()
+  const view = VIEW_OF[route.dest]
+  const settingsAt = route.settingsAt ?? undefined
+  const [remembered, setSelected] = usePersisted<string | null>('block.selected', null)
+  const selected = route.locationId ?? remembered
+  const openId = route.taskId
   const [drawer, setDrawer] = useState(false)
-  const [sideHidden, setSideHidden] = usePersisted('block.sidebarHidden', false)
+  // The spaces explorer is a panel of the explorer view only; its open state is remembered.
+  const [explorerOpen, setExplorerOpen] = usePersisted('block.explorerOpen', true)
   const [notice, setNotice] = useState<string | null>(null)
-  const closePanel = useCallback(() => setOpenId(null), [])
+  const closePanel = useCallback(() => router.closeTask(), [])
+  const setOpenId = useCallback((id: string | null) => {
+    if (id) router.openTask(id)
+    else router.closeTask()
+  }, [])
+  const setView = useCallback((v: View) => {
+    router.go({ dest: DEST_OF[v] })
+  }, [])
   useTimerShortcuts()
   useReminderScheduler(setNotice)
+  useSeriesScheduler()
 
   useEffect(() => {
     if (!notice) return
@@ -46,13 +102,42 @@ export function App() {
     return () => clearTimeout(t)
   }, [notice])
   useEffect(() => {
+    // An old `?task=<id>` link, and the bare address, become hash routes (kept in place).
     const id = new URLSearchParams(window.location.search).get('task')
-    if (id) setOpenId(id)
+    if (id) {
+      history.replaceState(null, '', window.location.pathname + `#/calendar`)
+      router.openTask(id)
+    } else if (!window.location.hash) {
+      history.replaceState(
+        null,
+        '',
+        window.location.pathname + window.location.search + '#/calendar',
+      )
+    }
+  }, [])
+  useEffect(() => {
+    // A folder reached by address is the one remembered next time.
+    if (route.locationId && route.locationId !== remembered) setSelected(route.locationId)
+  }, [route.locationId, remembered, setSelected])
+  useEffect(() => {
+    const show = (e: Event) => setNotice((e as CustomEvent<string>).detail)
+    window.addEventListener(NOTICE_EVENT, show)
+    return () => window.removeEventListener(NOTICE_EVENT, show)
   }, [])
   useEffect(() => {
     const go = () => setView('reports')
     window.addEventListener('block:go-reports', go)
     return () => window.removeEventListener('block:go-reports', go)
+  })
+  useEffect(() => {
+    const go = (e: Event) => {
+      router.go({
+        dest: 'settings',
+        settingsAt: (e as CustomEvent<SettingsSection | undefined>).detail ?? null,
+      })
+    }
+    window.addEventListener('block:go-settings', go)
+    return () => window.removeEventListener('block:go-settings', go)
   })
   useEffect(() => {
     if (!drawer) return
@@ -61,103 +146,77 @@ export function App() {
     return () => document.removeEventListener('keydown', onKey)
   }, [drawer])
 
-  const select = (id: string | null) => {
+  const select = (id: string) => {
     setSelected(id)
-    if (id !== null) setView('list')
+    const c = containers.find((x) => x.id === id)
+    router.go({
+      dest: 'folders',
+      locationId: id,
+      kind: c
+        ? containerKind(
+            c,
+            containers.some((k) => k.parent_id === id),
+          )
+        : 'list',
+    })
     setDrawer(false)
   }
-  const go = (v: View) => {
-    setView(v)
-    setDrawer(false)
+  const openSettings = (at?: SettingsSection) => {
+    router.go({ dest: 'settings', settingsAt: at ?? null })
   }
-  const toggleSidebar = () => (mobile ? setDrawer((d) => !d) : setSideHidden(!sideHidden))
+  const goFolders = () => (selected ? select(selected) : setView('list'))
+  /** The Folders button: enter the explorer (panel open), or show and hide the panel in it. */
+  const toggleExplorer = () => {
+    if (mobile) {
+      // Phone: the tree is a drawer; open it when arriving, so a folder can be picked at once.
+      setDrawer(view !== 'list' || !drawer)
+      goFolders()
+      return
+    }
+    if (view !== 'list') {
+      goFolders()
+      setExplorerOpen(true)
+    } else setExplorerOpen(!explorerOpen)
+  }
+  const collapse = () => (mobile ? setDrawer(false) : setExplorerOpen(false))
+  const showPanel = !mobile && view === 'list' && explorerOpen
 
   return (
     <div className="app">
       <div className="frame">
         {!mobile && (
           <nav className="rail" aria-label="Apps">
-            <button
-              className="rail-btn"
-              aria-label="Toggle sidebar"
-              title="Toggle sidebar"
-              onClick={toggleSidebar}
-            >
-              <Menu size={18} />
-            </button>
-            <button
-              className={`rail-btn${view === 'home' ? ' home' : ''}`}
-              aria-label="Home"
-              title="Home"
-              onClick={() => setView('home')}
-            >
-              <House size={18} />
-            </button>
-            <button
-              className={`rail-btn${view === 'calendar' ? ' on' : ''}`}
-              aria-label="Planner"
-              title="Planner"
-              onClick={() => setView('calendar')}
-            >
-              <CalendarDays size={18} />
-            </button>
-            <button
-              className="rail-btn"
-              aria-label="Time Reporting"
-              title="Time Reporting"
-              onClick={() => setView('reports')}
-            >
-              <ChartColumn size={18} />
-            </button>
+            {NAV.map(({ view: v, label, Icon }) => (
+              <button
+                key={v}
+                className={`rail-btn${view === v ? ' on' : ''}`}
+                aria-label={label}
+                title={label}
+                aria-current={view === v ? 'page' : undefined}
+                onClick={v === 'list' ? toggleExplorer : () => setView(v)}
+              >
+                <Icon size={18} />
+              </button>
+            ))}
             <span className="spacer" />
-            <SyncIndicator onClick={() => setView('settings')} />
+            <SyncIndicator onClick={() => openSettings('sync')} />
             <button
               className={`rail-btn${view === 'settings' ? ' on' : ''}`}
               aria-label="Settings"
               title="Settings"
-              onClick={() => setView('settings')}
+              aria-current={view === 'settings' ? 'page' : undefined}
+              onClick={() => openSettings()}
             >
               <Gear size={18} />
             </button>
           </nav>
         )}
         <div className="shell">
-          {((!mobile && !sideHidden) || (mobile && drawer)) && (
+          {(showPanel || (mobile && drawer)) && (
             <>
               {mobile && <div className="scrim" onClick={() => setDrawer(false)} />}
               <div className={mobile ? 'drawer' : 'side-wrap'}>
-                {mobile ? (
-                  <>
-                    <nav className="drawer-nav" aria-label="Apps">
-                      <button className="dn-btn" onClick={() => go('home')}>
-                        <House size={18} /> Home
-                      </button>
-                      <button className="dn-btn" onClick={() => go('calendar')}>
-                        <CalendarDays size={18} /> Planner
-                      </button>
-                      <button className="dn-btn" onClick={() => go('reports')}>
-                        <ChartColumn size={18} /> Time Reporting
-                      </button>
-                      <button
-                        className="dn-btn"
-                        onClick={() => {
-                          setDrawer(false)
-                          openPalette()
-                        }}
-                      >
-                        <Search size={18} /> Search
-                      </button>
-                      <button className="dn-btn" onClick={() => go('settings')}>
-                        <Gear size={18} /> Settings
-                      </button>
-                    </nav>
-                    <div className="drawer-body">
-                      <Sidebar selected={selected} onSelect={select} onCollapse={toggleSidebar} />
-                    </div>
-                  </>
-                ) : (
-                  <Sidebar selected={selected} onSelect={select} onCollapse={toggleSidebar} />
-                )}
+                <Sidebar selected={selected} onSelect={select} onCollapse={collapse} />
               </div>
             </>
           )}
@@ -165,48 +224,62 @@ export function App() {
             <LocationHeader
               selected={selected}
               mobile={mobile}
-              title={view === 'home' ? 'Home' : null}
-              onMenu={() => setDrawer(true)}
-              onSettings={() => setView('settings')}
-              onView={setView}
+              title={TITLES[view] ?? null}
+              onMenu={view === 'list' ? () => setDrawer(true) : undefined}
+              onSettings={openSettings}
+              onSelect={select}
             />
             <div className="view">
-              {view === 'home' && (
-                <Home
-                  onOpen={setOpenId}
-                  onCalendar={(day) => {
-                    requestCalendarDay(day)
-                    setView('calendar')
-                  }}
-                />
-              )}
-              {view === 'calendar' && (
-                <CalendarView
-                  selected={selected}
-                  onOpen={setOpenId}
-                  onNotice={setNotice}
-                  onCreated={setSelected}
-                  onClearScope={() => select(null)}
-                />
-              )}
-              {view === 'list' && <LocationView selected={selected} onOpen={setOpenId} />}
+              {view === 'home' && <Home onOpen={setOpenId} />}
+              {view === 'calendar' && <CalendarView onOpen={setOpenId} onNotice={setNotice} />}
+              {view === 'list' &&
+                (selected ? (
+                  <LocationView
+                    selected={selected}
+                    onOpen={setOpenId}
+                    viewId={route.viewId}
+                    onViewChange={(viewId, replace) =>
+                      router.go(
+                        { ...route, dest: 'folders', locationId: selected, viewId, taskId: null },
+                        replace,
+                      )
+                    }
+                  />
+                ) : (
+                  <p className="empty-view">Pick a space, folder or list in the explorer.</p>
+                ))}
               {view === 'reports' && <Reports />}
-              {view === 'settings' && <Settings />}
+              {view === 'budget' && <Budget />}
+              {view === 'settings' && <Settings focus={settingsAt} />}
             </div>
           </main>
         </div>
       </div>
-      {openId && <TaskPanel key={openId} itemId={openId} onClose={closePanel} onOpen={setOpenId} />}
+      {openId && (
+        <TaskPanel
+          key={openId}
+          itemId={openId}
+          onClose={closePanel}
+          onOpen={setOpenId}
+          onNavigate={(id) => {
+            select(id)
+            closePanel()
+          }}
+        />
+      )}
       <Globals
         view={view}
         onView={setView}
         selected={selected}
         onSelect={select}
         onOpen={setOpenId}
-        onToggleSidebar={toggleSidebar}
+        onToggleExplorer={toggleExplorer}
         onNotice={setNotice}
       />
-      <TimerFab onOpen={setOpenId} />
+      {mobile && (
+        <BottomNav view={view} onView={setView} onFolders={toggleExplorer} onOpen={setOpenId} />
+      )}
+      {!mobile && <TimerFab onOpen={setOpenId} />}
       {notice && (
         <div className="toast" role="alert">
           {notice}
@@ -223,14 +296,14 @@ function LocationHeader({
   title,
   onMenu,
   onSettings,
-  onView,
+  onSelect,
 }: {
   selected: string | null
   mobile: boolean
   title: string | null
-  onMenu: () => void
-  onSettings: () => void
-  onView: (v: View) => void
+  onMenu?: () => void
+  onSettings: (at?: SettingsSection) => void
+  onSelect: (id: string) => void
 }) {
   const containers = useContainers()
   const path =
@@ -241,13 +314,13 @@ function LocationHeader({
       : []
   return (
     <div className="loc-head">
-      {mobile && (
+      {mobile && onMenu && (
         <button className="loc-btn loc-menu" aria-label="Open sidebar" onClick={onMenu}>
           <Menu size={16} />
         </button>
       )}
       <nav className="loc-crumbs" aria-label="Location">
-        {path.length === 0 && <span className="loc-name">{title ?? 'All Tasks'}</span>}
+        {path.length === 0 && <span className="loc-name">{title ?? 'Folders'}</span>}
         {path.map((c, i) => (
           <span key={c.id} className="loc-crumb">
             {i > 0 && (
@@ -255,47 +328,77 @@ function LocationHeader({
                 /
               </span>
             )}
-            {i === 0 ? (
-              <SpaceAvatar space={c} size={18} />
-            ) : c.source_kind === 'folder' ? (
-              <Folder size={14} className="muted" />
-            ) : (
-              <ListChecks size={14} style={{ color: path[0]?.color ?? undefined }} />
-            )}
-            <span className={i === path.length - 1 ? 'loc-name' : ''}>{c.name}</span>
+            <button
+              className={`loc-crumb-btn${i === path.length - 1 ? ' loc-name' : ''}`}
+              aria-current={i === path.length - 1 ? 'page' : undefined}
+              onClick={() => onSelect(c.id)}
+            >
+              {i === 0 ? (
+                <SpaceAvatar space={c} size={18} />
+              ) : c.source_kind === 'folder' ? (
+                <Folder size={14} className="muted" />
+              ) : (
+                <ListChecks size={14} style={{ color: path[0]?.color ?? undefined }} />
+              )}
+              <span>{c.name}</span>
+            </button>
           </span>
         ))}
       </nav>
+      {!mobile && (
+        <button className="search-pill" aria-label="Search" onClick={openPalette}>
+          <Search size={14} />
+          <span>Search</span>
+          {!isTouchDevice((q) => window.matchMedia(q)) && <kbd>Ctrl K</kbd>}
+        </button>
+      )}
       {mobile && (
         <div className="loc-tools">
-          <button className="loc-btn" aria-label="Home" title="Home" onClick={() => onView('home')}>
-            <House size={16} />
-          </button>
-          <button
-            className="loc-btn"
-            aria-label="Calendar"
-            title="Calendar"
-            onClick={() => onView('calendar')}
-          >
-            <CalendarDays size={16} />
-          </button>
-          <button
-            className="loc-btn"
-            aria-label="Time Reporting"
-            title="Time Reporting"
-            onClick={() => onView('reports')}
-          >
-            <ChartColumn size={16} />
-          </button>
           <button className="loc-btn" aria-label="Search" title="Search" onClick={openPalette}>
             <Search size={16} />
           </button>
-          <SyncIndicator onClick={onSettings} />
-          <button className="loc-btn" aria-label="Settings" title="Settings" onClick={onSettings}>
+          <SyncIndicator onClick={() => onSettings('sync')} />
+          <button
+            className="loc-btn"
+            aria-label="Settings"
+            title="Settings"
+            onClick={() => onSettings()}
+          >
             <Gear size={16} />
           </button>
         </div>
       )}
     </div>
+  )
+}
+
+/** Phone navigation: the five destinations, labelled, in the order of the desktop rail. */
+function BottomNav({
+  view,
+  onView,
+  onFolders,
+  onOpen,
+}: {
+  view: View
+  onView: (v: View) => void
+  onFolders: () => void
+  onOpen: (id: string) => void
+}) {
+  return (
+    <nav className="bottom-nav" aria-label="Apps">
+      {NAV.map(({ view: v, label, Icon }, i) => (
+        <Fragment key={v}>
+          {i === 2 && <TimerFab mobile onOpen={onOpen} />}
+          <button
+            className={`bn-btn${view === v ? ' on' : ''}`}
+            aria-current={view === v ? 'page' : undefined}
+            onClick={v === 'list' ? onFolders : () => onView(v)}
+          >
+            <Icon size={20} />
+            <span>{label}</span>
+          </button>
+        </Fragment>
+      ))}
+    </nav>
   )
 }

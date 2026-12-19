@@ -14,13 +14,24 @@ interface Opts {
   fetch?: typeof fetch
   now?: () => number
   onStatus?: (s: SyncStatus) => void
+  /** A request that takes longer is abandoned (the next run retries it). */
+  timeoutMs?: number
+  /** Wait before retrying after a failed run that left changes queued. */
+  retryMs?: number
 }
 
 type Changes = Record<string, Record<string, unknown>[]>
 
 export type Sync = ReturnType<typeof createSync>
 
-export function createSync({ db, fetch: fetchFn, now = Date.now, onStatus }: Opts) {
+export function createSync({
+  db,
+  fetch: fetchFn,
+  now = Date.now,
+  onStatus,
+  timeoutMs = 20_000,
+  retryMs = 8_000,
+}: Opts) {
   const doFetch: typeof fetch = (...a) => (fetchFn ?? fetch)(...a)
   let running: Promise<SyncStatus> | null = null
   let again = false
@@ -40,9 +51,19 @@ export function createSync({ db, fetch: fetchFn, now = Date.now, onStatus }: Opt
   class HttpError extends Error {}
 
   async function request(url: string, init?: RequestInit) {
-    const res = await doFetch(url, init)
-    if (!res.ok) throw new HttpError(`HTTP ${res.status}`)
-    return (await res.json()) as { rev: number; db_id?: string; changes?: Changes }
+    // A stalled connection must not hold the single run slot forever.
+    const ctl = new AbortController()
+    const timer = setTimeout(() => ctl.abort(), timeoutMs)
+    try {
+      const res = await doFetch(url, { ...init, signal: ctl.signal })
+      if (!res.ok) throw new HttpError(`HTTP ${res.status}`)
+      return (await res.json()) as { rev: number; db_id?: string; changes?: Changes }
+    } catch (e) {
+      if (ctl.signal.aborted) throw new Error('Timed out', { cause: e })
+      throw e
+    } finally {
+      clearTimeout(timer)
+    }
   }
 
   /** Send every queued row; rows edited during the request stay queued. */
@@ -146,7 +167,10 @@ export function createSync({ db, fetch: fetchFn, now = Date.now, onStatus }: Opt
     }
     running = (async () => {
       let out = await cycle()
-      while (again && out.state === 'synced') {
+      // Rows edited during a run are still queued: go round again until the outbox is empty,
+      // rather than trusting that every edit managed to raise the `again` flag in time.
+      for (let pass = 0; pass < 5 && out.state === 'synced'; pass++) {
+        if (!again && !(await db.outbox.count())) break
         again = false
         out = await cycle()
       }
@@ -154,6 +178,10 @@ export function createSync({ db, fetch: fetchFn, now = Date.now, onStatus }: Opt
       return out
     })().finally(() => {
       running = null
+      // A failed run keeps its changes queued: try again soon, not only at the next 30 s tick.
+      void db.outbox.count().then((n) => {
+        if (n > 0 && status.state !== 'synced') schedule(retryMs)
+      })
     })
     return running
   }

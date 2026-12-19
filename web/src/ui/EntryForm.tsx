@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { tracking } from '../data/tracking'
 import { useContainers, useItems } from '../app'
 import { taskContext } from '../lib/taskContext'
@@ -6,6 +6,7 @@ import { applyEntryText } from '../lib/timer'
 import { parseTimeOfDay } from '../lib/duration'
 import {
   formatDayHeader,
+  formatDuration,
   formatTimeOfDay,
   fromDateInput,
   parseDayText,
@@ -115,7 +116,18 @@ interface Props {
 /** Add or edit a time entry: typed duration or range, task, date and 15-minute time slots. */
 export function EntryForm({ entry, fixedItemId, allowTimer, dayMs, onDone }: Props) {
   const nowMs = Date.now()
-  const [text, setText] = useState('')
+  // Editing starts from the entry's duration, selected, so typing replaces it (ClickUp).
+  const [initialText] = useState(() =>
+    entry?.duration_ms ? formatDuration(entry.duration_ms) : '',
+  )
+  const [text, setText] = useState(initialText)
+  const big = useRef<HTMLInputElement>(null)
+  const editing = !!entry
+  useEffect(() => {
+    if (!editing) return
+    big.current?.focus()
+    big.current?.select()
+  }, [editing])
   const [itemId, setItemId] = useState<string | null>(entry ? entry.item_id : (fixedItemId ?? null))
   const [day, setDay] = useState(toDateInput(entry?.start_at ?? nowMs))
   const [start, setStart] = useState(formatTimeOfDay(entry?.start_at ?? nowMs))
@@ -149,9 +161,17 @@ export function EntryForm({ entry, fixedItemId, allowTimer, dayMs, onDone }: Pro
   /** Applies the typed text to the time fields; returns the resulting times. */
   const applyText = (): { start: number; end: number } | null => {
     const cur = resolve()
-    if (!text.trim()) return cur
+    if (!text.trim() || text === initialText) return cur
     const t = cur ?? { start: Date.now(), end: Date.now() }
-    const next = applyEntryText(text, t, dayStart())
+    // A new entry's typed duration ends now (today); an edited entry keeps its end (ClickUp).
+    const today = toDateInput(Date.now()) === day
+    const next = applyEntryText(
+      text,
+      t,
+      dayStart(),
+      undefined,
+      entry ? t.end : today ? Date.now() : undefined,
+    )
     if (!next) {
       setError('Enter a duration like 3h 20m, 2:10:30 or a range like 3:30pm-5pm')
       return null
@@ -206,13 +226,26 @@ export function EntryForm({ entry, fixedItemId, allowTimer, dayMs, onDone }: Pro
         e.preventDefault()
         void save()
       }}
+      onKeyDown={(e) => {
+        // Escape cancels an edit without closing the task view around it.
+        if (e.key === 'Escape' && editing) {
+          e.preventDefault()
+          e.stopPropagation()
+          onDone()
+        }
+      }}
     >
       <div className="tt-big-wrap">
         <input
+          ref={big}
           className="tt-big"
           aria-label="Enter time"
           value={text}
-          placeholder="Enter time (ex: 3h 20m) or start timer"
+          placeholder={
+            entry?.duration_ms
+              ? formatDuration(entry.duration_ms)
+              : 'Enter time (ex: 3h 20m) or start timer'
+          }
           onChange={(e) => {
             setText(e.target.value)
             setError(null)

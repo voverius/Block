@@ -858,7 +858,11 @@ async fn rerunning_the_import_duplicates_nothing_and_keeps_ids() {
     assert_eq!(first.counts["items"], 5);
     assert_eq!(first.counts["time_entries"], 1);
     assert!(
-        first.counts.values().all(|rows| *rows > 0),
+        // The fixture has no budget list, so no expenses; tests/budget.rs covers those.
+        first
+            .counts
+            .iter()
+            .all(|(table, rows)| *rows > 0 || table == "expenses"),
         "{:?}",
         first.counts
     );

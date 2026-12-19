@@ -2,8 +2,8 @@ import 'fake-indexeddb/auto'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { BlockDB } from './db'
 import { makeStore, type Store } from './store'
-import { makeTracking } from './tracking'
-import { DEFAULT_RULE, occurrenceId } from '../lib/recurrence'
+import { makeTracking, SCHEDULE_SETTLE_MS } from './tracking'
+import { DEFAULT_COPY, DEFAULT_RULE, occurrenceId } from '../lib/recurrence'
 
 ;(globalThis as unknown as { process: { env: Record<string, string> } }).process.env.TZ =
   'Europe/Madrid'
@@ -26,6 +26,60 @@ beforeEach(async () => {
 })
 
 const list = async () => (await store.db.containers.toArray())[0]!.id
+/** Lets an on-schedule completion settle, then runs the series scheduler. */
+const settle = async () => {
+  clock += SCHEDULE_SETTLE_MS
+  await tr.advanceSchedules()
+}
+
+describe('timers under a minute', () => {
+  it('discards a sub-minute stop with an undo that restores it', async () => {
+    const pushed: Array<[string, () => Promise<void>]> = []
+    const t2 = makeTracking(store, () => `s${++n}`, { push: (l, r) => void pushed.push([l, r]) })
+    const item = await store.createItem({ container_id: await list(), name: 'Quick' })
+    await t2.startTimer(item.id)
+    clock += 20_000
+    await t2.stopTimer()
+    const [e] = await store.db.time_entries.toArray()
+    expect(e!.deleted_at).not.toBeNull()
+    expect(pushed.map((p) => p[0])).toEqual(['Timer on “Quick” under a minute — not saved'])
+    await pushed[0]![1]()
+    expect((await store.db.time_entries.toArray())[0]).toMatchObject({
+      deleted_at: null,
+      duration_ms: 20_000,
+    })
+  })
+  it('applies to the store timer used by list cells too', async () => {
+    const item = await store.createItem({ container_id: await list(), name: 'Cell' })
+    await store.startTimer(item.id)
+    clock += 10_000
+    await store.stopTimer()
+    const [e] = await store.db.time_entries.toArray()
+    expect(e!.deleted_at).not.toBeNull()
+  })
+  it('keeps a stop of a minute or more', async () => {
+    const t2 = makeTracking(store, () => `k${++n}`, { push: () => {} })
+    const item = await store.createItem({ container_id: await list(), name: 'Long' })
+    await t2.startTimer(item.id)
+    clock += 60_000
+    await t2.stopTimer()
+    expect((await store.db.time_entries.toArray())[0]!.deleted_at).toBeNull()
+  })
+})
+
+describe('deleting entries', () => {
+  it('deletes at once with an undo toast that restores the entry', async () => {
+    const pushed: Array<[string, () => Promise<void>]> = []
+    const t2 = makeTracking(store, () => `d${++n}`, { push: (l, r) => void pushed.push([l, r]) })
+    const item = await store.createItem({ container_id: await list(), name: 'Write' })
+    const e = await t2.addEntry({ item_id: item.id, start: at(18, 9), end: at(18, 10) })
+    await t2.deleteEntry(e.id)
+    expect((await store.db.time_entries.get(e.id))?.deleted_at).not.toBeNull()
+    expect(pushed.map((p) => p[0])).toEqual(['Time entry deleted'])
+    await pushed[0]![1]()
+    expect((await store.db.time_entries.get(e.id))?.deleted_at).toBeNull()
+  })
+})
 
 describe('timers', () => {
   it('toggles, resumes the last entry and queues changes for sync', async () => {
@@ -120,12 +174,71 @@ describe('recurrence on completion', () => {
     await tr.setRecurrence(t.id, { ...DEFAULT_RULE, unit: 'week', action: 'create' })
     const series = (await tr.recurrenceOf(t.id))!.id
     await store.setStatus(t.id, 'complete')
+    await settle()
     const nextId = occurrenceId(series, at(25, 9))
     const created = await store.db.items.get(nextId)
     expect(created).toMatchObject({ name: 'Pay', status: 'todo', start_at: at(25, 9) })
     expect((await store.db.items.get(t.id))!.status).toBe('complete')
     expect((await tr.recurrenceOf(nextId))!.id).toBe(series)
     expect(await tr.recurrenceOf(t.id)).toBeUndefined()
+  })
+
+  it('copies what the include options say into the new task', async () => {
+    const L = await list()
+    const t = await store.createItem({ container_id: L, name: 'Report', start_at: at(18, 9) })
+    await store.update('items', t.id, { description_md: 'Steps' })
+    const sub = await store.createItem({
+      container_id: L,
+      name: 'Draft',
+      parent_item_id: t.id,
+      due_at: at(18, 11),
+    })
+    await store.createChecklist(t.id, 'Checks')
+    const cl = (await store.db.checklists.toArray())[0]!
+    await store.createChecklistItem(cl.id, 'Spell', null)
+    const ci = (await store.db.checklist_items.toArray())[0]!
+    await store.update('checklist_items', ci.id, { resolved: 1 })
+    const def = await store.createFieldDef({
+      name: 'Project',
+      type: 'short_text',
+      container_id: L,
+      config: null,
+    })
+    await store.setFieldValue(t.id, def.id, 'Block')
+    await tr.setRecurrence(t.id, { ...DEFAULT_RULE, unit: 'week', action: 'create' })
+    const series = (await tr.recurrenceOf(t.id))!.id
+    await store.setStatus(t.id, 'complete')
+    await settle()
+    const nextId = occurrenceId(series, at(25, 9))
+    expect((await store.db.items.get(nextId))!.description_md).toBe('Steps')
+    const subs = (await store.db.items.toArray()).filter((i) => i.parent_item_id === nextId)
+    expect(subs.map((i) => [i.name, i.status, i.due_at])).toEqual([['Draft', 'todo', at(25, 11)]])
+    expect(subs[0]!.id).not.toBe(sub.id)
+    const lists = (await store.db.checklists.toArray()).filter((c) => c.item_id === nextId)
+    expect(lists.map((c) => c.name)).toEqual(['Checks'])
+    const items = (await store.db.checklist_items.toArray()).filter(
+      (i) => i.checklist_id === lists[0]!.id,
+    )
+    expect(items.map((i) => [i.name, i.resolved])).toEqual([['Spell', 0]])
+    const vals = (await store.db.field_values.toArray()).filter((v) => v.item_id === nextId)
+    expect(vals.map((v) => v.value)).toEqual(['Block'])
+  })
+
+  it('leaves out what the include options turn off', async () => {
+    const L = await list()
+    const t = await store.createItem({ container_id: L, name: 'Report', start_at: at(18, 9) })
+    await store.update('items', t.id, { description_md: 'Steps' })
+    await store.createItem({ container_id: L, name: 'Draft', parent_item_id: t.id })
+    await store.createChecklist(t.id, 'Checks')
+    const copy = { ...DEFAULT_COPY, description: false, subtasks: false, checklists: false }
+    await tr.setRecurrence(t.id, { ...DEFAULT_RULE, unit: 'week', action: 'create', copy })
+    const series = (await tr.recurrenceOf(t.id))!.id
+    await store.setStatus(t.id, 'complete')
+    await settle()
+    const nextId = occurrenceId(series, at(25, 9))
+    expect((await store.db.items.get(nextId))!.description_md).toBeNull()
+    expect((await store.db.items.toArray()).filter((i) => i.parent_item_id === nextId)).toEqual([])
+    expect((await store.db.checklists.toArray()).filter((c) => c.item_id === nextId)).toEqual([])
   })
 
   it('does not duplicate when another device already created the occurrence', async () => {
@@ -138,6 +251,7 @@ describe('recurrence on completion', () => {
     const series = (await tr.recurrenceOf(t.id))!.id
     await store.db.items.put({ ...t, id: occurrenceId(series, at(25, 9)), start_at: at(25, 9) })
     await store.setStatus(t.id, 'complete')
+    await settle()
     const named = (await store.db.items.toArray()).filter((i) => i.name === 'Pay')
     expect(named).toHaveLength(2)
   })
@@ -156,6 +270,77 @@ describe('recurrence on completion', () => {
     expect(await tr.ghosts(at(18, 0), at(31, 0))).toEqual([])
     await store.remove('items', real.id)
     expect(await tr.ghosts(at(18, 0), at(31, 0))).toEqual([])
+  })
+})
+
+describe('on-schedule recurrence', () => {
+  const daily = { ...DEFAULT_RULE, unit: 'day' as const }
+  const pay = async () =>
+    store.createItem({ container_id: await list(), name: 'Pay', start_at: at(18, 9) })
+
+  it('creates nothing at completion, then the next task once the completion settles', async () => {
+    const t = await pay()
+    await tr.setRecurrence(t.id, { ...daily, action: 'create' })
+    const series = (await tr.recurrenceOf(t.id))!.id
+    await store.setStatus(t.id, 'complete')
+    expect(await store.db.items.count()).toBe(1)
+    clock += SCHEDULE_SETTLE_MS - 1000
+    expect(await tr.advanceSchedules()).toBe(0)
+    expect(await store.db.items.count()).toBe(1)
+    clock += 1000
+    expect(await tr.advanceSchedules()).toBe(1)
+    expect(await store.db.items.get(occurrenceId(series, at(19, 9)))).toMatchObject({
+      name: 'Pay',
+      status: 'todo',
+      start_at: at(19, 9),
+    })
+    expect(await tr.advanceSchedules()).toBe(0)
+  })
+
+  it('reopens the same task with the next dates once the completion settles', async () => {
+    const t = await pay()
+    await tr.setRecurrence(t.id, { ...daily, action: 'reopen' })
+    await store.setStatus(t.id, 'complete')
+    expect(await store.db.items.get(t.id)).toMatchObject({
+      status: 'complete',
+      start_at: at(18, 9),
+    })
+    await settle()
+    expect(await store.db.items.get(t.id)).toMatchObject({
+      status: 'todo',
+      start_at: at(19, 9),
+      done_at: null,
+    })
+  })
+
+  it('moves on when the next day arrives, completed or not', async () => {
+    const t = await pay()
+    await tr.setRecurrence(t.id, { ...daily, action: 'create' })
+    const series = (await tr.recurrenceOf(t.id))!.id
+    clock = at(18, 23, 59)
+    expect(await tr.advanceSchedules()).toBe(0)
+    clock = at(19, 0, 1)
+    expect(await tr.advanceSchedules()).toBe(1)
+    expect((await store.db.items.get(t.id))!.status).toBe('todo')
+    expect((await store.db.items.get(occurrenceId(series, at(19, 9))))!.start_at).toBe(at(19, 9))
+    expect((await tr.recurrenceOf(occurrenceId(series, at(19, 9))))!.id).toBe(series)
+  })
+
+  it('catches up over missed days without passing today', async () => {
+    const t = await pay()
+    await tr.setRecurrence(t.id, { ...daily, action: 'reopen' })
+    clock = at(21, 8)
+    await tr.advanceSchedules()
+    expect((await store.db.items.get(t.id))!.start_at).toBe(at(21, 9))
+  })
+
+  it('leaves after-completion series to the completion itself', async () => {
+    const t = await pay()
+    await tr.setRecurrence(t.id, { ...daily, trigger: 'complete', action: 'create' })
+    await store.setStatus(t.id, 'complete')
+    expect(await store.db.items.count()).toBe(2)
+    clock = at(25, 12)
+    expect(await tr.advanceSchedules()).toBe(0)
   })
 })
 

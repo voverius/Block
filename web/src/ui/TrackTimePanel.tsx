@@ -3,6 +3,7 @@ import { useLiveQuery } from 'dexie-react-hooks'
 import { db } from '../data/db'
 import { tracking } from '../data/tracking'
 import { useNow, usePersisted } from '../app'
+import { inLayer, swallowNextClick } from '../lib/dismiss'
 import { parseDuration } from '../lib/duration'
 import {
   formatClock,
@@ -166,7 +167,8 @@ export function TrackTimePanel({ onClose }: { onClose: () => void }) {
     }
     const onDown = (e: MouseEvent) => {
       const t = e.target as Node
-      if (box.current?.parentElement?.contains(t) || (t as Element).closest?.('.pop, .cm')) return
+      if (box.current?.parentElement?.contains(t) || inLayer(t)) return
+      swallowNextClick(window, inLayer)
       onClose()
     }
     document.addEventListener('keydown', onKey, true)

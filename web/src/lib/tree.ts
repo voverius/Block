@@ -87,11 +87,13 @@ export interface ContainerNode {
 const byOrder = (a: Container, b: Container) =>
   a.position - b.position || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
 
-export function buildContainerTree(
-  containers: Container[],
-  showArchived: boolean,
-): ContainerNode[] {
-  const visible = containers.filter((c) => live(c) && (showArchived || !c.archived))
+/**
+ * The explorer tree. Deleted, archived and ClickUp-hidden containers never appear, nor
+ * anything below them.
+ */
+export function buildContainerTree(containers: Container[]): ContainerNode[] {
+  const out = unpickableIds(containers)
+  const visible = containers.filter((c) => !out.has(c.id))
   const kids = new Map<string | null, Container[]>()
   for (const c of visible) {
     const list = kids.get(c.parent_id) ?? []
@@ -117,6 +119,29 @@ export function archivedIds(containers: Container[]): Set<string> {
     }
   }
   return out
+}
+
+/**
+ * Containers pickers and search never offer: deleted, archived or ClickUp-hidden ones and
+ * everything below them.
+ */
+export function unpickableIds(containers: Container[]): Set<string> {
+  const out = archivedIds(containers)
+  for (const c of containers) {
+    if (c.deleted_at !== null || c.hidden) {
+      out.add(c.id)
+      descendantIds(containers, c.id).forEach((d) => out.add(d))
+    }
+  }
+  return out
+}
+
+/** Where container `id` may move into: pickable containers other than it and its descendants. */
+export function moveTargets(containers: Container[], id: string): Container[] {
+  const out = unpickableIds(containers)
+  out.add(id)
+  descendantIds(containers, id).forEach((d) => out.add(d))
+  return containers.filter((c) => !out.has(c.id))
 }
 
 export type DropPlace = 'before' | 'after' | 'inside'

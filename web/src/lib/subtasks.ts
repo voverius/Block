@@ -31,3 +31,72 @@ export function subtaskPosition(
   if (before) return before.position + 1
   return after ? after.position - 1 : 1
 }
+
+interface Task {
+  id: string
+  parent_item_id: string | null
+  container_id: string
+  status: string
+  archived: number
+  deleted_at: number | null
+}
+
+const shown = (i: Task) => i.deleted_at === null && !i.archived
+
+/** True when `parentId` is `id` itself or one of its subtasks, at any depth. */
+export function wouldCycle(items: Task[], id: string, parentId: string): boolean {
+  const byId = new Map(items.map((i) => [i.id, i]))
+  const seen = new Set<string>()
+  for (
+    let cur: string | null = parentId;
+    cur !== null;
+    cur = byId.get(cur)?.parent_item_id ?? null
+  ) {
+    if (cur === id) return true
+    if (seen.has(cur)) return false
+    seen.add(cur)
+  }
+  return false
+}
+
+/** Tasks of the same list that `id` can become a subtask of: never itself or its subtasks. */
+export function parentCandidates<T extends Task>(items: T[], id: string): T[] {
+  const me = items.find((i) => i.id === id)
+  if (!me) return []
+  return items.filter(
+    (i) => shown(i) && i.container_id === me.container_id && !wouldCycle(items, id, i.id),
+  )
+}
+
+export interface Progress {
+  done: number
+  total: number
+  open: number
+}
+
+/** Closed and total subtasks below `parentId`, nested ones included. */
+export function subtaskProgress<T extends Task>(
+  items: T[],
+  parentId: string,
+  isClosed: (status: T['status']) => boolean,
+): Progress {
+  const kids = new Map<string, T[]>()
+  for (const i of items) {
+    if (!shown(i) || i.parent_item_id === null) continue
+    kids.set(i.parent_item_id, [...(kids.get(i.parent_item_id) ?? []), i])
+  }
+  let done = 0
+  let total = 0
+  const seen = new Set<string>([parentId])
+  const walk = (id: string) => {
+    for (const k of kids.get(id) ?? []) {
+      if (seen.has(k.id)) continue
+      seen.add(k.id)
+      total += 1
+      if (isClosed(k.status)) done += 1
+      walk(k.id)
+    }
+  }
+  walk(parentId)
+  return { done, total, open: total - done }
+}

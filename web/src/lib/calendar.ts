@@ -1,5 +1,5 @@
 export const QUARTER = 15 * 60_000
-const DAY_MIN = 1440
+const DAY_MS = 86_400_000
 
 export const snap = (ms: number, step = QUARTER) => Math.round(ms / step) * step
 
@@ -19,6 +19,26 @@ export const addDays = (ms: number, n: number) => {
     d.getSeconds(),
     d.getMilliseconds(),
   ).getTime()
+}
+
+/** Days since the epoch of a local calendar date, free of DST shifts. */
+const dayNumber = (y: number, m: number, d: number) => Math.floor(Date.UTC(y, m, d) / DAY_MS)
+/** 0 = Monday ... 6 = Sunday. */
+const mondayIndex = (y: number, m: number, d: number) =>
+  (new Date(Date.UTC(y, m, d)).getUTCDay() + 6) % 7
+
+/**
+ * Week number counted from 1 January: week 1 is the Monday-start week that contains 1 January
+ * (so it may begin in December), and weeks run Monday to Sunday. A week belongs to the year
+ * of its Sunday, so the week with 1 January is always week 1 of the new year.
+ */
+export function weekNumber(date: Date): number {
+  const y = date.getFullYear()
+  const day = dayNumber(y, date.getMonth(), date.getDate())
+  const monday = day - mondayIndex(y, date.getMonth(), date.getDate())
+  const year = new Date((monday + 6) * DAY_MS).getUTCFullYear()
+  const week1 = dayNumber(year, 0, 1) - mondayIndex(year, 0, 1)
+  return (monday - week1) / 7 + 1
 }
 
 export const isClosed = (status: string) => status === 'complete' || status === 'cancelled'
@@ -98,13 +118,30 @@ export const fmtRange = (a: number, b: number, h24: boolean) =>
 const clock = (min: number) =>
   `${String(Math.floor(min / 60)).padStart(2, '0')}:${String(min % 60).padStart(2, '0')}:00`
 
-/** Initial scroll position: 07:40 unless that hides the current time. */
-export function scrollTimeFor(nowMin: number, visibleMin: number): string {
-  const top = 460
-  if (nowMin <= top + visibleMin - 30) return clock(top)
-  const shifted = nowMin - Math.floor((visibleMin * 2) / 3)
-  return clock(Math.max(0, Math.min(shifted, DAY_MIN - visibleMin)))
+/** Room above the first visible block, so its hour label is not cut by the grid's top edge. */
+export const SCROLL_MARGIN_MIN = 30
+
+/**
+ * Initial scroll position: the working start less a margin, so its label shows in full with room
+ * above its blocks; when now is past what that window shows, an hour before now instead.
+ */
+export function scrollTimeFor(
+  nowMin: number,
+  workStart: number,
+  _workEnd: number,
+  visibleMin = 600,
+): string {
+  const top = Math.max(0, workStart - SCROLL_MARGIN_MIN)
+  // Now below the window that opens at the working start: follow it, an hour above.
+  const at = nowMin > top + visibleMin - 30 ? nowMin - 60 : top
+  return clock(Math.max(0, at))
 }
+
+/** How much a calendar block can show: by its height in pixels (60px an hour = 1px a minute). */
+export type BlockMode = 'tiny' | 'one' | 'two'
+
+export const blockMode = (heightPx: number): BlockMode =>
+  heightPx < 28 ? 'tiny' : heightPx <= 44 ? 'one' : 'two'
 
 const long = (ms: number, o: Intl.DateTimeFormatOptions) =>
   new Date(ms).toLocaleDateString('en-US', o)

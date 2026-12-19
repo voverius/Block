@@ -11,9 +11,14 @@ const UNITS: [RegExp, number | 'day'][] = [
 
 /**
  * Parses "3h 20m", "2h, 10m, 30s", "2 hours 10 minutes", "2:10:30", "2:10" (h:mm), "1.5h",
- * "1d 4h" (a day is `dayMs`, 8h by default) and a bare number (minutes). Null when invalid.
+ * "1d 4h" (a day is `dayMs`, 8h by default) and a bare number (minutes, or hours when `bare` says
+ * so as in ClickUp's time entry). Null when invalid.
  */
-export function parseDuration(text: string, dayMs = DEFAULT_DAY): number | null {
+export function parseDuration(
+  text: string,
+  dayMs = DEFAULT_DAY,
+  bare: 'minutes' | 'hours' = 'minutes',
+): number | null {
   const t = text.trim().toLowerCase()
   if (!t) return null
   const clock = /^(\d+):(\d{1,2})(?::(\d{1,2}))?$/.exec(t)
@@ -23,7 +28,7 @@ export function parseDuration(text: string, dayMs = DEFAULT_DAY): number | null 
     if (m > 59 || s > 59) return null
     return Number(clock[1]) * HOUR + m * MIN + s * 1000
   }
-  if (/^\d+(?:\.\d+)?$/.test(t)) return Math.round(Number(t) * MIN)
+  if (/^\d+(?:\.\d+)?$/.test(t)) return Math.round(Number(t) * (bare === 'hours' ? HOUR : MIN))
   const token = /(\d+(?:\.\d+)?)\s*([a-z]+)\s*,?\s*/y
   let total = 0
   let pos = 0
