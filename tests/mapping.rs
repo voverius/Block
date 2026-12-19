@@ -395,7 +395,7 @@ async fn entries_of_unlisted_tasks_are_recovered_by_id() {
 
 #[tokio::test]
 async fn new_tables_are_synced() {
-    for table in ["statuses", "item_links", "field_locations"] {
+    for table in ["statuses", "item_links", "field_locations", "views"] {
         assert!(
             block::sync::TABLES.iter().any(|known| known.name == table),
             "{table}"

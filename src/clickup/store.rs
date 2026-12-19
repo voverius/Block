@@ -9,6 +9,17 @@ pub fn new_id() -> String {
     Uuid::now_v7().to_string()
 }
 
+pub struct ViewRow<'a> {
+    pub clickup_id: &'a str,
+    pub location_kind: &'a str,
+    /// Block container id; `None` for the whole workspace.
+    pub location_id: Option<&'a str>,
+    pub name: &'a str,
+    pub kind: &'a str,
+    pub position: f64,
+    pub settings: &'a str,
+}
+
 pub struct Store {
     pub pool: SqlitePool,
     pub now_ms: i64,
@@ -452,6 +463,58 @@ impl Store {
         .bind(row.clickup_id)
         .bind(self.now_ms)
         .bind(self.now_ms)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    /// Upserts a view by ClickUp id; an unchanged view is not written.
+    pub async fn view(&self, row: &ViewRow<'_>) -> sqlx::Result<()> {
+        sqlx::query(
+            "INSERT INTO views \
+             (id, clickup_id, location_kind, location_id, name, type, position, settings, \
+              created_at, updated_at) \
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) \
+             ON CONFLICT (clickup_id) DO UPDATE SET \
+             location_kind = excluded.location_kind, location_id = excluded.location_id, \
+             name = excluded.name, type = excluded.type, position = excluded.position, \
+             settings = excluded.settings, updated_at = excluded.updated_at, deleted_at = NULL \
+             WHERE location_kind IS NOT excluded.location_kind \
+             OR location_id IS NOT excluded.location_id OR name IS NOT excluded.name \
+             OR type IS NOT excluded.type OR position IS NOT excluded.position \
+             OR settings IS NOT excluded.settings OR deleted_at IS NOT NULL",
+        )
+        .bind(new_id())
+        .bind(row.clickup_id)
+        .bind(row.location_kind)
+        .bind(row.location_id)
+        .bind(row.name)
+        .bind(row.kind)
+        .bind(row.position)
+        .bind(row.settings)
+        .bind(self.now_ms)
+        .bind(self.now_ms)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    /// Soft deletes the live views of a location whose ClickUp id is not in `keep`.
+    pub async fn soft_delete_missing_views(
+        &self,
+        location_kind: &str,
+        location_id: Option<&str>,
+        keep: &[String],
+    ) -> sqlx::Result<()> {
+        sqlx::query(
+            "UPDATE views SET deleted_at = ?1, updated_at = ?1 \
+             WHERE location_kind = ?2 AND location_id IS ?3 AND deleted_at IS NULL \
+             AND clickup_id NOT IN (SELECT value FROM json_each(?4))",
+        )
+        .bind(self.now_ms)
+        .bind(location_kind)
+        .bind(location_id)
+        .bind(serde_json::to_string(keep).unwrap_or_else(|_| "[]".into()))
         .execute(&self.pool)
         .await?;
         Ok(())

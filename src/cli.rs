@@ -93,6 +93,9 @@ pub struct ClickupArgs {
     /// Client-side request throttle per minute; 0 disables it
     #[arg(long, default_value_t = 100)]
     pub rate_limit: u32,
+    /// Only refresh views, from the spaces, folders and lists already imported
+    #[arg(long)]
+    pub views_only: bool,
 }
 
 fn parse_since(text: &str) -> Result<i64, String> {
@@ -149,6 +152,7 @@ pub async fn import(args: ClickupArgs) -> anyhow::Result<Summary> {
     let options = ImportOptions {
         team: args.team,
         since: args.since,
+        views_only: args.views_only,
         now_ms: now_ms()?,
     };
     import::run(&client, &pool, &options).await

@@ -35,7 +35,8 @@ docker compose -f docker-compose.dev.yml run --rm dev cargo run --release -- imp
 
 Options: `--db` (or `BLOCK_DB`), `--team` when the token sees several workspaces, `--since
 YYYY-MM-DD` for the first time entries, `--rate-limit` (requests per minute, default 100),
-`--base-url`.
+`--base-url`, `--views-only` (refresh only the views of already imported spaces, folders
+and lists).
 
 [//]: # (---)
 

@@ -90,6 +90,7 @@ pub fn options() -> ImportOptions {
     ImportOptions {
         team: None,
         since: Some(YESTERDAY_MS),
+        views_only: false,
         now_ms: NOW_MS,
     }
 }

@@ -6,7 +6,9 @@ use sqlx::SqlitePool;
 
 use super::client::{ApiError, Client};
 use super::parse;
-use super::store::{AttachmentRow, CommentRow, ContainerRow, EntryRow, ItemRow, StatusRow, Store};
+use super::store::{
+    AttachmentRow, CommentRow, ContainerRow, EntryRow, ItemRow, StatusRow, Store, ViewRow,
+};
 
 #[derive(Debug, Clone)]
 pub struct ImportOptions {
@@ -15,6 +17,8 @@ pub struct ImportOptions {
     /// Earliest time entry to fetch (ms). Defaults to 2015-01-01, before ClickUp existed for
     /// this workspace, so entries of deleted tasks are not cut off.
     pub since: Option<i64>,
+    /// Only refresh views, reading the hierarchy and field definitions from the database.
+    pub views_only: bool,
     /// Injected clock (ms) so runs are reproducible.
     pub now_ms: i64,
 }
@@ -28,7 +32,7 @@ pub struct Summary {
 const CHUNK_MS: i64 = 30 * 86_400_000;
 const DEFAULT_SINCE: &str = "2015-01-01";
 
-const TABLES: [&str; 16] = [
+const TABLES: [&str; 17] = [
     "containers",
     "items",
     "time_entries",
@@ -44,6 +48,7 @@ const TABLES: [&str; 16] = [
     "statuses",
     "item_links",
     "field_locations",
+    "views",
     "clickup_raw",
 ];
 
@@ -68,9 +73,15 @@ pub async fn run(
         folders: HashSet::new(),
     };
     let team = importer.team(options).await?;
+    if options.views_only {
+        importer.load_hierarchy().await?;
+        importer.views(&team).await?;
+        return importer.summary().await;
+    }
     importer.hierarchy(&team).await?;
     importer.hidden_lists(&team).await?;
     importer.field_defs(&team).await?;
+    importer.views(&team).await?;
     importer.tasks().await?;
     importer.time_entries(&team, options).await?;
     importer.history(&team).await?;
@@ -1017,17 +1028,105 @@ impl Importer<'_> {
         Ok(orphan)
     }
 
-    /// Payloads kept only as history: workspace, user, views, goals, custom item types,
+    /// Spaces, folders and lists of an earlier import, for runs that skip the hierarchy walk.
+    async fn load_hierarchy(&mut self) -> anyhow::Result<()> {
+        let rows: Vec<(String, String, String)> = sqlx::query_as(
+            "SELECT source_kind, clickup_id, id FROM containers \
+             WHERE source_kind IN ('space', 'folder', 'list') AND clickup_id IS NOT NULL \
+             ORDER BY position, clickup_id",
+        )
+        .fetch_all(&self.store.pool)
+        .await?;
+        for (kind, clickup_id, block_id) in rows {
+            match kind.as_str() {
+                "space" => self.spaces.push(clickup_id),
+                "folder" => {
+                    self.folders.insert(clickup_id);
+                }
+                _ => self.lists.push((clickup_id, block_id)),
+            }
+        }
+        Ok(())
+    }
+
+    /// Imports the views of the workspace and of every space, folder and list. Field and
+    /// container ids are mapped to Block's, so this runs after the field definitions.
+    async fn views(&self, team: &str) -> anyhow::Result<()> {
+        let fields: HashMap<String, String> =
+            sqlx::query_as("SELECT clickup_id, id FROM field_defs WHERE clickup_id IS NOT NULL")
+                .fetch_all(&self.store.pool)
+                .await?
+                .into_iter()
+                .collect();
+        let containers: HashMap<String, String> =
+            sqlx::query_as("SELECT clickup_id, id FROM containers WHERE clickup_id IS NOT NULL")
+                .fetch_all(&self.store.pool)
+                .await?
+                .into_iter()
+                .collect();
+        let mut places: Vec<(&str, &str, Option<&String>)> = vec![("team", "team", None)];
+        places.extend(self.spaces.iter().map(|id| ("space", "space", Some(id))));
+        let mut folders: Vec<&String> = self.folders.iter().collect();
+        folders.sort();
+        places.extend(folders.into_iter().map(|id| ("folder", "folder", Some(id))));
+        places.extend(self.lists.iter().map(|(id, _)| ("list", "list", Some(id))));
+        let mut stored = 0;
+        for (kind, raw_prefix, owner) in places {
+            let (url, raw_id) = match owner {
+                Some(id) => (format!("/v2/{kind}/{id}/view"), id.as_str()),
+                None => (format!("/v2/team/{team}/view"), team),
+            };
+            let Some(body) = self.optional(&url, &[]).await? else {
+                continue;
+            };
+            self.store
+                .raw(&format!("{raw_prefix}_views"), raw_id, &body)
+                .await?;
+            let location = owner.and_then(|id| containers.get(id)).map(String::as_str);
+            if owner.is_some() && location.is_none() {
+                continue;
+            }
+            let found = place_views(&body);
+            let mut keep = Vec::new();
+            for (rank, (clickup_id, view)) in found.iter().enumerate() {
+                self.store.raw("view", clickup_id, view).await?;
+                let settings =
+                    parse::view_settings(view, &|uuid| fields.get(uuid).cloned(), &|id| {
+                        containers.get(id).cloned()
+                    });
+                let block_type = view
+                    .get("type")
+                    .and_then(Value::as_str)
+                    .and_then(parse::view_type)
+                    .unwrap_or("other");
+                self.store
+                    .view(&ViewRow {
+                        clickup_id,
+                        location_kind: kind,
+                        location_id: location,
+                        name: view.get("name").and_then(Value::as_str).unwrap_or(""),
+                        kind: block_type,
+                        position: rank as f64,
+                        settings: &settings.to_string(),
+                    })
+                    .await?;
+                keep.push(clickup_id.clone());
+                stored += 1;
+            }
+            self.store
+                .soft_delete_missing_views(kind, location, &keep)
+                .await?;
+        }
+        tracing::info!(views = stored, "views imported");
+        Ok(())
+    }
+
+    /// Payloads kept only as history: workspace, user, goals, custom item types,
     /// templates and docs. A failing endpoint is logged, not fatal.
     async fn history(&self, team: &str) -> anyhow::Result<()> {
-        let mut sources: Vec<(&str, String, String)> = vec![
+        let sources: Vec<(&str, String, String)> = vec![
             ("team", team.to_string(), "/v2/team".to_string()),
             ("user", "me".to_string(), "/v2/user".to_string()),
-            (
-                "team_views",
-                team.to_string(),
-                format!("/v2/team/{team}/view"),
-            ),
             ("goals", team.to_string(), format!("/v2/team/{team}/goal")),
             (
                 "custom_items",
@@ -1045,23 +1144,6 @@ impl Importer<'_> {
                 format!("/v3/workspaces/{team}/docs"),
             ),
         ];
-        for space in &self.spaces {
-            sources.push((
-                "space_views",
-                space.clone(),
-                format!("/v2/space/{space}/view"),
-            ));
-        }
-        for folder in &self.folders {
-            sources.push((
-                "folder_views",
-                folder.clone(),
-                format!("/v2/folder/{folder}/view"),
-            ));
-        }
-        for (list, _) in &self.lists {
-            sources.push(("list_views", list.clone(), format!("/v2/list/{list}/view")));
-        }
         for (kind, id, url) in sources {
             match self.optional(&url, &[]).await {
                 Ok(Some(body)) => self.store.raw(kind, &id, &body).await?,
@@ -1120,6 +1202,47 @@ fn flatten_checklist_items(items: &[Value], parent: Option<&str>, out: &mut Vec<
         }
         flatten_checklist_items(&array(item, "children"), Some(&clickup_id), out);
     }
+}
+
+/// Views of one `/view` answer in display order: the custom views plus the built-in ones of
+/// `required_views`, ranked by type group, `orderindex`, custom before built-in, API order.
+fn place_views(body: &Value) -> Vec<(String, Value)> {
+    let mut found: Vec<(String, Value, bool)> = Vec::new();
+    let required = body
+        .get("required_views")
+        .and_then(Value::as_object)
+        .into_iter()
+        .flat_map(|views| views.values())
+        .filter(|view| !view.is_null());
+    let custom = array(body, "views");
+    let all = custom
+        .iter()
+        .map(|view| (view, false))
+        .chain(required.map(|view| (view, true)));
+    for (view, built_in) in all {
+        let Some(id) = parse::id(view.get("id")) else {
+            continue;
+        };
+        let kind = view.get("type").and_then(Value::as_str).unwrap_or("");
+        if parse::view_type(kind).is_some() && !found.iter().any(|(known, ..)| *known == id) {
+            found.push((id, view.clone(), built_in));
+        }
+    }
+    let mut keyed: Vec<(usize, (String, Value, bool))> = found.into_iter().enumerate().collect();
+    keyed.sort_by(|(left_at, left), (right_at, right)| {
+        let key = |(at, (_, view, built_in)): (&usize, &(String, Value, bool))| {
+            let kind = view.get("type").and_then(Value::as_str);
+            let group = kind.and_then(parse::view_type).unwrap_or("other");
+            let order = parse::float(view.get("orderindex")).unwrap_or(f64::MAX);
+            (parse::view_type_rank(group), order, *built_in, *at)
+        };
+        let (a, b) = (key((left_at, left)), key((right_at, right)));
+        a.partial_cmp(&b).unwrap_or(std::cmp::Ordering::Equal)
+    });
+    keyed
+        .into_iter()
+        .map(|(_, (id, view, _))| (id, view))
+        .collect()
 }
 
 fn array(body: &Value, key: &str) -> Vec<Value> {

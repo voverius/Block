@@ -789,6 +789,8 @@ async fn mount_everything(env: &Env) {
     mount_hierarchy(env).await;
     mount_task_pages(env).await;
     mount_tasks(env, "l4", "false", 0, json!([rich_task()]), true).await;
+    let views = json!({"views": [{"id": "v1", "name": "Board", "type": "board"}]});
+    mount(env, "/v2/list/l4/view", &[], views).await;
     mount(
         env,
         "/v2/list/l4/field",
