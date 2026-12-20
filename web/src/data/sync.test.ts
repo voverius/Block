@@ -353,3 +353,56 @@ describe('draining the outbox', () => {
     expect(s2.status()).toMatchObject({ state: 'synced', pending: 0 })
   })
 })
+
+describe('closing the page', () => {
+  it('flushes queued edits at once with a request that outlives the page', async () => {
+    const inits: (RequestInit | undefined)[] = []
+    const f = server.fetchFn
+    sync = createSync({
+      db,
+      fetch: (async (u: string, init?: RequestInit) => {
+        inits.push(init)
+        return f(u, init)
+      }) as typeof fetch,
+      now: () => clock,
+    })
+    const c = await space('Closing')
+    await sync.flush()
+    expect(server.state.posts.at(-1)?.containers?.map((r) => r.id)).toEqual([c.id])
+    expect(inits.at(-1)?.keepalive).toBe(true)
+  })
+  it('sends the prepared edits synchronously while the page unloads', async () => {
+    const inits: (RequestInit | undefined)[] = []
+    sync = createSync({
+      db,
+      fetch: (async (_u: string, init?: RequestInit) => {
+        inits.push(init)
+        return new Response('{}')
+      }) as typeof fetch,
+      now: () => clock,
+    })
+    const c = await space('Unload')
+    await sync.prepare()
+    sync.beacon()
+    expect(inits).toHaveLength(1)
+    expect(inits[0]?.keepalive).toBe(true)
+    expect(String(inits[0]?.body)).toContain(c.id)
+  })
+  it('sends an edit written just before unload, before IndexedDB can be read again', async () => {
+    const inits: (RequestInit | undefined)[] = []
+    sync = createSync({
+      db,
+      fetch: (async (_u: string, init?: RequestInit) => {
+        inits.push(init)
+        return new Response('{}')
+      }) as typeof fetch,
+      now: () => clock,
+    })
+    const unsub = store.subscribe((w) => sync.note(w))
+    const c = await space('Late')
+    unsub()
+    sync.beacon()
+    expect(inits).toHaveLength(1)
+    expect(String(inits[0]?.body)).toContain(c.id)
+  })
+})

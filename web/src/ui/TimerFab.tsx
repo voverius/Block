@@ -1,144 +1,62 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db } from '../data/db'
 import { tracking } from '../data/tracking'
-import { ReminderHost } from './ReminderDialog'
 import { TrackTimePanel } from './TrackTimePanel'
-import { useNow, useSyncStatus } from '../app'
+import { Button, Popover } from './controls'
+import { useNow, usePendingFor, useSyncStatus } from '../app'
 import { formatClock } from '../lib/format'
-import { nextTuck } from '../lib/timer'
+import { timerColor } from '../lib/timer'
 import { syncAlert } from '../lib/syncAlert'
-import { CloudAlert, CloudOff, RefreshCw, Square, Timer } from './icons'
+import { CloudAlert, CloudOff, Play, RefreshCw, Square, Timer } from './icons'
 
-/** Opens the Track Time panel from anywhere (menus, shortcuts). */
+/** Opens the timer popover (desktop) or sheet (phone) from anywhere (menus, shortcuts). */
 export const openTrackTime = () => window.dispatchEvent(new Event('block:track-time'))
 
-function useScrollTuck(): boolean {
-  const [tucked, setTucked] = useState(false)
-  useEffect(() => {
-    const last = new WeakMap<EventTarget, number>()
-    let idle = 0
-    const on = (e: Event) => {
-      const el = e.target as HTMLElement | Document
-      const top = el instanceof Document ? el.documentElement.scrollTop : el.scrollTop
-      const dy = top - (last.get(el) ?? top)
-      last.set(el, top)
-      setTucked((t) => nextTuck(t, dy))
-      window.clearTimeout(idle)
-      idle = window.setTimeout(() => setTucked(false), 1200)
-    }
-    document.addEventListener('scroll', on, { capture: true, passive: true })
-    return () => {
-      document.removeEventListener('scroll', on, { capture: true })
-      window.clearTimeout(idle)
-    }
-  }, [])
-  return tucked
-}
-
-/** Floating timer button: the Track Time icon, or the elapsed time while a timer runs. */
-export function TimerFab({
-  onOpen,
-  mobile = false,
-}: {
-  onOpen: (id: string) => void
-  mobile?: boolean
-}) {
-  const [panel, setPanel] = useState(false)
-  const run = useLiveQuery(
+/** The running entry with its task and the colour of the task's list (or space). */
+function useRunning() {
+  return useLiveQuery(
     async () => {
-      const e = (await db.time_entries.toArray()).find(
+      const entry = (await db.time_entries.toArray()).find(
         (x) => x.end_at === null && x.deleted_at === null,
       )
-      return e ? { entry: e, item: e.item_id ? await db.items.get(e.item_id) : undefined } : null
+      if (!entry) return null
+      const item = entry.item_id ? await db.items.get(entry.item_id) : undefined
+      const color = item ? timerColor(await db.containers.toArray(), item.container_id) : null
+      return { entry, item, color }
     },
     [],
     null,
   )
-  const now = useNow(1000, run !== null)
-  const tuck = useScrollTuck()
+}
+
+const useFailure = () => useSyncExternalStore(tracking.failure.subscribe, tracking.failure.get)
+
+/** One shared state: the panel's open flag, set by the control or by `openTrackTime`. */
+function useOpen() {
+  const [open, setOpen] = useState(false)
   useEffect(() => {
-    const open = () => setPanel(true)
-    window.addEventListener('block:track-time', open)
-    return () => window.removeEventListener('block:track-time', open)
+    const on = () => setOpen(true)
+    window.addEventListener('block:track-time', on)
+    return () => window.removeEventListener('block:track-time', on)
   }, [])
-  const elapsed = run ? formatClock(now - run.entry.start_at) : null
+  return [open, setOpen] as const
+}
+
+/** The tab title shows the elapsed time while a timer runs. */
+function useTimerTitle(name: string | null, elapsed: string | null) {
   useEffect(() => {
-    document.title = run && elapsed ? `${elapsed} ${run.item?.name ?? 'Timer'}` : 'Block'
+    document.title = elapsed ? `${elapsed} ${name ?? 'Timer'}` : 'Block'
     return () => {
       document.title = 'Block'
     }
-  }, [run, elapsed])
-  if (mobile) {
-    // Phone: the timer is the centre button of the bottom bar, not a floating button.
-    return (
-      <div className={`bn-timer${run ? ' running' : ''}`}>
-        <button
-          className="bn-btn"
-          aria-label={run ? `Timer running ${elapsed}. Open Track Time` : 'Track Time'}
-          aria-expanded={panel}
-          onClick={() => setPanel(!panel)}
-        >
-          <Timer size={20} />
-          <span className="bn-time">{run ? elapsed : 'Timer'}</span>
-        </button>
-        {run && (
-          <button
-            className="bn-stop"
-            aria-label="Stop timer"
-            onClick={() => void tracking.stopTimer()}
-          >
-            <Square size={9} fill="currentColor" />
-          </button>
-        )}
-        {panel && <TrackTimePanel onClose={() => setPanel(false)} />}
-        <ReminderHost />
-      </div>
-    )
-  }
-  return (
-    <span className={`timer-anchor${tuck && !panel ? ' tucked' : ''}`}>
-      {run && (
-        <span className="fab-meta">
-          <button
-            className="fab-name"
-            title="Open the timed task"
-            onClick={() => (run.item ? onOpen(run.item.id) : setPanel(true))}
-          >
-            {run.item?.name ?? 'Timer'}
-          </button>
-        </span>
-      )}
-      {/* Before the button: beside it on touch, over its corner with a mouse. */}
-      {run && (
-        <button
-          className="fab-stop"
-          aria-label="Stop timer"
-          title="Stop timer"
-          onClick={() => void tracking.stopTimer()}
-        >
-          <Square size={9} fill="currentColor" />
-        </button>
-      )}
-      <button
-        className={`timer-fab${run ? ' running' : ''}`}
-        aria-label={run ? `Timer running ${elapsed}. Open Track Time` : 'Track Time'}
-        title={run ? 'Open Track Time' : 'Track Time'}
-        aria-expanded={panel}
-        onClick={() => setPanel(!panel)}
-      >
-        {run ? <span className="fab-time">{elapsed}</span> : <Timer size={22} />}
-      </button>
-      {panel && <TrackTimePanel onClose={() => setPanel(false)} />}
-      <ReminderHost />
-    </span>
-  )
+  }, [name, elapsed])
 }
 
 /** A small labelled state, shown only when there is something to act on. Opens Sync settings. */
 export function SyncIndicator({ onClick }: { onClick?: () => void }) {
   const s = useSyncStatus()
-  const alert = syncAlert(s)
+  const alert = syncAlert({ ...s, pendingFor: usePendingFor(s.pending) })
   if (!alert) return null
   const Icon = s.state === 'offline' ? CloudOff : alert.kind === 'bad' ? CloudAlert : RefreshCw
   return (
@@ -152,4 +70,145 @@ export function SyncIndicator({ onClick }: { onClick?: () => void }) {
       <span className="sync-text">{alert.text}</span>
     </button>
   )
+}
+
+/** Header timer control (desktop), left of search on every page. */
+export function TimerControl({ onOpen }: { onOpen: (id: string) => void }) {
+  const run = useRunning()
+  const now = useNow(1000, run !== null)
+  const failure = useFailure()
+  const [open, setOpen] = useOpen()
+  const anchor = useRef<HTMLSpanElement>(null)
+  const elapsed = run ? formatClock(now - run.entry.start_at) : null
+  const name = run ? (run.item?.name ?? 'No task') : null
+  useTimerTitle(run?.item?.name ?? null, elapsed)
+  const toggle = () => setOpen(!open)
+  const clockId = useId()
+  return (
+    <span
+      ref={anchor}
+      className={`timer-ctl${run ? ' running' : ''}${failure ? ' error' : ''}`}
+      title={failure ? `Timer failed: ${failure.reason}` : undefined}
+    >
+      {run ? (
+        <>
+          <button
+            type="button"
+            className="timer-body"
+            aria-haspopup="dialog"
+            aria-expanded={open}
+            aria-label={`Timer running on ${name}. Open timer`}
+            aria-describedby={clockId}
+            onClick={toggle}
+          >
+            <span className="timer-dot" style={run.color ? { background: run.color } : undefined} />
+            <span className="timer-name">{name}</span>
+            {/* The ticking time is read on request (description), never announced live. */}
+            <span className="timer-clock" id={clockId}>
+              {elapsed}
+            </span>
+          </button>
+          <button
+            type="button"
+            className="timer-stop"
+            aria-label="Stop timer"
+            title="Stop timer"
+            onClick={() => void tracking.stopTimer()}
+          >
+            <Square size={10} fill="currentColor" />
+          </button>
+        </>
+      ) : (
+        <Button
+          variant="ghost"
+          icon={<Play size={12} fill="currentColor" />}
+          aria-haspopup="dialog"
+          aria-expanded={open}
+          onClick={toggle}
+        >
+          Timer
+        </Button>
+      )}
+      {open && (
+        <Popover label="Timer" anchor={anchor} onClose={() => setOpen(false)} className="timer-pop">
+          <KeyFence>
+            <TrackTimePanel onClose={() => setOpen(false)} onOpen={onOpen} />
+          </KeyFence>
+        </Popover>
+      )}
+    </span>
+  )
+}
+
+/** Phone bottom-bar Timer item (centre): always labelled, accent icon and dot while running. */
+export function TimerBarItem({ onOpen }: { onOpen: (id: string) => void }) {
+  const run = useRunning()
+  const now = useNow(1000, run !== null)
+  const failure = useFailure()
+  const [open, setOpen] = useOpen()
+  const elapsed = run ? formatClock(now - run.entry.start_at) : null
+  useTimerTitle(run?.item?.name ?? null, elapsed)
+  return (
+    <div className={`bn-timer${run ? ' running' : ''}${failure ? ' error' : ''}`}>
+      <button
+        type="button"
+        className="bn-btn"
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        aria-label={run ? 'Timer, running' : 'Timer'}
+        onClick={() => setOpen(!open)}
+      >
+        <span className="bn-ico">
+          <Timer size={20} />
+          {run && <span className="bn-dot" aria-hidden />}
+        </span>
+        <span>Timer</span>
+      </button>
+      {open && (
+        <Popover label="Timer" title="Timer" onClose={() => setOpen(false)}>
+          <KeyFence>
+            <TrackTimePanel large onClose={() => setOpen(false)} onOpen={onOpen} />
+          </KeyFence>
+        </Popover>
+      )}
+    </div>
+  )
+}
+
+/** Keys that still work while the timer is open: closing, moving focus and choosing. */
+const PASS = new Set([
+  'Escape',
+  'Tab',
+  'Enter',
+  ' ',
+  'ArrowUp',
+  'ArrowDown',
+  'ArrowLeft',
+  'ArrowRight',
+])
+
+/**
+ * While the timer popover or sheet is open, the app's single-key shortcuts (e.g. T for a new
+ * task) never fire behind it: a key that is not typed into the timer itself, nor a key that
+ * closes or moves through it, stops here. Escape still reaches the layer stack.
+ */
+function KeyFence({ children }: { children: ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const stop = (e: KeyboardEvent) => {
+      if (e.ctrlKey || e.metaKey || PASS.has(e.key)) return
+      const t = e.target as Node | null
+      // Typing inside the timer, or inside a picker it opened (a later layer), is its own.
+      if (
+        t &&
+        (ref.current?.contains(t) ||
+          (t as Element).closest?.('.ui-layer, [role=dialog], [role=listbox]'))
+      )
+        return
+      e.stopPropagation()
+    }
+    window.addEventListener('keydown', stop, true)
+    return () => window.removeEventListener('keydown', stop, true)
+  }, [])
+  return <div ref={ref}>{children}</div>
 }

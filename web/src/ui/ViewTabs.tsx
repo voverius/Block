@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
+import { useIsMobile } from '../app'
 import { ContextMenu, type MenuItem } from './ContextMenu'
-import { Ellipsis, ListChecks, Plus, SquareKanban } from './icons'
+import { Ellipsis, ListChecks, Plus } from './icons'
 
 export interface TabView {
   id: string
@@ -12,18 +13,17 @@ interface Props {
   views: TabView[]
   current: string
   onPick: (id: string) => void
-  onAdd: (type: 'list' | 'board') => void
+  onAdd: () => void
   onRename: (id: string, name: string) => void
   onDuplicate: (id: string) => void
-  onDefault: (id: string) => void
   onDelete: (id: string) => void
 }
 
-type Menu = { x: number; y: number } & ({ id: string } | { add: true })
+type Menu = { x: number; y: number; id: string }
 
 /**
- * The view tabs of a location in ClickUp order, with "+ View" to add a list or board, and a menu
- * per tab (rename, duplicate, set as default, delete). The row scrolls sideways on phones.
+ * The view tabs of a location in ClickUp order, with "+ View" to add a list view, and a menu
+ * per tab (rename, duplicate, delete). The row scrolls sideways on phones.
  */
 export function ViewTabs({
   views,
@@ -32,10 +32,11 @@ export function ViewTabs({
   onAdd,
   onRename,
   onDuplicate,
-  onDefault,
   onDelete,
 }: Props) {
   const row = useRef<HTMLDivElement>(null)
+  // Phones: tapping the open tab opens its menu, so no separate "..." sits in the strip.
+  const phone = useIsMobile()
   const [menu, setMenu] = useState<Menu | null>(null)
   const [renaming, setRenaming] = useState<string | null>(null)
   // The active tab scrolls into view, so a phone never hides which view is open.
@@ -53,11 +54,6 @@ export function ViewTabs({
     { label: 'Rename', onClick: () => setRenaming(v.id) },
     { label: 'Duplicate', onClick: () => onDuplicate(v.id) },
     {
-      label: 'Set as default view',
-      disabled: views[0]?.id === v.id,
-      onClick: () => onDefault(v.id),
-    },
-    {
       label: 'Delete view',
       sep: true,
       danger: true,
@@ -65,16 +61,16 @@ export function ViewTabs({
       onClick: () => onDelete(v.id),
     },
   ]
-  const open = (e: { currentTarget: Element }, m: { id: string } | { add: true }) => {
+  const open = (e: { currentTarget: Element }, id: string) => {
     const r = e.currentTarget.getBoundingClientRect()
-    setMenu({ x: r.left, y: r.bottom + 2, ...m })
+    setMenu({ x: r.left, y: r.bottom + 2, id })
   }
 
   return (
     <div className="view-tabs" role="tablist" aria-label="Views" ref={row}>
       {views.map((v) => {
         const on = v.id === current
-        const icon = v.type === 'board' ? <SquareKanban size={15} /> : <ListChecks size={15} />
+        const icon = <ListChecks size={15} />
         if (renaming === v.id) {
           return (
             <span key={v.id} className="vt-rename">
@@ -105,7 +101,7 @@ export function ViewTabs({
               role="tab"
               aria-selected={on}
               className={on ? 'on' : ''}
-              onClick={() => onPick(v.id)}
+              onClick={(e) => (phone && on ? open(e, v.id) : onPick(v.id))}
               onDoubleClick={() => setRenaming(v.id)}
               onContextMenu={(e) => {
                 e.preventDefault()
@@ -115,11 +111,12 @@ export function ViewTabs({
               {icon}
               <span>{v.name}</span>
             </button>
-            {on && (
+            {on && !phone && (
               <button
                 className="vt-more"
                 aria-label={`Options for view ${v.name}`}
-                onClick={(e) => open(e, { id: v.id })}
+                title={`Options for view ${v.name}`}
+                onClick={(e) => open(e, v.id)}
               >
                 <Ellipsis size={14} />
               </button>
@@ -127,7 +124,7 @@ export function ViewTabs({
           </span>
         )
       })}
-      <button className="vt-add" aria-label="Add view" onClick={(e) => open(e, { add: true })}>
+      <button className="vt-add" aria-label="Add view" onClick={onAdd}>
         <Plus size={14} /> <span>View</span>
       </button>
       {menu && (
@@ -135,18 +132,7 @@ export function ViewTabs({
           x={menu.x}
           y={menu.y}
           onClose={() => setMenu(null)}
-          items={
-            'add' in menu
-              ? [
-                  { label: 'List', icon: <ListChecks size={14} />, onClick: () => onAdd('list') },
-                  {
-                    label: 'Board',
-                    icon: <SquareKanban size={14} />,
-                    onClick: () => onAdd('board'),
-                  },
-                ]
-              : tabMenu(views.find((v) => v.id === menu.id) ?? views[0]!)
-          }
+          items={tabMenu(views.find((v) => v.id === menu.id) ?? views[0]!)}
         />
       )}
     </div>

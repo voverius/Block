@@ -7,7 +7,7 @@ import type { Container, Item } from './types'
 export type HitGroup = 'Lists' | 'Folders' | 'Spaces' | 'Tasks'
 
 /** Section order of the palette. */
-export const HIT_GROUPS: HitGroup[] = ['Lists', 'Folders', 'Spaces', 'Tasks']
+export const HIT_GROUPS: HitGroup[] = ['Tasks', 'Lists', 'Folders', 'Spaces']
 
 export interface Hit {
   kind: 'item' | 'container'
@@ -76,7 +76,7 @@ export function searchAll(
   }
   const series = new Map<string, { s: number; members: Item[] }>()
   for (const i of items) {
-    if (i.deleted_at !== null || !ok.has(i.container_id)) continue
+    if (i.deleted_at !== null || i.archived || !ok.has(i.container_id)) continue
     const s = matchScore(query, i.name)
     if (s === null) continue
     const key = `${i.container_id}\u0000${i.name.trim().toLowerCase()}`
@@ -103,4 +103,49 @@ export function searchAll(
     .sort((a, b) => a.s - b.s)
     .slice(0, limit)
     .map((o) => o.hit)
+}
+
+/** Something opened from the palette, remembered for its Recent list. */
+export interface RecentRef {
+  kind: 'item' | 'container'
+  id: string
+}
+
+/** The group a container's results go under. */
+function groupOf(c: Container, parents: Set<string | null>): HitGroup {
+  const kind =
+    c.source_kind ?? (c.parent_id === null ? 'space' : parents.has(c.id) ? 'folder' : 'list')
+  return kind === 'space' ? 'Spaces' : kind === 'folder' ? 'Folders' : 'Lists'
+}
+
+/**
+ * The palette's Recent list: what was opened from it, newest first, leaving out deleted and
+ * archived tasks and anything in an archived or hidden location.
+ */
+export function recentHits(recent: RecentRef[], items: Item[], containers: Container[]): Hit[] {
+  const out_ = unpickableIds(containers)
+  const liveC = containers.filter((c) => c.deleted_at === null)
+  const parents = new Set(liveC.map((c) => c.parent_id))
+  const byItem = new Map(items.map((i) => [i.id, i]))
+  const byC = new Map(liveC.map((c) => [c.id, c]))
+  const hits: Hit[] = []
+  // One row per thing: a series (tasks of one name in one list) shows once, like in search.
+  const seen = new Set<string>()
+  const once = (key: string) => !seen.has(key) && !!seen.add(key)
+  for (const r of recent) {
+    if (r.kind === 'item') {
+      const i = byItem.get(r.id)
+      if (!i || i.deleted_at !== null || i.archived || out_.has(i.container_id)) continue
+      if (!byC.has(i.container_id)) continue
+      if (!once(`i\u0000${i.container_id}\u0000${i.name.trim().toLowerCase()}`)) continue
+      const hint = containerLabel(liveC, i.container_id)
+      hits.push({ kind: 'item', id: i.id, label: i.name, hint, group: 'Tasks' })
+    } else {
+      const c = byC.get(r.id)
+      if (!c || out_.has(c.id) || !once(`c\u0000${c.id}`)) continue
+      const hint = c.parent_id ? containerLabel(liveC, c.parent_id) : ''
+      hits.push({ kind: 'container', id: c.id, label: c.name, hint, group: groupOf(c, parents) })
+    }
+  }
+  return hits
 }

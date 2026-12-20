@@ -4,7 +4,7 @@ import { flatten, moveTarget, newItemParent, progress } from '../lib/checklist'
 import type { ChecklistItem } from '../lib/types'
 import { AddLine } from './AddLine'
 import { Draft } from './Draft'
-import { X } from './icons'
+import { Plus, X } from './icons'
 import { DragGhost, usePointerDrag } from './pointerDrag'
 import { undoStack } from '../lib/undo'
 
@@ -106,29 +106,21 @@ export function Checklist({ id, name, items, focusAdd }: Props) {
           value={name}
           onCommit={(v) => v.trim() && void store.update('checklists', id, { name: v.trim() })}
         />
-        <span className="muted small" aria-label="Progress">
-          {done}/{total}
-        </span>
+        {total > 0 && (
+          <span className="tp-count" aria-label={`${done} of ${total} done`}>
+            {done}/{total}
+          </span>
+        )}
         <span className="spacer" />
         <button
-          className="icon-btn"
+          className="icon-btn cl-del"
           aria-label={`Delete checklist ${name}`}
+          title="Delete checklist"
           onClick={() => void store.remove('checklists', id)}
         >
           <X size={13} />
         </button>
       </div>
-      {total > 0 && (
-        <div
-          className="bar"
-          role="progressbar"
-          aria-valuemin={0}
-          aria-valuemax={total}
-          aria-valuenow={done}
-        >
-          <span style={{ width: `${(done / total) * 100}%` }} />
-        </div>
-      )}
       <ul className="plain" ref={listRef}>
         {rows.map(({ item: i, depth }) => (
           <li
@@ -180,8 +172,9 @@ export function Checklist({ id, name, items, focusAdd }: Props) {
       <DragGhost drag={dragging} />
       <div className="cl-add" style={{ paddingLeft: addDepth * 20 }}>
         <AddLine
-          label="New item"
-          button="Add item"
+          label="Add item"
+          button="Add"
+          icon={<Plus size={14} />}
           onKey={(e) => {
             if (e.key !== 'Tab') return
             e.preventDefault()

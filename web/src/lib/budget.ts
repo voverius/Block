@@ -1,6 +1,6 @@
-import { formatLabourHours } from './format'
+import { formatMoney } from './format'
 import { descendantIds, unpickableIds } from './tree'
-import type { BudgetSetting, Container, Expense, Item, TimeEntry } from './types'
+import type { Build, BudgetSetting, Container, Expense, Item, TimeEntry } from './types'
 
 export const CATEGORIES = ['Hardware', 'Software', 'Labour'] as const
 export const MADRID = 'Europe/Madrid'
@@ -29,10 +29,17 @@ export interface MonthTracked {
 
 export type LabourSource = 'recorded' | 'auto' | 'adjusted'
 
+/** One rate segment of a month: tracked hours, billed whole hours and their cost in cents. */
+export interface Segment extends Rate {
+  tracked: number
+  billed: number
+  amount: number
+}
+
 export interface LabourMonth {
   /** YYYY-MM */
   month: string
-  /** Hours the cost is based on: recorded, tracked or adjusted. */
+  /** Billed whole hours: the sum of the segments' billed hours. */
   hours: number
   /** Exact hours tracked in the labour scope that month, whatever the source. */
   tracked: number
@@ -40,6 +47,8 @@ export interface LabourMonth {
   rates: RateHours[]
   /** The rate in force at the end of the month. */
   rate: number
+  /** What the month cells are made of: their billed hours and amounts add up to the cells. */
+  segments: Segment[]
   /** Recorded hours came from amount / rate, not from the import: an estimate. */
   estimated: boolean
   amount: number
@@ -58,11 +67,26 @@ const fmt = new Intl.DateTimeFormat('en-CA', {
   day: '2-digit',
 })
 
-/** YYYY-MM-DD of an instant in Madrid. */
-export function madridDay(ms: number): string {
-  const p = Object.fromEntries(fmt.formatToParts(ms).map((x) => [x.type, x.value]))
+const fmts = new Map<string, Intl.DateTimeFormat>([[MADRID, fmt]])
+
+/** YYYY-MM-DD of an instant in the time zone `tz`. */
+export function dayIn(ms: number, tz: string): string {
+  let f = fmts.get(tz)
+  if (!f) {
+    f = new Intl.DateTimeFormat('en-CA', {
+      timeZone: tz,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    })
+    fmts.set(tz, f)
+  }
+  const p = Object.fromEntries(f.formatToParts(ms).map((x) => [x.type, x.value]))
   return `${p.year}-${p.month}-${p.day}`
 }
+
+/** YYYY-MM-DD of an instant in Madrid. */
+export const madridDay = (ms: number) => dayIn(ms, MADRID)
 export const madridMonth = (ms: number) => madridDay(ms).slice(0, 7)
 
 export const monthKey = (year: number, month: number) => `${year}-${String(month).padStart(2, '0')}`
@@ -261,8 +285,9 @@ const EPS = 1e-9
 export const billedHours = (exact: number) => Math.max(0, Math.ceil(exact - EPS))
 
 /**
- * Tracked hours per Madrid month (by start) of entries on items inside `scope`. Each entry is
- * put on the rate in force on its own day, so a rate change on the 15th applies from the 15th.
+ * Tracked hours per month (by start, in the time zone `tz`) of entries on items inside `scope`.
+ * Each entry is put on the rate in force on its own day, so a rate change on the 15th starts a
+ * new segment on the 15th.
  */
 export function trackedHours(
   entries: TimeEntry[],
@@ -270,6 +295,7 @@ export function trackedHours(
   scope: Set<string>,
   now: number,
   rates: Rate[] = DEFAULT_RATES,
+  tz = MADRID,
 ): Map<string, MonthTracked> {
   const inScope = new Set(items.filter((i) => scope.has(i.container_id)).map((i) => i.id))
   const out = new Map<string, MonthTracked>()
@@ -277,7 +303,7 @@ export function trackedHours(
     if (e.deleted_at !== null || !e.item_id || !inScope.has(e.item_id)) continue
     const ms = e.end_at === null ? now - e.start_at : (e.duration_ms ?? e.end_at - e.start_at)
     const hours = Math.max(0, ms) / MS_HOUR
-    const day = madridDay(e.start_at)
+    const day = dayIn(e.start_at, tz)
     const month = day.slice(0, 7)
     const r = rateFor(rates, day)
     const cur = out.get(month) ?? { hours: 0, rates: [] }
@@ -292,15 +318,42 @@ export function trackedHours(
 }
 
 /**
- * Cost of a month of tracked time: the billed whole hours times the rate in force. When the
- * rate changed inside the month the billed hours are split by each rate's exact share.
+ * Cost of a month of tracked time: each rate segment's tracked time is rounded up to whole
+ * hours once and costed at its own rate; the month is the sum of its segments.
  */
-export function autoCost(m: MonthTracked): { hours: number; amount: number } {
-  const hours = billedHours(m.hours)
-  if (hours <= 0 || m.hours <= 0) return { hours: 0, amount: 0 }
-  const weighted = m.rates.reduce((s, r) => s + r.rate * r.hours, 0) / m.hours
-  return { hours, amount: Math.round(hours * weighted) }
+export function autoCost(m: MonthTracked): { hours: number; amount: number; segments: Segment[] } {
+  const segments = m.rates
+    .filter((r) => r.hours > 0)
+    .map((r) => {
+      const billed = billedHours(r.hours)
+      return {
+        valid_from: r.valid_from,
+        rate: r.rate,
+        tracked: r.hours,
+        billed,
+        amount: billed * r.rate,
+      }
+    })
+  return {
+    hours: segments.reduce((s, x) => s + x.billed, 0),
+    amount: segments.reduce((s, x) => s + x.amount, 0),
+    segments,
+  }
 }
+
+/** A recorded or adjusted month as one segment: whole billed hours and the amount as stored. */
+const fixedSegment = (rate: Rate, tracked: number, hours: number, amount: number): Segment[] =>
+  hours > 0 || amount !== 0
+    ? [
+        {
+          valid_from: rate.valid_from,
+          rate: rate.rate,
+          tracked,
+          billed: billedHours(hours),
+          amount,
+        },
+      ]
+    : []
 
 export interface LabourInput {
   expenses: Expense[]
@@ -318,7 +371,8 @@ export function labourMonths(year: number, input: LabourInput): LabourMonth[] {
   const out: LabourMonth[] = []
   for (let m = 1; m <= 12; m++) {
     const month = monthKey(year, m)
-    const rate = rateAt(input.rates, `${month}-31`)
+    const inForce = rateFor(input.rates, `${month}-31`)
+    const rate = inForce.rate
     const t = input.tracked.get(month) ?? { hours: 0, rates: [] }
     const inMonth = rows.filter((e) => e.date.startsWith(month))
     const adjust = inMonth
@@ -331,10 +385,12 @@ export function labourMonths(year: number, input: LabourInput): LabourMonth[] {
       adjustId: adjust?.id ?? null,
     }
     if (adjust) {
+      const hours = adjust.hours ?? adjust.amount / rate
       out.push({
         ...base,
         ...ids,
-        hours: adjust.hours ?? adjust.amount / rate,
+        hours: billedHours(hours),
+        segments: fixedSegment(inForce, 0, hours, adjust.amount),
         estimated: adjust.hours === null,
         amount: adjust.amount,
         source: 'adjusted',
@@ -344,10 +400,12 @@ export function labourMonths(year: number, input: LabourInput): LabourMonth[] {
     } else if (recorded.length) {
       const amount = recorded.reduce((s, e) => s + e.amount, 0)
       const exact = recorded.every((e) => e.hours !== null)
+      const hours = exact ? recorded.reduce((s, e) => s + (e.hours ?? 0), 0) : amount / rate
       out.push({
         ...base,
         ...ids,
-        hours: exact ? recorded.reduce((s, e) => s + (e.hours ?? 0), 0) : amount / rate,
+        hours: billedHours(hours),
+        segments: fixedSegment(inForce, 0, hours, amount),
         estimated: !exact,
         amount,
         source: 'recorded',
@@ -410,74 +468,62 @@ export function yearsWithData(
   return [...years].sort((a, b) => a - b)
 }
 
-/** Extra categories the user typed, after the three built in ones. */
-export function categoriesOf(expenses: Expense[]): string[] {
-  const extra = new Set(live(expenses).map((e) => e.category))
-  for (const c of CATEGORIES) extra.delete(c)
-  return [...CATEGORIES, ...[...extra].sort()]
-}
-
 // --- ledger ---------------------------------------------------------------------------------
 
+/** A ledger line: a build with its parts, or one expense on its own (`build` null). */
 export interface LedgerGroup {
-  parent: Expense | null
+  build: Build | null
   rows: Expense[]
   subtotal: number
 }
 
-/**
- * Parents a part can be filed under: top-level expenses of the same category. A build that
- * already has parts cannot become a part itself (no nested builds), and never its own parent.
- */
-export function buildParents(
-  expenses: Expense[],
-  self: Expense | null,
-  category: string,
-): Expense[] {
-  const all = live(expenses).filter((e) => e.kind === 'expense')
-  if (self && all.some((e) => e.parent_id === self.id)) return []
-  return all.filter((e) => !e.parent_id && e.id !== self?.id && e.category === category)
-}
+/** Builds hold hardware parts only; a part of another category is listed on its own. */
+export const BUILD_CATEGORY = 'Hardware'
 
 /**
- * Expenses of a year, builds as groups of their parts; newest group first. A build is one
- * level deep and its parts share its category; a row that breaks that (nested, cyclic or of
- * another category, e.g. synced from elsewhere) is listed on its own, so ledger, filters,
- * CSV and the KPI totals always agree.
+ * Expenses of a year, the parts of a build grouped under it; newest group first. A build has
+ * no amount: its subtotal is the sum of its parts in that year, so ledger, filters, CSV and
+ * the KPI totals count every part exactly once. A build shows only in the years of its parts,
+ * always with its own date.
  */
-export function ledger(expenses: Expense[], year: number, category: string): LedgerGroup[] {
+export function ledger(
+  expenses: Expense[],
+  builds: Build[],
+  year: number,
+  category: string,
+): LedgerGroup[] {
   const all = live(expenses).filter((e) => e.kind === 'expense')
-  const byId = new Map(all.map((e) => [e.id, e]))
+  const byId = new Map(live(builds).map((b) => [b.id, b]))
   const keep = (e: Expense) =>
     yearOf(e.date) === year && (category === 'All' || e.category === category)
-  const partOf = (e: Expense) => {
-    const p = e.parent_id ? byId.get(e.parent_id) : undefined
-    return p && !p.parent_id && p.category === e.category ? p : undefined
-  }
-  const kids = new Map<string, Expense[]>()
+  const buildOf = (e: Expense) =>
+    e.build_id && e.category === BUILD_CATEGORY ? byId.get(e.build_id) : undefined
+  const parts = new Map<string, Expense[]>()
+  const groups: LedgerGroup[] = []
   for (const e of all) {
-    const p = partOf(e)
-    if (p) kids.set(p.id, [...(kids.get(p.id) ?? []), e])
+    const b = buildOf(e)
+    if (b) parts.set(b.id, [...(parts.get(b.id) ?? []), e])
+    else if (keep(e)) groups.push({ build: null, rows: [e], subtotal: e.amount })
   }
   const byDate = (a: Expense, b: Expense) =>
     b.date.localeCompare(a.date) || a.name.localeCompare(b.name)
-  const groups: LedgerGroup[] = []
-  for (const e of all) {
-    if (partOf(e)) continue
-    const parts = (kids.get(e.id) ?? []).filter(keep).sort(byDate)
-    if (kids.has(e.id)) {
-      if (!keep(e) && !parts.length) continue
-      const same = (r: Expense) => r.currency === e.currency
-      const own = keep(e) ? e.amount : 0
-      groups.push({
-        parent: e,
-        rows: parts,
-        subtotal: own + parts.filter(same).reduce((s, r) => s + r.amount, 0),
-      })
-    } else if (keep(e)) groups.push({ parent: null, rows: [e], subtotal: e.amount })
+  const showsBuilds = category === 'All' || category === BUILD_CATEGORY
+  for (const b of byId.values()) {
+    const mine = parts.get(b.id) ?? []
+    const rows = mine.filter(keep).sort(byDate)
+    if (!showsBuilds || !rows.length) continue
+    const subtotal = rows.filter((r) => r.currency === 'EUR').reduce((s, r) => s + r.amount, 0)
+    groups.push({ build: b, rows, subtotal })
   }
-  const date = (g: LedgerGroup) => g.parent?.date ?? g.rows[0]!.date
+  const date = (g: LedgerGroup) => g.build?.date ?? g.rows[0]!.date
   return groups.sort((a, b) => date(b).localeCompare(date(a)) || b.subtotal - a.subtotal)
+}
+
+/** The Build picker: live builds once each as `Name · year`, newest first. */
+export function buildOptions(builds: Build[]): { value: string; label: string }[] {
+  return live(builds)
+    .sort((a, b) => b.date.localeCompare(a.date) || a.name.localeCompare(b.name))
+    .map((b) => ({ value: b.id, label: `${b.name} · ${yearOf(b.date)}` }))
 }
 
 // --- renewals -------------------------------------------------------------------------------
@@ -519,29 +565,38 @@ function addDays(date: string, days: number): string {
 export type RenewalMode = 'pay' | 'schedule'
 
 export type RenewalPlan =
-  | { type: 'mark-paid'; id: string }
+  | { type: 'mark-paid'; id: string; date: string; due: string }
   | {
       type: 'add'
       draft: Pick<
         Expense,
         'date' | 'amount' | 'currency' | 'category' | 'name' | 'status' | 'repeat'
-      >
+      > & { due?: string }
     }
   | null
 
 /**
- * What a renewal action does. A planned latest occurrence is only marked paid. Otherwise
- * "pay" adds the next occurrence as paid and "schedule" as planned, both on its due date: the
- * cycle follows the due dates, never the day the payment was made (`today` is not used).
+ * What a renewal action does. A payment is booked on the day it is made (`today`), so its
+ * money counts in that year, and notes the due date it pays (`due`), so the next due date is
+ * one cycle after that date whether it was paid early or late: a planned latest occurrence is
+ * marked paid and moved to today, otherwise "pay" adds a paid occurrence today.
+ * "schedule" adds the next occurrence as planned on its due date (`due`, from `renewals`).
  */
-export function planRenewal(last: Expense, mode: RenewalMode): RenewalPlan {
-  if (last.status === 'planned') return mode === 'pay' ? { type: 'mark-paid', id: last.id } : null
+export function planRenewal(
+  last: Expense,
+  mode: RenewalMode,
+  today: string,
+  due = addPeriod(last.date, last.repeat === 'monthly' ? 'monthly' : 'yearly'),
+): RenewalPlan {
+  if (last.status === 'planned') {
+    return mode === 'pay' ? { type: 'mark-paid', id: last.id, date: today, due: last.date } : null
+  }
   if (last.repeat === 'none') return null
-  const due = addPeriod(last.date, last.repeat)
   return {
     type: 'add',
     draft: {
-      date: due,
+      date: mode === 'pay' ? today : due,
+      ...(mode === 'pay' ? { due } : {}),
       amount: last.amount,
       currency: last.currency,
       category: last.category,
@@ -558,29 +613,38 @@ export function daysBetween(from: string, to: string): number {
   return Math.round((t(to) - t(from)) / 86_400_000)
 }
 
-/** "today", "tomorrow", "in 12 days", "1 day overdue" or "5 days overdue". */
+/** "today", "tomorrow", "yesterday", "in 12 days" or "5 days ago". */
 export function relativeDue(due: string, today: string): string {
   const n = daysBetween(today, due)
   if (n === 0) return 'today'
   if (n === 1) return 'tomorrow'
-  if (n > 1) return `in ${n} days`
-  return n === -1 ? '1 day overdue' : `${-n} days overdue`
+  if (n === -1) return 'yesterday'
+  return n > 1 ? `in ${n} days` : `${-n} days ago`
 }
 
-/** Subscriptions (repeat monthly or yearly) with their next renewal, soonest first. */
+/**
+ * Subscriptions with their next renewal, soonest first. A subscription is a name that has a
+ * repeating occurrence; it stops when its latest occurrence no longer repeats.
+ */
 export function renewals(expenses: Expense[], today: string): Renewal[] {
   const latest = new Map<string, Expense>()
+  const repeating = new Set<string>()
   for (const e of live(expenses)) {
-    if (e.kind !== 'expense' || e.repeat === 'none') continue
+    if (e.kind !== 'expense') continue
     const key = `${e.category}|${e.name.toLowerCase()}`
+    if (e.repeat !== 'none') repeating.add(key)
     const cur = latest.get(key)
-    if (!cur || e.date > cur.date) latest.set(key, e)
+    if (!cur || e.date > cur.date || (e.date === cur.date && e.updated_at > cur.updated_at)) {
+      latest.set(key, e)
+    }
   }
   const out: Renewal[] = []
-  for (const last of latest.values()) {
+  for (const [key, last] of latest) {
+    if (!repeating.has(key) || last.repeat === 'none') continue
     const repeat = last.repeat as 'monthly' | 'yearly'
     const unpaid = last.status === 'planned'
-    const due = unpaid ? last.date : addPeriod(last.date, repeat)
+    // A payment made early or late notes the due date it paid: the schedule keeps its day.
+    const due = unpaid ? last.date : addPeriod(last.due ?? last.date, repeat)
     if (addDays(due, GRACE_DAYS[repeat]) < today) continue
     out.push({
       name: last.name,
@@ -599,30 +663,25 @@ export function renewals(expenses: Expense[], today: string): Renewal[] {
 
 // --- export ---------------------------------------------------------------------------------
 
-/** CSV of one year: the ledger rows (category filter applied) and the labour months. */
+/** CSV of the shown ledger groups (year and category applied) and the labour months. */
 export function budgetCsv(
-  year: number,
   category: string,
   groups: LedgerGroup[],
   labour: LabourMonth[],
 ): (string | number)[][] {
-  const money = (c: number) => (c / 100).toFixed(2)
   const rows: (string | number)[][] = [
     ['Date', 'Name', 'Category', 'Amount', 'Currency', 'Status', 'Build', 'Repeat', 'Notes'],
   ]
-  const ok = (e: Expense) =>
-    yearOf(e.date) === year && (category === 'All' || e.category === category)
   for (const g of groups) {
-    const list = g.parent ? [g.parent, ...g.rows] : g.rows
-    for (const e of list.filter(ok)) {
+    for (const e of g.rows) {
       rows.push([
         e.date,
         e.name,
         e.category,
-        money(e.amount),
+        formatMoney(e.amount, e.currency),
         e.currency,
         e.status,
-        e.parent_id ? (g.parent?.name ?? '') : '',
+        g.build?.name ?? '',
         e.repeat,
         e.notes ?? '',
       ])
@@ -633,9 +692,9 @@ export function budgetCsv(
       if (!m.amount) continue
       rows.push([
         monthStart(m.month),
-        `Labour ${monthLabel(m.month)} (${formatLabourHours(m.hours)} at ${money(m.rate)}/h, ${m.source})`,
+        `Labour ${monthLabel(m.month)} (${m.hours}h)`,
         'Labour',
-        money(m.amount),
+        formatMoney(m.amount),
         'EUR',
         m.status,
         '',

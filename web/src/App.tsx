@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useState } from 'react'
+import { Fragment, useCallback, useEffect, useMemo, useState } from 'react'
 import { router } from './lib/route'
 import { useRoute } from './lib/useRoute'
 import type { Dest } from './lib/route'
@@ -14,10 +14,13 @@ import { isTouchDevice } from './lib/touch'
 import { Sidebar, SpaceAvatar } from './ui/Sidebar'
 import { TaskPanel } from './ui/TaskPanel'
 import { Tooltips } from './ui/Tooltip'
-import { SyncIndicator, TimerFab } from './ui/TimerFab'
+import { SyncIndicator, TimerBarItem, TimerControl } from './ui/TimerFab'
+import { ReminderHost } from './ui/ReminderDialog'
+import { HeaderSlotContext } from './ui/PageHeader'
 import { useTimerShortcuts } from './lib/timerShortcuts'
 import { useReminderScheduler, useSeriesScheduler } from './lib/useReminders'
 import { NOTICE_EVENT } from './ui/ItemMenu'
+import { ToastHost, showToast } from './ui/controls'
 import { containerKind, containerPath } from './lib/tree'
 import type { SettingsSection } from './ui/Settings'
 import {
@@ -92,14 +95,19 @@ export function App() {
   const setView = useCallback((v: View) => {
     router.go({ dest: DEST_OF[v] })
   }, [])
+  // Pages put their own controls into the header slot and may replace the title.
+  const [slotEl, setSlotEl] = useState<HTMLElement | null>(null)
+  const [pageTitle, setPageTitle] = useState<string | null>(null)
+  const slot = useMemo(() => ({ el: slotEl, setTitle: setPageTitle }), [slotEl])
   useTimerShortcuts()
   useReminderScheduler(setNotice)
   useSeriesScheduler()
 
+  // Notices are toasts: one at a time with the undo toasts (design-system 15).
   useEffect(() => {
     if (!notice) return
-    const t = setTimeout(() => setNotice(null), 4000)
-    return () => clearTimeout(t)
+    showToast({ text: notice })
+    setNotice(null)
   }, [notice])
   useEffect(() => {
     // An old `?task=<id>` link, and the bare address, become hash routes (kept in place).
@@ -168,9 +176,9 @@ export function App() {
   /** The Folders button: enter the explorer (panel open), or show and hide the panel in it. */
   const toggleExplorer = () => {
     if (mobile) {
-      // Phone: the tree is a drawer; open it when arriving, so a folder can be picked at once.
-      setDrawer(view !== 'list' || !drawer)
-      goFolders()
+      // Phone (area B, #129): Folders is the full-page tree; a list opens from it on tap.
+      setDrawer(false)
+      router.go({ dest: 'folders' })
       return
     }
     if (view !== 'list') {
@@ -180,6 +188,8 @@ export function App() {
   }
   const collapse = () => (mobile ? setDrawer(false) : setExplorerOpen(false))
   const showPanel = !mobile && view === 'list' && explorerOpen
+  /** Phone Folders without a location: the tree is the page. */
+  const treePage = mobile && view === 'list' && !route.locationId
 
   return (
     <div className="app">
@@ -199,7 +209,6 @@ export function App() {
               </button>
             ))}
             <span className="spacer" />
-            <SyncIndicator onClick={() => openSettings('sync')} />
             <button
               className={`rail-btn${view === 'settings' ? ' on' : ''}`}
               aria-label="Settings"
@@ -222,36 +231,52 @@ export function App() {
           )}
           <main className="content">
             <LocationHeader
-              selected={selected}
+              selected={treePage ? null : selected}
               mobile={mobile}
-              title={TITLES[view] ?? null}
-              onMenu={view === 'list' ? () => setDrawer(true) : undefined}
+              title={
+                pageTitle ??
+                TITLES[view] ??
+                (treePage ? 'Folders' : null) ??
+                // The open Folders panel already names the page.
+                (showPanel && !selected ? '' : null)
+              }
+              onMenu={view === 'list' && !treePage ? () => setDrawer(true) : undefined}
               onSettings={openSettings}
               onSelect={select}
+              onOpen={setOpenId}
+              slotRef={setSlotEl}
             />
-            <div className="view">
-              {view === 'home' && <Home onOpen={setOpenId} />}
-              {view === 'calendar' && <CalendarView onOpen={setOpenId} onNotice={setNotice} />}
-              {view === 'list' &&
-                (selected ? (
-                  <LocationView
-                    selected={selected}
-                    onOpen={setOpenId}
-                    viewId={route.viewId}
-                    onViewChange={(viewId, replace) =>
-                      router.go(
-                        { ...route, dest: 'folders', locationId: selected, viewId, taskId: null },
-                        replace,
-                      )
-                    }
-                  />
-                ) : (
-                  <p className="empty-view">Pick a space, folder or list in the explorer.</p>
-                ))}
-              {view === 'reports' && <Reports />}
-              {view === 'budget' && <Budget />}
-              {view === 'settings' && <Settings focus={settingsAt} />}
-            </div>
+            <HeaderSlotContext.Provider value={slot}>
+              <div className="view">
+                {view === 'home' && <Home onOpen={setOpenId} />}
+                {view === 'calendar' && <CalendarView onOpen={setOpenId} onNotice={setNotice} />}
+                {treePage && (
+                  <div className="folders-page">
+                    <Sidebar selected={selected} onSelect={select} />
+                  </div>
+                )}
+                {view === 'list' &&
+                  !treePage &&
+                  (selected ? (
+                    <LocationView
+                      selected={selected}
+                      onOpen={setOpenId}
+                      viewId={route.viewId}
+                      onViewChange={(viewId, replace) =>
+                        router.go(
+                          { ...route, dest: 'folders', locationId: selected, viewId, taskId: null },
+                          replace,
+                        )
+                      }
+                    />
+                  ) : (
+                    <p className="empty-view">Pick a space, folder or list in the explorer.</p>
+                  ))}
+                {view === 'reports' && <Reports />}
+                {view === 'budget' && <Budget />}
+                {view === 'settings' && <Settings focus={settingsAt} />}
+              </div>
+            </HeaderSlotContext.Provider>
           </main>
         </div>
       </div>
@@ -279,12 +304,8 @@ export function App() {
       {mobile && (
         <BottomNav view={view} onView={setView} onFolders={toggleExplorer} onOpen={setOpenId} />
       )}
-      {!mobile && <TimerFab onOpen={setOpenId} />}
-      {notice && (
-        <div className="toast" role="alert">
-          {notice}
-        </div>
-      )}
+      <ReminderHost />
+      <ToastHost />
       <Tooltips />
     </div>
   )
@@ -297,6 +318,8 @@ function LocationHeader({
   onMenu,
   onSettings,
   onSelect,
+  onOpen,
+  slotRef,
 }: {
   selected: string | null
   mobile: boolean
@@ -304,6 +327,8 @@ function LocationHeader({
   onMenu?: () => void
   onSettings: (at?: SettingsSection) => void
   onSelect: (id: string) => void
+  onOpen: (id: string) => void
+  slotRef: (el: HTMLElement | null) => void
 }) {
   const containers = useContainers()
   const path =
@@ -320,7 +345,9 @@ function LocationHeader({
         </button>
       )}
       <nav className="loc-crumbs" aria-label="Location">
-        {path.length === 0 && <span className="loc-name">{title ?? 'Folders'}</span>}
+        {path.length === 0 && title !== '' && (
+          <span className="loc-name">{title ?? 'Folders'}</span>
+        )}
         {path.map((c, i) => (
           <span key={c.id} className="loc-crumb">
             {i > 0 && (
@@ -346,18 +373,25 @@ function LocationHeader({
         ))}
       </nav>
       {!mobile && (
-        <button className="search-pill" aria-label="Search" onClick={openPalette}>
-          <Search size={14} />
-          <span>Search</span>
-          {!isTouchDevice((q) => window.matchMedia(q)) && <kbd>Ctrl K</kbd>}
-        </button>
+        <>
+          <div className="page-slot" ref={slotRef} />
+          <SyncIndicator onClick={() => onSettings('sync')} />
+          <TimerControl onOpen={onOpen} />
+          <button className="search-pill" aria-label="Search" onClick={openPalette}>
+            <Search size={14} />
+            <span>Search</span>
+            {!isTouchDevice((q) => window.matchMedia(q)) && <kbd>Ctrl K</kbd>}
+          </button>
+        </>
       )}
       {mobile && (
         <div className="loc-tools">
+          {/* Page actions (e.g. Reports' Export and Add period) sit here, not in a row below. */}
+          <div className="page-slot" ref={slotRef} />
+          <SyncIndicator onClick={() => onSettings('sync')} />
           <button className="loc-btn" aria-label="Search" title="Search" onClick={openPalette}>
             <Search size={16} />
           </button>
-          <SyncIndicator onClick={() => onSettings('sync')} />
           <button
             className="loc-btn"
             aria-label="Settings"
@@ -388,7 +422,7 @@ function BottomNav({
     <nav className="bottom-nav" aria-label="Apps">
       {NAV.map(({ view: v, label, Icon }, i) => (
         <Fragment key={v}>
-          {i === 2 && <TimerFab mobile onOpen={onOpen} />}
+          {i === 2 && <TimerBarItem onOpen={onOpen} />}
           <button
             className={`bn-btn${view === v ? ' on' : ''}`}
             aria-current={view === v ? 'page' : undefined}

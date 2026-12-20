@@ -23,27 +23,46 @@ type IdTable = {
 }[TableName]
 
 /** All local writes go through here: mirror table and outbox change in one transaction. */
+/** A row a local write stored and queued for the server. */
+export interface Written {
+  table: TableName
+  key: string
+  row: Record<string, unknown>
+}
+
 export function makeStore(
   db: BlockDB = defaultDb,
   now: () => number = Date.now,
   newId: () => string = uuidv7,
 ) {
-  const listeners = new Set<() => void>()
-  const emit = () => listeners.forEach((l) => l())
+  const listeners = new Set<(written: Written[]) => void>()
+  // Rows written since the last change event, handed to listeners (the sync keeps them in memory
+  // so a page closing right after an edit can still send it).
+  let written: Written[] = []
+  const emit = () => {
+    const w = written
+    written = []
+    listeners.forEach((l) => l(w))
+  }
 
   async function tx<T>(fn: () => Promise<T>): Promise<T> {
-    const out = await db.transaction('rw', db.allTables(), fn)
+    let out: T
+    try {
+      out = await db.transaction('rw', db.allTables(), fn)
+    } catch (e) {
+      written = []
+      throw e
+    }
     emit()
     return out
   }
 
   async function writeRows<T extends TableName>(table: T, rows: TableMap[T][]) {
     await db.tbl(table).bulkPut(rows)
-    await db.outbox.bulkPut(
-      rows.map((r) => {
-        const key = rowKey(table, r as unknown as Record<string, unknown>)
-        return { k: `${table}|${key}`, table, key }
-      }),
+    const keys = rows.map((r) => rowKey(table, r as unknown as Record<string, unknown>))
+    await db.outbox.bulkPut(keys.map((key) => ({ k: `${table}|${key}`, table, key })))
+    rows.forEach((row, i) =>
+      written.push({ table, key: keys[i]!, row: row as unknown as Record<string, unknown> }),
     )
   }
 
@@ -186,6 +205,15 @@ export function makeStore(
 
   async function put<T extends TableName>(table: T, rows: TableMap[T][]) {
     await tx(() => writeRows(table, rows))
+  }
+
+  /** Writes rows of several tables in one transaction (one change event), e.g. a subtree. */
+  async function putAll(groups: { [K in TableName]?: TableMap[K][] }) {
+    await tx(async () => {
+      for (const [table, rows] of Object.entries(groups) as [TableName, never[]][]) {
+        if (rows.length) await writeRows(table, rows)
+      }
+    })
   }
 
   async function addTag(itemId: string, rawName: string) {
@@ -377,12 +405,13 @@ export function makeStore(
   return {
     db,
     now,
-    subscribe: (fn: () => void) => {
+    subscribe: (fn: (written: Written[]) => void) => {
       listeners.add(fn)
       return () => listeners.delete(fn)
     },
     hooks,
     put,
+    putAll,
     update,
     remove,
     createContainer,

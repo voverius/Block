@@ -5,6 +5,7 @@ import { store } from '../data/store'
 import { usePersisted } from '../app'
 import { relevantDefs } from '../lib/fields'
 import { filterFields } from '../lib/listFilter'
+import { isClosed } from '../lib/status'
 import type { Item, TimeEntry } from '../lib/types'
 import { asRaw, type Raw } from '../lib/viewEdit'
 import {
@@ -26,9 +27,9 @@ export const defaultRaw = (v: ParsedView): Raw => ({
 export const localViewKey = (id: string) => `block.vset.${id}`
 
 /**
- * A list or board view's settings and the data its rows need. Saved views write to the synced
- * views table, so phone and desktop agree; a location without saved views keeps its settings on
- * this device until a view is added there.
+ * A list view's settings and the data its rows need. Saved views write to the synced views
+ * table, so phone and desktop agree; a location without saved views becomes a saved view at its
+ * first change (`materialize`), and only where that is impossible keeps settings on this device.
  */
 export function useViewSettings(
   view: ParsedView,
@@ -36,6 +37,7 @@ export function useViewSettings(
   entries: TimeEntry[],
   now: number,
   scopeIds: string[],
+  materialize?: (settings: Raw) => Promise<void>,
 ) {
   const defRows = useLiveQuery(() => db.field_defs.toArray(), [], [])
   const locations = useLiveQuery(() => db.field_locations.toArray(), [], [])
@@ -55,7 +57,13 @@ export function useViewSettings(
     ? (localRaw ?? defaultRaw(view))
     : (fresh ?? asRaw(stored?.settings ?? {}))
   const save = (next: Raw) => {
-    if (isDefault) setLocalRaw(next)
+    if (isDefault && materialize) {
+      // The derived columns go along, so the saved view shows what this one showed.
+      const cols = Array.isArray(next.columns) && next.columns.length
+      const full = cols ? next : { ...next, columns: effective.columns }
+      setLocalRaw(full)
+      void materialize(full)
+    } else if (isDefault) setLocalRaw(next)
     // Not loaded yet: writing now would replace the saved settings with defaults.
     else if (!stored) return
     else {
@@ -123,9 +131,21 @@ export function useViewSettings(
   // A location without saved columns starts with its most used custom fields and the dates.
   const effective = useMemo(() => {
     if (!isDefault || (Array.isArray(localRaw?.columns) && localRaw.columns.length)) return saved
+    // Fields that open tasks use: a space full of old closed tasks does not fill the default
+    // view with columns that are empty for every row it shows.
+    const open = new Set(rows.filter((r) => !isClosed(r.status)).map((r) => r.id))
+    const usedOpen = new Map<string, number>()
+    for (const v of values) {
+      if (v.deleted_at === null && v.value !== null && open.has(v.item_id)) {
+        usedOpen.set(v.field_def_id, (usedOpen.get(v.field_def_id) ?? 0) + 1)
+      }
+    }
     const fits = fieldDefs
-      .filter((d) => used.has(d.id))
-      .sort((a, b) => (used.get(b.id) ?? 0) - (used.get(a.id) ?? 0) || a.name.localeCompare(b.name))
+      .filter((d) => usedOpen.has(d.id))
+      .sort(
+        (a, b) =>
+          (usedOpen.get(b.id) ?? 0) - (usedOpen.get(a.id) ?? 0) || a.name.localeCompare(b.name),
+      )
       .slice(0, 5)
       .sort((a, b) => a.name.localeCompare(b.name))
     const col = (field: string, width: number) => ({ field, hidden: false, width, calc: null })
@@ -138,7 +158,7 @@ export function useViewSettings(
         col('dueDate', 105),
       ],
     }
-  }, [saved, isDefault, localRaw, fieldDefs, used])
+  }, [saved, isDefault, localRaw, fieldDefs, rows, values])
 
   const columns = useMemo(() => shownColumns(effective, data.defs), [effective, data.defs])
   const chooser = useMemo(

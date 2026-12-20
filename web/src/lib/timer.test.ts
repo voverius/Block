@@ -202,13 +202,48 @@ describe('subtask roll-up', () => {
   })
 })
 
-import { nextTuck } from './timer'
+import { entriesOnDay, entryDayLabel, timerColor, trackedOnDay } from './timer'
+import type { Container } from './types'
 
-describe('nextTuck', () => {
-  it('hides on scroll down, shows on scroll up, ignores jitter', () => {
-    expect(nextTuck(false, 30)).toBe(true)
-    expect(nextTuck(true, -30)).toBe(false)
-    expect(nextTuck(true, 2)).toBe(true)
-    expect(nextTuck(false, -2)).toBe(false)
+const box = (id: string, parent: string | null, color: string | null): Container =>
+  ({ id, parent_id: parent, color, name: id }) as Container
+
+describe('timerColor', () => {
+  const tree = [box('s', null, '#aa0000'), box('f', 's', null), box('l', 'f', '#00bb00')]
+  it('uses the list colour, else the nearest coloured parent, else the space', () => {
+    expect(timerColor(tree, 'l')).toBe('#00bb00')
+    expect(
+      timerColor([box('s', null, '#aa0000'), box('f', 's', null), box('l', 'f', null)], 'l'),
+    ).toBe('#aa0000')
+    expect(timerColor(tree, 'missing')).toBeNull()
+    expect(timerColor([box('s', null, null)], 's')).toBeNull()
+  })
+})
+
+describe('entriesOnDay', () => {
+  it('keeps the entries on the day of `now`, newest first, running included', () => {
+    const list = [
+      e('old', 'x', at2(17, 23), at2(17, 23, 30)),
+      e('late', 'x', at2(17, 23, 50), null),
+      e('a', 'x', at2(18, 8), at2(18, 9)),
+      e('r', 'x', at2(18, 11), null),
+      { ...e('d', 'x', at2(18, 10), at2(18, 10, 5)), deleted_at: 1 },
+      e('next', 'x', at2(19, 1), at2(19, 2)),
+    ]
+    expect(entriesOnDay(list, at2(18, 12)).map((x) => x.id)).toEqual(['r', 'a', 'late'])
+    // A timer started before midnight counts only its part of today.
+    const run = [e('late', 'x', at2(17, 23, 50), null)]
+    expect(trackedOnDay(run, at2(18, 0, 17))).toBe(17 * 60_000)
+  })
+})
+
+describe('entryDayLabel', () => {
+  const now = at2(18, 12)
+  it('says Today, Yesterday and Tomorrow, else weekday day month, year when not this one', () => {
+    expect(entryDayLabel(at2(18, 1), now)).toBe('Today')
+    expect(entryDayLabel(at2(17, 23), now)).toBe('Yesterday')
+    expect(entryDayLabel(at2(19, 9), now)).toBe('Tomorrow')
+    expect(entryDayLabel(at2(15, 9), now)).toBe('Tue 15 Dec')
+    expect(entryDayLabel(new Date(2025, 11, 15, 9).getTime(), now)).toBe('Mon 15 Dec 2025')
   })
 })

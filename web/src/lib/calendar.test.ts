@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import {
+  blockTimes,
+  hourHeight,
+  workWindow,
   addDays,
   applyChange,
   calendarTitle,
@@ -110,9 +113,9 @@ describe('applyChange', () => {
 describe('time formatting', () => {
   it('formats 24h and 12h ranges', () => {
     expect(fmtTime(at(1, 8, 5), true)).toBe('8:05')
-    expect(fmtTime(at(1, 0, 0), false)).toBe('12:00am')
-    expect(fmtTime(at(1, 13, 30), false)).toBe('1:30pm')
-    expect(fmtRange(at(1, 16), at(1, 18), true)).toBe('16:00-18:00')
+    expect(fmtTime(at(1, 0, 0), false)).toBe('12:00 am')
+    expect(fmtTime(at(1, 13, 30), false)).toBe('1:30 pm')
+    expect(fmtRange(at(1, 16), at(1, 18), true)).toBe('16:00–18:00')
   })
 })
 
@@ -153,13 +156,19 @@ describe('helpers', () => {
 
 describe('calendarTitle', () => {
   it('names the range as ClickUp does', () => {
-    expect(calendarTitle('timeGridWeek', at(14, 0), at(21, 0))).toBe('December 14 - December 20')
-    expect(calendarTitle('timeGridDay', at(18, 0), at(19, 0))).toBe('Friday, December 18')
+    expect(calendarTitle('timeGridWeek', at(14, 0), at(21, 0), at(19, 12))).toBe('December 14 – 20')
+    expect(calendarTitle('timeGridDay', at(18, 0), at(19, 0), at(19, 12))).toBe(
+      'Friday, December 18',
+    )
     expect(calendarTitle('dayGridMonth', at(1, 0), new Date(2027, 0, 1).getTime())).toBe(
       'December 2026',
     )
-    expect(calendarTitle('timeGridFourDay', at(30, 0), new Date(2027, 0, 3).getTime())).toBe(
-      'December 30 - January 2',
+    expect(
+      calendarTitle('timeGridFourDay', at(30, 0), new Date(2027, 0, 3).getTime(), at(19, 12)),
+    ).toBe('December 30, 2026 – January 2, 2027')
+    const jan = (d: number) => new Date(2027, 0, d).getTime()
+    expect(calendarTitle('timeGridWeek', jan(11), jan(18), at(19, 12))).toBe(
+      'January 11 – 17, 2027',
     )
   })
 })
@@ -201,5 +210,24 @@ describe('weekNumber', () => {
     expect(wn(2026, 3, 30)).toBe(14)
     expect(wn(2026, 10, 25)).toBe(43)
     expect(wn(2026, 10, 26)).toBe(44)
+  })
+})
+
+describe('hour scale', () => {
+  it('fits working start − 1h to end + 1h, clamped to 40–64px an hour', () => {
+    expect(workWindow(420, 1080)).toEqual({ from: 360, to: 1140 })
+    expect(hourHeight(780, 780)).toBe(60)
+    expect(hourHeight(2000, 780)).toBe(64)
+    expect(hourHeight(400, 780)).toBe(40)
+  })
+})
+
+describe('block times', () => {
+  it('reads a same-day range, an overnight one and its next-day part', () => {
+    expect(blockTimes(at(15, 8, 30), at(15, 9, 30), true, true).full).toBe('8:30–9:30')
+    const night = blockTimes(at(15, 14, 45), at(16, 9), true, true)
+    expect(night).toMatchObject({ start: '14:45', end: ' → next day 9:00' })
+    expect(blockTimes(at(15, 14, 45), at(16, 9), false, true)).toMatchObject({ start: '→ 9:00' })
+    expect(blockTimes(at(15, 8), at(16, 0), true, true).end).toBe('–0:00')
   })
 })

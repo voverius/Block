@@ -1,14 +1,16 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db } from '../data/db'
 import { tracking } from '../data/tracking'
 import { useNow } from '../app'
-import { dayLabel } from '../lib/dates'
-import { formatClock, formatDuration, formatTimeOfDay } from '../lib/format'
-import { runningEntries, trackedWithSubtasks } from '../lib/timer'
+import { useSettings } from '../data/settings'
+import { formatClock, formatDuration } from '../lib/format'
+import { clockText } from '../lib/settings'
+import { entryDayLabel, runningEntries, trackedWithSubtasks } from '../lib/timer'
+import { zoneDayStart } from '../lib/zone'
 import { toggleTaskTimer } from '../lib/timerShortcuts'
 import { EntryForm } from './EntryForm'
-import { Popover } from './Popover'
+import { Popover } from './controls'
 import { Play, Square, Trash2 } from './icons'
 
 function useTracked(itemId: string) {
@@ -21,7 +23,7 @@ function useTracked(itemId: string) {
   return { entries, running, now, own: t.own, subtasks: t.subtasks, estimate }
 }
 
-const today = (now: number) => new Date(new Date(now).setHours(0, 0, 0, 0)).getTime()
+const today = (now: number) => zoneDayStart(now)
 
 /**
  * The task's one timer control (ClickUp's "Track time"): play or stop, then the tracked total
@@ -37,9 +39,10 @@ export function TrackTime({
   onOpenChange: (open: boolean) => void
 }) {
   const { running, now, own, subtasks, estimate } = useTracked(itemId)
+  const anchor = useRef<HTMLSpanElement>(null)
   const total = own + subtasks
   return (
-    <span className="tp-track">
+    <span ref={anchor} className="tp-track">
       <button
         type="button"
         className={`tp-play${running ? ' on' : ''}`}
@@ -70,7 +73,12 @@ export function TrackTime({
         )}
       </button>
       {open && (
-        <Popover label="Track time" className="tp-track-pop" onClose={() => onOpenChange(false)}>
+        <Popover
+          label="Track time"
+          anchor={anchor}
+          className="tp-track-pop"
+          onClose={() => onOpenChange(false)}
+        >
           <dl className="tp-track-head">
             <div>
               <dt>Time on all tasks</dt>
@@ -96,6 +104,7 @@ export function TrackTime({
 /** The task's time entries, newest first: click one to edit it. */
 export function TimeEntries({ itemId }: { itemId: string }) {
   const { entries, now, own, subtasks } = useTracked(itemId)
+  const { timeFormat } = useSettings()
   const [editId, setEditId] = useState<string | null>(null)
   const mine = entries
     .filter((e) => e.item_id === itemId && e.deleted_at === null)
@@ -126,12 +135,12 @@ export function TimeEntries({ itemId }: { itemId: string }) {
               <button
                 className="te-when"
                 onClick={() => setEditId(e.id)}
-                aria-label={`Edit entry ${dayLabel(e.start_at, now)}`}
+                aria-label={`Edit entry ${entryDayLabel(e.start_at, now)}`}
               >
-                <span className="te-day">{dayLabel(e.start_at, now)}</span>
+                <span className="te-day">{entryDayLabel(e.start_at, now)}</span>
                 <span className="te-range">
-                  {formatTimeOfDay(e.start_at)}–
-                  {e.end_at === null ? 'now' : formatTimeOfDay(e.end_at)}
+                  {clockText(e.start_at, timeFormat)}–
+                  {e.end_at === null ? 'now' : clockText(e.end_at, timeFormat)}
                 </span>
                 {e.description && <span className="te-note">{e.description}</span>}
               </button>

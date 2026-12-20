@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { useContainers } from '../app'
 import { budget } from '../data/budget'
@@ -21,9 +21,10 @@ import {
   type ScopeNode,
 } from '../lib/budget'
 import { formatMoneyExact } from '../lib/format'
-import { dayText, parseDayText } from '../lib/settings'
+import { dayText } from '../lib/settings'
 import { useSettings } from '../data/settings'
-import { CalendarClock, ChevronDown, ChevronRight, Folder, Plus, Trash2 } from './icons'
+import { ChevronDown, ChevronRight, Folder, Plus, Trash2 } from './icons'
+import { Button, DateInput, IconButton, showToast } from './controls'
 
 /** Hourly rate history and the labour scope; rendered inside Settings. */
 export function LabourSettings() {
@@ -59,14 +60,19 @@ function RateHistory() {
             </span>
             <span className="num">{formatMoneyExact(r.rate)}/h</span>
             {rates.length > 1 ? (
-              <button
-                className="ls-act"
-                aria-label={`Remove rate from ${dayText(r.valid_from, dateFormat)}`}
-                title="Remove"
-                onClick={() => void budget.saveRates(rates.filter((x) => x !== r))}
-              >
-                <Trash2 size={14} />
-              </button>
+              <IconButton
+                label={`Remove rate from ${dayText(r.valid_from, dateFormat)}`}
+                icon={<Trash2 size={14} />}
+                onClick={() => {
+                  const before = rates
+                  void budget.saveRates(rates.filter((x) => x !== r)).then(() =>
+                    showToast({
+                      text: `Removed ${formatMoneyExact(r.rate)}/h from ${dayText(r.valid_from, dateFormat)}`,
+                      action: { label: 'Undo', run: () => void budget.saveRates(before) },
+                    }),
+                  )
+                }}
+              />
             ) : (
               <span />
             )}
@@ -87,80 +93,46 @@ function RateHistory() {
 }
 
 function AddRate({ rates, onDone }: { rates: Rate[]; onDone: () => void }) {
-  const { dateFormat } = useSettings()
-  const [typed, setFromText] = useState<string | null>(null)
-  // Until the owner types, the date follows the Date format setting (even once it loads).
-  const fromText = typed ?? dayText(madridDay(Date.now()), dateFormat)
-  const picker = useRef<HTMLInputElement>(null)
-  const from = parseDayText(fromText, dateFormat) ?? ''
+  const [from, setFrom] = useState<string | null>(() => madridDay(Date.now()))
   const [rate, setRate] = useState('')
   const cents = parseMoney(rate)
   const bad = rate !== '' && (cents === null || cents <= 0)
-  const valid = isDay(from) && cents !== null && cents > 0
-  const replaces = rates.some((r) => r.valid_from === from)
+  const valid = from !== null && isDay(from) && cents !== null && cents > 0
+  const replaces = from !== null && rates.some((r) => r.valid_from === from)
 
   async function save() {
-    if (!valid || cents === null) return
+    if (!valid || cents === null || from === null) return
     const rest = rates.filter((r) => r.valid_from !== from)
     await budget.saveRates([...rest, { valid_from: from, rate: cents }])
     onDone()
   }
   const keys = (e: React.KeyboardEvent) => {
-    if (e.key === 'Enter') {
+    if (e.key === 'Enter' && (e.target as HTMLElement).tagName === 'INPUT' && valid) {
       e.preventDefault()
       void save()
-    } else if (e.key === 'Escape') {
+    } else if (e.key === 'Escape' && !(e.target as HTMLElement).closest('[data-keeps-escape]')) {
       e.stopPropagation()
       onDone()
     }
   }
   return (
     <div className="ls-row ls-edit" role="row" onKeyDown={keys}>
-      <span className="ls-date">
-        <input
-          type="text"
-          aria-label="Effective from"
-          aria-invalid={fromText !== '' && !from}
-          placeholder={{ iso: 'yyyy-mm-dd', dmy: 'dd/mm/yyyy', mdy: 'mm/dd/yyyy' }[dateFormat]}
-          value={fromText}
-          onChange={(e) => setFromText(e.target.value)}
-        />
-        <button
-          type="button"
-          className="ls-act"
-          aria-label="Pick a date"
-          title="Pick a date"
-          onClick={() => picker.current?.showPicker?.()}
-        >
-          <CalendarClock size={14} />
-        </button>
-        <input
-          ref={picker}
-          className="ls-native"
-          type="date"
-          tabIndex={-1}
-          aria-hidden
-          value={from}
-          onChange={(e) => e.target.value && setFromText(dayText(e.target.value, dateFormat))}
-        />
-      </span>
+      <DateInput label="Effective from" hideLabel value={from} onChange={setFrom} />
       <input
-        className="num"
+        className="ui-input num"
         aria-label="New hourly rate in euro"
         aria-invalid={bad}
-        placeholder="Rate, EUR/h"
+        placeholder="EUR/h"
         inputMode="decimal"
         autoFocus
         value={rate}
         onChange={(e) => setRate(e.target.value)}
       />
       <span className="ls-btns">
-        <button className="btn primary" disabled={!valid} onClick={() => void save()}>
+        <Button variant="primary" disabled={!valid} onClick={() => void save()}>
           Save
-        </button>
-        <button className="btn" onClick={onDone}>
-          Cancel
-        </button>
+        </Button>
+        <Button onClick={onDone}>Cancel</Button>
       </span>
       {(bad || replaces) && (
         <span className="ls-note" role="status">

@@ -5,7 +5,7 @@ import {
   addPeriod,
   budgetCsv,
   labourMonths,
-  buildParents,
+  buildOptions,
   ledger,
   madridMonth,
   parseMoney,
@@ -33,7 +33,7 @@ import {
   yearsWithData,
   type Rate,
 } from './budget'
-import type { BudgetSetting, Container, Expense, Item, TimeEntry } from './types'
+import type { Build, BudgetSetting, Container, Expense, Item, TimeEntry } from './types'
 
 const stamp = { created_at: 1, updated_at: 1, deleted_at: null }
 
@@ -54,6 +54,9 @@ function exp(p: Partial<Expense> & { id: string }): Expense {
     ...p,
   }
 }
+
+const build = (id: string, name: string, date = '2025-01-01', extra: Partial<Build> = {}) =>
+  ({ id, name, date, notes: null, ...stamp, ...extra }) as Build
 
 const space = (id: string, name: string, parent: string | null = null): Container => ({
   id,
@@ -190,7 +193,7 @@ describe('trackedHours', () => {
       // 23:30 UTC on 31 March is already April in Madrid (summer time)
       entry('4', 'a', '2025-03-31T23:30:00Z', 1),
     ]
-    const got = trackedHours(entries, items, scope, 0)
+    const got = trackedHours(entries, items, scope, 0, RATES, 'Europe/Madrid')
     expect(got.get('2025-03')?.hours).toBe(2)
     expect(got.get('2025-04')?.hours).toBe(1)
     expect(madridMonth(Date.parse('2025-12-31T23:30:00Z'))).toBe('2026-01')
@@ -204,7 +207,9 @@ describe('trackedHours', () => {
       duration_ms: null,
     }
     const now = Date.parse('2025-03-10T12:00:00Z')
-    expect(trackedHours([gone, running], items, scope, now).get('2025-03')?.hours).toBe(2)
+    expect(
+      trackedHours([gone, running], items, scope, now, RATES, 'UTC').get('2025-03')?.hours,
+    ).toBe(2)
   })
 })
 
@@ -278,25 +283,53 @@ describe('effective-date costing and billed hours', () => {
       entry('2', 'a', '2025-03-15T10:00:00Z', 6),
       entry('3', 'a', '2025-03-20T10:00:00Z', 2),
     ]
-    const got = trackedHours(entries, items, scope, 0, rates).get('2025-03')!
+    const got = trackedHours(entries, items, scope, 0, rates, 'UTC').get('2025-03')!
     expect(got.hours).toBe(12)
     expect(got.rates).toEqual([
       { valid_from: '2020-01-01', rate: 5000, hours: 4 },
       { valid_from: '2025-03-15', rate: 6000, hours: 8 },
     ])
   })
-  it('bills the ceiled month total, apportioned by each rate exact share', () => {
+  it('rounds each rate segment up once and costs it at its own rate', () => {
     const m: MonthTracked = {
       hours: 12.5,
       rates: [
-        { valid_from: '2020-01-01', rate: 5000, hours: 5 },
-        { valid_from: '2025-03-15', rate: 6000, hours: 7.5 },
+        { valid_from: '2020-01-01', rate: 5000, hours: 5.2 },
+        { valid_from: '2025-03-15', rate: 6000, hours: 7.3 },
       ],
     }
-    // 13 billed hours at the average (5 x 50 + 7.5 x 60) / 12.5 = 56 euro
-    expect(autoCost(m)).toEqual({ hours: 13, amount: 13 * 5600 })
-    expect(autoCost(tm(30.79))).toEqual({ hours: 31, amount: 31 * 5000 })
-    expect(autoCost(tm(0))).toEqual({ hours: 0, amount: 0 })
+    // 6h x 50 + 8h x 60 = 300 + 480 euro
+    const got = autoCost(m)
+    expect(got.hours).toBe(14)
+    expect(got.amount).toBe(78000)
+    expect(got.segments).toEqual([
+      { valid_from: '2020-01-01', rate: 5000, tracked: 5.2, billed: 6, amount: 30000 },
+      { valid_from: '2025-03-15', rate: 6000, tracked: 7.3, billed: 8, amount: 48000 },
+    ])
+    expect(autoCost(tm(30.79))).toMatchObject({ hours: 31, amount: 31 * 5000 })
+    expect(autoCost(tm(0))).toEqual({ hours: 0, amount: 0, segments: [] })
+  })
+  it('gives month cells and the year total that add up exactly', () => {
+    const t = new Map([
+      [
+        '2025-03',
+        {
+          hours: 12.5,
+          rates: [
+            { valid_from: '2020-01-01', rate: 5000, hours: 5.2 },
+            { valid_from: '2025-03-15', rate: 6000, hours: 7.3 },
+          ],
+        },
+      ],
+      ['2025-04', tm(0.2, 6000, '2025-03-15')],
+    ])
+    const ms = labourMonths(2025, { expenses: [], tracked: t, rates })
+    for (const m of ms) {
+      expect(m.segments.reduce((s, x) => s + x.billed, 0)).toBe(m.hours)
+      expect(m.segments.reduce((s, x) => s + x.amount, 0)).toBe(m.amount)
+    }
+    expect(ms[2]).toMatchObject({ hours: 14, amount: 78000 })
+    expect(ms[3]).toMatchObject({ hours: 1, amount: 6000 })
   })
   it('ceils any started hour but not float noise', () => {
     expect(billedHours(30.79)).toBe(31)
@@ -316,7 +349,10 @@ describe('effective-date costing and billed hours', () => {
     })
     const noHours = { ...exact, id: 'n', date: '2025-04-01', hours: null, amount: 100000 }
     const ms = labourMonths(2025, { expenses: [exact, noHours], tracked: new Map(), rates })
-    expect(ms[2]).toMatchObject({ hours: 24.7, amount: 123456, estimated: false })
+    expect(ms[2]).toMatchObject({ hours: 25, amount: 123456, estimated: false })
+    expect(ms[2]!.segments).toEqual([
+      { valid_from: '2025-03-15', rate: 6000, tracked: 0, billed: 25, amount: 123456 },
+    ])
     expect(ms[3]).toMatchObject({ amount: 100000, estimated: true })
   })
   it('sets a month with no tracked time to zero', () => {
@@ -364,65 +400,59 @@ describe('currencies', () => {
 })
 
 describe('ledger', () => {
+  const builds = [build('beast', 'Beast', '2025-01-01'), build('empty', 'Empty', '2025-06-01')]
   const rows = [
-    exp({ id: 'build', name: 'Beast', date: '2025-01-01', amount: 0 }),
-    exp({ id: 'gpu', name: 'GPU', parent_id: 'build', date: '2025-03-01', amount: 90000 }),
-    exp({ id: 'ssd', name: 'SSD', parent_id: 'build', date: '2025-02-01', amount: 10000 }),
+    exp({ id: 'gpu', name: 'GPU', build_id: 'beast', date: '2025-03-01', amount: 90000 }),
+    exp({ id: 'ssd', name: 'SSD', build_id: 'beast', date: '2025-02-01', amount: 10000 }),
     exp({ id: 'old', name: 'Old', date: '2024-02-01', amount: 5 }),
     exp({ id: 'sw', name: 'Tool', category: 'Software', date: '2025-05-01', amount: 2000 }),
+    exp({ id: 'hw', name: 'Disk', date: '2025-04-01', amount: 300 }),
   ]
-  it('groups builds with a subtotal and sorts newest first', () => {
-    const g = ledger(rows, 2025, 'All')
-    expect(g.map((x) => x.parent?.id ?? x.rows[0]!.id)).toEqual(['sw', 'build'])
-    const build = g[1]!
-    expect(build.rows.map((r) => r.id)).toEqual(['gpu', 'ssd'])
-    expect(build.subtotal).toBe(100000)
+  const key = (g: ReturnType<typeof ledger>[number]) => g.build?.id ?? g.rows[0]!.id
+  it('groups the parts of a build under it, its total their sum, newest first', () => {
+    const g = ledger(rows, builds, 2025, 'All')
+    expect(g.map(key)).toEqual(['sw', 'hw', 'beast'])
+    const beast = g[2]!
+    expect(beast.rows.map((r) => r.id)).toEqual(['gpu', 'ssd'])
+    expect(beast.subtotal).toBe(100000)
+  })
+  it('shows a build only in the years of its parts', () => {
+    const later = [exp({ id: 'ram', build_id: 'beast', date: '2026-02-01', amount: 7 })]
+    expect(ledger(later, builds, 2025, 'All')).toEqual([])
+    const g = ledger(later, builds, 2026, 'All')
+    expect(g.map((x) => [x.build?.id, x.build?.date, x.rows.length])).toEqual([
+      ['beast', '2025-01-01', 1],
+    ])
+  })
+  it('counts every part once: group totals equal the year total', () => {
+    const g = ledger(rows, builds, 2025, 'Hardware')
+    const sum = g.reduce((s, x) => s + x.subtotal, 0)
+    expect(sum).toBe(yearTotals(2025, rows, []).Hardware)
   })
   it('filters by category and year, dropping empty groups', () => {
-    expect(ledger(rows, 2025, 'Software')).toHaveLength(1)
-    expect(ledger(rows, 2024, 'Hardware').map((x) => x.subtotal)).toEqual([5])
-    expect(ledger(rows, 2023, 'All')).toEqual([])
+    expect(ledger(rows, builds, 2025, 'Software').map(key)).toEqual(['sw'])
+    expect(ledger(rows, builds, 2024, 'Hardware').map((x) => x.subtotal)).toEqual([5])
+    expect(ledger(rows, builds, 2023, 'All')).toEqual([])
+  })
+  it('lists a part of a deleted build or of another category on its own', () => {
+    const gone = [build('beast', 'Beast', '2025-01-01', { deleted_at: 4 })]
+    expect(ledger(rows, gone, 2025, 'Hardware').map(key)).toContain('gpu')
+    const sw = [exp({ id: 'x', category: 'Software', build_id: 'beast', amount: 7 })]
+    expect(ledger(sw, builds, 2025, 'Software').map(key)).toEqual(['x'])
   })
 })
 
-describe('builds are one level deep and share a category', () => {
-  const rows = [
-    exp({ id: 'a', name: 'A', date: '2025-01-01', amount: 100 }),
-    exp({ id: 'b', name: 'B', parent_id: 'a', date: '2025-02-01', amount: 200 }),
-    exp({ id: 'c', name: 'C', parent_id: 'b', date: '2025-03-01', amount: 400 }),
-  ]
-  it('shows a grandchild as its own row, never hiding it', () => {
-    const g = ledger(rows, 2025, 'All')
-    const ids = g.flatMap((x) => (x.parent ? [x.parent, ...x.rows] : x.rows)).map((e) => e.id)
-    expect(ids.sort()).toEqual(['a', 'b', 'c'])
-    expect(g.reduce((s, x) => s + x.subtotal, 0)).toBe(700)
-  })
-  it('does not lose the rows of a parent cycle', () => {
-    const cyc = [
-      exp({ id: 'x', parent_id: 'y', amount: 1 }),
-      exp({ id: 'y', parent_id: 'x', amount: 2 }),
+describe('build options', () => {
+  it('lists live builds once each as Name · year, newest first', () => {
+    const bs = [
+      build('a', 'Beast 1.0', '2020-03-01'),
+      build('b', 'Beast 2.0', '2023-01-01'),
+      build('c', 'Gone', '2024-01-01', { deleted_at: 1 }),
     ]
-    expect(ledger(cyc, 2025, 'All').reduce((s, x) => s + x.subtotal, 0)).toBe(3)
-  })
-  it('lists a part of another category on its own so filters agree with totals', () => {
-    const mixed = [
-      exp({ id: 'sw', category: 'Software', amount: 100 }),
-      exp({ id: 'hw', category: 'Hardware', parent_id: 'sw', amount: 200 }),
-    ]
-    const hw = ledger(mixed, 2025, 'Hardware')
-    expect(hw.map((x) => x.rows[0]!.id)).toEqual(['hw'])
-    expect(ledger(mixed, 2025, 'Software').map((x) => x.subtotal)).toEqual([100])
-  })
-  it('offers only top-level, childless-when-nested, same-category builds as parents', () => {
-    const all = [
-      ...rows,
-      exp({ id: 'd', category: 'Software' }),
-      exp({ id: 'e', parent_id: 'd', category: 'Software' }),
-    ]
-    const by = (id: string) => all.find((e) => e.id === id)!
-    expect(buildParents(all, by('d'), 'Software')).toEqual([])
-    expect(buildParents(all, by('c'), 'Hardware').map((e) => e.id)).toEqual(['a'])
-    expect(buildParents(all, null, 'Software').map((e) => e.id)).toEqual(['d'])
+    expect(buildOptions(bs)).toEqual([
+      { value: 'b', label: 'Beast 2.0 · 2023' },
+      { value: 'a', label: 'Beast 1.0 · 2020' },
+    ])
   })
 })
 
@@ -450,6 +480,10 @@ describe('renewals', () => {
     const once = exp({ id: 'x', name: 'Once', category: 'Software', date: '2025-12-01' })
     expect(renewals([stopped, once], '2025-12-19')).toEqual([])
   })
+  it('drops a subscription whose latest occurrence no longer repeats', () => {
+    const stopped = { ...sub('b', '2025-05-01'), repeat: 'none' as const }
+    expect(renewals([sub('a', '2024-05-01'), stopped], '2025-12-19')).toEqual([])
+  })
 })
 
 describe('renewal actions', () => {
@@ -461,11 +495,12 @@ describe('renewal actions', () => {
     repeat: 'yearly',
     amount: 2000,
   })
-  it('records the next occurrence as paid on its due date, not the payment day', () => {
-    expect(planRenewal(last, 'pay')).toEqual({
+  it('books a payment on the day it is made and notes the due date it pays', () => {
+    expect(planRenewal(last, 'pay', '2026-04-20', '2026-05-01')).toEqual({
       type: 'add',
       draft: {
-        date: '2026-05-01',
+        date: '2026-04-20',
+        due: '2026-05-01',
         amount: 2000,
         currency: 'EUR',
         category: 'Software',
@@ -476,22 +511,43 @@ describe('renewal actions', () => {
     })
   })
   it('schedules the next occurrence as planned on its due date', () => {
-    const plan = planRenewal(last, 'schedule')
+    const plan = planRenewal(last, 'schedule', '2026-04-20', '2026-05-01')
     expect(plan).toMatchObject({ type: 'add', draft: { date: '2026-05-01', status: 'planned' } })
   })
   it('only marks a planned occurrence paid and ignores one-off rows', () => {
     const planned = { ...last, status: 'planned' as const }
-    expect(planRenewal(planned, 'pay')).toEqual({ type: 'mark-paid', id: 'a' })
-    expect(planRenewal(planned, 'schedule')).toBeNull()
-    expect(planRenewal({ ...last, repeat: 'none' }, 'pay')).toBeNull()
+    expect(planRenewal(planned, 'pay', '2025-04-28', '2025-05-01')).toEqual({
+      type: 'mark-paid',
+      id: 'a',
+      date: '2025-04-28',
+      due: '2025-05-01',
+    })
+    expect(planRenewal(planned, 'schedule', '2025-04-28', '2025-05-01')).toBeNull()
+    expect(planRenewal({ ...last, repeat: 'none' }, 'pay', '2025-04-28', '2025-05-01')).toBeNull()
+  })
+  it('keeps the renewal day: an early or late payment moves the due date one cycle', () => {
+    const plan = planRenewal(last, 'pay', '2026-04-20', '2026-05-01')
+    const paid = exp({ ...last, id: 'b', ...(plan as { draft: Partial<Expense> }).draft })
+    expect(renewals([last, paid], '2026-04-20')[0]).toMatchObject({ due: '2027-05-01' })
+    const gpt = (id: string, date: string, due: string | null = null) =>
+      exp({ id, name: 'ChatGPT', category: 'Software', date, due, repeat: 'yearly', amount: 1 })
+    const early = [
+      gpt('a', '2025-03-01'),
+      gpt('b', '2026-01-01'),
+      gpt('c', '2026-12-20', '2027-01-01'),
+    ]
+    expect(renewals(early, '2026-12-20')[0]).toMatchObject({ due: '2028-01-01' })
+    const late = [gpt('b', '2026-01-01'), gpt('c', '2027-01-15', '2027-01-01')]
+    expect(renewals(late, '2027-01-15')[0]).toMatchObject({ due: '2028-01-01' })
+    expect(renewals(early.slice(0, 2), '2026-12-20')[0]).toMatchObject({ due: '2027-01-01' })
   })
   it('words the due date relative to today', () => {
     expect(daysBetween('2025-12-19', '2026-01-01')).toBe(13)
     expect(relativeDue('2025-12-19', '2025-12-19')).toBe('today')
     expect(relativeDue('2025-12-20', '2025-12-19')).toBe('tomorrow')
     expect(relativeDue('2026-01-01', '2025-12-19')).toBe('in 13 days')
-    expect(relativeDue('2025-12-18', '2025-12-19')).toBe('1 day overdue')
-    expect(relativeDue('2025-12-10', '2025-12-19')).toBe('9 days overdue')
+    expect(relativeDue('2025-12-18', '2025-12-19')).toBe('yesterday')
+    expect(relativeDue('2025-12-10', '2025-12-19')).toBe('9 days ago')
   })
 })
 
@@ -552,22 +608,26 @@ describe('category colours', () => {
 })
 
 describe('budgetCsv', () => {
-  it('exports the ledger and the labour months with a header', () => {
-    const rows = [exp({ id: 'a', name: 'Disk, big', amount: 12345, date: '2025-03-01' })]
+  it('exports the ledger and the labour months in whole euros', () => {
+    const bs = [build('b', 'Beast')]
+    const rows = [
+      exp({ id: 'a', name: 'Disk, big', amount: 1234500, date: '2025-03-01' }),
+      exp({ id: 'p', name: 'GPU', amount: 90000, date: '2025-02-01', build_id: 'b' }),
+    ]
     const labour = labourMonths(2025, {
       expenses: [],
       tracked: new Map([['2025-04', tm(1.2)]]),
       rates: RATES,
     })
-    const csv = toCsv(budgetCsv(2025, 'All', ledger(rows, 2025, 'All'), labour))
+    const csv = toCsv(budgetCsv('All', ledger(rows, bs, 2025, 'All'), labour))
       .trim()
       .split('\r\n')
     expect(csv[0]).toBe('Date,Name,Category,Amount,Currency,Status,Build,Repeat,Notes')
-    expect(csv[1]).toContain('"Disk, big",Hardware,123.45,EUR,paid')
-    expect(csv[2]).toContain('2025-04-01')
-    expect(csv[2]).toContain(',100.00,')
-    expect(csv).toHaveLength(3)
-    const hardware = budgetCsv(2025, 'Hardware', ledger(rows, 2025, 'Hardware'), labour)
-    expect(hardware).toHaveLength(2)
+    expect(csv[1]).toBe('2025-03-01,"Disk, big",Hardware,"€12,345",EUR,paid,,none,')
+    expect(csv[2]).toBe('2025-02-01,GPU,Hardware,€900,EUR,paid,Beast,none,')
+    expect(csv[3]).toBe('2025-04-01,Labour April (2h),Labour,€100,EUR,planned,,none,')
+    expect(csv).toHaveLength(4)
+    const hardware = budgetCsv('Hardware', ledger(rows, bs, 2025, 'Hardware'), labour)
+    expect(hardware).toHaveLength(3)
   })
 })

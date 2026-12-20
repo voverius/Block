@@ -1,25 +1,30 @@
-import { entryTrackedMs, NO_TASK_ID, plannedMs, type Range } from './report'
-import { LAST_30, PRESETS, parseDay, type DateSpec, type Preset, type Unit } from './reportRange'
+import { entryTrackedMs, NO_TASK_ID, type Range } from './report'
+import { formatDuration } from './format'
+import { LAST_30, PRESETS, type DateSpec, type Preset, type Unit } from './reportRange'
+import { dayText, type DateFormat } from './settings'
 import { uuidv5 } from './uuid5'
 import type { Container, Item, ReportCard, TimeEntry } from './types'
 
 export type Level = 'space' | 'folder' | 'list' | 'task' | 'none'
-export const LEVEL1: Level[] = ['space', 'folder', 'list', 'task']
-export const LEVEL2: Level[] = ['task', 'none']
-export const levelLabel = (l: Level) => l[0]!.toUpperCase() + l.slice(1)
+const LEVELS: Level[] = ['space', 'folder', 'list', 'task', 'none']
 
-/** What a dashboard card shows; stored as the JSON `config` of a `report_cards` row. */
+/** What a dashboard card stores as the JSON `config` of a `report_cards` row. */
 export interface CardConfig {
+  /** The first level tells the card's kind: space = Overall, anything else = By Project. */
   levels: [Level, Level]
   date: DateSpec
-  /** Show the planned column (timed calendar blocks only). */
-  planned: boolean
-  /** Spans two grid columns. */
-  wide: boolean
 }
 
-const isLevel = (v: unknown, from: Level[]): v is Level => from.includes(v as Level)
+/** Overall groups by space (Space › Folder › List › Task), By Project by list (List › Task). */
+export type CardKind = 'overall' | 'project'
+export const cardKind = (c: CardConfig): CardKind =>
+  c.levels[0] === 'space' ? 'overall' : 'project'
+export const KIND_LABEL: Record<CardKind, string> = { overall: 'Overall', project: 'By Project' }
+export const levelsOf = (k: CardKind): [Level, Level] =>
+  k === 'overall' ? ['space', 'task'] : ['list', 'task']
+
 const PRESET_IDS = PRESETS.map((p) => p.preset)
+const DAY = /^\d{4}-\d{2}-\d{2}$/
 
 function parseDate(v: unknown): DateSpec {
   const d = (v ?? {}) as Record<string, unknown>
@@ -38,8 +43,10 @@ function parseDate(v: unknown): DateSpec {
     d.kind === 'range' &&
     typeof d.from === 'string' &&
     typeof d.to === 'string' &&
-    parseDay(d.from) !== null &&
-    parseDay(d.to) !== null
+    DAY.test(d.from) &&
+    DAY.test(d.to) &&
+    !Number.isNaN(Date.parse(d.from)) &&
+    !Number.isNaN(Date.parse(d.to))
   ) {
     return { kind: 'range', from: d.from, to: d.to }
   }
@@ -50,23 +57,115 @@ function parseDate(v: unknown): DateSpec {
 export function parseConfig(raw: unknown): CardConfig {
   const c = (raw ?? {}) as Record<string, unknown>
   const lv = Array.isArray(c.levels) ? c.levels : []
-  const l1: Level = isLevel(lv[0], LEVEL1) ? lv[0] : 'list'
-  const l2: Level = l1 === 'task' ? 'none' : isLevel(lv[1], LEVEL2) ? lv[1] : 'task'
-  return {
-    levels: [l1, l2],
-    date: parseDate(c.date),
-    planned: c.planned === true,
-    wide: c.wide === true,
-  }
+  const l1: Level = LEVELS.includes(lv[0] as Level) && lv[0] !== 'none' ? lv[0] : 'list'
+  return { levels: [l1, 'task'], date: parseDate(c.date) }
 }
 
-/** Grouping change that keeps the pair valid: the second level is none under "Task". */
-export const withLevels = (c: CardConfig, l1: Level, l2: Level): CardConfig => ({
-  ...c,
-  levels: [l1, l1 === 'task' ? 'none' : l2],
+export const cardConfigOf = (c: ReportCard): CardConfig => parseConfig(c.config)
+
+// --- periods ------------------------------------------------------------------------------------
+
+const TITLES: Record<Preset, string> = {
+  month: 'This Month',
+  week: 'This Week',
+  lastMonth: 'Last Month',
+  lastWeek: 'Last Week',
+  year: 'This Year',
+  lastYear: 'Last Year',
+  today: 'Today',
+  yesterday: 'Yesterday',
+}
+/** Period order of the dashboard: these presets first, then years, then custom ranges. */
+const PRESET_ORDER: Preset[] = [
+  'month',
+  'week',
+  'lastMonth',
+  'lastWeek',
+  'year',
+  'lastYear',
+  'today',
+  'yesterday',
+]
+
+/** A range that covers one calendar year exactly, as its year. */
+export function wholeYear(spec: DateSpec): number | null {
+  if (spec.kind !== 'range') return null
+  const y = spec.from.slice(0, 4)
+  return spec.from === `${y}-01-01` && spec.to === `${y}-12-31` ? Number(y) : null
+}
+
+/** A year as a period: 1 January to 31 December. */
+export const yearSpec = (y: number): DateSpec => ({
+  kind: 'range',
+  from: `${y}-01-01`,
+  to: `${y}-12-31`,
 })
 
+/** Identity of a period: the two cards of a pair share it. */
+export function periodKey(spec: DateSpec): string {
+  if (spec.kind === 'preset') return `p:${spec.preset}`
+  if (spec.kind === 'rolling') return `r:${spec.n}:${spec.unit}`
+  return `d:${spec.from}:${spec.to}`
+}
+
+/** "This Month", "2026", "05/03/2026 – 01/04/2026" (dates in the Settings format). */
+export function periodTitle(spec: DateSpec, format: DateFormat): string {
+  if (spec.kind === 'preset') return TITLES[spec.preset]
+  if (spec.kind === 'rolling') {
+    return `Last ${spec.n} ${spec.unit}${spec.n === 1 ? '' : 's'}`
+  }
+  const y = wholeYear(spec)
+  return y !== null ? String(y) : `${dayText(spec.from, format)} – ${dayText(spec.to, format)}`
+}
+
+/** Dashboard order: the presets in `PRESET_ORDER`, then years and then ranges, newest first. */
+function byRank(a: DateSpec, b: DateSpec): number {
+  const group = (s: DateSpec) =>
+    s.kind === 'preset' ? PRESET_ORDER.indexOf(s.preset) : wholeYear(s) !== null ? 100 : 200
+  const from = (s: DateSpec) => (s.kind === 'range' ? s.from : '')
+  return (
+    group(a) - group(b) ||
+    from(b).localeCompare(from(a)) ||
+    periodKey(a).localeCompare(periodKey(b))
+  )
+}
+
+export interface Pair {
+  key: string
+  spec: DateSpec
+  title: string
+  /** The live cards of the period, Overall first (one of each kind at most). */
+  cards: ReportCard[]
+}
+
+/** Live cards grouped into period pairs, in dashboard order. */
+export function pairsOf(cards: ReportCard[], format: DateFormat = 'iso'): Pair[] {
+  const pairs = new Map<string, Pair>()
+  const sorted = cards
+    .filter((c) => c.deleted_at === null)
+    .sort((a, b) => a.position - b.position || a.id.localeCompare(b.id))
+  for (const c of sorted) {
+    const config = cardConfigOf(c)
+    const key = periodKey(config.date)
+    const p = pairs.get(key) ?? { key, spec: config.date, title: '', cards: [] }
+    if (!p.cards.some((x) => cardKind(cardConfigOf(x)) === cardKind(config))) p.cards.push(c)
+    pairs.set(key, p)
+  }
+  const kindOrder = (c: ReportCard) => (cardKind(cardConfigOf(c)) === 'overall' ? 0 : 1)
+  return [...pairs.values()]
+    .map((p) => ({
+      ...p,
+      title: periodTitle(p.spec, format),
+      cards: p.cards.sort((a, b) => kindOrder(a) - kindOrder(b)),
+    }))
+    .sort((a, b) => byRank(a.spec, b.spec))
+}
+
 const CARD_NAMESPACE = 'b10c4e00-5e71-5000-8000-0000000000c9'
+
+/** Stable id of a period's card, so two devices adding the same period offline converge. */
+export const pairCardId = (spec: DateSpec, kind: CardKind) =>
+  uuidv5(`report-pair|${periodKey(spec)}|${kind}`, CARD_NAMESPACE)
 
 export interface Seed {
   id: string
@@ -86,51 +185,41 @@ export function defaultCards(): Seed[] {
     ['Last Week', { kind: 'preset', preset: 'lastWeek' }],
     ...[2026, 2025, 2024, 2023, 2022, 2021].map((y): [string, DateSpec] => [
       String(y),
-      { kind: 'range', from: `${y}-01-01`, to: `${y}-12-31` },
+      yearSpec(y),
     ]),
   ]
   return periods.flatMap(([name, date]) =>
-    (
-      [
-        ['Overall', 'space'],
-        ['By Project', 'list'],
-      ] as const
-    ).map(([kind, l1]) => {
-      const title = `${name} - ${kind}`
-      const config: CardConfig = { levels: [l1, 'task'], date, planned: false, wide: false }
+    (['overall', 'project'] as const).map((kind) => {
+      const title = `${name} - ${KIND_LABEL[kind]}`
+      const config: CardConfig = { levels: levelsOf(kind), date }
       return { id: uuidv5(`report-card|${title}`, CARD_NAMESPACE), title, config }
     }),
   )
 }
 
-export const defaultConfig = (): CardConfig => ({
-  levels: ['list', 'task'],
-  date: LAST_30,
-  planned: false,
-  wide: false,
-})
+export const defaultConfig = (): CardConfig => ({ levels: ['list', 'task'], date: LAST_30 })
 
-export type RowKind = 'group' | 'task' | 'entry'
+// --- card rows ----------------------------------------------------------------------------------
+
+export type RowKind = 'space' | 'folder' | 'list' | 'task' | 'none'
 
 export interface CardRow {
   /** Stable within a card: the key collapse state is stored under. */
   id: string
   kind: RowKind
   name: string
-  /** "Space / Folder" for lists, the list for tasks, the start for time entries. */
+  /** "Space / Folder" of a list on By Project cards. */
   path: string
   color: string | null
   /** Set on space rows, for the space avatar. */
   spaceId: string | null
   trackedMs: number
-  plannedMs: number
   children: CardRow[]
 }
 
 export interface CardData {
   rows: CardRow[]
   trackedMs: number
-  plannedMs: number
 }
 
 interface Data {
@@ -155,155 +244,93 @@ function placeOf(c: Container, byId: Map<string, Container>): Place {
   const above = chain.slice(1)
   const folder =
     above.find((x) => x.source_kind === 'folder') ?? (chain.length >= 3 ? chain[1]! : null)
-  return {
-    space: top === c ? null : top,
-    folder: folder === top ? null : (folder ?? null),
-    list: c,
-  }
+  const shown = folder && folder !== top && !folder.hidden ? folder : null
+  return { space: top === c ? null : top, folder: shown, list: c }
 }
 
-interface Part {
-  item: Item | null
-  tracked: number
-  planned: number
-  entries: { entry: TimeEntry; ms: number }[]
-}
+const byTime = (a: CardRow, b: CardRow): number =>
+  b.trackedMs - a.trackedMs || a.name.localeCompare(b.name)
 
-const byTime = (a: CardRow, b: CardRow) =>
-  b.trackedMs - a.trackedMs || b.plannedMs - a.plannedMs || a.name.localeCompare(b.name)
-
-const stamp = (ms: number) => {
-  const d = new Date(ms)
-  const p = (n: number) => String(n).padStart(2, '0')
-  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`
-}
+type Node = Omit<CardRow, 'trackedMs' | 'children'>
 
 /**
- * Tracked time (overlap of each time entry with the range) and planned time (timed calendar
- * blocks only), grouped by the card's levels. Entries without a task, or with a deleted one,
- * form "No task". The totals equal `buildReport`'s.
+ * Tracked time (each entry's overlap with the range) of a card: Overall nests Space › Folder ›
+ * List › Task, By Project lists each list with its path › Task. Entries without a live task
+ * form "No task". The total equals `buildReport`'s.
  */
-export function aggregate(data: Data, range: Range, config: CardConfig, now: number): CardData {
+export function cardData(data: Data, range: Range, kind: CardKind, now: number): CardData {
   const containers = new Map(
     data.containers.filter((c) => c.deleted_at === null).map((c) => [c.id, c]),
   )
   const items = new Map(data.items.filter((i) => i.deleted_at === null).map((i) => [i.id, i]))
-  const parts = new Map<string, Part>()
-  const part = (item: Item | null) => {
-    const k = item?.id ?? NO_TASK_ID
-    let p = parts.get(k)
-    if (!p) parts.set(k, (p = { item, tracked: 0, planned: 0, entries: [] }))
-    return p
+  const roots: CardRow[] = []
+  const index = new Map<string, CardRow>()
+  const add = (path: Node[], ms: number) => {
+    let level = roots
+    let key = ''
+    for (const n of path) {
+      key += `|${n.id}`
+      let r = index.get(key)
+      if (!r) {
+        r = { ...n, trackedMs: 0, children: [] }
+        index.set(key, r)
+        level.push(r)
+      }
+      r.trackedMs += ms
+      level = r.children
+    }
+  }
+  const node = (c: Container, k: RowKind, extra: Partial<Node> = {}): Node => ({
+    id: `g:${c.id}`,
+    kind: k,
+    name: c.name,
+    path: '',
+    color: c.color ?? null,
+    spaceId: null,
+    ...extra,
+  })
+  const noTask: Node = {
+    id: NO_TASK_ID,
+    kind: 'none',
+    name: 'No task',
+    path: '',
+    color: null,
+    spaceId: null,
   }
   for (const e of data.entries) {
     const ms = entryTrackedMs(e, range, now)
     if (ms <= 0) continue
-    const p = part((e.item_id && items.get(e.item_id)) || null)
-    p.tracked += ms
-    p.entries.push({ entry: e, ms })
-  }
-  if (config.planned) {
-    for (const i of items.values()) {
-      const ms = plannedMs(i, range)
-      if (ms > 0) part(i).planned += ms
+    const item = e.item_id ? items.get(e.item_id) : undefined
+    const list = item ? containers.get(item.container_id) : undefined
+    if (!item || !list) {
+      add([noTask], ms)
+      continue
     }
-  }
-
-  const entryRows = (p: Part): CardRow[] =>
-    p.entries
-      .sort((a, b) => a.entry.start_at - b.entry.start_at)
-      .map(({ entry, ms }) => ({
-        id: `e:${entry.id}`,
-        kind: 'entry',
-        name: entry.description?.trim() || 'Time entry',
-        path: stamp(entry.start_at),
-        color: null,
-        spaceId: null,
-        trackedMs: ms,
-        plannedMs: 0,
-        children: [],
-      }))
-  const taskRow = (p: Part): CardRow => {
-    const list = p.item ? containers.get(p.item.container_id) : undefined
-    return {
-      id: p.item ? `t:${p.item.id}` : NO_TASK_ID,
+    const place = placeOf(list, containers)
+    const task: Node = {
+      id: `t:${item.id}`,
       kind: 'task',
-      name: p.item?.name ?? 'No task',
-      path: list?.name ?? '',
-      color: list?.color ?? null,
+      name: item.name,
+      path: '',
+      color: null,
       spaceId: null,
-      trackedMs: p.tracked,
-      plannedMs: p.planned,
-      children: entryRows(p),
+    }
+    if (kind === 'project') {
+      const path = [place.space?.name, place.folder?.name].filter(Boolean).join(' / ')
+      add([node(list, 'list', { path }), task], ms)
+    } else {
+      const space = place.space ?? place.list
+      const top = node(space, 'space', { spaceId: space.id })
+      const mid = place.folder ? [node(place.folder, 'folder')] : []
+      add(space === list ? [top, task] : [top, ...mid, node(list, 'list'), task], ms)
     }
   }
-
-  const [l1, l2] = config.levels
-  let rows: CardRow[]
-  if (l1 === 'task') {
-    rows = [...parts.values()].map(taskRow)
-  } else {
-    const groups = new Map<string, { row: CardRow; parts: Part[] }>()
-    for (const p of parts.values()) {
-      const c = p.item ? containers.get(p.item.container_id) : undefined
-      let key = NO_TASK_ID
-      let row: Omit<CardRow, 'trackedMs' | 'plannedMs' | 'children'> = {
-        id: NO_TASK_ID,
-        kind: 'group',
-        name: 'No task',
-        path: '',
-        color: null,
-        spaceId: null,
-      }
-      if (p.item) {
-        const place = c ? placeOf(c, containers) : null
-        const g =
-          l1 === 'space'
-            ? place && (place.space ?? place.list)
-            : l1 === 'folder'
-              ? place?.folder
-              : place?.list
-        const space = place && (place.space ?? place.list)
-        const path =
-          l1 === 'list' && place
-            ? [place.space?.name, place.folder && !place.folder.hidden ? place.folder.name : null]
-                .filter(Boolean)
-                .join(' / ')
-            : l1 === 'folder'
-              ? (place?.space?.name ?? '')
-              : ''
-        key = g?.id ?? `none:${l1}`
-        row = {
-          id: `g:${key}`,
-          kind: 'group',
-          name: g?.name ?? (l1 === 'folder' ? 'No folder' : 'No location'),
-          path,
-          color: g?.color ?? null,
-          spaceId: l1 === 'space' ? (space?.id ?? null) : null,
-        }
-      }
-      const cur = groups.get(key) ?? {
-        row: { ...row, trackedMs: 0, plannedMs: 0, children: [] },
-        parts: [],
-      }
-      cur.parts.push(p)
-      cur.row.trackedMs += p.tracked
-      cur.row.plannedMs += p.planned
-      groups.set(key, cur)
-    }
-    rows = [...groups.values()].map(({ row, parts: ps }) => {
-      if (l2 === 'task') {
-        row.children = row.id === NO_TASK_ID ? entryRows(ps[0]!) : ps.map(taskRow).sort(byTime)
-      }
-      return row
-    })
+  const sort = (rows: CardRow[]) => {
+    rows.sort(byTime)
+    rows.forEach((r) => sort(r.children))
   }
-  rows.sort(byTime)
-  return {
-    rows,
-    trackedMs: rows.reduce((a, r) => a + r.trackedMs, 0),
-    plannedMs: rows.reduce((a, r) => a + r.plannedMs, 0),
-  }
+  sort(roots)
+  return { rows: roots, trackedMs: roots.reduce((a, r) => a + r.trackedMs, 0) }
 }
 
 /** CSV lines of the visible rows (expanded drill-downs included). */
@@ -313,9 +340,7 @@ export function exportRows(
   depth = 0,
 ): (string | number)[][] {
   return rows.flatMap((r) => [
-    [depth, r.name, r.path, Math.round(r.trackedMs / 1000), Math.round(r.plannedMs / 1000)],
+    [depth, r.name, r.path, formatDuration(r.trackedMs), Math.round(r.trackedMs / 36_000) / 100],
     ...(isOpen(r.id) ? exportRows(r.children, isOpen, depth + 1) : []),
   ])
 }
-
-export const cardConfigOf = (c: ReportCard): CardConfig => parseConfig(c.config)

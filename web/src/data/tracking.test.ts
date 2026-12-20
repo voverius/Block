@@ -1,8 +1,9 @@
 import 'fake-indexeddb/auto'
-import { beforeEach, describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { BlockDB } from './db'
 import { makeStore, type Store } from './store'
 import { makeTracking, SCHEDULE_SETTLE_MS } from './tracking'
+import type { ToastInput } from '../ui/controls/toastStore'
 import { DEFAULT_COPY, DEFAULT_RULE, occurrenceId } from '../lib/recurrence'
 
 ;(globalThis as unknown as { process: { env: Record<string, string> } }).process.env.TZ =
@@ -64,6 +65,117 @@ describe('timers under a minute', () => {
     clock += 60_000
     await t2.stopTimer()
     expect((await store.db.time_entries.toArray())[0]!.deleted_at).toBeNull()
+  })
+})
+
+describe('switching timers', () => {
+  const toasts: ToastInput[] = []
+  let sw: ReturnType<typeof makeTracking>
+  beforeEach(() => {
+    toasts.length = 0
+    sw = makeTracking(
+      store,
+      () => `w${++n}`,
+      { push: () => {} },
+      (t) => void toasts.push(t),
+    )
+    sw.register()
+  })
+  const running = async () =>
+    (await store.db.time_entries.toArray()).filter((e) => e.end_at === null && !e.deleted_at)
+
+  it('ends the old entry at the instant the new one starts and toasts once', async () => {
+    const a = await store.createItem({ container_id: await list(), name: 'WH' })
+    const b = await store.createItem({ container_id: await list(), name: 'AI' })
+    await sw.startTimer(a.id)
+    expect(toasts).toEqual([])
+    clock += 30 * 60_000
+    await sw.startTimer(b.id)
+    const all = await store.db.time_entries.toArray()
+    const old = all.find((e) => e.item_id === a.id)!
+    const fresh = all.find((e) => e.item_id === b.id)!
+    expect(old.end_at).toBe(fresh.start_at)
+    expect(old.duration_ms).toBe(30 * 60_000)
+    expect(toasts.map((t) => t.text)).toEqual(['Switched from WH to AI'])
+    expect(toasts[0]!.action!.label).toBe('Undo')
+  })
+
+  it('does not toast for a start with nothing running, a repeat start or a stop', async () => {
+    const a = await store.createItem({ container_id: await list(), name: 'WH' })
+    await sw.startTimer(a.id)
+    await sw.startTimer(a.id)
+    clock += 120_000
+    await sw.stopTimer()
+    expect(toasts).toEqual([])
+  })
+
+  it('toasts for every start path: resume an entry and the store hook', async () => {
+    const a = await store.createItem({ container_id: await list(), name: 'WH' })
+    const b = await store.createItem({ container_id: await list(), name: 'AI' })
+    const old = await sw.addEntry({ item_id: b.id, start: at(18, 9), end: at(18, 10) })
+    await sw.startTimer(a.id)
+    clock += 120_000
+    await sw.resumeEntry(old)
+    await store.startTimer(a.id)
+    // AI ran no time at all: the toast says its entry was not saved (its Undo restores it).
+    expect(toasts.map((t) => t.text)).toEqual([
+      'Switched from WH to AI',
+      'Switched from AI to WH · AI under a minute, not saved',
+    ])
+  })
+
+  it('undo deletes the new entry and reopens the previous one as a continuation', async () => {
+    const a = await store.createItem({ container_id: await list(), name: 'WH' })
+    const b = await store.createItem({ container_id: await list(), name: 'AI' })
+    await sw.startTimer(a.id, { description: 'note' })
+    const first = (await running())[0]!
+    clock += 600_000
+    await sw.startTimer(b.id)
+    clock += 5_000
+    await toasts[0]!.action!.run()
+    const run = await running()
+    expect(run).toHaveLength(1)
+    expect(run[0]).toMatchObject({
+      id: first.id,
+      start_at: first.start_at,
+      end_at: null,
+      duration_ms: null,
+      description: 'note',
+    })
+    const gone = (await store.db.time_entries.toArray()).find((e) => e.item_id === b.id)!
+    expect(gone.deleted_at).not.toBeNull()
+  })
+
+  it('undo also restores a previous entry that was under a minute', async () => {
+    const a = await store.createItem({ container_id: await list(), name: 'WH' })
+    const b = await store.createItem({ container_id: await list(), name: 'AI' })
+    await sw.startTimer(a.id)
+    clock += 10_000
+    await sw.startTimer(b.id)
+    await toasts[0]!.action!.run()
+    expect((await running()).map((e) => e.item_id)).toEqual([a.id])
+  })
+})
+
+describe('timer write failures', () => {
+  it('keeps the previous state, reports the reason and retries', async () => {
+    const toasts: ToastInput[] = []
+    const t2 = makeTracking(
+      store,
+      () => `f${++n}`,
+      { push: () => {} },
+      (t) => void toasts.push(t),
+    )
+    const item = await store.createItem({ container_id: await list(), name: 'Write' })
+    const put = vi.spyOn(store.db, 'transaction').mockRejectedValueOnce(new Error('disk full'))
+    expect(await t2.startTimer(item.id)).toBeNull()
+    expect(await store.db.time_entries.toArray()).toEqual([])
+    expect(t2.failure.get()).toMatchObject({ reason: expect.stringContaining('disk full') })
+    expect(toasts[0]).toMatchObject({ tone: 'error', action: { label: 'Retry' } })
+    await toasts[0]!.action!.run()
+    put.mockRestore()
+    expect((await store.db.time_entries.toArray()).filter((e) => e.end_at === null)).toHaveLength(1)
+    expect(t2.failure.get()).toBeNull()
   })
 })
 
@@ -359,5 +471,119 @@ describe('reminders', () => {
     expect(fired.map((r) => r.title).sort()).toEqual(['Call', 'Tea'])
     expect(fired.find((r) => r.title === 'Call')!.itemName).toBe('Call')
     expect(await tr.takeDueReminders()).toEqual([])
+  })
+})
+
+describe('inferred series', () => {
+  const gymRule = {
+    ...DEFAULT_RULE,
+    unit: 'week' as const,
+    weekdays: [1, 2, 3, 4, 5, 6],
+    timeMin: 420,
+    action: 'create' as const,
+    durationMin: 15,
+  }
+  async function setup() {
+    const l = await list()
+    const past = []
+    for (const d of [14, 15, 16, 17, 18]) {
+      past.push(
+        await store.createItem({
+          container_id: l,
+          name: 'Gym',
+          start_at: at(d, 7),
+          due_at: at(d, 7, 15),
+        }),
+      )
+    }
+    const s = {
+      key: `${l}|gym`,
+      name: 'Gym',
+      containerId: l,
+      headId: past.at(-1)!.id,
+      itemIds: past.map((p) => p.id),
+      weekdays: [1, 2, 3, 4, 5, 6],
+      timeMin: 420,
+      durationMin: 15,
+      rule: gymRule,
+      occurrences: 5,
+      confident: true,
+    }
+    const id = (await tr.applyInferred(s))!
+    return { l, past, s, id }
+  }
+
+  it('applies once, ghosts follow the latest task, Undo dismisses for good', async () => {
+    const { s, id, past } = await setup()
+    expect(await tr.applyInferred(s)).toBeNull()
+    const g = await tr.ghosts(at(18, 0), at(23, 0))
+    expect(g.map((x) => x.start_at)).toEqual([at(19, 7), at(21, 7), at(22, 7)])
+    expect((await tr.seriesOfItem(past[0]!.id))?.id).toBe(id)
+    await tr.dismissSeries(id)
+    expect(await tr.ghosts(at(18, 0), at(23, 0))).toEqual([])
+    expect(await tr.applyInferred(s)).toBeNull()
+    const row = (await store.db.recurrences.get(id))!
+    expect(row.rule).toMatchObject({ dismissed: true, key: s.key })
+  })
+
+  it('a task that only shares the name never joins the series', async () => {
+    const { l } = await setup()
+    const twin = await store.createItem({
+      container_id: l,
+      name: 'Gym',
+      start_at: at(21, 7),
+      due_at: at(21, 7, 15),
+    })
+    expect(await tr.seriesOfItem(twin.id)).toBeUndefined()
+    const g = await tr.ghosts(at(21, 0), at(22, 0))
+    expect(g.map((x) => x.start_at)).toEqual([at(21, 7)])
+  })
+
+  it('undoes a skip, and Stop repeating removes the occurrences it created', async () => {
+    const { id } = await setup()
+    const [sat, mon] = await tr.ghosts(at(19, 0), at(22, 0))
+    const undo = (await tr.skipOccurrence({ ghost: sat! }))!
+    expect((await tr.ghosts(at(19, 0), at(22, 0))).map((g) => g.start_at)).toEqual([at(21, 7)])
+    await undo()
+    expect((await tr.ghosts(at(19, 0), at(22, 0))).map((g) => g.start_at)).toEqual([
+      at(19, 7),
+      at(21, 7),
+    ])
+    const moved = await tr.editOccurrence(
+      { ghost: mon! },
+      { start_at: at(21, 9), due_at: at(21, 9, 15) },
+      'one',
+    )
+    await tr.dismissSeries(id)
+    expect((await store.db.items.get(moved!.id))!.deleted_at).not.toBeNull()
+  })
+
+  it('skips and moves one occurrence, or the rest of the series', async () => {
+    const { id } = await setup()
+    const [sat, mon, tue] = await tr.ghosts(at(19, 0), at(23, 0))
+    await tr.skipOccurrence({ ghost: sat! })
+    const moved = await tr.editOccurrence(
+      { ghost: mon! },
+      { start_at: at(21, 9), due_at: at(21, 9, 15) },
+      'one',
+    )
+    expect(moved).toMatchObject({ start_at: at(21, 9) })
+    expect((await tr.seriesOfItem(moved!.id))?.id).toBe(id)
+    let g = await tr.ghosts(at(19, 0), at(24, 0))
+    expect(g.map((x) => x.start_at)).toEqual([at(22, 7), at(23, 7)])
+    // This and future from Wednesday: Tuesday keeps 7:00, Wednesday on are at 8:00.
+    const wed = g.find((x) => x.start_at === at(23, 7))!
+    await tr.editOccurrence(
+      { ghost: wed },
+      { start_at: at(23, 8), due_at: at(23, 8, 30) },
+      'future',
+    )
+    g = await tr.ghosts(at(19, 0), at(27, 0))
+    expect(g.map((x) => [x.start_at, x.due_at])).toEqual([
+      [tue!.start_at, tue!.due_at],
+      [at(24, 8), at(24, 8, 30)],
+      [at(25, 8), at(25, 8, 30)],
+      [at(26, 8), at(26, 8, 30)],
+    ])
   })
 })

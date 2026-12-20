@@ -17,7 +17,7 @@ import { parentCandidates } from '../lib/subtasks'
 import { containerKind, containerLabel, containerPath, unpickableIds } from '../lib/tree'
 import type { Container, Status } from '../lib/types'
 import { readStored, writeStored } from '../lib/persist'
-import { Popover } from './Popover'
+import { Popover, type Anchor } from './controls'
 import { SpaceAvatar } from './Sidebar'
 import { Check, ChevronRight, Folder, ListChecks, StatusIcon, X } from './icons'
 
@@ -113,9 +113,15 @@ export function ListPick({
   onClose,
   current,
   label = 'Move task',
+  anchor,
+  onBack,
 }: {
   onPick: (id: string) => void
   onClose: () => void
+  /** The trigger: the picker opens beside it (a sheet on phones); in place without one. */
+  anchor?: Anchor
+  /** Phones: a back arrow to the menu the picker was opened from. */
+  onBack?: () => void
   /** The task's list: checked, and its space and folder open. */
   current?: string
   label?: string
@@ -194,10 +200,17 @@ export function ListPick({
     )
   }
   return (
-    <Popover label={label} className="pk-pop" onClose={onClose}>
+    <Popover
+      label={label}
+      className="pk-pop"
+      onClose={onClose}
+      anchor={anchor}
+      onBack={onBack}
+      phone={anchor ? 'sheet' : 'popover'}
+    >
       <Search label="Search lists" value={q} onChange={setQ} onKey={nav.onKey} />
       <div role="listbox" aria-label="Lists" className="pk-scroll">
-        {recent.length > 0 && <div className="pk-title">Recents</div>}
+        {recent.length > 0 && <div className="pk-title">Recent</div>}
         {recent.map((c) => option(c, 0, c.color ?? spaceColor(c.id), where(c.id)))}
         {rows.length > 0 && <div className="pk-title">Browse</div>}
         {rows.map((r) =>
@@ -248,7 +261,7 @@ export function StatusPick({
     () => rows[0] && onPick(rows[0].key),
   )
   return (
-    <Popover label="Choose status" className="pk-pop" onClose={onClose}>
+    <Popover label="Choose status" className="pk-pop" onClose={onClose} phone="popover">
       <Search label="Search statuses" value={q} onChange={setQ} onKey={nav.onKey} />
       <div role="listbox" aria-label="Statuses" className="pk-scroll">
         {rows.map((s, i) => (
@@ -319,7 +332,7 @@ export function TaskPick({
     () => rows[0] && onPick(rows[0].id),
   )
   return (
-    <Popover label="Choose task" className="pk-pop" onClose={onClose}>
+    <Popover label="Choose task" className="pk-pop" onClose={onClose} phone="popover">
       <Search label="Search tasks" value={q} onChange={setQ} onKey={nav.onKey} />
       <div role="listbox" aria-label="Tasks" className="pk-scroll">
         {rows.map((i, n) => (
@@ -356,8 +369,14 @@ export function ParentPick({
   itemId,
   onPick,
   onClose,
+  anchor,
+  onBack,
 }: {
   itemId: string
+  /** Phones: a back arrow to the menu the picker was opened from. */
+  onBack?: () => void
+  /** The trigger: the picker opens beside it (a sheet on phones); in place without one. */
+  anchor?: Anchor
   /** The new parent; null removes the parent. */
   onPick: (parentId: string | null) => void
   onClose: () => void
@@ -421,7 +440,14 @@ export function ParentPick({
     )
   }
   return (
-    <Popover label="Change parent" className="pk-pop" onClose={onClose}>
+    <Popover
+      label="Change parent"
+      className="pk-pop"
+      onClose={onClose}
+      anchor={anchor}
+      onBack={onBack}
+      phone={anchor ? 'sheet' : 'popover'}
+    >
       <Search
         label="Search tasks in this list"
         placeholder="Search tasks in this list…"
@@ -443,7 +469,7 @@ export function ParentPick({
             <span className="pk-name">Remove parent</span>
           </button>
         )}
-        {recent.length > 0 && <div className="pk-title">Recents</div>}
+        {recent.length > 0 && <div className="pk-title">Recent</div>}
         {recent.map((i, n) => row(i, n + off))}
         {recent.length > 0 && rows.length > 0 && <div className="pk-title">Tasks in this list</div>}
         {rows.map((i, n) => row(i, n + off + recent.length))}

@@ -3,6 +3,8 @@ import {
   allColumns,
   breakdown,
   buildGroups,
+  calcLabel,
+  calcOps,
   calculate,
   comparator,
   isCollapsed,
@@ -177,7 +179,7 @@ describe('subtask modes and collapse state', () => {
 })
 
 describe('filters, search and custom field groups', () => {
-  it('promotes a matching subtask of a filtered out parent', () => {
+  it('keeps the parent of a matching subtask and hides its other subtasks', () => {
     const s = settings({
       filters: {
         fields: [{ field: 'status', op: 'EQ', values: ['in progress'] }],
@@ -189,9 +191,11 @@ describe('filters, search and custom field groups', () => {
     const rows = [
       item('p'),
       item('k', { parent_item_id: 'p', status: 'in_progress', source_status: 'in progress' }),
+      item('o', { parent_item_id: 'p' }),
     ]
     const groups = buildGroups(rows, opts(s))
-    expect(groups.flatMap(ids)).toEqual(['k'])
+    expect(groups.flatMap(ids)).toEqual(['p'])
+    expect(groups[0]!.roots[0]!.children.map((c) => c.item.id)).toEqual(['k'])
   })
   it('searches by name', () => {
     const groups = buildGroups([item('alpha'), item('beta')], opts(settings(), { search: 'bet' }))
@@ -239,7 +243,7 @@ describe('filters, search and custom field groups', () => {
 })
 
 describe('views of a location and columns', () => {
-  it('orders views by position, skips calendars and picks the remembered one', () => {
+  it('orders views by position, skips boards and calendars, picks the remembered one', () => {
     const mk = (id: string, position: number, type: View['type']): View => ({
       ...view(),
       id,
@@ -251,8 +255,8 @@ describe('views of a location and columns', () => {
       'list',
       'l',
     )
-    expect(list.map((v) => v.id)).toEqual(['a', 'b'])
-    expect(pickView(list, 'b')?.id).toBe('b')
+    expect(list.map((v) => v.id)).toEqual(['a'])
+    expect(pickView(list, 'b')?.id).toBe('a')
     expect(pickView(list, 'gone')?.id).toBe('a')
     expect(pickView([], null)).toBeNull()
   })
@@ -332,6 +336,94 @@ function grow(trees: Node[], prefix: string, items: Item[], tracked: Map<string,
   return trees.map((t, i) => add(t, `${prefix}${i}`, null))
 }
 
+describe('calculations by type', () => {
+  const num = { id: 'n', type: 'number', name: 'N', config: {} } as FieldDef
+  const box = { id: 'b', type: 'checkbox', name: 'B', config: {} } as FieldDef
+  const txt = { id: 't', type: 'short_text', name: 'T', config: {} } as FieldDef
+  const col = (def: FieldDef) =>
+    ({ field: `cf:${def.id}`, label: def.name, kind: 'field', width: 1, calc: null, def }) as const
+  const date = { field: 'dueDate', label: 'Due', kind: 'date', width: 1, calc: null } as const
+  it('offers number, date, checkbox and generic calculations', () => {
+    const any = ['count_filled', 'count_unique', 'count_empty', 'percent_empty', 'percent_filled']
+    expect(calcOps(col(num))).toEqual(['sum', 'avg', 'median', 'min', 'max', 'range', ...any])
+    expect(calcOps(timeCol)).toEqual(['sum', 'avg', 'median', 'min', 'max', 'range', ...any])
+    expect(calcOps(date)).toEqual(['min', 'max', 'range', ...any])
+    expect(calcOps(col(box))).toEqual(['count_checked', 'percent_checked', ...any])
+    expect(calcOps(col(txt))).toEqual(any)
+  })
+  it('labels dates Earliest and Latest', () => {
+    expect(calcLabel('min', 'date')).toBe('Earliest')
+    expect(calcLabel('max', 'date')).toBe('Latest')
+    expect(calcLabel('sum', 'field')).toBe('Sum')
+  })
+  it('sums values as the rows show them when given their rounding', () => {
+    const d: Data = {
+      values: new Map<string, unknown>([
+        ['a|n', 1.4],
+        ['b|n', 1.4],
+      ]),
+      defs: new Map([['n', num]]),
+      tracked: new Map(),
+    }
+    const rows = [item('a'), item('b')]
+    expect(calculate('sum', col(num), rows, d)).toBeCloseTo(2.8)
+    expect(calculate('sum', col(num), rows, d, Math.round)).toBe(2)
+  })
+  it('computes medians, uniques, percentages and checked counts', () => {
+    const rows = [item('a'), item('b'), item('c'), item('d')]
+    const values = new Map<string, unknown>([
+      ['a|n', 1],
+      ['b|n', 3],
+      ['c|n', 3],
+      ['a|b', true],
+      ['a|t', 'x'],
+    ])
+    const d: Data = {
+      values,
+      defs: new Map([
+        ['n', num],
+        ['b', box],
+        ['t', txt],
+      ]),
+      tracked: new Map(),
+    }
+    expect(calculate('median', col(num), rows, d)).toBe(3)
+    expect(calculate('count_unique', col(num), rows, d)).toBe(2)
+    expect(calculate('percent_empty', col(num), rows, d)).toBe(25)
+    expect(calculate('percent_filled', col(txt), rows, d)).toBe(25)
+    expect(calculate('count_checked', col(box), rows, d)).toBe(1)
+    expect(calculate('percent_checked', col(box), rows, d)).toBe(25)
+  })
+})
+
+describe('default column widths by type', () => {
+  const mk = (type: string) => ({ id: type, type, name: type, config: {} }) as FieldDef
+  it('uses the type width unless the owner resized the column', () => {
+    const defs = new Map(
+      ['number', 'currency', 'formula', 'checkbox', 'drop_down', 'labels', 'short_text'].map(
+        (t) => [t, mk(t)],
+      ),
+    )
+    const cols = [...defs.keys()].map((t) => ({ field: `cf:${t}`, hidden: false, width: 100 }))
+    const v = parseView(
+      view(
+        settings({
+          columns: [
+            ...cols,
+            { field: 'dueDate', hidden: false, width: 100 },
+            { field: 'timeLogged', hidden: false, width: 100 },
+            { field: 'status', hidden: false, width: 100 },
+            { field: 'startDate', hidden: false, width: 150, fixed: true },
+          ],
+        }),
+      ),
+    )
+    expect(shownColumns(v, defs).map((c) => c.width)).toEqual([
+      88, 104, 104, 64, 140, 160, 200, 112, 96, 120, 150,
+    ])
+  })
+})
+
 describe('roll-ups: parents include subtasks, footers count each contribution once', () => {
   const tree = (trees: Node[]) => {
     const items: Item[] = []
@@ -395,7 +487,7 @@ describe('roll-ups: parents include subtasks, footers count each contribution on
     expect(sums(show)).toEqual([200])
   })
 
-  it('sums own fields over every task of the group once, subtasks included', () => {
+  it('calculates own fields over the top level rows only', () => {
     const def = { id: 'n', type: 'number', name: 'N', config: {} } as FieldDef
     const rows = [item('p'), item('k', { parent_item_id: 'p' }), item('x')]
     const values = new Map<string, unknown>([
@@ -406,8 +498,8 @@ describe('roll-ups: parents include subtasks, footers count each contribution on
     const d = withRollups({ values, defs: new Map([['n', def]]), tracked: new Map() }, rows)
     const col = { field: 'cf:n', label: 'N', kind: 'field', width: 1, calc: null, def } as const
     expect(rowValue(rows[0]!, 'cf:n', d)).toBe(1)
-    expect(calculate('sum', col, [rows[0]!, rows[2]!], d)).toBe(7)
-    expect(calculate('count', col, [rows[0]!, rows[2]!], d)).toBe(3)
+    expect(calculate('sum', col, [rows[0]!, rows[2]!], d)).toBe(5)
+    expect(calculate('count_filled', col, [rows[0]!, rows[2]!], d)).toBe(2)
   })
 
   it('shows own values in separate mode, where every task is its own row', () => {

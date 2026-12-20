@@ -119,3 +119,10 @@ export const SHORTCUT_HELP: [string, string][] = [
   ['Alt Shift .', 'Start or stop the timer'],
   ['Alt Shift ,', 'Resume the last timer entry'],
 ]
+
+/** Anything open above the page: shared layers (popovers, menus, sheets), dialogs, legacy ones. */
+const LAYERS = '[data-layer], [role="dialog"], [role="alertdialog"], .overlay, .cm'
+
+/** Whether a layer is open, so single-key shortcuts must not act on the page behind it. */
+export const layerOpen = (root: { querySelector(sel: string): unknown }): boolean =>
+  !!root.querySelector(LAYERS)

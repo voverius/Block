@@ -1,0 +1,96 @@
+import { describe, expect, it } from 'vitest'
+import { placeBeside, placePopover, placeSubmenu, pointRect, type Rect } from './placement'
+
+const rect = (left: number, top: number, width: number, height: number): Rect => ({
+  left,
+  top,
+  width,
+  height,
+  right: left + width,
+  bottom: top + height,
+})
+const vp = { width: 1440, height: 900 }
+
+describe('placePopover', () => {
+  it('opens below the trigger, start-aligned, 4px apart', () => {
+    const p = placePopover(rect(100, 100, 80, 28), { width: 200, height: 300 }, vp)
+    expect(p).toMatchObject({ left: 100, top: 132, side: 'below' })
+  })
+
+  it('flips above when less than 240px is left below', () => {
+    const p = placePopover(rect(100, 700, 80, 28), { width: 200, height: 150 }, vp)
+    expect(p.side).toBe('above')
+    expect(p.top).toBe(700 - 4 - 150)
+  })
+
+  it('never covers the trigger: a tall box is capped to the space on its side', () => {
+    const a = rect(100, 400, 80, 28)
+    const p = placePopover(a, { width: 200, height: 2000 }, vp)
+    expect(p.side).toBe('below')
+    expect(p.top).toBe(432)
+    expect(p.top + p.maxHeight).toBeLessThanOrEqual(vp.height - 8)
+    const up = placePopover(rect(100, 800, 80, 28), { width: 200, height: 2000 }, vp)
+    expect(up.side).toBe('above')
+    expect(up.top + up.maxHeight).toBeLessThanOrEqual(800 - 4)
+    expect(up.top).toBeGreaterThanOrEqual(8)
+  })
+
+  it('shifts sideways to stay 8px inside the viewport', () => {
+    expect(placePopover(rect(1400, 100, 30, 28), { width: 200, height: 100 }, vp).left).toBe(1232)
+    expect(placePopover(rect(-20, 100, 30, 28), { width: 200, height: 100 }, vp).left).toBe(8)
+  })
+
+  it('places a context menu at a point', () => {
+    const p = placePopover(pointRect(300, 200), { width: 200, height: 100 }, vp, 0)
+    expect(p).toMatchObject({ left: 300, top: 200 })
+  })
+})
+
+describe('placeSubmenu', () => {
+  const parent = rect(100, 100, 200, 300)
+  const item = rect(104, 140, 192, 32)
+
+  it('opens beside the parent, 4px off its right edge, aligned with the item', () => {
+    const p = placeSubmenu(parent, item, { width: 180, height: 120 }, vp)
+    expect(p.left).toBe(304)
+    expect(p.top).toBe(135)
+  })
+
+  it('flips to the left side when there is no room on the right', () => {
+    const right = rect(1200, 100, 200, 300)
+    const p = placeSubmenu(right, rect(1204, 140, 192, 32), { width: 180, height: 120 }, vp)
+    expect(p.left).toBe(1200 - 4 - 180)
+    expect(p.left + 180).toBeLessThanOrEqual(1200)
+  })
+
+  it('never overlaps the parent horizontally when either side fits', () => {
+    for (const x of [8, 300, 700, 1000, 1230]) {
+      const par = rect(x, 100, 200, 300)
+      const p = placeSubmenu(par, rect(x + 4, 140, 192, 32), { width: 180, height: 120 }, vp)
+      const overlaps = p.left < par.right && p.left + 180 > par.left
+      expect(overlaps).toBe(false)
+    }
+  })
+
+  it('moves up to stay inside the viewport', () => {
+    const p = placeSubmenu(parent, rect(104, 860, 192, 32), { width: 180, height: 200 }, vp)
+    expect(p.top).toBe(900 - 8 - 200)
+  })
+})
+
+describe('placeBeside', () => {
+  it('opens right of the trigger, centred on it, so the rows below stay visible', () => {
+    const p = placeBeside(rect(477, 256, 127, 28), { width: 495, height: 42 }, vp)
+    expect(p).toMatchObject({ left: 612, top: 249, side: 'right' })
+  })
+
+  it('keeps a tall box inside the viewport', () => {
+    const p = placeBeside(rect(477, 800, 127, 28), { width: 250, height: 278 }, vp)
+    expect(p.top).toBe(900 - 8 - 278)
+  })
+
+  it('falls back to below when the right has no room', () => {
+    const p = placeBeside(rect(1200, 256, 127, 28), { width: 495, height: 42 }, vp)
+    expect(p).toMatchObject({ top: 288, side: 'below' })
+  })
+})

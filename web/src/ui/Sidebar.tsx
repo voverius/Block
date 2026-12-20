@@ -1,12 +1,35 @@
-import { useMemo, useState, type CSSProperties, type DragEvent } from 'react'
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type DragEvent,
+  type ReactNode,
+} from 'react'
+import {
+  Book,
+  Briefcase,
+  Camera,
+  Code,
+  Dumbbell,
+  Flag,
+  Heart,
+  House,
+  Music,
+  Plane,
+  Rocket,
+  ShoppingCart,
+  Star,
+  Wrench,
+} from 'lucide-react'
 import {
   buildContainerTree,
   canCreate,
   containerContents,
   containerKind,
-  containerLabel,
+  containerPath,
   liveContainerIds,
-  moveTargets,
   openCounts,
   planMove,
   type ContainerNode,
@@ -16,9 +39,11 @@ import { store } from '../data/store'
 import { makeActions } from '../data/actions'
 import { usePersisted, useContainers, useItems } from '../app'
 import type { Container } from '../lib/types'
-import { ContextMenu, Picker, type MenuItem } from './ContextMenu'
-import { Modal } from './Modal'
-import { Caret, ChevronDown, Ellipsis, Folder, ListChecks, PanelLeftClose, Plus } from './icons'
+import { ContextMenu, type MenuItem } from './ContextMenu'
+import { pillColors } from './controls/contrast'
+import { ConfirmDialog } from './controls'
+import { isTouch } from '../lib/touch'
+import { Caret, Ellipsis, Folder, ListChecks, PanelLeftClose, Plus } from './icons'
 
 interface Props {
   selected: string | null
@@ -28,14 +53,18 @@ interface Props {
 
 /** Space badge: a rounded colour tile with the space's initial. */
 export function SpaceAvatar({ space, size = 20 }: { space: Container; size?: number }) {
+  // The letter keeps 4.5:1 on any space colour (dark text on light colours).
+  const tile = pillColors(space.color ?? '#6b7280')
   return (
     <span
       className="avatar"
       style={{
-        background: space.color ?? '#6b7280',
+        background: tile.fill,
+        color: tile.text,
         width: size,
         height: size,
-        fontSize: size * 0.6,
+        // The type scale's sizes only: 12px on the 20px tile, 11px on smaller ones.
+        fontSize: size >= 20 ? 'var(--fs-secondary)' : 'var(--fs-caption)',
       }}
       aria-hidden
     >
@@ -44,21 +73,68 @@ export function SpaceAvatar({ space, size = 20 }: { space: Container; size?: num
   )
 }
 
-const PALETTE = [
-  '#12a594',
-  '#6347ea',
-  '#ffc53d',
-  '#e5484d',
-  '#3e63dd',
-  '#f76b15',
-  '#30a46c',
-  '#d6409f',
+/** Location colours: swatches with names (tooltips and screen readers), never hex codes. */
+export const SWATCHES: [string, string][] = [
+  ['Purple', '#7c4dff'],
+  ['Lavender', '#7b68ee'],
+  ['Blue', '#3e63dd'],
+  ['Cyan', '#00a2c7'],
+  ['Teal', '#12a594'],
+  ['Green', '#2ecd6f'],
+  ['Yellow', '#f9d900'],
+  ['Amber', '#fcb410'],
+  ['Red', '#e5484d'],
+  ['Pink', '#d6409f'],
+  ['Taupe', '#aa8d80'],
+  ['Brown', '#a18072'],
 ]
+const PALETTE = SWATCHES.map(([, hex]) => hex)
+
+/** Icons a list or folder can take instead of its default one, by stored name. */
+const ICONS: [string, string, (p: { size: number; style?: CSSProperties }) => ReactNode][] = [
+  ['star', 'Star', (p) => <Star {...p} />],
+  ['heart', 'Heart', (p) => <Heart {...p} />],
+  ['rocket', 'Rocket', (p) => <Rocket {...p} />],
+  ['briefcase', 'Briefcase', (p) => <Briefcase {...p} />],
+  ['book', 'Book', (p) => <Book {...p} />],
+  ['code', 'Code', (p) => <Code {...p} />],
+  ['dumbbell', 'Dumbbell', (p) => <Dumbbell {...p} />],
+  ['house', 'House', (p) => <House {...p} />],
+  ['music', 'Music', (p) => <Music {...p} />],
+  ['camera', 'Camera', (p) => <Camera {...p} />],
+  ['plane', 'Plane', (p) => <Plane {...p} />],
+  ['cart', 'Cart', (p) => <ShoppingCart {...p} />],
+  ['wrench', 'Wrench', (p) => <Wrench {...p} />],
+  ['flag', 'Flag', (p) => <Flag {...p} />],
+  ['folder', 'Folder', (p) => <Folder {...p} />],
+  ['list', 'List', (p) => <ListChecks {...p} />],
+]
+
+/** The icon of a list or folder: its chosen one, else the default for its kind. */
+export function LocationIcon({
+  c,
+  kind,
+  color,
+  size = 16,
+}: {
+  c: Container
+  kind: 'folder' | 'list'
+  color?: string | null
+  size?: number
+}) {
+  const style = { color: color ?? undefined }
+  const chosen = ICONS.find(([k]) => k === c.icon)
+  if (chosen) return <span className="row-ico">{chosen[2]({ size, style })}</span>
+  return kind === 'folder' ? (
+    <Folder size={size} className="row-ico" style={style} />
+  ) : (
+    <ListChecks size={size} className="row-ico" style={style} />
+  )
+}
 const actions = makeActions(store)
 
 type Adding = { parentId: string | null; kind: 'space' | 'folder' | 'list' }
 type Menu = { id: string; x: number; y: number } | { id: null; x: number; y: number; add: string }
-type Move = { id: string; x: number; y: number }
 type Drop = { id: string; place: DropPlace } | null
 
 type Deleting = { id: string; name: string; folders: number; lists: number; tasks: number }
@@ -80,7 +156,6 @@ export function Sidebar({ selected, onSelect, onCollapse }: Props) {
   const items = useItems()
   const [expanded, setExpanded] = usePersisted<string[]>('block.expanded', [])
   const [menu, setMenu] = useState<Menu | null>(null)
-  const [moving, setMoving] = useState<Move | null>(null)
   const [renaming, setRenaming] = useState<string | null>(null)
   const [adding, setAdding] = useState<Adding | null>(null)
   const [dragId, setDragId] = useState<string | null>(null)
@@ -88,6 +163,25 @@ export function Sidebar({ selected, onSelect, onCollapse }: Props) {
   const [deleting, setDeleting] = useState<Deleting | null>(null)
 
   const tree = useMemo(() => buildContainerTree(containers), [containers])
+  // A location opened from elsewhere (search, a breadcrumb) is revealed and scrolled to, once.
+  const revealed = useRef<string | null>(null)
+  const navRef = useRef<HTMLElement>(null)
+  useEffect(() => {
+    if (!selected || revealed.current === selected) return
+    const path = containerPath(containers, selected)
+    if (!path.length) return
+    revealed.current = selected
+    const missing = path.slice(0, -1).filter((id) => !expanded.includes(id))
+    if (missing.length) setExpanded([...expanded, ...missing])
+    // After the expanded branches render; not cancelled by the re-run that expanding causes.
+    setTimeout(
+      () =>
+        navRef.current
+          ?.querySelector('.tree:not(.favs) .row.active')
+          ?.scrollIntoView({ block: 'nearest' }),
+      50,
+    )
+  }, [selected, containers, expanded, setExpanded])
   const counts = useMemo(() => openCounts(items), [items])
   const live = useMemo(() => {
     const ok = liveContainerIds(containers)
@@ -138,39 +232,51 @@ export function Sidebar({ selected, onSelect, onCollapse }: Props) {
     } else setDeleting({ id: c.id, name: c.name, ...contents })
   }
 
+  /** The colour a list shows without its own: its space's. */
+  const spaceColor = (c: Container) => live.find((x) => x.id === spaceIdOf(c))?.color ?? null
+
   const menuItems = (c: Container): MenuItem[] => {
     const hasKids = live.some((x) => x.parent_id === c.id)
     const isSpace = c.parent_id === null
     const kind = containerKind(c, hasKids)
-    return [
-      { label: 'Rename', onClick: () => setRenaming(c.id) },
-      ...(canCreate(kind, 'list')
-        ? [{ label: 'Create list', onClick: () => startAdd({ parentId: c.id, kind: 'list' }) }]
-        : []),
-      ...(canCreate(kind, 'folder')
-        ? [{ label: 'Create folder', onClick: () => startAdd({ parentId: c.id, kind: 'folder' }) }]
-        : []),
-      {
-        label: 'Color & Icon',
-        children: PALETTE.map((p) => ({
-          label: p,
-          dot: p,
-          onClick: () => void actions.recolor(c.id, p),
-        })),
-      },
+    const current = (c.color ?? (isSpace ? null : spaceColor(c)))?.toLowerCase() ?? null
+    // An imported colour outside the swatches still shows, marked, so the current one is seen.
+    const own: [string, string][] =
+      current && !PALETTE.includes(current) ? [['Current colour', current]] : []
+    // Swatches, then (for lists and folders) icons; CSS lays the submenu out as grids.
+    const look: MenuItem[] = [
+      ...[...own, ...SWATCHES].map(([name, hex]) => ({
+        label: name,
+        dot: hex,
+        check: current === hex,
+        onClick: () => void actions.recolor(c.id, hex),
+      })),
       ...(isSpace
         ? []
-        : [
-            {
-              label: 'Move to…',
-              onClick: () => setMoving({ id: c.id, x: menu?.x ?? 0, y: menu?.y ?? 0 }),
-            },
-          ]),
-      { label: 'Duplicate', onClick: () => void actions.duplicateContainer(c.id) },
+        : ICONS.map(([key, name, draw]) => ({
+            label: `${name} icon`,
+            icon: draw({ size: 16 }),
+            check: (c.icon ?? (kind === 'folder' ? 'folder' : 'list')) === key,
+            onClick: () => void actions.setIcon(c.id, key),
+          }))),
+    ]
+    return [
+      { label: 'Rename', onClick: () => setRenaming(c.id) },
+      { label: 'Colour & icon', children: look },
+      ...(canCreate(kind, 'list')
+        ? [{ label: 'New list', onClick: () => startAdd({ parentId: c.id, kind: 'list' }) }]
+        : []),
+      ...(canCreate(kind, 'folder')
+        ? [{ label: 'New folder', onClick: () => startAdd({ parentId: c.id, kind: 'folder' }) }]
+        : []),
       {
-        label: c.archived ? 'Unarchive' : 'Archive',
+        label: c.favorite ? 'Remove from favourites' : 'Add to favourites',
+        onClick: () => void actions.setFavorite(c.id, !c.favorite),
+      },
+      {
+        label: 'Archive',
         sep: true,
-        onClick: () => void actions.setArchived(c.id, !c.archived),
+        onClick: () => void actions.setArchived(c.id, true),
       },
       {
         label: hasKids ? 'Delete with contents' : 'Delete',
@@ -239,11 +345,12 @@ export function Sidebar({ selected, onSelect, onCollapse }: Props) {
       </li>
     )
 
-  const renderRow = (c: Container, kids: number, depth: number) => {
+  /** A tree row; a favourite's copy neither expands nor drags (the tree below does). */
+  const renderRow = (c: Container, kids: number, depth: number, fav = false) => {
     const kind = containerKind(c, kids > 0)
     const open = expanded.includes(c.id)
     const count = counts.get(c.id)
-    const canOpen = kids > 0
+    const canOpen = kids > 0 && !fav
     const space = kind === 'space' ? c : live.find((x) => x.id === spaceIdOf(c))
     const cls =
       `row${selected === c.id ? ' active' : ''}${c.archived ? ' archived' : ''}` +
@@ -253,20 +360,18 @@ export function Sidebar({ selected, onSelect, onCollapse }: Props) {
     const icon =
       kind === 'space' ? (
         <SpaceAvatar space={c} />
-      ) : kind === 'folder' ? (
-        <Folder size={16} className="row-ico" />
       ) : (
-        <ListChecks
-          size={16}
-          className="row-ico"
-          style={{ color: c.color ?? space?.color ?? undefined }}
+        <LocationIcon
+          c={c}
+          kind={kind}
+          color={kind === 'list' ? (c.color ?? space?.color) : c.color}
         />
       )
     return (
       <div
         className={cls}
         style={{ '--depth': depth } as CSSProperties}
-        draggable={renaming !== c.id}
+        draggable={!fav && renaming !== c.id}
         onDragStart={(e) => {
           setDragId(c.id)
           e.dataTransfer.effectAllowed = 'move'
@@ -290,13 +395,14 @@ export function Sidebar({ selected, onSelect, onCollapse }: Props) {
               className="caret"
               onClick={() => setOpen(c.id, !open)}
               aria-label={open ? `Collapse ${c.name}` : `Expand ${c.name}`}
+              title={open ? `Collapse ${c.name}` : `Expand ${c.name}`}
               aria-expanded={open}
             >
               <Caret open={open} />
             </button>
           )}
         </span>
-        {renaming === c.id ? (
+        {renaming === c.id && !fav ? (
           <input
             className="rename"
             autoFocus
@@ -325,6 +431,7 @@ export function Sidebar({ selected, onSelect, onCollapse }: Props) {
           <button
             className="icon-btn"
             aria-label={`Actions for ${c.name}`}
+            title={`Actions for ${c.name}`}
             onClick={(e) => {
               const r = e.currentTarget.getBoundingClientRect()
               setMenu({ id: c.id, x: r.left, y: r.bottom + 2 })
@@ -336,6 +443,7 @@ export function Sidebar({ selected, onSelect, onCollapse }: Props) {
             <button
               className="icon-btn"
               aria-label={`Add inside ${c.name}`}
+              title={`Add inside ${c.name}`}
               onClick={(e) => {
                 const r = e.currentTarget.getBoundingClientRect()
                 setMenu({ id: null, x: r.left, y: r.bottom + 2, add: c.id })
@@ -354,6 +462,16 @@ export function Sidebar({ selected, onSelect, onCollapse }: Props) {
     while (cur?.parent_id) cur = live.find((x) => x.id === cur!.parent_id)
     return cur?.id
   }
+  const favorites = useMemo(() => {
+    const shown = new Set<string>()
+    const walk = (ns: ContainerNode[]) =>
+      ns.forEach((n) => {
+        shown.add(n.container.id)
+        walk(n.children)
+      })
+    walk(tree)
+    return live.filter((c) => c.favorite && shown.has(c.id))
+  }, [live, tree])
 
   const renderNode = (n: ContainerNode, depth: number) => {
     const c = n.container
@@ -380,10 +498,9 @@ export function Sidebar({ selected, onSelect, onCollapse }: Props) {
         live.some((x) => x.parent_id === addTarget.id),
       )
     : 'space'
-  const moveOptions = moving ? moveTargets(containers, moving.id) : []
 
   return (
-    <nav className="sidebar" aria-label="Folders">
+    <nav className="sidebar" aria-label="Folders" ref={navRef}>
       <header className="side-head">
         <h2>Folders</h2>
         <span className="side-tools">
@@ -398,44 +515,32 @@ export function Sidebar({ selected, onSelect, onCollapse }: Props) {
             </button>
           )}
         </span>
-        <span className="split-add">
-          <button
-            aria-label="New space"
-            title="New space"
-            onClick={() => startAdd({ parentId: null, kind: 'space' })}
-          >
-            <Plus size={16} />
-          </button>
-          <button
-            aria-label="Create"
-            title="Create"
-            onClick={(e) => {
-              const r = e.currentTarget.getBoundingClientRect()
-              const first = tree[0]?.container
-              if (first) setMenu({ id: null, x: r.left - 120, y: r.bottom + 4, add: first.id })
-            }}
-          >
-            <ChevronDown size={14} />
-          </button>
-        </span>
+        <button
+          className="icon-btn side-add"
+          aria-label="New space"
+          title="New space"
+          onClick={() => startAdd({ parentId: null, kind: 'space' })}
+        >
+          <Plus size={16} />
+        </button>
       </header>
       <div className="side-scroll">
+        {favorites.length > 0 && (
+          <>
+            <h3 className="side-sub">Favorites</h3>
+            <ul className="tree favs">
+              {favorites.map((c) => (
+                <li key={`fav-${c.id}`}>
+                  {renderRow(c, live.some((x) => x.parent_id === c.id) ? 1 : 0, 0, true)}
+                </li>
+              ))}
+            </ul>
+            <h3 className="side-sub">Spaces</h3>
+          </>
+        )}
         <ul className="tree">
           {tree.map((n) => renderNode(n, 0))}
           {addRow(null, 0)}
-          {!adding && (
-            <li>
-              <button
-                className="row new-space"
-                onClick={() => startAdd({ parentId: null, kind: 'space' })}
-              >
-                <span className="row-lead">
-                  <Plus size={16} />
-                </span>
-                <span className="name">New Space</span>
-              </button>
-            </li>
-          )}
         </ul>
       </div>
       {menu && menuTarget && (
@@ -465,43 +570,18 @@ export function Sidebar({ selected, onSelect, onCollapse }: Props) {
         />
       )}
       {deleting && (
-        <Modal title="Delete" onClose={() => setDeleting(null)}>
-          <div className="form">
-            <h2>Delete {deleting.name}?</h2>
-            <p>
-              This also deletes {describeContents(deleting)}. You can undo it right after with
-              Ctrl+Z.
-            </p>
-            <div className="rec-row">
-              <button type="button" className="btn" onClick={() => setDeleting(null)}>
-                Cancel
-              </button>
-              <span className="spacer" />
-              <button
-                type="button"
-                className="btn primary"
-                autoFocus
-                onClick={() => {
-                  void actions.deleteContainer(deleting.id)
-                  setDeleting(null)
-                }}
-              >
-                Delete
-              </button>
-            </div>
-          </div>
-        </Modal>
-      )}
-      {moving && (
-        <Picker<Container>
-          x={moving.x}
-          y={moving.y}
-          title="Move to"
-          options={moveOptions}
-          label={(c) => containerLabel(live, c.id)}
-          dot={(c) => c.color ?? undefined}
-          onClose={() => setMoving(null)}
-          onPick={(c) => void actions.moveContainer(moving.id, c.id, 'inside')}
+        <ConfirmDialog
+          title={`Delete ${deleting.name}?`}
+          message={`This also deletes ${describeContents(deleting)}. You can undo it right after${
+            isTouch() ? '' : ' with Ctrl+Z'
+          }.`}
+          confirmLabel="Delete"
+          danger
+          onConfirm={() => {
+            void actions.deleteContainer(deleting.id)
+            setDeleting(null)
+          }}
+          onCancel={() => setDeleting(null)}
         />
       )}
     </nav>

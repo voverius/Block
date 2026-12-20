@@ -9,14 +9,13 @@ import { rowsForPath } from '../lib/status'
 import { containerKind, containerPath, descendantIds, liveContainerIds } from '../lib/tree'
 import type { Item } from '../lib/types'
 import { parseView, pickView, viewsOf, type ParsedView } from '../lib/views'
-import { BoardView } from './BoardView'
 import { ListView } from './ListView'
 import { ViewTabs } from './ViewTabs'
 import { defaultRaw, localViewKey } from './viewSettings'
 
 const actions = makeActions(store)
 
-/** What a list or board view shows: the tasks of its location and the location's statuses. */
+/** What a list view shows: the tasks of its location and the location's statuses. */
 export interface ViewProps {
   view: ParsedView
   rows: Item[]
@@ -30,6 +29,13 @@ export interface ViewProps {
   scope: string[]
   statusRows: ReturnType<typeof rowsForPath>
   onOpen: (id: string) => void
+  /** Adds a list view to the location (offered in the view options when no tabs show). */
+  onAddView?: () => void
+  /**
+   * Saves a default view (a location without saved views) as a real, synced view with these
+   * settings; absent where the location cannot hold views.
+   */
+  onMaterialize?: (settings: unknown) => Promise<void>
 }
 
 /** Settings of a location without imported views: a status list like ClickUp's default. */
@@ -45,7 +51,7 @@ const fallback = (selected: string | null): ParsedView =>
     },
   })
 
-/** A location opens its views as tabs (the last one kept); without saved views, a List. */
+/** A location opens its list views as tabs (the last one kept); without saved views, a List. */
 export function LocationView({
   selected,
   onOpen,
@@ -111,6 +117,56 @@ export function LocationView({
         : [],
     [containers, selected],
   )
+  const pick = (id: string) => {
+    remember(id)
+    onViewChange?.(id, false)
+  }
+  /** The settings a view starts from: the open one's, or the device's default list settings. */
+  const settingsOf = async (id: string): Promise<unknown> => {
+    if (!id.startsWith('default.')) return (await db.views.get(id))?.settings ?? {}
+    return readStored(localViewKey(id), defaultRaw(view))
+  }
+  /**
+   * Saves the default list as a real view (synced, so phone and desktop agree), with `settings`
+   * or the device's; returns its id.
+   */
+  const materialize = async (settings?: unknown): Promise<string | null> => {
+    if (current || !kind) return current?.id ?? null
+    const v = await actions.createView({
+      kind,
+      locationId: selected,
+      name: 'List',
+      type: 'list',
+      settings: settings ?? (await settingsOf(view.id)),
+      position: 0,
+    })
+    remember(v.id)
+    return v.id
+  }
+  const tabs = current ? list : [{ id: view.id, name: 'List', type: 'list' }]
+  const addView = async () => {
+    if (!kind) return
+    await materialize()
+    const n = tabs.length
+    const v = await actions.createView({
+      kind,
+      locationId: selected,
+      name: `List ${n + 1}`,
+      type: 'list',
+      settings: {
+        grouping: { field: 'status', dir: 1, collapsed: [] },
+        settings: { show_subtasks: 2, show_closed_subtasks: true },
+        // A new view starts with the dates and time tracked; Fields adds more.
+        columns: ['startDate', 'dueDate', 'timeLogged'].map((field) => ({
+          field,
+          hidden: false,
+          width: 0,
+          calc: null,
+        })),
+      },
+    })
+    pick(v.id)
+  }
   const props: ViewProps = {
     view,
     rows,
@@ -121,52 +177,20 @@ export function LocationView({
     scope: scopeIds,
     statusRows,
     onOpen,
+    onAddView: kind && tabs.length < 2 ? () => void addView() : undefined,
+    onMaterialize: kind
+      ? async (settings) => {
+          await materialize(settings)
+        }
+      : undefined,
   }
-
-  const pick = (id: string) => {
-    remember(id)
-    onViewChange?.(id, false)
-  }
-  /** The settings a view starts from: the open one's, or the device's default list settings. */
-  const settingsOf = async (id: string): Promise<unknown> => {
-    if (!id.startsWith('default.')) return (await db.views.get(id))?.settings ?? {}
-    return readStored(localViewKey(id), defaultRaw(view))
-  }
-  /** Saves the default list as a real view, so it stays beside a new one; returns its id. */
-  const materialize = async (): Promise<string | null> => {
-    if (current || !kind) return current?.id ?? null
-    const v = await actions.createView({
-      kind,
-      locationId: selected,
-      name: 'List',
-      type: 'list',
-      settings: await settingsOf(view.id),
-      position: 0,
-    })
-    return v.id
-  }
-  const tabs = current ? list : [{ id: view.id, name: 'List', type: 'list' }]
-  const tabBar = kind && (
+  // Tabs show only when there is a choice of views (screens §4).
+  const tabBar = kind && tabs.length > 1 && (
     <ViewTabs
       views={tabs}
       current={current?.id ?? view.id}
       onPick={pick}
-      onAdd={async (type) => {
-        await materialize()
-        const n = tabs.filter((v) => v.type === type).length
-        const label = type === 'board' ? 'Board' : 'List'
-        const v = await actions.createView({
-          kind,
-          locationId: selected,
-          name: n ? `${label} ${n + 1}` : label,
-          type,
-          settings: {
-            grouping: { field: 'status', dir: 1, collapsed: [] },
-            settings: { show_subtasks: 2, show_closed_subtasks: true },
-          },
-        })
-        pick(v.id)
-      }}
+      onAdd={() => void addView()}
       onRename={async (id, name) => {
         const real = id.startsWith('default.') ? await materialize() : id
         if (real) await actions.renameView(real, name)
@@ -179,12 +203,11 @@ export function LocationView({
           kind,
           locationId: selected,
           name: `${src.name} copy`,
-          type: src.type === 'board' ? 'board' : 'list',
+          type: 'list',
           settings: src.settings,
         })
         pick(v.id)
       }}
-      onDefault={(id) => void actions.setDefaultView(id)}
       onDelete={async (id) => {
         await actions.deleteView(id)
         if (id === current?.id) {
@@ -198,11 +221,7 @@ export function LocationView({
   return (
     <div className="location-view">
       {tabBar}
-      {view.type === 'board' ? (
-        <BoardView key={view.id} {...props} />
-      ) : (
-        <ListView key={view.id} {...props} />
-      )}
+      <ListView key={view.id} {...props} />
     </div>
   )
 }

@@ -38,10 +38,14 @@ describe('colors', () => {
       const b = blockColors(c)
       expect(contrast(b.fill, b.text)).toBeGreaterThanOrEqual(4.5)
       expect(contrast(b.hover, b.text)).toBeGreaterThanOrEqual(4.5)
-      expect(contrast(mix(b.fill, '#000000', 0.25), mix(b.text, '#000000', 0.25))).toBeGreaterThan(
-        4.5,
-      )
+      expect(contrast(b.past.fill, b.past.text)).toBeGreaterThanOrEqual(4.5)
+      expect(contrast(b.past.hover, b.past.text)).toBeGreaterThanOrEqual(4.5)
     }
+  })
+  it('matches the design-system past fills (WH, Gym, AI)', () => {
+    expect(blockColors('#12a594').past.fill).toBe('#41584b')
+    expect(blockColors('#FCB410').past.fill).toBe('#605a3a')
+    expect(blockColors('#7b68ee').past.fill).toBe('#534d66')
   })
   it('accepts short hex and falls back for missing colours', () => {
     expect(blockColors('#fff').fill).toBe(blockColors('#6b7280').fill)

@@ -12,6 +12,11 @@ describe('syncAlert', () => {
     expect(syncAlert({ state: 'error', pending: 0 })).toEqual({ text: 'Sync failed', kind: 'bad' })
     expect(syncAlert({ state: 'synced', pending: 3 })).toEqual({ text: '3 pending', kind: 'wait' })
   })
+  it('keeps queued changes quiet for the first ten seconds', () => {
+    expect(syncAlert({ state: 'idle', pending: 3, pendingFor: 2_000 })).toBeNull()
+    expect(syncAlert({ state: 'idle', pending: 3, pendingFor: 10_000 })?.text).toBe('3 pending')
+    expect(syncAlert({ state: 'offline', pending: 3, pendingFor: 0 })?.text).toBe('Offline')
+  })
 })
 
 import { shownState } from './syncAlert'

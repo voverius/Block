@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import {
   closingStatusName,
   mapStatus,
@@ -11,7 +11,8 @@ import {
   type StatusRow,
 } from '../lib/status'
 import type { Status } from '../lib/types'
-import { Popover } from './Popover'
+import { Popover, statusPillColors } from './controls'
+import { useIsMobile } from '../app'
 import { matches } from '../lib/match'
 import { Check, ChevronRight, StatusIcon } from './icons'
 
@@ -51,6 +52,9 @@ export function StatusPicker({
   dot,
 }: Props) {
   const [q, setQ] = useState('')
+  // Phones: the complete check lives in the status menu, so the pill keeps its full label.
+  const phone = useIsMobile()
+  const anchor = useRef<HTMLSpanElement>(null)
   const name = shownName ?? statusLabel(status)
   const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase()
   const groups = statusGroups(rows)
@@ -58,6 +62,7 @@ export function StatusPicker({
   const pickName = (n: string) => onChange(mapStatus(n, typeOf(n) ?? null), n)
   const next = nextStatusName(rows, name)
   const color = own ?? palette?.[status] ?? statusPillColor(status)
+  const pill = statusPillColors(status, color)
   const close = () => {
     onOpenChange(false)
     setQ('')
@@ -92,7 +97,7 @@ export function StatusPicker({
     </div>
   )
   return (
-    <span className="status-picker">
+    <span className="status-picker" ref={anchor}>
       {dot ? (
         <button
           type="button"
@@ -105,7 +110,10 @@ export function StatusPicker({
           <StatusIcon status={status} color={color} size={14} />
         </button>
       ) : (
-        <span className="pill" style={{ background: color, ['--pill' as string]: color }}>
+        <span
+          className="pill"
+          style={{ background: pill.fill, color: pill.text, ['--pill' as string]: pill.fill }}
+        >
           <button
             type="button"
             className="pill-main"
@@ -129,11 +137,12 @@ export function StatusPicker({
           )}
         </span>
       )}
-      {!compact && !dot && (
+      {!compact && !dot && !phone && (
         <button
           type="button"
           className="btn icon complete-btn"
           aria-label={status === 'complete' ? 'Reopen task' : 'Mark complete'}
+          title={status === 'complete' ? 'Reopen task' : 'Mark complete'}
           aria-pressed={status === 'complete'}
           onClick={() =>
             pickName(status === 'complete' ? openingStatusName(rows) : closingStatusName(rows))
@@ -143,9 +152,16 @@ export function StatusPicker({
         </button>
       )}
       {open && (
-        <Popover label="Choose status" onClose={close} className="status-pop">
+        <Popover
+          label="Choose status"
+          title="Status"
+          anchor={anchor}
+          onClose={close}
+          className="status-pop"
+        >
           <input
             autoFocus
+            className="ui-input"
             aria-label="Search statuses"
             placeholder="Search…"
             value={q}
@@ -158,6 +174,19 @@ export function StatusPicker({
               }
             }}
           />
+          {phone && !compact && !dot && (
+            <button
+              type="button"
+              className="pop-row status-complete-row"
+              onClick={() => {
+                pickName(status === 'complete' ? openingStatusName(rows) : closingStatusName(rows))
+                close()
+              }}
+            >
+              <Check size={16} />
+              {status === 'complete' ? 'Reopen task' : 'Mark complete'}
+            </button>
+          )}
           <div role="listbox" aria-label="Statuses">
             {shown.map((g) => group(g.title, g.rows))}
           </div>

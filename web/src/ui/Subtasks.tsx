@@ -1,4 +1,6 @@
 import { useMemo, useRef, useState } from 'react'
+import { useLiveQuery } from 'dexie-react-hooks'
+import { db } from '../data/db'
 import { store } from '../data/store'
 import { makeActions } from '../data/actions'
 import { usePersisted, useStatusColors } from '../app'
@@ -7,12 +9,13 @@ import { toggleIn } from '../lib/persist'
 import { isClosed, type StatusRow } from '../lib/status'
 import { statusNameOf } from '../lib/views'
 import { subtaskPosition, subtaskProgress } from '../lib/subtasks'
-import { toggleTaskTimer } from '../lib/timerShortcuts'
+import { formatDuration } from '../lib/format'
+import { trackedWithSubtasks } from '../lib/timer'
 import type { TimeFormat } from '../lib/settings'
 import type { Item } from '../lib/types'
 import { AddLine } from './AddLine'
 import { StatusPicker } from './StatusPicker'
-import { Calendar, Caret, Play, Plus } from './icons'
+import { Caret, Plus } from './icons'
 import { DatePicker } from './DatePicker'
 import { DragGhost, usePointerDrag } from './pointerDrag'
 
@@ -33,8 +36,9 @@ interface Props {
 }
 
 /**
- * ClickUp's Subtasks section: "Subtasks" with the open count and a progress bar, one row per
- * subtask (status circle, name, dates) nested under its parent, and an inline add row.
+ * The task modal's Subtasks section: "Subtasks", "2 of 5 done" and a progress bar, one row per
+ * subtask (status icon, name, short date, tracked time) nested under its parent, and an inline
+ * add row.
  */
 export function Subtasks({
   parent,
@@ -48,6 +52,11 @@ export function Subtasks({
   onStatus,
 }: Props) {
   const statusColors = useStatusColors()
+  const entries = useLiveQuery(() => db.time_entries.toArray(), [], [])
+  const tracked = (id: string) => {
+    const t = trackedWithSubtasks(entries, all, id, now)
+    return t.own + t.subtasks
+  }
   // Collapsed subtask rows, kept for every task panel (subtask ids are unique).
   const [collapsedIds, setCollapsedIds] = usePersisted<string[]>('block.subtasks.collapsed', [])
   const collapsed = useMemo(() => new Set(collapsedIds), [collapsedIds])
@@ -157,14 +166,6 @@ export function Subtasks({
                   >
                     <Plus size={14} />
                   </button>
-                  <button
-                    className="sb-act"
-                    aria-label={`Start or stop timer on ${s.name}`}
-                    title="Start or stop timer"
-                    onClick={() => void toggleTaskTimer(s.id)}
-                  >
-                    <Play size={9} fill="currentColor" />
-                  </button>
                 </span>
                 <span className="sb-due" title={when || undefined}>
                   <DatePicker
@@ -180,7 +181,9 @@ export function Subtasks({
                           {formatChip(s.due_at, now)}
                         </span>
                       ) : (
-                        <Calendar size={14} className="muted" />
+                        <span className="tp-dash" title="Set a due date">
+                          –
+                        </span>
                       )
                     }
                     open={datePick === s.id}
@@ -193,6 +196,9 @@ export function Subtasks({
                       )
                     }
                   />
+                </span>
+                <span className="sb-tracked">
+                  {tracked(s.id) > 0 ? formatDuration(tracked(s.id)) : ''}
                 </span>
               </div>
               {addUnder === s.id && (
@@ -214,12 +220,12 @@ export function Subtasks({
   const p = subtaskProgress(shown, parent.id, isClosed)
   return (
     <section className="tp-section" aria-label="Subtasks">
-      <div className="tp-section-head">
-        <h3>Subtasks</h3>
+      <div className="tp-h-row">
+        <h3 className="tp-h">Subtasks</h3>
         {p.total > 0 && (
           <>
-            <span className="tp-count" aria-label="Open subtasks">
-              {p.open} open
+            <span className="tp-count">
+              {p.done} of {p.total} done
             </span>
             <span
               className="sb-bar"
@@ -231,9 +237,6 @@ export function Subtasks({
             >
               <span style={{ width: `${(p.done / p.total) * 100}%` }} />
             </span>
-            <span className="tp-count">
-              {p.done}/{p.total}
-            </span>
           </>
         )}
       </div>
@@ -243,20 +246,15 @@ export function Subtasks({
         </ul>
       )}
       <DragGhost drag={dragging} />
-      {adding ? (
-        <AddLine
-          label="Subtask name"
-          button="Add"
-          autoFocus
-          icon={<Plus size={14} />}
-          onDone={() => onAddingChange(false)}
-          onAdd={add(parent)}
-        />
-      ) : (
-        <button className="tp-add" onClick={() => onAddingChange(true)}>
-          <Plus size={14} /> Add subtask
-        </button>
-      )}
+      <AddLine
+        key={String(adding)}
+        label="Add subtask"
+        button="Add"
+        autoFocus={adding}
+        icon={<Plus size={14} />}
+        onDone={() => onAddingChange(false)}
+        onAdd={add(parent)}
+      />
     </section>
   )
 }

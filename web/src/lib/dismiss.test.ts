@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import { shouldDismissOnScroll, swallowNextClick, wheelOverFixedLayerCloses } from './dismiss'
+import {
+  inLayer,
+  shouldDismissOnScroll,
+  swallowNextClick,
+  wheelOverFixedLayerCloses,
+} from './dismiss'
 
 describe('dismiss on scroll', () => {
   const inside = {}
@@ -9,6 +14,17 @@ describe('dismiss on scroll', () => {
   })
   it('stays open when the layer itself scrolls', () => {
     expect(shouldDismissOnScroll(layer, inside)).toBe(false)
+  })
+  it('stays open when another floating layer scrolls (a list opened from inside it)', () => {
+    const other = { closest: (sel: string) => (sel === '[data-layer]' ? {} : null) }
+    expect(shouldDismissOnScroll(layer, other)).toBe(false)
+  })
+  it('stays open when a scroller that does not hold its trigger moves (the page behind)', () => {
+    const trigger = {}
+    const elsewhere = { contains: (n: unknown) => n !== trigger }
+    expect(shouldDismissOnScroll(layer, elsewhere, trigger)).toBe(false)
+    const holder = { contains: (n: unknown) => n === trigger }
+    expect(shouldDismissOnScroll(layer, holder, trigger)).toBe(true)
   })
   it('ignores events when no layer is mounted', () => {
     expect(shouldDismissOnScroll(null, {})).toBe(false)
@@ -47,5 +63,18 @@ describe('closing press swallows its click', () => {
     const { win, reached } = setup(() => true)
     win.dispatchEvent(click())
     expect(reached()).toBe(1)
+  })
+})
+
+describe('inLayer', () => {
+  const el = (match: string | null) => ({
+    closest: (sel: string) => (match && sel.split(', ').includes(match) ? {} : null),
+  })
+  it('keeps clicks inside legacy and shared-control layers', () => {
+    expect(inLayer(el('.pop'))).toBe(true)
+    expect(inLayer(el('.cm'))).toBe(true)
+    expect(inLayer(el('[data-layer]'))).toBe(true)
+    expect(inLayer(el(null))).toBe(false)
+    expect(inLayer(null)).toBe(false)
   })
 })

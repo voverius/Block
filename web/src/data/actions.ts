@@ -95,8 +95,9 @@ export function makeActions(store: Store, undo: Undo = undoStack) {
   }
 
   async function deleteItem(id: string) {
+    const name = (await db.items.get(id))?.name
     await store.remove('items', id)
-    undo.push('Deleted task', async () => {
+    undo.push(name ? `Deleted “${name}”` : 'Deleted task', async () => {
       await store.update('items', id, { deleted_at: null })
     })
   }
@@ -364,12 +365,12 @@ export function makeActions(store: Store, undo: Undo = undoStack) {
     })
   }
 
-  /** Adds a list or board view to a location, after its other views; returns the view. */
+  /** Adds a list view to a location, after its other views; returns the view. */
   async function createView(p: {
     kind: View['location_kind']
     locationId: string | null
     name: string
-    type: 'list' | 'board'
+    type: 'list'
     settings: unknown
     position?: number
   }): Promise<View> {
@@ -508,6 +509,24 @@ export function makeActions(store: Store, undo: Undo = undoStack) {
     })
   }
 
+  /** Area B: the icon of a list or folder (null restores the default one). */
+  async function setIcon(id: string, icon: string | null) {
+    const old = await db.containers.get(id)
+    if (!old) return
+    await store.update('containers', id, { icon })
+    undo.push('Changed icon', async () => {
+      await store.update('containers', id, { icon: old.icon ?? null })
+    })
+  }
+
+  /** Area B: adds a location to Favorites or removes it. */
+  async function setFavorite(id: string, on: boolean) {
+    await store.update('containers', id, { favorite: on ? 1 : 0 })
+    undo.push(on ? 'Added to favourites' : 'Removed from favourites', async () => {
+      await store.update('containers', id, { favorite: on ? 0 : 1 })
+    })
+  }
+
   async function setArchived(id: string, archived: boolean) {
     await store.update('containers', id, { archived: archived ? 1 : 0 })
     undo.push(archived ? 'Archived' : 'Unarchived', async () => {
@@ -531,18 +550,34 @@ export function makeActions(store: Store, undo: Undo = undoStack) {
     return true
   }
 
+  /**
+   * Deletes a container, its descendants and their live tasks as one local write, with one undo
+   * step that puts every row back as it was (tasks deleted earlier stay deleted). Time entries
+   * and recurrences are not touched, so they come back with their tasks.
+   */
   async function deleteContainer(id: string) {
     const all = await live()
-    const ids = [id, ...descendantIds(all, id)]
-    const set = new Set(ids)
-    const items = (await db.items.toArray()).filter(
-      (i) => i.deleted_at === null && set.has(i.container_id),
-    )
-    for (const c of ids) await store.remove('containers', c)
-    for (const i of items) await store.remove('items', i.id)
-    undo.push('Deleted', async () => {
-      for (const c of ids) await store.update('containers', c, { deleted_at: null })
-      for (const i of items) await store.update('items', i.id, { deleted_at: null })
+    const ids = new Set([id, ...descendantIds(all, id)])
+    const containers = all.filter((c) => ids.has(c.id))
+    const items = (
+      await db.items
+        .where('container_id')
+        .anyOf([...ids])
+        .toArray()
+    ).filter((i) => i.deleted_at === null)
+    const t = store.now()
+    const gone = { deleted_at: t, updated_at: t }
+    await store.putAll({
+      containers: containers.map((c) => ({ ...c, ...gone })),
+      items: items.map((i) => ({ ...i, ...gone })),
+    })
+    const name = all.find((c) => c.id === id)?.name
+    undo.push(name ? `Deleted “${name}”` : 'Deleted', async () => {
+      const back = store.now()
+      await store.putAll({
+        containers: containers.map((c) => ({ ...c, updated_at: back })),
+        items: items.map((i) => ({ ...i, updated_at: back })),
+      })
     })
   }
 
@@ -662,6 +697,8 @@ export function makeActions(store: Store, undo: Undo = undoStack) {
     createChild,
     renameContainer,
     recolor,
+    setIcon,
+    setFavorite,
     setArchived,
     moveContainer,
     deleteContainer,

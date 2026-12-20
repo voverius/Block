@@ -7,11 +7,11 @@ import {
   type PointerEvent,
   type ReactNode,
 } from 'react'
-import { createPortal } from 'react-dom'
 import { GripVertical } from 'lucide-react'
 import { useContainers, useEntries, useNow, usePersisted, useStatusColors } from '../app'
 import { store } from '../data/store'
 import { formatDuration, formatMoney } from '../lib/format'
+import { formulaFormat } from '../lib/fields'
 import { useSettings } from '../data/settings'
 import { dateText, type DateFormat } from '../lib/settings'
 import {
@@ -23,7 +23,7 @@ import {
   toBool,
   toNumber,
 } from '../lib/fields'
-import { isComplete, kindOf } from '../lib/listFilter'
+import { activeCount } from '../lib/listFilter'
 import {
   dropStatus,
   endPosition,
@@ -35,6 +35,8 @@ import {
   type Zone,
 } from '../lib/listDnd'
 import { toggleIn } from '../lib/persist'
+import { pillColors } from './controls/contrast'
+import { ColumnResizeHandle, Menu } from './controls'
 import { isClosed, mapStatus, statusPillColor } from '../lib/status'
 import { runningEntries } from '../lib/timer'
 import { containerKind } from '../lib/tree'
@@ -42,7 +44,7 @@ import type { FieldDef, Item } from '../lib/types'
 import { undoStack } from '../lib/undo'
 import {
   moveColumn,
-  placeColumn,
+  orderColumns,
   setColumn,
   setFilters,
   setGrouping,
@@ -54,11 +56,13 @@ import {
   breakdown,
   buildGroups,
   calcLabel,
+  calcUnit,
   calculate,
   groupChoices,
   isCollapsed,
   isRolled,
   locationStatuses,
+  rowValue,
   sortChoices,
   statusNameOf,
   type Col,
@@ -74,26 +78,28 @@ import { DragGhost, usePointerDrag } from './pointerDrag'
 import {
   Anchored,
   BulkBar,
+  calcItems,
   CellEditor,
   ColumnMenu,
   CustomizePopover,
+  FieldsPanel,
   FilterBuilder,
   FilterChips,
-  GroupByPopover,
-  SortPopover,
+  refOf,
+  SortPanel,
   StatusMenu,
   TimePopover,
   type ViewOptions,
 } from './ListControls'
+import { FieldManager } from './FieldManager'
 import { useViewSettings } from './viewSettings'
 import { makeActions } from '../data/actions'
-import { Popover } from './Popover'
 import type { ViewProps } from './LocationView'
 import {
-  Calendar,
   ArrowDown,
   ArrowUp,
   Caret,
+  ChevronDown,
   CircleCheck,
   Columns3,
   Ellipsis,
@@ -113,10 +119,15 @@ import {
   X,
 } from './icons'
 
-/** The Name column takes the room the other columns leave, but never less than this. */
-const NAME_MIN = 200
-/** The Name width when the columns overflow anyway and the table scrolls. */
-const NAME_ROOMY = 340
+/** Name absorbs the room the other columns leave, between these widths (design-system 7). */
+const NAME_MIN = 240
+const NAME_MAX = 480
+/** How long a finger rests on a row before its actions open. */
+const HOLD_MS = 450
+/** Horizontal cell padding, 12px each side. */
+const PAD = 24
+/** The narrowest any column gets, before padding. */
+const COL_FLOOR = 56
 
 /** The width of `text` in the page font at `font` (weight and size), for fitting columns. */
 let measure: CanvasRenderingContext2D | null = null
@@ -126,7 +137,7 @@ function textWidth(text: string, font: string): number {
   measure.font = `${font} ${getComputedStyle(document.body).fontFamily}`
   return measure.measureText(text).width
 }
-const INDENT = 22
+const INDENT = 20
 /** Left padding of a top-level row: the drag grip and the select box sit in this gutter. */
 const BASE = 32
 
@@ -136,15 +147,57 @@ const isNumeric = (c: Col) =>
   c.kind === 'number' ||
   ['number', 'currency', 'formula'].includes(c.def?.type ?? '')
 
+/** Cell alignment (design-system 6): numbers right, pills, checkboxes and ratings centred. */
+const alignOf = (c: Col): string =>
+  isNumeric(c)
+    ? ' num'
+    : ['drop_down', 'labels', 'checkbox', 'rating', 'emoji'].includes(c.def?.type ?? '')
+      ? ' mid'
+      : ''
+
 const currencyOf = (def: FieldDef | undefined) => {
   const t = (def?.config as { currency_type?: unknown } | null)?.currency_type
   return typeof t === 'string' ? t : 'EUR'
 }
 
-/** A number as a cell shows it: money without cents, other numbers with grouping. */
+/**
+ * A number as a cell shows it: money without cents, formulas in their format (Currency,
+ * Duration in hours, Percent), other numbers with grouping.
+ */
 function formatNumber(n: number, def: FieldDef | undefined): string {
   if (def?.type === 'currency') return formatMoney(Math.round(n * 100), currencyOf(def))
+  if (def?.type === 'formula') {
+    const f = formulaFormat(def)
+    if (f === 'currency') return formatMoney(Math.round(n * 100), currencyOf(def))
+    if (f === 'duration') return formatDuration(n * 3_600_000, true)
+    if (f === 'percent') return `${Math.round(n)}%`
+  }
   return n.toLocaleString('en-US', { maximumFractionDigits: 2 })
+}
+
+/** The rounding a cell applies to a number, so footers add what the rows show. */
+function roundingOf(c: Col): ((n: number) => number) | undefined {
+  const def = c.def
+  if (!def || c.kind !== 'field') return undefined
+  const money =
+    def.type === 'currency' || (def.type === 'formula' && formulaFormat(def) === 'currency')
+  if (money || (def.type === 'formula' && formulaFormat(def) === 'percent')) return Math.round
+  if (def.type === 'number' || def.type === 'formula') {
+    return formulaFormat(def) === 'duration' && def.type === 'formula'
+      ? undefined
+      : (n: number) => Math.round(n * 100) / 100
+  }
+  return undefined
+}
+
+/** A dropdown or label option as a pill: centred, the column wide, text at 4.5:1. */
+function OptionPill({ name, color }: { name: string; color: string | null | undefined }) {
+  const c = pillColors(color ?? '#3a3a3a')
+  return (
+    <span className="lv-pill" style={{ background: c.fill, color: c.text }} title={name}>
+      {name}
+    </span>
+  )
 }
 
 /** A custom field value in a table cell, ClickUp style. */
@@ -157,40 +210,31 @@ function FieldCell({
   value: unknown
   dateFormat: DateFormat
 }) {
-  if (value === null || value === undefined || value === '') return <span className="empty">–</span>
+  if (value === null || value === undefined || value === '')
+    return <span className="lv-none">–</span>
   switch (def.type) {
     case 'labels': {
       const sel = new Set(Array.isArray(value) ? value.map(String) : [])
       const opts = labelOptions(def).filter((o) => sel.has(o.id))
+      if (!opts.length) return <span className="lv-none">–</span>
       return (
-        <span className="cell-chips">
+        <span className="lv-pills">
           {opts.map((o) => (
-            <span
-              key={o.id}
-              className="chip label"
-              style={o.color ? { background: o.color } : undefined}
-            >
-              {o.label}
-            </span>
+            <OptionPill key={o.id} name={o.label} color={o.color} />
           ))}
         </span>
       )
     }
     case 'drop_down': {
       const o = dropDownSelection(def, value)
-      return o ? (
-        <span className="chip label wide" style={o.color ? { background: o.color } : undefined}>
-          {o.name}
-        </span>
-      ) : (
-        <span className="empty">–</span>
-      )
+      return o ? <OptionPill name={o.name} color={o.color} /> : <span className="lv-none">–</span>
     }
     case 'checkbox':
       return <input type="checkbox" checked={toBool(value)} readOnly aria-label={def.name} />
     case 'rating':
     case 'emoji': {
       const n = toNumber(value) ?? 0
+      if (n <= 0) return <span className="lv-none">–</span>
       return (
         <span className="cell-rating">{emojiGlyph(def).repeat(Math.min(n, ratingMax(def)))}</span>
       )
@@ -203,7 +247,11 @@ function FieldCell({
     }
     case 'date': {
       const n = toNumber(value)
-      return <span>{n === null ? '–' : dateText(n, dateFormat)}</span>
+      return n === null ? (
+        <span className="lv-none">–</span>
+      ) : (
+        <span>{dateText(n, dateFormat)}</span>
+      )
     }
     default:
       return (
@@ -231,6 +279,8 @@ export function ListView({
   scope,
   statusRows,
   onOpen,
+  onAddView,
+  onMaterialize,
 }: ViewProps) {
   const statusColors = useStatusColors()
   const cfg = useSettings()
@@ -247,6 +297,7 @@ export function ListView({
     entries,
     now,
     scope,
+    onMaterialize,
   )
 
   // Display state kept on this device: collapsed groups and expanded subtask trees.
@@ -257,13 +308,19 @@ export function ListView({
   const [groupOpen, setGroupOpen] = useState(false)
   const [filterOpen, setFilterOpen] = useState(false)
   const [custOpen, setCustOpen] = useState(false)
-  // The open column menu, portalled to the page so it floats above sticky cells and the timer.
-  const [colMenu, setColMenu] = useState<{ field: string; rect: DOMRect } | null>(null)
+  const [managing, setManaging] = useState(false)
+  const groupRef = useRef<HTMLButtonElement>(null)
+  const filterRef = useRef<HTMLButtonElement>(null)
+  const sortRef = useRef<HTMLButtonElement>(null)
+  const fieldsRef = useRef<HTMLButtonElement>(null)
+  const custRef = useRef<HTMLButtonElement>(null)
+  // The open column menu and the footer cell whose Calculate menu is open.
+  const [colMenu, setColMenu] = useState<{ field: string; el: HTMLElement } | null>(null)
+  const [calcMenu, setCalcMenu] = useState<{ field: string; el: HTMLElement } | null>(null)
   const menuClosed = useRef({ field: '', at: 0 })
   const [search, setSearch] = useState('')
   const [searching, setSearching] = useState(false)
   const [colsOpen, setColsOpen] = useState(false)
-  const [colQuery, setColQuery] = useState('')
   const [adding, setAdding] = useState<string | null>(null)
   const [name, setName] = useState('')
   const { pending, apply, clear, set: setPending } = usePending()
@@ -302,8 +359,22 @@ export function ListView({
   }, [])
   const [reparent, setReparent] = useState<{ id: string; x: number; y: number } | null>(null)
   // A header being dragged to another place, and a column being resized (live width).
-  const [colDrag, setColDrag] = useState<{ field: string; before: string | null } | null>(null)
   const [resize, setResize] = useState<{ field: string; width: number } | null>(null)
+  // A touch hold in progress (the row shows pressed) and when the last one opened the menu.
+  const [pressing, setPressing] = useState<string | null>(null)
+  const hold = useRef<{ x: number; y: number; timer: number } | null>(null)
+  const heldAt = useRef(0)
+  const endHold = () => {
+    if (hold.current) clearTimeout(hold.current.timer)
+    hold.current = null
+    setPressing(null)
+  }
+  useEffect(
+    () => () => {
+      if (hold.current) clearTimeout(hold.current.timer)
+    },
+    [],
+  )
   useEffect(() => {
     if (!picked.length) return
     const onKey = (e: KeyboardEvent) => {
@@ -318,7 +389,7 @@ export function ListView({
   const separate = saved.showSubtasks === 3
 
   const filters = effective.filters.fields
-  const activeFilters = filters.filter((f) => isComplete(f, kindOf(f.field, data))).length
+  const activeFilters = activeCount(filters, data)
 
   const groups = useMemo(
     () =>
@@ -337,19 +408,12 @@ export function ListView({
 
   const sortFields = sortChoices(chooser)
   const sortDir = (f: string) => effective.sorting.find((x) => x.field === f)?.dir ?? 0
+  /** The header arrow marks the primary rule only. */
+  const primaryDir = (f: string) =>
+    effective.sorting[0]?.field === f ? effective.sorting[0].dir : 0
   const sorted = effective.sorting.length > 0
-  /** A header sort replaces the field's rule in place, or leads; 0 removes it. */
-  const sortBy = (f: string, dir: number) => {
-    const rest = effective.sorting.filter((x) => x.field !== f)
-    const at = effective.sorting.findIndex((x) => x.field === f)
-    const next = !dir
-      ? rest
-      : at < 0
-        ? [{ field: f, dir }, ...rest]
-        : effective.sorting.map((x) => (x.field === f ? { field: f, dir } : x))
-    save(setSorting(raw, next))
-  }
-  const labelOf = (f: string) => sortFields.find((x) => x.field === f)?.label ?? f
+  /** A header sort replaces the rules with that one rule (screens §4); 0 clears the sort. */
+  const sortBy = (f: string, dir: number) => save(setSorting(raw, dir ? [{ field: f, dir }] : []))
 
   /** Colour and glyph of a ClickUp status name inside this location. */
   const statusInfo = (n: string | null, fallback: Item | null) => {
@@ -371,7 +435,7 @@ export function ListView({
     if (!treeOpen(i)) toggleTree(i)
   }
   const toggleGroup = (g: Group) => setTouched({ ...touched, [g.key]: !isCollapsed(g, touched) })
-  const cols = columns.length + 2
+  const cols = columns.length + 1
   const groupOptions = groupChoices(chooser)
   const groupLabel =
     groupOptions.find((g) => g.field === effective.grouping.field)?.label ??
@@ -519,8 +583,7 @@ export function ListView({
               : c.field === 'dateClosed'
                 ? i.closed_at
                 : i.done_at
-    const shown =
-      ms === null ? <Calendar size={14} className="lv-ghost" /> : dateText(ms, cfg.dateFormat)
+    const shown = ms === null ? <span className="lv-none">–</span> : dateText(ms, cfg.dateFormat)
     if (c.field !== 'startDate' && c.field !== 'dueDate') return shown
     const which = c.field === 'startDate' ? 'start_at' : 'due_at'
     const overdue = which === 'due_at' && ms !== null && ms < now && !isClosed(i.status)
@@ -573,16 +636,20 @@ export function ListView({
               title={on ? 'Stop timer' : 'Start timer'}
               onClick={() => void (on ? store.stopTimer() : store.startTimer(i.id))}
             >
-              {on ? <Square size={8} fill="currentColor" /> : <Play size={8} fill="currentColor" />}
+              {on ? (
+                <Square size={12} fill="currentColor" />
+              ) : (
+                <Play size={12} fill="currentColor" />
+              )}
             </button>
             <span className="lv-anchor">
               <button
-                className={`lv-tracktext${t ? '' : ' lv-ghost-t'}`}
-                aria-label={`Time tracked on ${i.name}`}
+                className={`lv-tracktext${t ? '' : ' lv-none'}`}
+                aria-label={`Time tracked on ${i.name}: ${t ? formatDuration(t) : 'none'}`}
                 title={split || undefined}
                 onClick={(e) => setEdit(e, i.id, c.field)}
               >
-                {t ? formatDuration(t) : 'Add time'}
+                {t ? formatDuration(t) : '–'}
               </button>
               {editing(i, c.field) &&
                 anchor(
@@ -604,7 +671,10 @@ export function ListView({
           <span className="lv-anchor">
             <button
               className="lv-badge lv-cellbtn"
-              style={{ background: info.color }}
+              style={{
+                background: pillColors(info.color).fill,
+                color: pillColors(info.color).text,
+              }}
               aria-label={`Status of ${i.name}: ${n}`}
               onClick={(e) => setEdit(e, i.id, 'status')}
             >
@@ -628,11 +698,19 @@ export function ListView({
         if (isRolled(c.field, data)) {
           const { own, total: t } = breakdown(i, c.field, data)
           const f = (n: number) => formatNumber(n, def)
+          // A parent's value is the formula on all its time, which can differ from adding
+          // its subtasks' own rounded values; the tooltip says so.
+          const ms = data.treeTracked?.get(i.id) ?? 0
+          const kids = (data.kids?.get(i.id)?.length ?? 0) > 0
           return (
             <span
               className="num"
               title={
-                t !== own ? `Own ${f(own)} · Subtasks ${f(t - own)} · Total ${f(t)}` : undefined
+                kids
+                  ? `Own ${f(own)} · Subtasks ${f(t - own)} · Total ${f(t)}. ` +
+                    `Worked out on all ${formatDuration(ms)} tracked, so it can differ ` +
+                    `from adding the subtask rows.`
+                  : undefined
               }
             >
               {f(t)}
@@ -677,7 +755,26 @@ export function ListView({
     }
   }
 
-  const rowMenu = (i: Item, x: number, y: number) =>
+  /** The row before and after a task among its shown siblings (same group and parent). */
+  const neighbours = (id: string): { prev?: Item; next?: Item } => {
+    const find = (nodes: RowNode[]): { prev?: Item; next?: Item } | null => {
+      const at = nodes.findIndex((n) => n.item.id === id)
+      if (at >= 0) return { prev: nodes[at - 1]?.item, next: nodes[at + 1]?.item }
+      for (const n of nodes) {
+        const r = find(n.children)
+        if (r) return r
+      }
+      return null
+    }
+    for (const g of groups) {
+      const r = find(g.roots)
+      if (r) return r
+    }
+    return {}
+  }
+  const rowMenu = (i: Item, x: number, y: number) => {
+    const { prev, next } = sorted ? {} : neighbours(i.id)
+    const on = runningIds.has(i.id)
     itemMenu.open(i, x, y, [
       {
         label: 'Add subtask',
@@ -690,11 +787,36 @@ export function ListView({
         onClick: () => setReparent({ id: i.id, x, y }),
       },
       {
+        label: on ? 'Stop timer' : 'Start timer',
+        icon: on ? <Square size={14} /> : <Play size={14} />,
+        onClick: () => void (on ? store.stopTimer() : store.startTimer(i.id)),
+      },
+      // Manual order only: with a sort the rows follow it.
+      ...(prev
+        ? [
+            {
+              label: 'Move up',
+              icon: <ArrowUp size={14} />,
+              onClick: () => void move(i.id, { kind: 'row', id: prev.id, zone: 'before' }, null),
+            },
+          ]
+        : []),
+      ...(next
+        ? [
+            {
+              label: 'Move down',
+              icon: <ArrowDown size={14} />,
+              onClick: () => void move(i.id, { kind: 'row', id: next.id, zone: 'after' }, null),
+            },
+          ]
+        : []),
+      {
         label: picked.includes(i.id) ? 'Deselect' : 'Select',
         icon: <SquareCheck size={14} />,
         onClick: () => setPicked(toggleIn(picked, i.id)),
       },
     ])
+  }
 
   /** Rows in the order shown, for shift-click ranges. */
   const visibleIds = (): string[] => {
@@ -754,7 +876,7 @@ export function ListView({
           </button>
         </form>
       </td>
-      <td colSpan={columns.length + 1} />
+      <td colSpan={columns.length} />
     </tr>
   )
 
@@ -764,7 +886,12 @@ export function ListView({
     const status = nameOf(i)
     const info = statusInfo(status, i)
     const parent = i.parent_item_id ? byId.get(i.parent_item_id) : undefined
-    const showParent = parent && depth === 0 && (separate || effective.showParentNames)
+    // A parent of the same name (a series) adds nothing, so its hint is left out.
+    const showParent =
+      parent &&
+      depth === 0 &&
+      (separate || effective.showParentNames) &&
+      parent.name.trim().toLowerCase() !== i.name.trim().toLowerCase()
     const where = effective.showTaskLocations ? names.get(i.container_id) : null
     const mark = over && 'id' in over && over.id === i.id ? ` drop-${over.zone}` : ''
     const indent = BASE + depth * INDENT
@@ -774,12 +901,19 @@ export function ListView({
         key={i.id}
         className={
           `lv-row${active === i.id ? ' act' : ''}${drag === i.id ? ' dragging' : ''}${mark}` +
-          `${isPicked ? ' picked' : ''}`
+          `${isPicked ? ' picked' : ''}${pressing === i.id ? ' pressing' : ''}`
         }
         style={{ '--ind': `${indent}px`, '--depth': depth } as CSSProperties}
         data-dnd-row={i.id}
         data-dnd-group={g.key}
-        {...source(i.id, i.name)}
+        {...pressSource(i)}
+        onClickCapture={(e) => {
+          // The release that ends a long press is not a tap on the row or its name.
+          if (Date.now() - heldAt.current < 1000) {
+            e.preventDefault()
+            e.stopPropagation()
+          }
+        }}
         onClick={(e) => {
           setActive(i.id)
           // While rows are selected, a tap on the row (not on a control) toggles it.
@@ -787,25 +921,24 @@ export function ListView({
           if (picked.length && !t.closest('button, input, a, .pop')) pick(i, e.shiftKey)
         }}
         onContextMenu={(e) => {
-          // Right click with a mouse; on touch screens a long press drags the row instead.
+          // Right click with a mouse; a touch hold opens the same menu through pressSource.
           e.preventDefault()
+          if (Date.now() - heldAt.current < 1500) return
           setActive(i.id)
           rowMenu(i, e.clientX, e.clientY)
         }}
       >
         <td className="lv-name" style={{ paddingLeft: indent }}>
-          <span
-            className="lv-grip"
-            role="button"
-            aria-label={`Drag ${i.name}`}
-            title={
-              sorted
-                ? 'Drag the row to another group or onto a task; clear the sort to reorder'
-                : 'Drag the row to reorder; drop onto a task to make it a subtask'
-            }
-          >
-            <GripVertical size={14} />
-          </span>
+          {!sorted && (
+            <span
+              className="lv-grip"
+              role="button"
+              aria-label={`Drag ${i.name}`}
+              title="Drag to reorder; drop onto a task to make it a subtask"
+            >
+              <GripVertical size={14} />
+            </span>
+          )}
           <input
             type="checkbox"
             className="lv-pick"
@@ -822,10 +955,13 @@ export function ListView({
               <button
                 className="lv-caret"
                 aria-label={open ? 'Collapse subtasks' : 'Expand subtasks'}
+                title={open ? 'Collapse subtasks' : 'Expand subtasks'}
                 aria-expanded={open}
                 onClick={() => toggleTree(i.id)}
               >
                 <Caret open={open} size={9} />
+                {/* Phones show the child count on the toggle itself. */}
+                <span className="lv-caret-n">{n.count}</span>
               </button>
             ) : (
               <span className="lv-caret-pad" />
@@ -861,7 +997,7 @@ export function ListView({
             )}
             {where && <span className="lv-where">{where}</span>}
             {n.count > 0 && (
-              <span className="lv-subcount" title={`${n.count} subtasks`}>
+              <span className="lv-subcount" title={`${n.count} subtask${n.count === 1 ? '' : 's'}`}>
                 <SubtaskIcon size={11} />
                 {n.count}
               </span>
@@ -877,6 +1013,7 @@ export function ListView({
             <button
               className="lv-more"
               aria-label={`Actions for ${i.name}`}
+              title={`Actions for ${i.name}`}
               onClick={(e) => {
                 const r = e.currentTarget.getBoundingClientRect()
                 rowMenu(i, r.left, r.bottom)
@@ -887,11 +1024,10 @@ export function ListView({
           </span>
         </td>
         {columns.map((c) => (
-          <td key={c.field} className={`lv-cell lv-${c.kind}${isNumeric(c) ? ' num' : ''}`}>
+          <td key={c.field} className={`lv-cell lv-${c.kind}${alignOf(c)}`}>
             {cell(c, i)}
           </td>
         ))}
-        <td className="lv-fill" />
       </tr>,
       ...(open ? n.children.flatMap((c) => row(c, depth + 1, g)) : []),
       // The inline subtask row sits after the subtasks, where the new one will appear.
@@ -900,7 +1036,9 @@ export function ListView({
   }
 
   const calcText = (c: Col, v: number, op: string): string => {
-    if (op.startsWith('count')) return v.toLocaleString('en-US')
+    const unit = calcUnit(op)
+    if (unit === 'percent') return `${Math.round(v)}%`
+    if (unit === 'count') return v.toLocaleString('en-US')
     if (c.kind === 'duration') return formatDuration(v, true)
     if (c.kind === 'date' || c.def?.type === 'date') {
       return op === 'range' ? `${Math.round(v / 86_400_000)} days` : dateText(v, cfg.dateFormat)
@@ -908,31 +1046,50 @@ export function ListView({
     return formatNumber(v, c.def)
   }
 
+  /** The footer text of a column in a group: label and value, or null without one. */
+  const footOf = (c: Col, g: Group): { label: string; value: string } | null => {
+    if (!c.calc) return null
+    const v = calculate(
+      c.calc,
+      c,
+      g.roots.map((r) => r.item),
+      data,
+      roundingOf(c),
+    )
+    return v === null ? null : { label: calcLabel(c.calc, c.kind), value: calcText(c, v, c.calc) }
+  }
+
   const calcRow = (g: Group): ReactNode => (
     <tr className="lv-calcrow" key={`calc-${g.key}`} data-dnd-group={g.key}>
       <td className="lv-name" />
       {columns.map((c) => {
-        const v = c.calc
-          ? calculate(
-              c.calc,
-              c,
-              g.roots.map((r) => r.item),
-              data,
-            )
-          : null
-        const label = c.calc ? calcLabel(c.calc, c.kind) : ''
+        const foot = footOf(c, g)
         return (
-          <td key={c.field} className={`lv-cell lv-calccell${isNumeric(c) ? ' num' : ''}`}>
-            {c.calc && v !== null && (
-              <span className="lv-calc" title={`${label} ${calcText(c, v, c.calc)}`}>
-                <span className="lv-calc-l">{label}</span>
-                <span className="lv-calc-v">{calcText(c, v, c.calc)}</span>
-              </span>
+          <td key={c.field} className={`lv-cell lv-calccell${alignOf(c)}`}>
+            {foot ? (
+              <button
+                className="lv-calc"
+                title={`${foot.label} ${foot.value}`}
+                aria-label={`${c.label}: ${foot.label} ${foot.value}. Change calculation`}
+                onClick={(e) => setCalcMenu({ field: c.field, el: e.currentTarget })}
+              >
+                <span className="lv-calc-l">{foot.label}</span>
+                <span className="lv-calc-v">{foot.value}</span>
+              </button>
+            ) : (
+              !c.calc && (
+                <button
+                  className="lv-calc-add"
+                  aria-label={`Calculate ${c.label}`}
+                  onClick={(e) => setCalcMenu({ field: c.field, el: e.currentTarget })}
+                >
+                  Calculate <ChevronDown size={12} />
+                </button>
+              )
             )}
           </td>
         )
       })}
-      <td className="lv-fill" />
     </tr>
   )
 
@@ -1059,11 +1216,15 @@ export function ListView({
               className="lv-caret"
               aria-expanded={!folded}
               aria-label={folded ? `Expand ${g.label}` : `Collapse ${g.label}`}
+              title={folded ? `Expand ${g.label}` : `Collapse ${g.label}`}
               onClick={() => toggleGroup(g)}
             >
               <Caret open={!folded} size={9} />
             </button>
-            <span className="lv-badge" style={{ background: bg }}>
+            <span
+              className="lv-badge"
+              style={{ background: pillColors(bg).fill, color: pillColors(bg).text }}
+            >
               {info && <StatusIcon status={info.status} color={info.color} size={12} />}
               {g.label}
             </span>
@@ -1087,6 +1248,7 @@ export function ListView({
               <button
                 className="lv-gadd"
                 aria-label={`Add task to ${g.label}`}
+                title={`Add task to ${g.label}`}
                 onClick={() => startAdd(g)}
               >
                 <Plus size={14} />
@@ -1098,39 +1260,98 @@ export function ListView({
     )
   }
 
-  const width = (w: number): CSSProperties => ({ width: w })
-  // A column is at least wide enough for its header and its footer calculations in full.
-  const fit = (c: Col, compact = false): number => {
-    if (resize?.field === c.field) return resize.width
-    if (c.fixed) return c.width
-    const floor = compact ? Math.min(c.width, 96) : c.width
-    // Header: 10px padding each side, the label and room for the sort arrow.
-    const head = 20 + textWidth(c.label, '500 12px') + 20
-    if (!c.calc) return Math.ceil(Math.max(floor, head))
-    const label = textWidth(calcLabel(c.calc, c.kind), '11px')
-    const value = Math.max(
-      0,
-      ...groups.map((g) => {
-        const v = calculate(
-          c.calc!,
-          c,
-          g.roots.map((r) => r.item),
-          data,
-        )
-        return v === null ? 0 : textWidth(calcText(c, v, c.calc!), '13px')
-      }),
-    )
-    return Math.ceil(Math.max(floor, head, 20 + label + 4 + value + 4))
+  /** Text a body cell shows when it never truncates (dates, numbers, durations, money). */
+  const cellText = (c: Col, i: Item): string | null => {
+    if (c.kind === 'date') {
+      const ms = rowValue(i, c.field, data)
+      return typeof ms === 'number' ? dateText(ms, cfg.dateFormat) : null
+    }
+    if (c.kind === 'duration') {
+      const t = breakdown(i, c.field, data).total
+      return t ? formatDuration(t) : null
+    }
+    if (!isNumeric(c) && c.def?.type !== 'date') return null
+    const v = rowValue(i, c.field, data)
+    if (typeof v !== 'number') return null
+    return c.def?.type === 'date' ? dateText(v, cfg.dateFormat) : formatNumber(v, c.def)
   }
-  const sum = (m: Map<string, number>) => [...m.values()].reduce((a, w) => a + w, 0)
-  const roomy = new Map(columns.map((c) => [c.field, fit(c)]))
-  const tight = new Map(columns.map((c) => [c.field, fit(c, true)]))
-  // Columns shrink toward their content before the table has to scroll.
-  const widths =
-    room >= 768 && sum(roomy) + NAME_MIN > room && sum(tight) + NAME_MIN <= room ? tight : roomy
-  const others = sum(widths)
-  // Phones size Name in CSS; elsewhere it fills the room, or stays roomy when the table scrolls.
-  const total = (room < 768 || others + NAME_MIN <= room ? NAME_MIN : NAME_ROOMY) + others
+  /**
+   * The narrowest a column may be (design-system 7): the header, the widest untruncated value
+   * and the footer's first label letter, an ellipsis and its value, each plus the cell padding.
+   */
+  /**
+   * Widths per column (design-system 7): `min`, the narrowest it may get (header, widest
+   * untruncated value, footer label's first letter and value); `base`, which shows footer labels
+   * in full and is the least a column opens with; `fit`, the double-click auto-fit, which also
+   * fits pills and text.
+   */
+  const sizes = useMemo(() => {
+    const out = new Map<string, { min: number; base: number; fit: number }>()
+    const all: Item[] = []
+    const walk = (n: RowNode) => {
+      all.push(n.item)
+      n.children.forEach(walk)
+    }
+    groups.forEach((g) => g.roots.forEach(walk))
+    // Text sizes from the tokens: phones use larger body and secondary text.
+    const root = getComputedStyle(document.documentElement)
+    const fb = root.getPropertyValue('--fs-body').trim() || '13px'
+    const f2 = root.getPropertyValue('--fs-secondary').trim() || '12px'
+    // Canvas widths can trail the rendered text by a pixel; keep a little room.
+    const tw = (t: string, font: string) => textWidth(t, font) + 2
+    for (const c of columns) {
+      // Header: the label and the 12px sort arrow with its 4px gap.
+      let min = Math.max(COL_FLOOR, tw(c.label, `500 ${f2}`) + 16)
+      let extra = 0
+      for (const i of all) {
+        const t = cellText(c, i)
+        // A duration cell also holds its 16px play button and gap.
+        if (t) min = Math.max(min, tw(t, `500 ${fb}`) + (c.kind === 'duration' ? 20 : 0))
+        const def = c.def
+        if (!def || c.kind !== 'field' || t) continue
+        const raw = data.values.get(`${i.id}|${def.id}`)
+        if (def.type === 'drop_down') {
+          const o = dropDownSelection(def, raw)
+          // A pill: its 4px inner padding each side, in a cell padded 8px instead of 12px.
+          if (o) extra = Math.max(extra, tw(o.name, `500 ${f2}`) + 8 - 8)
+        } else if (def.type === 'labels') {
+          const sel = new Set(Array.isArray(raw) ? raw.map(String) : [])
+          const opts = labelOptions(def).filter((o) => sel.has(o.id))
+          const w = opts.reduce((a, o) => a + tw(o.label, `500 ${f2}`) + 8 + 4, -4 - 8)
+          extra = Math.max(extra, w)
+        } else if (typeof raw === 'string') extra = Math.max(extra, tw(raw, fb))
+      }
+      let base = min
+      for (const g of groups) {
+        const f = footOf(c, g)
+        if (!f) continue
+        min = Math.max(min, tw(`${f.label[0]}…`, f2) + 6 + tw(f.value, fb))
+        base = Math.max(base, tw(f.label, f2) + 6 + tw(f.value, fb))
+      }
+      base = Math.max(base, min)
+      out.set(c.field, {
+        min: Math.ceil(min + PAD),
+        base: Math.ceil(base + PAD),
+        fit: Math.ceil(Math.max(base, extra) + PAD),
+      })
+    }
+    return out
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [groups, columns, data, cfg.dateFormat])
+  const minOf = (c: Col) => sizes.get(c.field)?.min ?? COL_FLOOR + PAD
+  const fitOf = (c: Col) => sizes.get(c.field)?.fit ?? minOf(c)
+  const widthOf = (c: Col) =>
+    resize?.field === c.field
+      ? resize.width
+      : Math.max(c.fixed ? minOf(c) : (sizes.get(c.field)?.base ?? minOf(c)), c.width)
+  const others = columns.reduce((a, c) => a + widthOf(c), 0)
+  // Name takes what is left up to 480px, then the table simply ends; phones keep it sticky at
+  // 140–169px while the other columns scroll.
+  const nameW =
+    room < 768
+      ? Math.round(Math.max(140, Math.min(169, window.innerWidth * 0.45)))
+      : Math.max(NAME_MIN, Math.min(NAME_MAX, room - others))
+  const total = nameW + others
   const narrowed = !!search || filters.length > 0
   const clearFilters = () => {
     setSearch('')
@@ -1142,142 +1363,119 @@ export function ListView({
   }
   const menuCol = colMenu ? columns.find((c) => c.field === colMenu.field) : undefined
   const anyCalc = columns.some((c) => c.calc)
-
-  /** Drags a column edge: the width follows the pointer and is saved on release. */
-  const startResize = (e: PointerEvent, c: Col) => {
-    e.preventDefault()
-    e.stopPropagation()
-    const x0 = e.clientX
-    const w0 = widths.get(c.field) ?? c.width
-    const head = Math.ceil(20 + textWidth(c.label, '500 12px') + 20)
-    let w = w0
-    const onMove = (ev: globalThis.PointerEvent) => {
-      w = Math.max(Math.min(head, 60), Math.round(w0 + ev.clientX - x0))
-      setResize({ field: c.field, width: w })
-    }
-    const onUp = () => {
-      window.removeEventListener('pointermove', onMove)
-      window.removeEventListener('pointerup', onUp)
-      setResize(null)
-      if (w !== w0) save(setColumn(raw, effective.columns, c.field, { width: w, fixed: true }))
-    }
-    window.addEventListener('pointermove', onMove)
-    window.addEventListener('pointerup', onUp)
-  }
-
-  /**
-   * Drags a column header with the mouse: past a few pixels the column follows to the header
-   * under the pointer and lands before it (after the last one at the right end).
-   */
-  const startColDrag = (e: PointerEvent, c: Col) => {
-    if (e.pointerType !== 'mouse' || e.button !== 0) return
-    const x0 = e.clientX
-    let on = false
-    let before: string | null | undefined
-    const onMove = (ev: globalThis.PointerEvent) => {
-      if (!on && Math.abs(ev.clientX - x0) < 6) return
-      on = true
-      const th = document
-        .elementFromPoint(ev.clientX, ev.clientY)
-        ?.closest<HTMLElement>('th[data-col]')
-      if (!th) return
-      const r = th.getBoundingClientRect()
-      const cols = [...th.parentElement!.querySelectorAll<HTMLElement>('th[data-col]')]
-      const next = cols[cols.indexOf(th) + 1]?.dataset.col
-      const f = th.dataset.col ?? ''
-      before = ev.clientX > r.left + r.width / 2 ? (next ?? null) || null : f || null
-      setColDrag({ field: c.field, before })
-    }
-    const onUp = () => {
-      window.removeEventListener('pointermove', onMove)
-      window.removeEventListener('pointerup', onUp)
-      setColDrag(null)
-      if (!on || before === undefined || before === c.field) return
-      // The click that ends the drag must not open the column menu.
-      menuClosed.current = { field: c.field, at: Date.now() }
-      save(placeColumn(raw, effective.columns, c.field, before))
-    }
-    window.addEventListener('pointermove', onMove)
-    window.addEventListener('pointerup', onUp)
-  }
+  const calcCol = calcMenu ? columns.find((c) => c.field === calcMenu.field) : undefined
+  const setCalc = (field: string, op: string | null) =>
+    save(setColumn(raw, effective.columns, field, { calc: op }))
+  const [tableH, setTableH] = useState(0)
 
   const header = (c: Col | null) => {
     const field = c?.field ?? 'name'
     const label = c?.label ?? 'Name'
-    const d = sortDir(field)
+    const d = primaryDir(field)
     return (
-      <span className="lv-anchor lv-th-in">
+      <>
         <button
           className={`lv-th${d ? ' sorted' : ''}`}
           aria-label={`${label} column options`}
+          aria-haspopup="menu"
           aria-expanded={colMenu?.field === field}
-          onPointerDown={(e) => c && startColDrag(e, c)}
           onClick={(e) => {
-            // A click on the open column's header closes its menu (outside mousedown) only.
+            // A click on the open column's header only closes its menu.
             const m = menuClosed.current
             if (m.field === field && Date.now() - m.at < 400) return
-            setColMenu({ field, rect: e.currentTarget.getBoundingClientRect() })
+            setColMenu({ field, el: e.currentTarget })
           }}
         >
           <span className="lv-th-l">{label}</span>
-          <span className={`lv-th-sort${d ? ' on' : ''}`} aria-hidden>
-            {d === 1 ? (
-              <ArrowUp size={12} />
-            ) : d === -1 ? (
-              <ArrowDown size={12} />
-            ) : (
-              <ArrowUpDown size={12} />
-            )}
-          </span>
+          {d !== 0 && (
+            <span className="lv-th-sort on" aria-hidden>
+              {d === 1 ? <ArrowUp size={12} /> : <ArrowDown size={12} />}
+            </span>
+          )}
         </button>
         {c && (
-          <span
-            className="lv-resize"
-            role="separator"
-            aria-orientation="vertical"
-            aria-label={`Resize ${label}`}
-            onPointerDown={(e) => startResize(e, c)}
+          <ColumnResizeHandle
+            label={`Resize ${label}`}
+            width={widthOf(c)}
+            min={minOf(c)}
+            max={800}
+            lineHeight={tableH}
+            onResize={(w) => {
+              if (!resize) setTableH(scrollRef.current?.querySelector('table')?.offsetHeight ?? 0)
+              setResize({ field: c.field, width: w })
+            }}
+            onCommit={(w) => {
+              setResize(null)
+              save(setColumn(raw, effective.columns, c.field, { width: w, fixed: true }))
+            }}
+            onAutoFit={() =>
+              save(setColumn(raw, effective.columns, c.field, { width: fitOf(c), fixed: true }))
+            }
           />
         )}
-        {colMenu?.field === field &&
-          createPortal(
-            <span
-              className="lv-pick-anchor"
-              style={{
-                left: colMenu.rect.left,
-                top: colMenu.rect.top,
-                width: colMenu.rect.width,
-                height: colMenu.rect.height,
-              }}
-            >
-              <ColumnMenu
-                col={c && menuCol ? menuCol : null}
-                label={label}
-                sortDir={d}
-                onSort={(dir) => sortBy(field, dir)}
-                onCalc={(op) => save(setColumn(raw, effective.columns, field, { calc: op }))}
-                onHide={() => save(setColumn(raw, effective.columns, field, { hidden: true }))}
-                onMove={(to) => save(moveColumn(raw, effective.columns, field, to))}
-                onRename={
-                  field.startsWith('cf:') && data.defs.has(field.slice(3))
-                    ? (name) => void actions.renameField(field.slice(3), name)
-                    : undefined
-                }
-                onClose={() => {
-                  menuClosed.current = { field, at: Date.now() }
-                  setColMenu(null)
-                }}
-              />
-            </span>,
-            document.body,
-          )}
-      </span>
+      </>
     )
   }
+  const closeColMenu = () => {
+    if (colMenu) menuClosed.current = { field: colMenu.field, at: Date.now() }
+    setColMenu(null)
+  }
 
-  const shownCols = chooser.filter(
-    (c) => !colQuery.trim() || c.label.toLowerCase().includes(colQuery.trim().toLowerCase()),
-  )
+  /**
+   * Touch: holding a row still for 450ms opens its actions (the phone's only route to them);
+   * moving first (a scroll) cancels. Touch never drags rows (design-system 17), so a hold
+   * always means the menu. The mouse drags from the grip as before.
+   */
+  const pressSource = (i: Item) => ({
+    onPointerDown: (e: PointerEvent) => {
+      if (e.pointerType === 'mouse') return dragSource(i).onPointerDown?.(e)
+      if ((e.target as Element).closest('input, textarea, [contenteditable="true"]')) return
+      endHold()
+      const { clientX: x, clientY: y } = e
+      setPressing(i.id)
+      hold.current = {
+        x,
+        y,
+        timer: window.setTimeout(() => {
+          hold.current = null
+          setPressing(null)
+          heldAt.current = Date.now()
+          navigator.vibrate?.(10)
+          // The finger lifts over the new sheet: the click of that release must reach nothing
+          // (not the row, not a menu entry under the finger), however long the hold lasted.
+          const stop = (ev: Event) => {
+            ev.preventDefault()
+            ev.stopPropagation()
+          }
+          const lifted = () => {
+            heldAt.current = Date.now()
+            setTimeout(() => window.removeEventListener('click', stop, true), 400)
+          }
+          window.addEventListener('click', stop, true)
+          window.addEventListener('pointerup', lifted, { capture: true, once: true })
+          setActive(i.id)
+          rowMenu(i, x, y)
+        }, HOLD_MS),
+      }
+    },
+    onPointerMove: (e: PointerEvent) => {
+      const h = hold.current
+      if (h && Math.hypot(e.clientX - h.x, e.clientY - h.y) > 10) endHold()
+    },
+    onPointerUp: () => endHold(),
+    onPointerCancel: () => endHold(),
+  })
+
+  /** Mouse drags from the grip in manual order only; touch never drags rows (design-system 17). */
+  const dragSource = (i: Item) => {
+    if (sorted) return {}
+    const props = source(i.id, i.name, '.lv-grip')
+    return {
+      onPointerDown: (e: PointerEvent) => {
+        if (e.pointerType === 'mouse') props.onPointerDown(e)
+      },
+    }
+  }
   const options: ViewOptions = {
     showSubtasks: saved.showSubtasks === 3 ? 3 : expandAll ? 2 : 1,
     showClosedSubtasks: effective.showClosedSubtasks,
@@ -1301,26 +1499,53 @@ export function ListView({
       ref={rootRef}
     >
       <div className="lv-toolbar">
-        <span className="lv-anchor">
+        <span className={`lv-chip lv-groupchip${grouped ? ' on' : ''}`}>
           <button
-            className={`lv-chip${grouped ? ' on' : ''}`}
+            ref={groupRef}
+            className="lv-chip-main"
+            aria-haspopup="menu"
             aria-expanded={groupOpen}
-            title="Group by"
+            aria-label={`Group by: ${grouped ? groupLabel : 'None'}`}
             onClick={() => setGroupOpen(!groupOpen)}
           >
             <Layers size={13} /> {grouped ? groupLabel : 'Group'}
-            {grouped && (effective.grouping.dir === -1 ? <ArrowDown size={12} /> : null)}
           </button>
-          {groupOpen && (
-            <GroupByPopover
-              field={effective.grouping.field}
-              dir={effective.grouping.dir}
-              options={groupOptions}
-              onChange={(f, dir) => save(setGrouping(raw, f, dir))}
-              onClose={() => setGroupOpen(false)}
-            />
+          {grouped && (
+            <button
+              className="lv-chip-dir"
+              aria-label={
+                effective.grouping.dir === -1
+                  ? 'Groups in reverse order; show in order'
+                  : 'Groups in order; reverse'
+              }
+              title="Reverse group order"
+              onClick={() =>
+                save(setGrouping(raw, effective.grouping.field, -effective.grouping.dir))
+              }
+            >
+              {effective.grouping.dir === -1 ? <ArrowUp size={12} /> : <ArrowDown size={12} />}
+            </button>
           )}
         </span>
+        {groupOpen && (
+          <Menu
+            anchor={groupRef}
+            label="Group by"
+            onClose={() => setGroupOpen(false)}
+            items={groupOptions.map((o) => ({
+              label: o.label,
+              check: o.field === effective.grouping.field,
+              onClick: () =>
+                save(
+                  setGrouping(
+                    raw,
+                    o.field,
+                    o.field === effective.grouping.field ? effective.grouping.dir : 1,
+                  ),
+                ),
+            }))}
+          />
+        )}
         {!separate && (
           <button
             className={`lv-chip${expandAll ? ' on' : ''}`}
@@ -1330,50 +1555,47 @@ export function ListView({
             <SubtaskIcon size={13} /> {expandAll ? 'Expanded' : 'Collapsed'}
           </button>
         )}
-        <span className="lv-anchor">
-          <button
-            className={`lv-chip${activeFilters ? ' on' : ''}`}
-            aria-expanded={filterOpen}
-            aria-label={activeFilters ? `Filters, ${activeFilters} active` : 'Filters'}
-            onClick={() => setFilterOpen(!filterOpen)}
-          >
-            <Filter size={13} /> Filter
-            {activeFilters > 0 && <span className="lv-count">{activeFilters}</span>}
-          </button>
-          {filterOpen && (
-            <FilterBuilder
-              filters={filters}
-              fields={fields}
-              statusRows={locationStatuses(statusRows)}
-              onChange={(f) => save(setFilters(raw, f))}
-              onClose={() => setFilterOpen(false)}
-            />
-          )}
-        </span>
-        <span className="lv-anchor">
-          <button
-            className={`lv-chip${sorted ? ' on' : ''}`}
-            aria-expanded={sortOpen}
-            aria-label="Sort"
-            onClick={() => setSortOpen(!sortOpen)}
-          >
-            <ArrowUpDown size={13} />
-            {sorted ? labelOf(effective.sorting[0]!.field) : 'Sort'}
-            {sorted &&
-              (effective.sorting[0]!.dir === 1 ? <ArrowUp size={12} /> : <ArrowDown size={12} />)}
-            {effective.sorting.length > 1 && (
-              <span className="lv-count">{effective.sorting.length}</span>
-            )}
-          </button>
-          {sortOpen && (
-            <SortPopover
-              sorting={effective.sorting}
-              options={sortFields}
-              onChange={(next) => save(setSorting(raw, next))}
-              onClose={() => setSortOpen(false)}
-            />
-          )}
-        </span>
+        <button
+          ref={filterRef}
+          className={`lv-chip${activeFilters ? ' on' : ''}`}
+          aria-expanded={filterOpen}
+          aria-label={activeFilters ? `Filter, ${activeFilters} active` : 'Filter'}
+          onClick={() => setFilterOpen(!filterOpen)}
+        >
+          <Filter size={13} /> Filter
+          {activeFilters > 0 && <span className="lv-count">{activeFilters}</span>}
+        </button>
+        {filterOpen && (
+          <FilterBuilder
+            anchor={filterRef}
+            filters={filters}
+            op={effective.filters.op}
+            fields={fields}
+            statusRows={locationStatuses(statusRows)}
+            onChange={(f, op) => save(setFilters(raw, f, op))}
+            onClose={() => setFilterOpen(false)}
+          />
+        )}
+        <button
+          ref={sortRef}
+          className={`lv-chip${sorted ? ' on' : ''}`}
+          aria-expanded={sortOpen}
+          aria-label={sorted ? `Sort, ${effective.sorting.length} rules` : 'Sort'}
+          title={sorted ? 'Clear sort to reorder by hand' : undefined}
+          onClick={() => setSortOpen(!sortOpen)}
+        >
+          <ArrowUpDown size={13} /> Sort
+          {sorted && <span className="lv-count">{effective.sorting.length}</span>}
+        </button>
+        {sortOpen && (
+          <SortPanel
+            anchor={sortRef}
+            sorting={effective.sorting}
+            options={sortFields}
+            onChange={(next) => save(setSorting(raw, next))}
+            onClose={() => setSortOpen(false)}
+          />
+        )}
         <span className="spacer" />
         {searching ? (
           <span className="lv-search">
@@ -1394,6 +1616,7 @@ export function ListView({
             <button
               className="tbtn icon"
               aria-label="Clear search"
+              title="Clear search"
               onClick={() => {
                 setSearch('')
                 setSearching(false)
@@ -1412,81 +1635,68 @@ export function ListView({
             <Search size={16} />
           </button>
         )}
-        <span className="lv-anchor">
-          <button
-            className={`tbtn icon${colsOpen ? ' on' : ''}`}
-            aria-label="Columns"
-            title="Columns"
-            aria-expanded={colsOpen}
-            onClick={() => setColsOpen(!colsOpen)}
-          >
-            <Columns3 size={16} />
-          </button>
-          {colsOpen && (
-            <Popover
-              label="Columns"
-              className="lv-colpop"
-              onClose={() => {
-                setColsOpen(false)
-                setColQuery('')
-              }}
-            >
-              <div className="lv-pop-head">Fields</div>
-              <input
-                className="lv-fval lv-colq"
-                aria-label="Search fields"
-                placeholder="Search fields"
-                value={colQuery}
-                onChange={(e) => setColQuery(e.target.value)}
-              />
-              {shownCols.length === 0 && <p className="muted">No fields match.</p>}
-              {shownCols.map((c) => {
-                const on = columns.some((x) => x.field === c.field)
-                return (
-                  <label key={c.field} className="lv-colrow">
-                    <input
-                      type="checkbox"
-                      checked={on}
-                      onChange={() =>
-                        save(setColumn(raw, effective.columns, c.field, { hidden: on }))
-                      }
-                    />
-                    {c.label}
-                  </label>
-                )
-              })}
-            </Popover>
-          )}
-        </span>
-        <span className="lv-anchor">
-          <button
-            className={`tbtn icon${custOpen ? ' on' : ''}`}
-            aria-label="Customize view"
-            title="Customize view"
-            aria-expanded={custOpen}
-            onClick={() => setCustOpen(!custOpen)}
-          >
-            <SlidersHorizontal size={16} />
-          </button>
-          {custOpen && (
-            <CustomizePopover
-              options={options}
-              onChange={customize}
-              onClose={() => setCustOpen(false)}
-            />
-          )}
-        </span>
+        <button
+          ref={fieldsRef}
+          className={`tbtn icon${colsOpen ? ' on' : ''}`}
+          aria-label="Fields"
+          title="Fields"
+          aria-expanded={colsOpen}
+          onClick={() => setColsOpen(!colsOpen)}
+        >
+          <Columns3 size={16} />
+        </button>
+        {colsOpen && (
+          <FieldsPanel
+            anchor={fieldsRef}
+            all={chooser}
+            shown={columns}
+            onToggle={(f, show) => save(setColumn(raw, effective.columns, f, { hidden: !show }))}
+            onOrder={(order) => save(orderColumns(raw, effective.columns, order))}
+            onManage={
+              listId
+                ? () => {
+                    setColsOpen(false)
+                    setManaging(true)
+                  }
+                : undefined
+            }
+            onClose={() => setColsOpen(false)}
+          />
+        )}
         <button
           className={`tbtn icon${showClosed ? ' on' : ''}`}
           aria-pressed={showClosed}
-          aria-label="Show closed tasks"
+          aria-label={showClosed ? 'Hide closed tasks' : 'Show closed tasks'}
           title={showClosed ? 'Hide closed tasks' : 'Show closed tasks'}
           onClick={() => save(setShowClosed(raw, !showClosed))}
         >
           <CircleCheck size={16} />
         </button>
+        <button
+          ref={custRef}
+          className={`tbtn icon${custOpen ? ' on' : ''}`}
+          aria-label="View options"
+          title="View options"
+          aria-expanded={custOpen}
+          onClick={() => setCustOpen(!custOpen)}
+        >
+          <SlidersHorizontal size={16} />
+        </button>
+        {custOpen && (
+          <CustomizePopover
+            anchor={custRef}
+            options={options}
+            onChange={customize}
+            onAddView={onAddView}
+            onClose={() => setCustOpen(false)}
+          />
+        )}
         {target && (
-          <button className="lv-newtask" onClick={() => startAdd(firstAddable ?? null)}>
+          <button
+            className="lv-newtask"
+            aria-label="New task"
+            onClick={() => startAdd(firstAddable ?? null)}
+          >
             <Plus size={14} /> <span>Task</span>
           </button>
         )}
@@ -1505,33 +1715,24 @@ export function ListView({
         onOpen={() => setFilterOpen(true)}
       />
       <div className="lv-scroll" ref={scrollRef}>
-        <table className="lv" style={{ minWidth: total }}>
+        <table
+          className={`lv${anyCalc ? ' has-calc' : ''}`}
+          style={{ '--lv-total': `${total}px`, '--lv-name': `${nameW}px` } as CSSProperties}
+        >
           <colgroup>
             <col className="lv-col-name" />
             {columns.map((c) => (
-              <col key={c.field} style={width(widths.get(c.field) ?? c.width)} />
+              <col key={c.field} style={{ width: widthOf(c) }} />
             ))}
-            <col className="lv-col-fill" />
           </colgroup>
           <thead>
             <tr>
               <th className="lv-name">{header(null)}</th>
               {columns.map((c) => (
-                <th
-                  key={c.field}
-                  className={
-                    `${isNumeric(c) ? 'num' : ''}` +
-                    `${colDrag && colDrag.before === c.field ? ' col-drop' : ''}`
-                  }
-                  data-col={c.field}
-                >
+                <th key={c.field} className={alignOf(c).trim() || undefined} data-col={c.field}>
                   {header(c)}
                 </th>
               ))}
-              <th
-                data-col=""
-                className={colDrag && colDrag.before === null ? 'col-drop' : undefined}
-              />
             </tr>
           </thead>
           {groups.map((g) => {
@@ -1540,7 +1741,7 @@ export function ListView({
               <tbody key={g.key}>
                 {grouped && renderHeader(g)}
                 {!folded && g.roots.flatMap((n) => row(n, 0, g))}
-                {!folded && anyCalc && calcRow(g)}
+                {!folded && columns.length > 0 && calcRow(g)}
                 {!folded && target && addable(g) && addRow(g)}
               </tbody>
             )
@@ -1575,6 +1776,30 @@ export function ListView({
           </div>
         )}
       </div>
+      {colMenu && (
+        <ColumnMenu
+          anchor={refOf(colMenu.el)}
+          col={menuCol ?? null}
+          label={menuCol?.label ?? 'Name'}
+          sortDir={sortDir(colMenu.field)}
+          onSort={(dir) => sortBy(colMenu.field, dir)}
+          onCalc={(op) => setCalc(colMenu.field, op)}
+          onHide={() => save(setColumn(raw, effective.columns, colMenu.field, { hidden: true }))}
+          onMove={(to) => save(moveColumn(raw, effective.columns, colMenu.field, to))}
+          onClose={closeColMenu}
+        />
+      )}
+      {calcMenu && calcCol && (
+        <Menu
+          anchor={refOf(calcMenu.el)}
+          label={`Calculate ${calcCol.label}`}
+          items={calcItems(calcCol, (op) => setCalc(calcCol.field, op))}
+          onClose={() => setCalcMenu(null)}
+        />
+      )}
+      {managing && listId && (
+        <FieldManager containerId={listId} onClose={() => setManaging(false)} />
+      )}
       {pickedItems.length > 0 && (
         <BulkBar
           items={pickedItems}

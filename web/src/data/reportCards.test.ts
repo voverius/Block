@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import { BlockDB } from './db'
 import { makeStore, type Store } from './store'
 import { liveCards, makeReportCards, seedDefaultCards } from './reportCards'
-import { defaultConfig, parseConfig } from '../lib/reportCards'
+import { cardKind, pairCardId, pairsOf, parseConfig, periodKey, yearSpec } from '../lib/reportCards'
 
 let store: Store
 let cards: ReturnType<typeof makeReportCards>
@@ -17,7 +17,6 @@ beforeEach(() => {
   )
   cards = makeReportCards(store, () => 1000 + n)
 })
-const titles = async () => (await liveCards(store.db)).map((c) => c.title)
 
 describe('report card persistence', () => {
   it('seeds the defaults once, also after every card was deleted', async () => {
@@ -33,31 +32,43 @@ describe('report card persistence', () => {
     expect(await store.db.outbox.count()).toBe(20)
     await store.db.outbox.clear()
     const [first] = await liveCards(store.db)
-    await cards.rename(first!.id, 'Renamed')
+    await cards.remove(first!.id)
     expect((await store.db.outbox.toArray()).map((o) => o.k)).toEqual([`report_cards|${first!.id}`])
   })
-  it('adds, configures, renames and soft-deletes', async () => {
-    const c = await cards.add('Mine', defaultConfig(), 'x1')
-    await cards.configure(c.id, { ...defaultConfig(), planned: true, wide: true })
-    await cards.rename(c.id, 'Mine 2')
-    const [got] = await liveCards(store.db)
-    expect(got).toMatchObject({ id: 'x1', title: 'Mine 2' })
-    expect(parseConfig(got!.config)).toMatchObject({ planned: true, wide: true })
-    await cards.remove('x1')
-    expect(await liveCards(store.db)).toEqual([])
-    expect((await store.db.report_cards.get('x1'))!.deleted_at).not.toBeNull()
+  it('adds a period as an Overall and By Project pair, once', async () => {
+    const spec = yearSpec(2019)
+    await cards.addPeriod(spec)
+    await cards.addPeriod(spec)
+    const live = await liveCards(store.db)
+    expect(live).toHaveLength(2)
+    expect(live.map((c) => cardKind(parseConfig(c.config))).sort()).toEqual(['overall', 'project'])
+    expect(live.map((c) => c.id).sort()).toEqual(
+      [pairCardId(spec, 'overall'), pairCardId(spec, 'project')].sort(),
+    )
   })
-  it('duplicates after the original and reorders with one write', async () => {
-    for (const t of ['A', 'B', 'C']) await cards.add(t, defaultConfig(), `id-${t}`)
-    await cards.duplicate('id-A', 'copy')
-    expect(await titles()).toEqual(['A', 'A (copy)', 'B', 'C'])
-    await store.db.outbox.clear()
-    await cards.moveTo('id-C', 0)
-    expect(await titles()).toEqual(['C', 'A', 'A (copy)', 'B'])
-    expect(await store.db.outbox.count()).toBe(1)
-    await cards.moveTo('id-C', 99)
-    expect(await titles()).toEqual(['A', 'A (copy)', 'B', 'C'])
-    await cards.moveTo('id-B', 1)
-    expect(await titles()).toEqual(['A', 'B', 'A (copy)', 'C'])
+  it('changes and removes the period of both cards together', async () => {
+    await seedDefaultCards(store)
+    const month = periodKey({ kind: 'preset', preset: 'month' })
+    await cards.changePeriod(month, { kind: 'preset', preset: 'lastYear' })
+    const pairs = pairsOf(await liveCards(store.db))
+    expect(pairs.map((p) => p.title)).not.toContain('This Month')
+    expect(pairs.find((p) => p.title === 'Last Year')!.cards).toHaveLength(2)
+    await cards.removePeriod(periodKey({ kind: 'preset', preset: 'lastYear' }))
+    expect(pairsOf(await liveCards(store.db)).map((p) => p.title)).not.toContain('Last Year')
+    expect(await liveCards(store.db)).toHaveLength(18)
+  })
+  it('merges into an existing period instead of doubling it', async () => {
+    await seedDefaultCards(store)
+    await cards.changePeriod(periodKey({ kind: 'preset', preset: 'month' }), yearSpec(2026))
+    const pairs = pairsOf(await liveCards(store.db))
+    expect(pairs.filter((p) => p.title === '2026')).toHaveLength(1)
+    expect(await liveCards(store.db)).toHaveLength(18)
+  })
+  it('fills in the missing half of a pair', async () => {
+    const c = await cards.add('Solo', { levels: ['space', 'task'], date: yearSpec(2018) }, 's1')
+    await cards.changePeriod(periodKey(parseConfig(c.config).date), yearSpec(2017))
+    const pair = pairsOf(await liveCards(store.db))[0]!
+    expect(pair.title).toBe('2017')
+    expect(pair.cards).toHaveLength(2)
   })
 })

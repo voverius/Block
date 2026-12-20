@@ -3,9 +3,13 @@ import {
   dateMatches,
   describe as describeFilter,
   filterFields,
+  activeCount,
   isComplete,
   matches,
+  matchesAll,
   newFilter,
+  OPS,
+  uiOp,
   withOp,
   type Filter,
 } from './listFilter'
@@ -148,6 +152,56 @@ describe('filter operators per field type', () => {
   })
 })
 
+describe('operators and values of the filter builder (screens §4)', () => {
+  const labels = (k: keyof typeof OPS) => OPS[k].map((o) => o.label)
+  it('offers the operators of each type', () => {
+    const set = ['is set', 'is not set']
+    expect(labels('status')).toEqual(['is any of', 'is none of', ...set])
+    expect(labels('drop_down')).toEqual(['is any of', 'is none of', ...set])
+    expect(labels('labels')).toEqual(['has any of', 'has all of', 'has none of', ...set])
+    expect(labels('number')).toEqual(['=', '≠', '>', '≥', '<', '≤', ...set])
+    expect(labels('duration')).toEqual(['=', '≠', '>', '≥', '<', '≤', ...set])
+    expect(labels('date')).toEqual(['is', 'before', 'after', 'between', ...set])
+    expect(labels('text')).toEqual(['contains', 'does not contain', 'is', ...set])
+    expect(labels('checkbox')).toEqual(['is checked', 'is not checked'])
+  })
+  it('reads imported relative date filters as "is"', () => {
+    expect(uiOp({ field: 'dueDate', op: 'EQ', values: [{ op: 'thisweek' }] }, 'date')).toBe('is')
+    expect(uiOp({ field: 'dueDate', op: 'EQ', values: [{ op: 'overdue' }] }, 'date')).toBe('before')
+  })
+  it('matches relative and exact dates with is, before and after', () => {
+    const on = (op: string, v: Record<string, unknown>) =>
+      pass({ field: 'startDate', op: 'EQ', values: [{ op, ...v }] })
+    expect(on('is', { rel: 'today' })).toEqual(['a'])
+    expect(on('is', { rel: 'nextweek' })).toEqual(['b'])
+    expect(on('is', { rel: 'lastweek' })).toEqual([])
+    expect(on('before', { rel: 'tomorrow' })).toEqual(['a'])
+    expect(on('after', { rel: 'thisweek' })).toEqual(['b'])
+    expect(on('is', { rel: 'lastmonth' })).toEqual([])
+    expect(on('is', { date: day(21) })).toEqual(['b'])
+    expect(on('before', { date: day(17) })).toEqual(['a'])
+  })
+  it('compares durations with = and ≤', () => {
+    expect(pass({ field: 'timeLogged', op: 'EQ', values: [7_200_000] })).toEqual(['a'])
+    expect(pass({ field: 'timeLogged', op: 'LTE', values: [3_600_000] })).toEqual(['b', 'c'])
+  })
+  it('combines rows with And or Or and one nested group', () => {
+    const big: Filter = { field: 'cf:n', op: 'GT', values: [10] }
+    const review: Filter = { field: 'status', op: 'EQ', values: ['review'] }
+    const text: Filter = { field: 'cf:t', op: 'CONTAINS', values: ['docs'] }
+    const all = (fs: Filter[], op: 'AND' | 'OR') =>
+      items.filter((i) => matchesAll(i, fs, op, data, { now: NOW, statusRows })).map((i) => i.id)
+    expect(all([big, review], 'AND')).toEqual([])
+    expect(all([big, review], 'OR')).toEqual(['a', 'b'])
+    const group: Filter = { field: '__group', op: 'AND', values: [big, text] }
+    expect(all([review, group], 'OR')).toEqual(['a', 'b'])
+    expect(all([review, group], 'AND')).toEqual([])
+    const empty: Filter = { field: 'status', op: 'EQ', values: [] }
+    const half: Filter = { field: '__group', op: 'OR', values: [big, empty] }
+    expect(activeCount([review, empty, half], data)).toBe(2)
+  })
+})
+
 describe('the task name filter', () => {
   it('matches names case-insensitively', () => {
     const f = filterFields([]).find((x) => x.field === 'name')!
@@ -169,10 +223,12 @@ describe('the filter builder model', () => {
 
   it('starts a row with the first operator and switches date operators in ClickUp shape', () => {
     const f = newFilter(field('dueDate'))
-    expect(f).toEqual({ field: 'dueDate', op: 'EQ', values: [{ op: 'today' }] })
+    expect(f).toEqual({ field: 'dueDate', op: 'EQ', values: [{ op: 'is', rel: 'today' }] })
     expect(isComplete(f, 'date')).toBe(true)
     const before = withOp(f, 'date', 'before')
-    expect(isComplete(before, 'date')).toBe(false)
+    expect(before.values).toEqual([{ op: 'before', rel: 'today' }])
+    const between = withOp(f, 'date', 'ra')
+    expect(isComplete(between, 'date')).toBe(false)
     expect(withOp(before, 'date', 'IS SET')).toEqual({ field: 'dueDate', op: 'IS SET', values: [] })
   })
 
@@ -188,10 +244,10 @@ describe('the filter builder model', () => {
     )
     expect(
       describeFilter({ field: 'dueDate', op: 'EQ', values: [{ op: 'today' }] }, field('dueDate')),
-    ).toBe('Due date is today')
+    ).toBe('Due date is Today')
     expect(
       describeFilter({ field: 'timeLogged', op: 'GT', values: [5_400_000] }, field('timeLogged')),
-    ).toBe('Time tracked is more than 1h 30m')
+    ).toBe('Time tracked > 1h 30m')
   })
 })
 
@@ -252,14 +308,14 @@ describe('imported ClickUp date and status filters', () => {
     const due = (v: object) =>
       describeFilter({ field: 'dueDate', op: 'EQ', values: [v] }, field('dueDate'))
     const year2024 = range2024()
-    expect(due(year2024)).toBe('Due date is between 2024-01-01 and 2024-12-31')
+    expect(due(year2024)).toBe('Due date between 2024-01-01 and 2024-12-31')
     expect(due({ op: 'nextXYears', x: 1 })).toBe('Due date is in the next 1 year')
     expect(due({ op: 'nextXYears', x: 2 })).toBe('Due date is in the next 2 years')
-    expect(due({ op: 'thismonth' })).toBe('Due date is this month')
+    expect(due({ op: 'thismonth' })).toBe('Due date is This month')
     const status = (t: string) =>
       describeFilter({ field: 'status', op: 'EQ', values: [{ type: t }] }, field('status'))
-    expect(status('closed')).toBe('Status is closed')
-    expect(status('active')).toBe('Status is active')
+    expect(status('closed')).toBe('Status is any of closed')
+    expect(status('active')).toBe('Status is any of active')
     expect(isComplete({ field: 'dueDate', op: 'EQ', values: [year2024] }, 'date')).toBe(true)
   })
 

@@ -4,29 +4,31 @@ import { db } from '../data/db'
 import { makeActions } from '../data/actions'
 import { store } from '../data/store'
 import { tracking } from '../data/tracking'
-import { useContainers, useEntries, useItems, useNow, usePersisted } from '../app'
-import { addDays, dayStart } from '../lib/calendar'
+import { useContainers, useEntries, useIsMobile, useItems, useNow, usePersisted } from '../app'
+import { addDays, blockMode, dayStart, hourHeight, workWindow } from '../lib/calendar'
 import { formatClock, formatDuration } from '../lib/format'
-import { blockMode } from '../lib/calendar'
 import { useSettings } from '../data/settings'
-import { clockText, type Settings } from '../lib/settings'
+import { clockText, dateText, type Settings } from '../lib/settings'
 import {
+  activeSpaces,
   ALL,
   blocksOn,
   daySummary,
-  daysOverdue,
-  HOUR_PX,
-  hourText,
+  dueDay,
+  gutterLabels,
   makeScope,
   nextBlock,
   overdueAndToday,
+  pastFamily,
   placeBlocks,
   routines,
   shadedRanges,
-  timelineScroll,
-  timelineWindow,
   timeTop,
-  windowHeight,
+  todayTitle,
+  trackedShare,
+  trackedSpans,
+  type TrackedSpan,
+  untilText,
   weekBySpace,
   type Block,
   type Scope,
@@ -34,13 +36,16 @@ import {
 import { runningEntries } from '../lib/timer'
 import type { Item } from '../lib/types'
 import { useGhosts } from '../lib/useGhosts'
-import { TaskSelect } from './EntryForm'
+import { wall } from '../lib/zone'
 import { askSeriesFocus } from '../lib/seriesFocus'
-import { blockColors } from '../lib/colors'
-import { openTrackTime } from './TimerFab'
-import { ArrowDown, ArrowUp, CalendarClock, Caret, Check, Repeat, Square, Timer } from './icons'
+import { blockColors, statusColor } from '../lib/colors'
+import { Button, IconButton, Select, timeText } from './controls'
+import { PageHeader } from './PageHeader'
+import { CalendarClock, Check, Play, Repeat, Square } from './icons'
 
 const actions = makeActions(store)
+/** Room above the first and below the last hour line so their labels are never clipped. */
+const LABEL_ROOM_PX = 12
 
 interface Props {
   onOpen: (id: string) => void
@@ -82,7 +87,7 @@ function Section({
   )
 }
 
-/** The cockpit: what runs now, today's plan, what is late, routines and the week's tracking. */
+/** Today: the timeline beside what runs now, what is late, routines and the week's tracking. */
 export function Home({ onOpen }: Props) {
   const cfg = useSettings()
   const containers = useContainers()
@@ -90,19 +95,40 @@ export function Home({ onOpen }: Props) {
   const entries = useEntries()
   const recurrences = useLiveQuery(() => db.recurrences.toArray(), [], [])
   const [filter, setFilter] = usePersisted<string>('block.home.space', ALL)
-  const [full, setFull] = usePersisted('block.home.fullDay', false)
-  const [jump, setJump] = useState(0)
+  const phone = useIsMobile()
   const running = runningEntries(entries).length > 0
   const tick = useNow(30_000)
   const sec = useNow(1000, running)
   const now = running ? sec : tick
   const today = dayStart(tick)
-  const ghosts = useGhosts(today, addDays(today, 7))
+  const ghosts = useGhosts(today, addDays(today, 1))
+  const root = useRef<HTMLDivElement>(null)
+  const [avail, setAvail] = useState<number | null>(null)
+  // The timeline card is as tall as the page area less its padding; the page scrolls beyond.
+  useEffect(() => {
+    const host = root.current?.parentElement
+    if (!host) return
+    const measure = () => setAvail(host.clientHeight - 48)
+    const ro = new ResizeObserver(measure)
+    ro.observe(host)
+    measure()
+    return () => ro.disconnect()
+  }, [])
 
-  const scope = useMemo(() => makeScope(containers, filter), [containers, filter])
   const data = useMemo(
     () => ({ containers, items, entries, recurrences }),
     [containers, items, entries, recurrences],
+  )
+  const everywhere = useMemo(() => makeScope(containers, ALL), [containers])
+  const active = useMemo(
+    () => activeSpaces(data, ghosts, everywhere, today, tick),
+    [data, ghosts, everywhere, today, tick],
+  )
+  // A lone space needs no filter.
+  const showChips = active.length > 1
+  const scope = useMemo(
+    () => makeScope(containers, showChips ? filter : ALL),
+    [containers, filter, showChips],
   )
   const blocks = useMemo(
     () => blocksOn(data, ghosts, scope, today, now),
@@ -125,112 +151,84 @@ export function Home({ onOpen }: Props) {
     }
   }
 
-  return (
-    <div className="home">
-      <div className="hm-chips" role="group" aria-label="Space filter">
-        {[{ id: ALL, name: 'All', color: '' }, ...scope.spaces].map((s) => {
-          const on = (scope.space ?? ALL) === s.id
-          return (
-            <button
-              key={s.id}
-              className={`hm-chip${on ? ' on' : ''}`}
-              style={s.color ? tint(s.color) : undefined}
-              aria-pressed={on}
-              onClick={() => setFilter(s.id)}
-            >
-              {s.color && <Dot color={s.color} />}
-              {s.name}
-            </button>
-          )
-        })}
-      </div>
-      <div className="hm-grid">
-        <div className="hm-col">
-          <Section
-            title="Today"
-            className="hm-today"
-            right={
-              <div className="hm-tl-bar">
-                <label className="hm-full">
-                  <input
-                    type="checkbox"
-                    checked={full}
-                    onChange={(e) => setFull(e.target.checked)}
-                  />
-                  Full day
-                </label>
-                <button className="btn" onClick={() => setJump(jump + 1)}>
-                  Now
-                </button>
-              </div>
-            }
+  const chips = showChips && (
+    <div className="hm-chips" role="group" aria-label="Space filter">
+      {[{ id: ALL, name: 'All', color: '' }, ...scope.spaces].map((s) => {
+        const on = (scope.space ?? ALL) === s.id
+        return (
+          <button
+            key={s.id}
+            className={`hm-chip${on ? ' on' : ''}`}
+            style={s.color ? tint(s.color) : undefined}
+            aria-pressed={on}
+            onClick={() => setFilter(s.id)}
           >
-            <Timeline
-              full={full}
-              jump={jump}
-              blocks={blocks}
-              scope={scope}
-              now={now}
-              day={today}
-              onOpen={openBlock}
-              settings={cfg}
-            />
-            <div className="hm-sum">
-              <div className="hm-sum-text">
-                <b>{formatDuration(summary.plannedMs)}</b> planned
-                {blocks.length > 0 &&
-                  ` (${blocks.length} ${blocks.length === 1 ? 'block' : 'blocks'})`}{' '}
-                · <b>{formatDuration(summary.trackedMs)}</b> tracked
-              </div>
-              <div
-                className="hm-bar"
-                role="progressbar"
-                aria-label="Tracked of planned"
-                aria-valuemin={0}
-                aria-valuemax={100}
-                aria-valuenow={Math.round(pct(summary.trackedMs, summary.plannedMs))}
-              >
-                <div style={{ width: `${pct(summary.trackedMs, summary.plannedMs)}%` }} />
-              </div>
-            </div>
-          </Section>
+            {s.color && <Dot color={s.color} />}
+            {s.name}
+          </button>
+        )
+      })}
+    </div>
+  )
+
+  return (
+    <div
+      className="home"
+      ref={root}
+      style={avail === null ? undefined : ({ '--hm-h': `${avail}px` } as CSSProperties)}
+    >
+      <PageHeader title={todayTitle(tick)}>{!phone && chips}</PageHeader>
+      {phone && chips}
+      <div className="hm-grid">
+        <div className="hm-col hm-left">
+          <Timeline
+            blocks={blocks}
+            scope={scope}
+            now={now}
+            day={today}
+            running={runningEntries(entries)[0]?.item_id ?? null}
+            onOpen={openBlock}
+            settings={cfg}
+            planned={summary.plannedMs}
+            tracked={summary.trackedMs}
+            spans={trackedSpans(entries, items, scope, today, now)}
+          />
         </div>
-        <div className="hm-col">
+        <div className="hm-col hm-right">
           <NowCard
             items={items}
             scope={scope}
             now={now}
             next={next}
-            earlier={blocks.filter((b) => b.start <= now).length}
             onOpen={onOpen}
-            onOpenBlock={openBlock}
             settings={cfg}
           />
-          <DueSection due={due} scope={scope} now={tick} onOpen={onOpen} />
-          <Section title="Routines">
-            {routine.length === 0 && <p className="hm-empty">No recurring tasks this week.</p>}
-            <ul className="hm-list">
-              {routine.map((r) => (
-                <li key={r.seriesId}>
-                  <button className="hm-row" onClick={() => onOpen(r.itemId)}>
-                    <Repeat size={14} style={{ color: scope.color(r.containerId) }} />
-                    <span className="hm-main">
-                      <span className="hm-name">{r.name}</span>
-                      <span className="hm-sub">{scope.where(r.containerId)}</span>
-                    </span>
-                    <span className="hm-pips" aria-hidden>
-                      {Array.from({ length: Math.min(r.total, 7) }, (_, i) => (
-                        <i key={i} className={i < r.done ? 'on' : ''} />
-                      ))}
-                    </span>
-                    <span className="hm-count">
-                      {r.done}/{r.total}
-                    </span>
-                  </button>
-                </li>
-              ))}
-            </ul>
-          </Section>
+          <DueSection due={due} scope={scope} onOpen={onOpen} settings={cfg} />
+          {routine.length > 0 && (
+            <Section title="Routines">
+              <ul className="hm-list">
+                {routine.map((r) => (
+                  <li key={r.seriesId}>
+                    <button className="hm-row" onClick={() => onOpen(r.itemId)}>
+                      <Repeat size={14} style={{ color: scope.color(r.containerId) }} />
+                      <span className="hm-main">
+                        <span className="hm-name">{r.name}</span>
+                        <span className="hm-sub">{scope.where(r.containerId)}</span>
+                      </span>
+                      <span className="hm-pips" aria-hidden>
+                        {Array.from({ length: Math.min(r.total, 7) }, (_, i) => (
+                          <i key={i} className={i < r.done ? 'on' : ''} />
+                        ))}
+                      </span>
+                      <span className="hm-count">
+                        {r.done}/{r.total}
+                      </span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </Section>
+          )}
           <Section
             title="Tracked this week"
             right={<span className="hm-total">{formatDuration(week.totalMs)}</span>}
@@ -259,6 +257,9 @@ export function Home({ onOpen }: Props) {
   )
 }
 
+const range = (b: Block, fmt: Settings['timeFormat']) =>
+  `${clockText(b.start, fmt)}–${clockText(b.end, fmt)}`
+
 const pct = (a: number, b: number) => (b > 0 ? Math.min(100, (a / b) * 100) : 0)
 
 function NowCard({
@@ -266,9 +267,7 @@ function NowCard({
   scope,
   now,
   next,
-  earlier,
   onOpen,
-  onOpenBlock,
   settings,
 }: {
   settings: Settings
@@ -276,313 +275,318 @@ function NowCard({
   scope: Scope
   now: number
   next: Block | undefined
-  /** Blocks of today that have started: when nothing is next they explain the planned total. */
-  earlier: number
   onOpen: (id: string) => void
-  onOpenBlock: (b: Block) => void
 }) {
   const entries = useEntries()
   const run = runningEntries(entries)[0]
   const item = run?.item_id ? items.find((i) => i.id === run.item_id) : undefined
+  const options = useMemo(
+    () =>
+      items
+        .filter(
+          (i) =>
+            i.deleted_at === null &&
+            !i.archived &&
+            i.status !== 'complete' &&
+            i.status !== 'cancelled' &&
+            scope.keeps(i.container_id),
+        )
+        .sort((a, b) => a.name.localeCompare(b.name))
+        .map((i) => ({
+          value: i.id,
+          label: i.name,
+          dot: scope.color(i.container_id),
+          hint: scope.where(i.container_id),
+        })),
+    [items, scope],
+  )
+  const fmt = settings.timeFormat
   return (
     <Section title="Now" className="hm-now">
-      <div className="hm-now-in">
-        <div className="hm-now-main">
-          {run ? (
-            <>
-              <div className="hm-clock" aria-live="off">
-                {formatClock(now - run.start_at)}
-              </div>
-              <div className="hm-now-task">
-                {item ? (
-                  <button className="hm-name link" onClick={() => onOpen(item.id)}>
-                    <Dot color={scope.color(item.container_id)} />
-                    {item.name}
-                  </button>
-                ) : (
-                  <span className="hm-name">Timer without a task</span>
-                )}
-                {item && <span className="hm-sub">{scope.where(item.container_id)}</span>}
-              </div>
-              <button className="btn danger hm-stop" onClick={() => void tracking.stopTimer()}>
-                <Square size={12} fill="currentColor" /> Stop
-              </button>
-            </>
-          ) : (
-            <div className="hm-start">
-              <Timer size={18} className="muted" />
-              <TaskSelect value={null} onChange={(id) => void tracking.startTimer(id)} />
-              <button
-                className="btn primary hm-stop"
-                onClick={() => void tracking.startTimer(null)}
-              >
-                Start
-              </button>
-              <button className="btn ghost hm-stop" onClick={openTrackTime}>
-                Track time
-              </button>
+      {run ? (
+        <div className="hm-now-in">
+          <div className="hm-now-row">
+            <div className="hm-now-task">
+              {item ? (
+                <button className="hm-now-name link" onClick={() => onOpen(item.id)}>
+                  {item.name}
+                </button>
+              ) : (
+                <span className="hm-now-name">Timer without a task</span>
+              )}
+              {item && <span className="hm-sub">{scope.where(item.container_id)}</span>}
             </div>
-          )}
+            <div className="hm-clock" aria-live="off">
+              {formatClock(now - run.start_at)}
+            </div>
+          </div>
+          <Button
+            variant="primary"
+            icon={<Square size={12} fill="currentColor" />}
+            onClick={() => void tracking.stopTimer()}
+          >
+            Stop timer
+          </Button>
         </div>
-        <div className="hm-next">
-          <span className="hm-label">Next</span>
-          {next ? (
-            <button
-              className="hm-nextbtn"
-              style={tint(scope.color(next.containerId))}
-              onClick={() => onOpenBlock(next)}
-            >
-              <b>{clockText(next.start, settings.timeFormat)}</b>
-              <span className="hm-name">{next.name}</span>
-            </button>
-          ) : (
-            <span className="hm-sub">
-              Nothing else planned today
-              {earlier > 0 && ` (${earlier} earlier)`}
-            </span>
+      ) : (
+        <div className="hm-now-in">
+          {next && (
+            <>
+              <p className="hm-next">
+                Next: <b>{next.name}</b> · {range(next, fmt)}{' '}
+                <span className="hm-sub">({untilText(next.start - now)})</span>
+              </p>
+              {next.itemId && (
+                <Button
+                  variant="primary"
+                  icon={<Play size={14} />}
+                  onClick={() => void tracking.startTimer(next.itemId)}
+                >
+                  Start timer
+                </Button>
+              )}
+            </>
           )}
+          <Select
+            label="Start timer on…"
+            hideLabel
+            placeholder="Start timer on…"
+            value={null}
+            options={options}
+            onChange={(id) => void tracking.startTimer(id)}
+          />
         </div>
-      </div>
+      )}
     </Section>
   )
 }
 
 function Timeline({
-  full,
-  jump,
   blocks,
   scope,
   now,
   day,
+  running,
   onOpen,
   settings,
+  planned,
+  tracked,
+  spans,
 }: {
-  full: boolean
-  jump: number
   blocks: Block[]
   scope: Scope
   now: number
   day: number
+  running: string | null
   onOpen: (b: Block) => void
   settings: Settings
+  planned: number
+  tracked: number
+  spans: TrackedSpan[]
 }) {
-  const h24 = settings.timeFormat === '24h'
+  const fmt = settings.timeFormat
   const work = { days: settings.workDays, start: settings.workStart, end: settings.workEnd }
-  const w = useMemo(
-    () => timelineWindow({ start: work.start, end: work.end }, blocks, day, full),
-    [blocks, day, full, work.start, work.end],
-  )
-  const placed = useMemo(() => placeBlocks(blocks, day, w), [blocks, day, w])
-  const shade = shadedRanges(w, work, day)
-  const nowTop = timeTop(now, day, w)
+  const win = workWindow(work.start, work.end)
   const scroller = useRef<HTMLDivElement>(null)
-  const px = (min: number) => ((min - w.fromMin) / 60) * HOUR_PX
-  const toNow = (smooth: boolean) =>
-    scroller.current?.scrollTo({
-      top: timelineScroll(Date.now(), day, w, work),
-      behavior: smooth ? 'smooth' : 'auto',
-    })
-  // Open an hour before now, again when the window changes (Full day), not on every tick.
+  const [h, setH] = useState(0)
   useEffect(() => {
-    toNow(false)
-  }, [w.fromMin, w.toMin, day]) // eslint-disable-line react-hooks/exhaustive-deps
-  const first = useRef(true)
+    const el = scroller.current
+    if (!el) return
+    const ro = new ResizeObserver(() => setH(el.clientHeight))
+    ro.observe(el)
+    setH(el.clientHeight)
+    return () => ro.disconnect()
+  }, [])
+  // One uniform scale: the working window fills the card, but never less than 40px an hour;
+  // a label's height of room stays above and below it so its first and last labels show whole.
+  const px = hourHeight(h - 2 * LABEL_ROOM_PX, win.to - win.from)
+  const placed = useMemo(() => placeBlocks(blocks, day, px), [blocks, day, px])
+  const nowTop = timeTop(now, day, px)
+  // Open on the top of the working window, again only when the day or that window changes.
+  const opened = useRef('')
+  const key = `${day}|${win.from}`
   useEffect(() => {
-    if (first.current) first.current = false
-    else toNow(true)
-  }, [jump]) // eslint-disable-line react-hooks/exhaustive-deps
-  // Blocks above or below what the scroller shows get a pill, so the planned total never
-  // counts something the grid hides.
-  const [out, setOut] = useState({ above: 0, below: 0 })
+    if (h === 0 || opened.current === key) return
+    opened.current = key
+    if (scroller.current) scroller.current.scrollTop = (win.from / 60) * px - LABEL_ROOM_PX
+  }, [h, key, px, win.from])
+  const [nowOut, setNowOut] = useState(false)
   const measure = () => {
     const el = scroller.current
-    if (!el) return
-    let above = 0
-    let below = 0
-    for (const p of placed) {
-      if (p.top + p.height <= el.scrollTop + 1) above += 1
-      else if (p.top >= el.scrollTop + el.clientHeight - 1) below += 1
-    }
-    setOut((o) => (o.above === above && o.below === below ? o : { above, below }))
+    if (!el || nowTop === null) return setNowOut(false)
+    setNowOut(nowTop < el.scrollTop || nowTop > el.scrollTop + el.clientHeight)
   }
   useEffect(measure)
-  const peek = (dir: 'above' | 'below') => {
-    const el = scroller.current
-    if (!el) return
-    const list = placed.filter((p) =>
-      dir === 'above'
-        ? p.top + p.height <= el.scrollTop + 1
-        : p.top >= el.scrollTop + el.clientHeight - 1,
-    )
-    const p = dir === 'above' ? list.at(-1) : list[0]
-    if (p) el.scrollTo({ top: Math.max(0, p.top - 24), behavior: 'smooth' })
-  }
-  const hours: number[] = []
-  for (let m = Math.ceil(w.fromMin / 60) * 60; m < w.toMin; m += 60) hours.push(m / 60)
-  const halves: number[] = []
-  for (let m = Math.ceil(w.fromMin / 60) * 60 - 30; m < w.toMin; m += 60) {
-    if (m > w.fromMin) halves.push(m)
-  }
+  const toNow = () =>
+    scroller.current?.scrollTo({
+      top: Math.max(0, (nowTop ?? 0) - h / 3),
+      behavior: 'smooth',
+    })
+  const bounds = work.days.includes(wall(day).wd) ? [work.start, work.end] : []
   return (
-    <div className="hm-tl-wrap">
-      {out.above > 0 && (
-        <button className="hm-tl-more up" onClick={() => peek('above')}>
-          <ArrowUp size={12} /> {out.above} earlier
-        </button>
-      )}
-      {out.below > 0 && (
-        <button className="hm-tl-more down" onClick={() => peek('below')}>
-          <ArrowDown size={12} /> {out.below} later
-        </button>
-      )}
+    <section className="hm-card hm-today" aria-label="Timeline">
+      <header className="hm-head">
+        <h2>Timeline</h2>
+        {nowOut && (
+          <Button variant="ghost" className="hm-now-btn" onClick={toNow}>
+            Now
+          </Button>
+        )}
+      </header>
       <div className="hm-tl" ref={scroller} onScroll={measure}>
-        <div className="hm-tl-in" style={{ height: windowHeight(w) }}>
-          {shade.map((r) => (
+        <div className="hm-tl-in" style={{ height: 24 * px }}>
+          {shadedRanges(work, day).map((r) => (
             <div
               key={r.fromMin}
               className="hm-tl-off"
-              style={{ top: px(r.fromMin), height: px(r.toMin) - px(r.fromMin) }}
+              style={{ top: (r.fromMin / 60) * px, height: ((r.toMin - r.fromMin) / 60) * px }}
             />
           ))}
-          {hours.map((h, i) => (
-            <div
-              key={h}
-              className={i === 0 ? 'hm-tl-hour first' : 'hm-tl-hour'}
-              style={{ top: px(h * 60) }}
+          {Array.from({ length: 24 }, (_, i) => (
+            <div key={i} className="hm-tl-line" style={{ top: i * px }} />
+          ))}
+          {bounds.map((m) => (
+            <div key={m} className="hm-tl-line strong" style={{ top: (m / 60) * px }} />
+          ))}
+          {gutterLabels(work, day).map((l) => (
+            <span
+              key={l.min}
+              className={`hm-tl-label${l.strong ? ' strong' : ''}${l.min === 0 ? ' first' : ''}`}
+              style={{ top: (l.min / 60) * px }}
             >
-              <span>{hourText(h, h24)}</span>
-            </div>
+              {timeText(l.min % 1440, fmt)}
+            </span>
           ))}
-          {halves.map((m) => (
-            <div key={m} className="hm-tl-half" style={{ top: px(m) }} />
-          ))}
+          {/* Tracked time runs in a lane at the right edge, beside the plan. */}
           {placed.map(({ block: b, top, height, col, cols }) => {
             const mode = blockMode(height - 2)
             const c = scope.color(b.containerId)
-            const range = `${clockText(b.start, settings.timeFormat)}–${clockText(b.end, settings.timeFormat)}`
+            const span = range(b, fmt)
+            const past = !b.ghost && b.end < now
+            const fam = pastFamily(blockColors(c).fill)
+            const style = {
+              ...tint(c),
+              ...(past && {
+                '--bf': `var(--block-past-${fam})`,
+                '--bt': 'var(--block-past-text)',
+                '--bl': `var(--block-past-line-${fam})`,
+              }),
+              ...(b.status && { '--st': statusColor(b.status) }),
+              top: top + 1,
+              height: height - 2,
+              left: `calc(54px + (100% - 68px) * ${col / cols})`,
+              width: `calc((100% - 68px) / ${cols} - 2px)`,
+            } as CSSProperties
             return (
               <button
                 key={b.key}
-                className={`hm-tb mode-${mode}${b.closed ? ' closed' : ''}${b.ghost ? ' ghost' : ''}${
-                  b.start <= now && b.end > now ? ' live' : ''
+                className={`hm-tb mode-${mode}${b.ghost ? ' ghost' : ''}${
+                  running !== null && b.itemId === running ? ' running' : ''
                 }`}
-                style={{
-                  ...tint(c),
-                  top: top + 1,
-                  height: height - 2,
-                  left: `calc(54px + (100% - 58px) * ${col / cols})`,
-                  width: `calc((100% - 58px) / ${cols} - 2px)`,
-                }}
-                title={`${b.name}, ${range}, ${formatDuration(b.trackedMs)} tracked`}
+                style={style}
+                title={`${b.name}, ${span}, ${formatDuration(b.trackedMs)} tracked`}
                 onClick={() => onOpen(b)}
               >
                 <span className="hm-tb-name">
-                  {b.ghost && <Repeat size={11} aria-label="Repeats" />}
+                  {b.ghost && height >= 28 && <Repeat size={11} aria-label="Repeats" />}
                   {b.name}
                 </span>
                 <span className="hm-tb-time">
-                  {mode === 'tiny' ? clockText(b.start, settings.timeFormat) : range}
+                  {mode === 'tiny' ? clockText(b.start, fmt) : span}
                 </span>
+                {b.trackedMs > 0 && (
+                  <span
+                    className="hm-tb-bar"
+                    aria-hidden
+                    style={{ height: `${trackedShare(b) * 100}%` }}
+                  />
+                )}
               </button>
             )
           })}
+          {spans.map((t) => (
+            <span
+              key={t.key}
+              className="hm-tr"
+              style={
+                {
+                  top: timeTop(t.start, day, px) ?? 0,
+                  height: Math.max(2, ((t.end - t.start) / 3_600_000) * px),
+                  '--tr': t.containerId ? scope.color(t.containerId) : 'var(--text-3)',
+                } as CSSProperties
+              }
+              title={`${t.name} · ${clockText(t.start, fmt)}–${clockText(t.end, fmt)}`}
+            />
+          ))}
           {nowTop !== null && (
-            <div className="hm-tl-now" style={{ top: nowTop }} aria-label="Current time" />
+            <>
+              <div className="hm-tl-now" style={{ top: nowTop }} aria-label="Current time" />
+              <span className="hm-tl-nowtime" style={{ top: nowTop }}>
+                {clockText(now, fmt)}
+              </span>
+            </>
           )}
-          {blocks.length === 0 && <p className="hm-tl-empty">Nothing planned today</p>}
+          {blocks.length === 0 && (
+            <p className="hm-tl-empty" style={{ top: (win.from / 60) * px + 16 }}>
+              Nothing planned today
+            </p>
+          )}
         </div>
       </div>
-    </div>
+      <footer className="hm-sum">
+        {formatDuration(planned)} planned · {formatDuration(tracked)} tracked
+      </footer>
+    </section>
   )
-}
-
-const overdueLabel = (i: Item, now: number) => {
-  const n = daysOverdue(i, now)
-  return n === 1 ? '1 day overdue' : `${n} days overdue`
 }
 
 function DueSection({
   due,
   scope,
-  now,
   onOpen,
+  settings,
 }: {
   due: { overdue: Item[]; today: Item[] }
   scope: Scope
-  now: number
   onOpen: (id: string) => void
+  settings: Settings
 }) {
-  const [collapsed, setCollapsed] = usePersisted('block.home.dueCollapsed', false)
-  const total = due.overdue.length + due.today.length
-  const both = due.overdue.length > 0 && due.today.length > 0
-  const row = (i: Item, late: boolean) => (
-    <li key={i.id} className="hm-duerow">
-      <button
-        className="hm-act"
-        aria-label={`Complete ${i.name}`}
-        title="Complete"
-        onClick={() => void actions.setStatus(i.id, 'complete')}
-      >
-        <Check size={16} />
-      </button>
-      <button className="hm-row" onClick={() => onOpen(i.id)}>
-        <Dot color={scope.color(i.container_id)} />
-        <span className="hm-main">
-          <span className="hm-name">{i.name}</span>
-          <span className="hm-sub">
-            {late
-              ? `${scope.where(i.container_id)} · ${overdueLabel(i, now)}`
-              : scope.where(i.container_id)}
-          </span>
-        </span>
-      </button>
-      {late && (
-        <button
-          className="hm-act"
-          aria-label={`Move ${i.name} to today`}
-          title="Move to today"
-          onClick={() => void actions.moveToToday([i.id], Date.now())}
-        >
-          <CalendarClock size={16} />
-        </button>
-      )}
-    </li>
-  )
+  const late = new Set(due.overdue.map((i) => i.id))
+  const all = [...due.overdue, ...due.today]
   return (
-    <section className="hm-card" aria-label="Overdue and due today">
-      <header className="hm-head">
-        <button
-          className="hm-fold"
-          aria-expanded={!collapsed}
-          onClick={() => setCollapsed(!collapsed)}
-        >
-          <Caret open={!collapsed} size={10} />
-          <h2>Overdue and due today</h2>
-          <span className={`hm-badge${due.overdue.length ? ' red' : ''}`}>{total}</span>
-        </button>
-        {!collapsed && due.overdue.length > 0 && (
-          <button
-            className="btn hm-bulk"
-            onClick={() =>
-              void actions.moveToToday(
-                due.overdue.map((i) => i.id),
-                now,
-              )
-            }
-          >
-            Reschedule all to today
-          </button>
-        )}
-      </header>
-      {!collapsed && (
-        <>
-          {total === 0 && <p className="hm-empty">Nothing overdue or due today.</p>}
-          {both && <h3 className="hm-sh red">Overdue</h3>}
-          <ul className="hm-list">{due.overdue.map((i) => row(i, true))}</ul>
-          {both && <h3 className="hm-sh">Today</h3>}
-          <ul className="hm-list">{due.today.map((i) => row(i, false))}</ul>
-        </>
-      )}
-    </section>
+    <Section title="Overdue and due today">
+      {all.length === 0 && <p className="hm-empty">Nothing due</p>}
+      <ul className="hm-list">
+        {all.map((i) => {
+          const day = dueDay(i)
+          return (
+            <li key={i.id} className="hm-duerow">
+              <IconButton
+                label={`Complete ${i.name}`}
+                icon={<Check size={16} />}
+                onClick={() => void actions.setStatus(i.id, 'complete')}
+              />
+              <button className="hm-row" onClick={() => onOpen(i.id)}>
+                <Dot color={statusColor(i.status)} />
+                <span className="hm-name">{i.name}</span>
+                <span className="hm-sub hm-where">{scope.where(i.container_id)}</span>
+                {day !== null && (
+                  <span className={`hm-date${late.has(i.id) ? ' late' : ''}`}>
+                    {dateText(day, settings.dateFormat)}
+                  </span>
+                )}
+              </button>
+              {late.has(i.id) && (
+                <IconButton
+                  label={`Move ${i.name} to today`}
+                  icon={<CalendarClock size={16} />}
+                  onClick={() => void actions.moveToToday([i.id], Date.now())}
+                />
+              )}
+            </li>
+          )
+        })}
+      </ul>
+    </Section>
   )
 }

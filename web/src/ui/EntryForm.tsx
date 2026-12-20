@@ -1,22 +1,14 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { tracking } from '../data/tracking'
-import { useContainers, useItems } from '../app'
+import { useContainers, useEntries, useItems } from '../app'
 import { taskContext } from '../lib/taskContext'
-import { applyEntryText } from '../lib/timer'
-import { parseTimeOfDay } from '../lib/duration'
-import {
-  formatDayHeader,
-  formatDuration,
-  formatTimeOfDay,
-  fromDateInput,
-  parseDayText,
-  slotTimes,
-  toDateInput,
-} from '../lib/format'
-import { StatusIcon, Clock, AlignLeft, Tag, Play, X, DollarSign } from './icons'
+import { applyEntryText, timerColor } from '../lib/timer'
+import { isClosed } from '../lib/status'
+import { formatDuration } from '../lib/format'
+import { wallToMs, wall, zoneDayKey, zoneMinuteOfDay, zoneMsOfDay } from '../lib/zone'
+import { Button, DateInput, Field, Select, TimeInput, type SelectOption } from './controls'
+import { StatusIcon, Play, X } from './icons'
 import type { TimeEntry } from '../lib/types'
-
-const SLOTS = slotTimes()
 
 export function TaskSelect({
   value,
@@ -103,83 +95,112 @@ export function TaskSelect({
   )
 }
 
+/** Task choices for a picker: recently tracked first, closed tasks only when `keep` is one. */
+export function useTaskOptions(keep: string | null, none = 'No task'): SelectOption[] {
+  const items = useItems()
+  const containers = useContainers()
+  const entries = useEntries()
+  return useMemo(() => {
+    const recent = new Map<string, number>()
+    for (const e of entries) {
+      if (e.item_id && e.deleted_at === null) {
+        recent.set(e.item_id, Math.max(recent.get(e.item_id) ?? 0, e.start_at))
+      }
+    }
+    const names = new Map(containers.map((c) => [c.id, c.name]))
+    const live = items
+      .filter((i) => i.deleted_at === null && (!isClosed(i.status) || i.id === keep))
+      .sort(
+        (a, b) => (recent.get(b.id) ?? 0) - (recent.get(a.id) ?? 0) || a.name.localeCompare(b.name),
+      )
+      .slice(0, 400)
+    return [
+      { value: '', label: none },
+      ...live.map((i) => ({
+        value: i.id,
+        label: i.name,
+        dot: timerColor(containers, i.container_id) ?? undefined,
+        hint: names.get(i.container_id) ?? undefined,
+      })),
+    ]
+  }, [items, containers, entries, keep, none])
+}
+
 interface Props {
   entry?: TimeEntry
   /** Task is fixed (task view): no selector. */
   fixedItemId?: string
-  /** Show the "start timer" action (Track Time panel). */
+  /** Adds a "Start timer" action next to Save (the task's Track time popover). */
   allowTimer?: boolean
   dayMs: number
   onDone: () => void
+  /** Save is the only primary action unless the area has another (the timer popover). */
+  saveVariant?: 'primary' | 'secondary'
 }
 
-/** Add or edit a time entry: typed duration or range, task, date and 15-minute time slots. */
-export function EntryForm({ entry, fixedItemId, allowTimer, dayMs, onDone }: Props) {
-  const nowMs = Date.now()
-  // Editing starts from the entry's duration, selected, so typing replaces it (ClickUp).
-  const [initialText] = useState(() =>
-    entry?.duration_ms ? formatDuration(entry.duration_ms) : '',
-  )
-  const [text, setText] = useState(initialText)
-  const big = useRef<HTMLInputElement>(null)
-  const editing = !!entry
-  useEffect(() => {
-    if (!editing) return
-    big.current?.focus()
-    big.current?.select()
-  }, [editing])
+const message = (e: unknown) => (e instanceof Error ? e.message : String(e))
+
+/**
+ * Add or edit a time entry: task, date, start and end (or a duration), notes, tags, billable.
+ * Saving shows `Saving…`; a failure keeps every value and offers Retry (design-system 14).
+ */
+export function EntryForm({
+  entry,
+  fixedItemId,
+  allowTimer,
+  dayMs,
+  onDone,
+  saveVariant = 'primary',
+}: Props) {
+  const [nowMs] = useState(() => Date.now())
+  const first = entry?.start_at ?? nowMs
   const [itemId, setItemId] = useState<string | null>(entry ? entry.item_id : (fixedItemId ?? null))
-  const [day, setDay] = useState(toDateInput(entry?.start_at ?? nowMs))
-  const [start, setStart] = useState(formatTimeOfDay(entry?.start_at ?? nowMs))
-  const [end, setEnd] = useState(formatTimeOfDay(entry?.end_at ?? nowMs))
+  const [day, setDay] = useState(zoneDayKey(first))
+  const [startMin, setStartMin] = useState<number | null>(zoneMinuteOfDay(first))
+  const [endMin, setEndMin] = useState<number | null>(zoneMinuteOfDay(entry?.end_at ?? nowMs))
+  const [draft, setDraft] = useState<string | null>(null)
   const [notes, setNotes] = useState(entry?.description ?? '')
   const [tags, setTags] = useState('')
   const [billable, setBillable] = useState<0 | 1>(entry?.billable ?? 0)
   const [error, setError] = useState<string | null>(null)
+  const [saveError, setSaveError] = useState<string | null>(null)
+  const [pending, setPending] = useState(false)
+  const options = useTaskOptions(itemId)
 
   const entryId = entry?.id
   useEffect(() => {
     if (entryId) void tracking.entryTags(entryId).then((t) => setTags(t.join(', ')))
   }, [entryId])
 
-  const dayStart = () => fromDateInput(day) ?? dayMs
+  const atMinute = (min: number): number => {
+    const w = wall(zoneMsOfDay(day) ?? dayMs)
+    return wallToMs(w.y, w.m, w.d, 0, min)
+  }
+  /** The times the fields hold; an end before the start ends on the next day. */
   const resolve = (): { start: number; end: number } | null => {
-    const s = parseTimeOfDay(start)
-    const e = parseTimeOfDay(end)
-    if (s === null || e === null) return null
-    const base = dayStart()
-    const at = (min: number) => {
-      const d = new Date(base)
-      return new Date(d.getFullYear(), d.getMonth(), d.getDate(), 0, min).getTime()
-    }
-    const st = at(s)
-    let en = at(e)
-    if (en < st) en = at(e + 24 * 60)
-    return { start: st, end: en }
+    if (startMin === null || endMin === null) return null
+    const start = atMinute(startMin)
+    const end = atMinute(endMin)
+    return { start, end: end < start ? atMinute(endMin + 24 * 60) : end }
+  }
+  const show = (t: { start: number; end: number }) => {
+    setDay(zoneDayKey(t.start))
+    setStartMin(zoneMinuteOfDay(t.start))
+    setEndMin(zoneMinuteOfDay(t.end))
   }
 
-  /** Applies the typed text to the time fields; returns the resulting times. */
-  const applyText = (): { start: number; end: number } | null => {
+  /** Applies a typed duration or range: the entry keeps its end and moves its start. */
+  const commitDuration = (): { start: number; end: number } | null => {
     const cur = resolve()
-    if (!text.trim() || text === initialText) return cur
-    const t = cur ?? { start: Date.now(), end: Date.now() }
-    // A new entry's typed duration ends now (today); an edited entry keeps its end (ClickUp).
-    const today = toDateInput(Date.now()) === day
-    const next = applyEntryText(
-      text,
-      t,
-      dayStart(),
-      undefined,
-      entry ? t.end : today ? Date.now() : undefined,
-    )
+    const text = draft
+    setDraft(null)
+    if (text === null || !text.trim() || !cur) return cur
+    const next = applyEntryText(text, cur, atMinute(0), undefined, cur.end)
     if (!next) {
-      setError('Enter a duration like 3h 20m, 2:10:30 or a range like 3:30pm-5pm')
+      setError('Enter a duration like 1h 30m or a range like 3:30pm-5pm')
       return null
     }
-    setStart(formatTimeOfDay(next.start))
-    setEnd(formatTimeOfDay(next.end))
-    setDay(toDateInput(next.start))
-    setText('')
+    show(next)
     setError(null)
     return next
   }
@@ -191,11 +212,18 @@ export function EntryForm({ entry, fixedItemId, allowTimer, dayMs, onDone }: Pro
       .filter(Boolean)
 
   const save = async () => {
-    const times = applyText()
+    const times = commitDuration()
     if (!times) {
-      if (!text.trim()) setError('Invalid time')
+      if (draft === null) setError('Choose a start and an end time')
       return
     }
+    if (times.end <= times.start) {
+      setError('End must be after the start')
+      return
+    }
+    setError(null)
+    setSaveError(null)
+    setPending(true)
     const input = {
       item_id: itemId,
       start: times.start,
@@ -204,179 +232,123 @@ export function EntryForm({ entry, fixedItemId, allowTimer, dayMs, onDone }: Pro
       billable,
       tags: tagList(),
     }
-    if (entry) await tracking.editEntry(entry.id, input)
-    else await tracking.addEntry(input)
-    onDone()
+    try {
+      if (entry) await tracking.editEntry(entry.id, input)
+      else await tracking.addEntry(input)
+      onDone()
+    } catch (e) {
+      setSaveError(message(e))
+      setPending(false)
+    }
   }
 
   const startTimer = async () => {
-    if (text.trim()) {
-      await save()
-      return
-    }
     const id = await tracking.startTimer(itemId, { description: notes, billable })
     if (id && tagList().length) await tracking.setEntryTags(id, tagList())
-    onDone()
+    if (id) onDone()
   }
 
+  const times = resolve()
+  const shown = draft ?? (times ? formatDuration(times.end - times.start) : '')
+  // A typed duration is checked on Save; otherwise the times must span more than 0m.
+  const savable = draft?.trim() ? true : !!times && times.end > times.start
   return (
     <form
-      className="tt-form"
+      className="ef"
       onSubmit={(e) => {
         e.preventDefault()
         void save()
       }}
-      onKeyDown={(e) => {
-        // Escape cancels an edit without closing the task view around it.
-        if (e.key === 'Escape' && editing) {
-          e.preventDefault()
-          e.stopPropagation()
-          onDone()
-        }
-      }}
     >
-      <div className="tt-big-wrap">
-        <input
-          ref={big}
-          className="tt-big"
-          aria-label="Enter time"
-          value={text}
-          placeholder={
-            entry?.duration_ms
-              ? formatDuration(entry.duration_ms)
-              : 'Enter time (ex: 3h 20m) or start timer'
-          }
-          onChange={(e) => {
-            setText(e.target.value)
-            setError(null)
-          }}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter') {
-              e.preventDefault()
-              void (allowTimer ? startTimer() : save())
-            }
-          }}
-        />
-        {allowTimer && (
-          <button
-            type="button"
-            className="tt-play"
-            aria-label="Start timer"
-            title={text.trim() ? 'Add time' : 'Start timer'}
-            onClick={() => void startTimer()}
-          >
-            <Play size={10} fill="currentColor" />
-          </button>
-        )}
-      </div>
-      {error && (
-        <div className="red small tt-error" role="alert">
-          {error}
-        </div>
-      )}
       {!fixedItemId && (
-        <div className="tt-line">
-          <TaskSelect value={itemId} onChange={setItemId} />
+        <Select
+          label="Task"
+          className="ef-wide"
+          value={itemId ?? ''}
+          options={options}
+          onChange={(v) => setItemId(v || null)}
+        />
+      )}
+      <div className="ef-times">
+        <DateInput label="Date" value={day} onChange={(d) => d && setDay(d)} />
+        <TimeInput label="Start" value={startMin} onChange={setStartMin} />
+        <TimeInput label="End" value={endMin} onChange={setEndMin} />
+        <Field label="Duration" error={error}>
+          {({ id, errorId }) => (
+            <input
+              id={id}
+              className={`ui-input ef-dur${error ? ' invalid' : ''}`}
+              aria-describedby={errorId}
+              autoComplete="off"
+              value={shown}
+              onFocus={(e) => e.target.select()}
+              onChange={(e) => {
+                setDraft(e.target.value)
+                setError(null)
+              }}
+              onBlur={() => void commitDuration()}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && draft !== null) {
+                  e.preventDefault()
+                  commitDuration()
+                }
+              }}
+            />
+          )}
+        </Field>
+      </div>
+      <Field label="Note" className="ef-wide">
+        {({ id }) => (
+          <input
+            id={id}
+            className="ui-input"
+            autoComplete="off"
+            value={notes}
+            onChange={(e) => setNotes(e.target.value)}
+          />
+        )}
+      </Field>
+      <Field label="Tags" className="ef-wide">
+        {({ id }) => (
+          <input
+            id={id}
+            className="ui-input"
+            autoComplete="off"
+            placeholder="Comma separated"
+            value={tags}
+            onChange={(e) => setTags(e.target.value)}
+          />
+        )}
+      </Field>
+      {saveError && (
+        <div className="ef-fail" role="alert">
+          <span>Couldn’t save: {saveError}</span>
+          <Button variant="ghost" onClick={() => void save()}>
+            Retry
+          </Button>
         </div>
       )}
-      <div className="tt-line tt-times">
-        <Clock size={15} className="tt-ico" />
-        <DayField value={day} onChange={setDay} />
-        <input
-          list="tt-slots"
-          aria-label="Start time"
-          className="tt-time"
-          value={start}
-          onChange={(e) => setStart(e.target.value)}
-        />
-        <span className="muted">–</span>
-        <input
-          list="tt-slots"
-          aria-label="End time"
-          className="tt-time"
-          value={end}
-          onChange={(e) => setEnd(e.target.value)}
-        />
-        <datalist id="tt-slots">
-          {SLOTS.map((s) => (
-            <option key={s} value={s} />
-          ))}
-        </datalist>
-      </div>
-      <div className="tt-line">
-        <AlignLeft size={15} className="tt-ico" />
-        <input
-          className="tt-plain"
-          aria-label="Notes"
-          placeholder="Notes"
-          value={notes}
-          onChange={(e) => setNotes(e.target.value)}
-        />
-      </div>
-      <div className="tt-line">
-        <Tag size={15} className="tt-ico" />
-        <input
-          className="tt-plain"
-          aria-label="Tags"
-          placeholder="Add tags"
-          value={tags}
-          onChange={(e) => setTags(e.target.value)}
-        />
-      </div>
-      <div className="tt-line tt-actions">
-        <button
-          type="button"
-          className={`tt-bill${billable ? ' on' : ''}`}
-          role="switch"
-          aria-checked={billable === 1}
-          aria-label="Billable"
-          title="Billable"
-          onClick={() => setBillable(billable ? 0 : 1)}
-        >
-          <span>
-            <DollarSign size={10} />
-          </span>
-        </button>
+      <div className="ef-actions">
+        <label className="ef-bill">
+          <input
+            type="checkbox"
+            checked={billable === 1}
+            onChange={(e) => setBillable(e.target.checked ? 1 : 0)}
+          />
+          Billable
+        </label>
         <span className="spacer" />
-        {(entry || !allowTimer) && (
-          <button type="button" className="btn" onClick={onDone}>
-            Cancel
-          </button>
+        {entry && <Button onClick={onDone}>Cancel</Button>}
+        {allowTimer && !entry && (
+          <Button icon={<Play size={12} fill="currentColor" />} onClick={() => void startTimer()}>
+            Start timer
+          </Button>
         )}
-        <button type="submit" className="btn save">
-          Save
-        </button>
+        <Button type="submit" variant={saveVariant} pending={pending} disabled={!savable}>
+          {pending ? 'Saving…' : 'Save'}
+        </Button>
       </div>
+      {!savable && <p className="ef-hint">Set an end after the start, or type a duration.</p>}
     </form>
-  )
-}
-
-/** Day of an entry: shows "Fri, Dec 18", accepts that or YYYY-MM-DD when typed. */
-function DayField({ value, onChange }: { value: string; onChange: (v: string) => void }) {
-  const ms = fromDateInput(value) ?? Date.now()
-  const [text, setText] = useState<string | null>(null)
-  const commit = () => {
-    const v = text === null ? null : parseDayText(text, ms)
-    if (v) onChange(v)
-    setText(null)
-  }
-  return (
-    <input
-      aria-label="Date"
-      className="tt-day-in"
-      value={text ?? formatDayHeader(ms)}
-      onFocus={(e) => {
-        setText(value)
-        requestAnimationFrame(() => e.target.select())
-      }}
-      onChange={(e) => setText(e.target.value)}
-      onBlur={commit}
-      onKeyDown={(e) => {
-        if (e.key === 'Enter') {
-          e.preventDefault()
-          e.currentTarget.blur()
-        }
-      }}
-    />
   )
 }

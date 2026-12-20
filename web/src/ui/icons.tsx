@@ -88,6 +88,7 @@ export {
   CalendarCheck,
   CalendarPlus,
   SquareCheck,
+  ArrowLeftRight,
 } from 'lucide-react'
 
 type P = SVGProps<SVGSVGElement> & { size?: number }

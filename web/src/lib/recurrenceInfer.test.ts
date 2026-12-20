@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   editedRule,
+  existingSeries,
   seriesKey,
   suggestSeries,
   suggestionText,
@@ -8,9 +9,8 @@ import {
 } from './recurrenceInfer'
 import {
   applyGhostDurations,
-  occupiedSlots,
-  slotKey,
   futureOccurrences,
+  occurrenceId,
   DEFAULT_RULE,
   type RecurrenceRule,
 } from './recurrence'
@@ -55,7 +55,7 @@ describe('suggestSeries', () => {
     })
     expect(s!.rule).toMatchObject({ unit: 'week', weekdays: [1, 2, 3, 4, 5, 6], timeMin: 420 })
     expect(s!.headId).toBe(gym.at(-1)!.id)
-    expect(suggestionText(s!)).toBe('Gym repeats Mon–Sat 07:00–07:15')
+    expect(suggestionText(s!)).toBe('Gym repeats Mon–Sat 7:00–7:15')
   })
 
   it('turns a rule into future ghosts after the last occurrence', () => {
@@ -79,7 +79,7 @@ describe('suggestSeries', () => {
     const all = days('Walk', new Date(2026, 10, 2), new Date(2026, 11, 19), [0, 1, 2, 3, 4, 5, 6])
     const [d] = suggestSeries(all, [], NOW)
     expect(d!.rule.unit).toBe('day')
-    expect(suggestionText(d!)).toBe('Walk repeats daily 07:00–07:15')
+    expect(suggestionText(d!)).toBe('Walk repeats daily 7:00–7:15')
   })
 
   it('finds the daily habit among longer sessions on other days', () => {
@@ -103,7 +103,7 @@ describe('suggestSeries', () => {
     const [s] = suggestSeries([...kept, ...tue], [], NOW)
     expect(s!.weekdays).toEqual([1, 2, 3, 4, 5, 6])
     expect(s!.durationMin).toBe(15)
-    expect(suggestionText(s!)).toBe('Gym repeats Mon–Sat 07:00–07:15')
+    expect(suggestionText(s!)).toBe('Gym repeats Mon–Sat 7:00–7:15')
     // Two of the last three weeks count; a single Tuesday is not a habit yet.
     expect(suggestSeries([...kept, ...tue.slice(1)], [], NOW)[0]!.weekdays).toEqual([
       1, 2, 3, 4, 5, 6,
@@ -199,19 +199,70 @@ describe('hidden and archived lists', () => {
   })
 })
 
-describe('ghost suppression', () => {
-  const base = { start_at: 1000, deleted_at: null, archived: 0 }
-  it('only a live task of the same list and name fills a slot', () => {
-    const slots = occupiedSlots([
-      { container_id: 'B', name: 'Gym', ...base },
-      { container_id: 'A', name: 'Gym', ...base, archived: 1 },
-      { container_id: 'A', name: 'Gym', ...base, deleted_at: 5 },
-      { container_id: 'C', name: ' gym ', ...base },
-    ])
-    expect(slots.has(slotKey('A', 'Gym', 1000))).toBe(false)
-    expect(slots.has(slotKey('B', 'Gym', 1000))).toBe(true)
-    expect(slots.has(slotKey('C', 'Gym', 1000))).toBe(true)
-    expect(slots.has(slotKey('B', 'Gym', 2000))).toBe(false)
+describe('series identity', () => {
+  const gym = () => days('Gym', new Date(2026, 9, 26), new Date(2026, 11, 19), [1, 2, 3, 4, 5, 6])
+  it('links the pattern tasks and occurrences, never a task that only shares the name', () => {
+    const list = gym()
+    const rule = { members: list.map((t) => t.id), key: 'L|gym', inferred: true }
+    const row = { id: 's1', item_id: list.at(-1)!.id, rule, deleted_at: null }
+    const lookalike = task('Gym', at(12, 21, 7))
+    const made = { ...task('Gym', at(12, 22, 7)), id: occurrenceId('s1', at(12, 22, 7)) }
+    const all = [...list, lookalike, made]
+    expect(existingSeries(all, [row], list[0]!.id)?.seriesId).toBe('s1')
+    expect(existingSeries(all, [row], made.id)?.headId).toBe(list.at(-1)!.id)
+    expect(existingSeries(all, [row], lookalike.id)).toBeNull()
+    // A stopped series is gone and its pattern is not suggested again.
+    const stopped = { ...row, deleted_at: 9, rule: { ...rule, dismissed: true } }
+    expect(existingSeries(all, [stopped], list[0]!.id)).toBeNull()
+    expect(suggestSeries(list, [stopped], NOW)).toEqual([])
+  })
+
+  it('is confident about a settled routine despite long sessions and a week off', () => {
+    // The owner's Gym: 7:00 15m most days, 2h afternoon sessions, nothing 21–30 Nov.
+    const morning = [
+      ...days('Gym', new Date(2026, 10, 2), new Date(2026, 10, 20), [1, 3, 5]),
+      ...days('Gym', new Date(2026, 11, 2), new Date(2026, 11, 17), [0, 1, 2, 3, 4, 5, 6]),
+      task('Gym', at(12, 19, 7), 30),
+    ]
+    const long = [at(11, 3, 15), at(11, 10, 16), at(12, 1, 16), at(12, 18, 16)].map((t) =>
+      task('Gym', t, 120),
+    )
+    const [s] = suggestSeries([...morning, ...long], [], NOW)
+    expect(s).toMatchObject({ confident: true, timeMin: 420, durationMin: 15 })
+    expect(s!.weekdays).toEqual([0, 1, 2, 3, 4, 5, 6])
+  })
+
+  it("finds the owner's Gym routine from the imported tasks", () => {
+    // Month, day, hour, minute, minutes: the Gym tasks of the last 56 days as imported.
+    const raw =
+      '10 25 12 0 120,10 26 7 0 15,10 27 16 0 120,10 28 7 0 15,10 29 7 0 15,10 30 15 30 120,' +
+      '10 31 7 0 15,11 1 10 0 120,11 2 7 0 15,11 3 15 30 120,11 4 7 0 15,11 5 16 30 120,' +
+      '11 6 7 0 15,11 7 11 0 120,11 9 16 0 120,11 10 16 0 120,11 11 7 0 15,11 12 16 0 120,' +
+      '11 13 7 0 15,11 14 7 0 15,11 15 11 0 120,11 16 7 0 15,11 17 7 0 15,11 18 7 0 15,' +
+      '11 19 7 0 15,11 20 7 0 15,12 1 16 0 120,12 2 7 0 15,12 3 7 0 15,12 4 7 0 15,' +
+      '12 5 7 0 15,12 6 7 0 30,12 7 7 0 15,12 8 7 0 15,12 9 7 0 15,12 10 7 0 15,12 11 7 0 15,' +
+      '12 12 7 0 15,12 13 7 0 15,12 14 7 0 15,12 15 7 0 15,12 16 7 0 15,12 17 7 0 15,' +
+      '12 18 16 0 120,12 19 7 0 30'
+    const gym = raw.split(',').map((r) => {
+      const [m, d, h, min, len] = r.split(' ').map(Number)
+      return task('Gym', at(m!, d!, h!, min!), len!)
+    })
+    const [s] = suggestSeries(gym, [], at(12, 19, 23, 10))
+    expect(s).toMatchObject({ confident: true, timeMin: 420, durationMin: 15 })
+  })
+
+  it('applies on its own only when the pattern is confident', () => {
+    const [s] = suggestSeries(gym(), [], NOW)
+    expect(s!.confident).toBe(true)
+    expect(s!.rule).toMatchObject({ inferred: true, key: 'L|gym' })
+    const few = days('Read', new Date(2026, 11, 9), new Date(2026, 11, 18), [1, 3, 5], 9)
+    expect(suggestSeries(few, [], NOW)[0]?.confident).toBe(false)
+    // Start times that wander keep it a suggestion.
+    const loose = gym().map((t, i) =>
+      i % 3 ? t : { ...t, start_at: t.start_at! + 3_600_000, due_at: t.due_at! + 3_600_000 },
+    )
+    const [l] = suggestSeries(loose, [], NOW)
+    expect(l?.confident ?? false).toBe(false)
   })
 })
 

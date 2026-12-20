@@ -18,6 +18,10 @@ export interface Container extends Stamped {
   source_kind: 'space' | 'folder' | 'list' | null
   /** ClickUp's hidden folder holding a space's own lists; shown as a normal folder. */
   hidden?: Flag
+  /** Area B (migration 0012): the chosen icon name, null for the default icon. */
+  icon?: string | null
+  /** Area B (migration 0012): listed under Favorites in the Folders sidebar. */
+  favorite?: Flag
 }
 
 export interface Item extends Stamped {
@@ -193,11 +197,25 @@ export interface Expense extends Stamped {
   category: string
   name: string
   status: ExpenseStatus
+  /** Legacy build parent (before migration 0013); unused, builds are `build_id`. */
   parent_id: string | null
   notes: string | null
   repeat: ExpenseRepeat
   kind: ExpenseKind
   hours: number | null
+  /** The build this part belongs to (migration 0013); absent on rows synced before it. */
+  build_id?: string | null
+  /** The due date a subscription payment paid (migration 0014); null = its own date. */
+  due?: string | null
+}
+
+/** A hardware build (migration 0013): no amount of its own, its total is its parts' sum. */
+export interface Build extends Stamped {
+  id: string
+  name: string
+  /** YYYY-MM-DD */
+  date: string
+  notes: string | null
 }
 
 /** Keyed JSON setting of the Budget page (migration 0010); `id` is the key. */
@@ -226,6 +244,7 @@ export interface TableMap {
   field_locations: FieldLocation
   views: View
   report_cards: ReportCard
+  builds: Build
   expenses: Expense
   budget_settings: BudgetSetting
 }
@@ -251,6 +270,7 @@ export const TABLES: TableName[] = [
   'field_locations',
   'views',
   'report_cards',
+  'builds',
   'expenses',
   'budget_settings',
 ]
@@ -276,6 +296,7 @@ export const KEY_COLUMNS: Record<TableName, string[]> = {
   field_locations: ['field_def_id', 'container_id'],
   views: ['id'],
   report_cards: ['id'],
+  builds: ['id'],
   expenses: ['id'],
   budget_settings: ['id'],
 }

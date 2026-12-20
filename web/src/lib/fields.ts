@@ -162,3 +162,21 @@ export function rebuildConfig(
   })
   return { ...obj(def.config), options }
 }
+
+export type FormulaFormat = 'number' | 'currency' | 'duration' | 'percent'
+export const FORMULA_FORMATS: [FormulaFormat, string][] = [
+  ['number', 'Number'],
+  ['currency', 'Currency'],
+  ['duration', 'Duration'],
+  ['percent', 'Percent'],
+]
+
+/** Money-like names: ClickUp formulas carry no unit, so these read as euros until changed. */
+const MONEY = /\b(price|cost|costs|amount|fee|fees|revenue|total)\b/i
+
+/** How a formula field's values read: the chosen format, else currency for money names. */
+export function formulaFormat(def: { name: string; config: unknown }): FormulaFormat {
+  const f = obj(def.config).format
+  if (f === 'number' || f === 'currency' || f === 'duration' || f === 'percent') return f
+  return MONEY.test(def.name) ? 'currency' : 'number'
+}

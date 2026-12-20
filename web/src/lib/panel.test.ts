@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { searchAll } from './panel'
+import { recentHits, searchAll } from './panel'
 import type { Container, Item } from './types'
 
 const it_ = (id: string, extra: Partial<Item> = {}): Item => ({
@@ -93,5 +93,37 @@ describe('searchAll', () => {
     const r = searchAll('gym', gym, containers, 30, now)
     expect(r).toHaveLength(1)
     expect(r[0]).toMatchObject({ id: 'g1', count: 4, detail: 'Next Tomorrow' })
+  })
+})
+
+describe('the palette without a query', () => {
+  const cs = [ct('w', 'Work'), ct('l', 'Time Blocking', 'w'), ct('a', 'Old', 'w', { archived: 1 })]
+  it('lists recent tasks and locations that still exist, newest first, archived left out', () => {
+    const items = [
+      it_('t', { name: 'Gym' }),
+      it_('x', { name: 'Gone', deleted_at: 3 }),
+      it_('y', { name: 'Shelved', archived: 1 }),
+    ]
+    const recent = [
+      { kind: 'item' as const, id: 't' },
+      { kind: 'container' as const, id: 'a' },
+      { kind: 'item' as const, id: 'x' },
+      { kind: 'item' as const, id: 'y' },
+      { kind: 'container' as const, id: 'l' },
+    ]
+    expect(recentHits(recent, items, cs).map((h) => `${h.group}:${h.label}`)).toEqual([
+      'Tasks:Gym',
+      'Lists:Time Blocking',
+    ])
+  })
+  it('lists a series (same name in one list) and a repeated ref once', () => {
+    const items = [it_('a', { name: 'Gym' }), it_('b', { name: 'gym ' }), it_('c', { name: 'Run' })]
+    const recent = ['a', 'b', 'a', 'c'].map((id) => ({ kind: 'item' as const, id }))
+    expect(recentHits(recent, items, cs).map((h) => h.label)).toEqual(['Gym', 'Run'])
+  })
+  it('leaves archived tasks out of search results', () => {
+    const items = [it_('t', { name: 'Tidy', archived: 1 }), it_('u', { name: 'Tidy desk' })]
+    const tasks = searchAll('ti', items, cs).filter((h) => h.kind === 'item')
+    expect(tasks.map((h) => h.id)).toEqual(['u'])
   })
 })

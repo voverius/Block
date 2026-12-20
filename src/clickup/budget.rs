@@ -1,6 +1,7 @@
 //! Budget import: maps the items of a ClickUp budget list (custom fields Cost, Expense Type, Year,
-//! Month, Hours) into `expenses`. It reads only what an earlier import stored, so it needs no
-//! token and no API call, and it is idempotent on `clickup_id`.
+//! Month, Hours) into `expenses`. An item with budget subtasks is a build (`builds`, no amount
+//! of its own) and its subtasks are its parts. It reads only what an earlier import stored, so it
+//! needs no token and no API call, and it is idempotent on `clickup_id`.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -95,7 +96,7 @@ pub async fn import(pool: &SqlitePool, now_ms: i64) -> anyhow::Result<Summary> {
     .bind(REQUIRED[1])
     .fetch_all(pool)
     .await?;
-    let mut seen = HashSet::new();
+    let mut seen = Seen::default();
     let mut skipped = 0;
     for list in &lists {
         skipped += import_list(pool, list, now_ms, &mut seen).await?;
@@ -106,8 +107,20 @@ pub async fn import(pool: &SqlitePool, now_ms: i64) -> anyhow::Result<Summary> {
     )
     .fetch_all(pool)
     .await?;
-    for clickup_id in live.iter().filter(|id| !seen.contains(*id)) {
+    for clickup_id in live.iter().filter(|id| !seen.expenses.contains(*id)) {
         sqlx::query("UPDATE expenses SET deleted_at = ?1, updated_at = ?1 WHERE clickup_id = ?2")
+            .bind(now_ms)
+            .bind(clickup_id)
+            .execute(pool)
+            .await?;
+    }
+    let builds: Vec<String> = sqlx::query_scalar(
+        "SELECT clickup_id FROM builds WHERE clickup_id IS NOT NULL AND deleted_at IS NULL",
+    )
+    .fetch_all(pool)
+    .await?;
+    for clickup_id in builds.iter().filter(|id| !seen.builds.contains(*id)) {
+        sqlx::query("UPDATE builds SET deleted_at = ?1, updated_at = ?1 WHERE clickup_id = ?2")
             .bind(now_ms)
             .bind(clickup_id)
             .execute(pool)
@@ -123,6 +136,10 @@ pub async fn import(pool: &SqlitePool, now_ms: i64) -> anyhow::Result<Summary> {
             "labour_recorded",
             "SELECT COUNT(*) FROM expenses WHERE deleted_at IS NULL AND kind = 'labour_recorded'",
         ),
+        (
+            "builds",
+            "SELECT COUNT(*) FROM builds WHERE deleted_at IS NULL",
+        ),
     ] {
         counts.insert(
             key.to_string(),
@@ -133,11 +150,18 @@ pub async fn import(pool: &SqlitePool, now_ms: i64) -> anyhow::Result<Summary> {
     Ok(Summary { counts })
 }
 
+/// ClickUp ids written by this run, per table; the rest stop counting.
+#[derive(Default)]
+struct Seen {
+    expenses: HashSet<String>,
+    builds: HashSet<String>,
+}
+
 async fn import_list(
     pool: &SqlitePool,
     list: &str,
     now_ms: i64,
-    seen: &mut HashSet<String>,
+    seen: &mut Seen,
 ) -> anyhow::Result<i64> {
     let defs = sqlx::query_as::<_, (String, String, String)>(
         "SELECT d.name, d.id, d.config FROM field_locations l JOIN field_defs d \
@@ -244,15 +268,35 @@ async fn import_list(
         .iter()
         .filter_map(|p| Some((p.clickup_id.clone(), p.date.clone()?)))
         .collect();
-    let mut skipped = 0;
-    let mut ids: HashMap<String, String> = HashMap::new();
-    // Parents first so children can point at their Block ids.
-    parsed.sort_by_key(|p| p.parent_clickup_id.is_some());
+    // An item with budget subtasks is a build; a build without a date takes its first part's.
+    let known: HashSet<&str> = parsed.iter().map(|p| p.clickup_id.as_str()).collect();
+    let parents: HashSet<String> = parsed
+        .iter()
+        .filter_map(|p| p.parent_clickup_id.clone())
+        .filter(|c| known.contains(c.as_str()))
+        .collect();
+    let mut first_part: HashMap<String, String> = HashMap::new();
     for p in &parsed {
+        if let (Some(parent), Some(date)) = (&p.parent_clickup_id, &p.date) {
+            let cur = first_part
+                .entry(parent.clone())
+                .or_insert_with(|| date.clone());
+            if date < cur {
+                *cur = date.clone();
+            }
+        }
+    }
+    let mut skipped = 0;
+    let mut builds: HashMap<String, String> = HashMap::new();
+    // Builds first so their parts can point at their Block ids.
+    parsed.sort_by_key(|p| !parents.contains(&p.clickup_id));
+    for p in &parsed {
+        let is_build = parents.contains(&p.clickup_id);
         let date = p
             .date
             .clone()
-            .or_else(|| dates.get(p.parent_clickup_id.as_deref()?).cloned());
+            .or_else(|| dates.get(p.parent_clickup_id.as_deref()?).cloned())
+            .or_else(|| first_part.get(&p.clickup_id).cloned().filter(|_| is_build));
         let Some(date) = date else {
             tracing::warn!(
                 clickup_id = p.clickup_id,
@@ -261,39 +305,77 @@ async fn import_list(
             skipped += 1;
             continue;
         };
-        let parent = p
-            .parent_clickup_id
-            .as_ref()
-            .and_then(|c| ids.get(c))
-            .cloned();
-        let id = upsert(pool, p, &date, parent.as_deref(), now_ms).await?;
-        ids.insert(p.clickup_id.clone(), id);
-        seen.insert(p.clickup_id.clone());
+        let build = if is_build {
+            let id = upsert_build(pool, p, &date, now_ms).await?;
+            builds.insert(p.clickup_id.clone(), id.clone());
+            seen.builds.insert(p.clickup_id.clone());
+            // A build has no amount; a cost on the ClickUp parent is kept as a part of it.
+            if p.amount == 0 {
+                continue;
+            }
+            Some(id)
+        } else {
+            p.parent_clickup_id
+                .as_ref()
+                .and_then(|c| builds.get(c))
+                .cloned()
+        };
+        upsert(pool, p, &date, build.as_deref(), now_ms).await?;
+        seen.expenses.insert(p.clickup_id.clone());
     }
     Ok(skipped)
+}
+
+async fn upsert_build(
+    pool: &SqlitePool,
+    p: &Parsed,
+    date: &str,
+    now_ms: i64,
+) -> anyhow::Result<String> {
+    sqlx::query(
+        "INSERT INTO builds (id, clickup_id, name, date, created_at, updated_at) \
+         VALUES (?, ?, ?, ?, ?, ?) \
+         ON CONFLICT (clickup_id) DO UPDATE SET \
+         name = excluded.name, date = excluded.date, updated_at = excluded.updated_at, \
+         deleted_at = NULL \
+         WHERE name IS NOT excluded.name OR date IS NOT excluded.date OR deleted_at IS NOT NULL",
+    )
+    .bind(new_id())
+    .bind(&p.clickup_id)
+    .bind(&p.name)
+    .bind(date)
+    .bind(now_ms)
+    .bind(now_ms)
+    .execute(pool)
+    .await?;
+    sqlx::query_scalar("SELECT id FROM builds WHERE clickup_id = ?")
+        .bind(&p.clickup_id)
+        .fetch_one(pool)
+        .await
+        .context("build row")
 }
 
 async fn upsert(
     pool: &SqlitePool,
     p: &Parsed,
     date: &str,
-    parent: Option<&str>,
+    build: Option<&str>,
     now_ms: i64,
-) -> anyhow::Result<String> {
+) -> anyhow::Result<()> {
     sqlx::query(
         "INSERT INTO expenses \
-         (id, clickup_id, date, amount, currency, category, name, status, parent_id, repeat, \
+         (id, clickup_id, date, amount, currency, category, name, status, build_id, repeat, \
           kind, hours, created_at, updated_at) \
          VALUES (?, ?, ?, ?, 'EUR', ?, ?, ?, ?, ?, ?, ?, ?, ?) \
          ON CONFLICT (clickup_id) DO UPDATE SET \
          date = excluded.date, amount = excluded.amount, category = excluded.category, \
-         name = excluded.name, status = excluded.status, parent_id = excluded.parent_id, \
-         kind = excluded.kind, hours = excluded.hours, updated_at = excluded.updated_at, \
-         deleted_at = NULL \
+         name = excluded.name, status = excluded.status, build_id = excluded.build_id, \
+         parent_id = NULL, kind = excluded.kind, hours = excluded.hours, \
+         updated_at = excluded.updated_at, deleted_at = NULL \
          WHERE date IS NOT excluded.date OR amount IS NOT excluded.amount \
          OR category IS NOT excluded.category OR name IS NOT excluded.name \
-         OR status IS NOT excluded.status OR parent_id IS NOT excluded.parent_id \
-         OR kind IS NOT excluded.kind OR hours IS NOT excluded.hours \
+         OR status IS NOT excluded.status OR build_id IS NOT excluded.build_id \
+         OR parent_id IS NOT NULL OR kind IS NOT excluded.kind OR hours IS NOT excluded.hours \
          OR deleted_at IS NOT NULL",
     )
     .bind(new_id())
@@ -303,7 +385,7 @@ async fn upsert(
     .bind(&p.category)
     .bind(&p.name)
     .bind(p.status)
-    .bind(parent)
+    .bind(build)
     .bind(if p.repeat_hint { "yearly" } else { "none" })
     .bind(p.kind)
     .bind(p.hours)
@@ -311,9 +393,5 @@ async fn upsert(
     .bind(now_ms)
     .execute(pool)
     .await?;
-    sqlx::query_scalar("SELECT id FROM expenses WHERE clickup_id = ?")
-        .bind(&p.clickup_id)
-        .fetch_one(pool)
-        .await
-        .context("expense row")
+    Ok(())
 }

@@ -3,7 +3,8 @@ import { useContainers, usePersisted } from '../app'
 import { store } from '../data/store'
 import { makeActions } from '../data/actions'
 import { fmtRange } from '../lib/calendar'
-import { containerLabel, liveContainerIds } from '../lib/tree'
+import { containerKind, containerLabel } from '../lib/tree'
+import { pickableContainers } from '../lib/picker'
 import { useEscape } from './ContextMenu'
 import { PendingChips, usePending } from './PendingChips'
 import { SlashField } from './SlashField'
@@ -33,10 +34,8 @@ interface Props {
 export function QuickCreate({ x, y, range, selected, onClose, onCreated, onNotice }: Props) {
   const containers = useContainers()
   const [last, setLast] = usePersisted<string | null>('block.lastList', null)
-  const live = useMemo(() => {
-    const ok = liveContainerIds(containers)
-    return containers.filter((c) => ok.has(c.id) && !c.archived)
-  }, [containers])
+  // The shared picker rules: no archived or hidden locations, nor anything below one.
+  const live = useMemo(() => pickableContainers(containers), [containers])
   const pick =
     [selected, last].find((id) => id && live.some((c) => c.id === id)) ??
     (live.find((c) => c.parent_id !== null) ?? live[0])?.id ??
@@ -120,7 +119,13 @@ export function QuickCreate({ x, y, range, selected, onClose, onCreated, onNotic
           {listOpen && (
             <div className="fp-list" role="listbox" aria-label="List">
               {live
-                .filter((c) => !live.some((k) => k.parent_id === c.id))
+                .filter(
+                  (c) =>
+                    containerKind(
+                      c,
+                      live.some((k) => k.parent_id === c.id),
+                    ) === 'list',
+                )
                 .map((c) => (
                   <button
                     key={c.id}

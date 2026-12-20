@@ -21,11 +21,24 @@ export function mix(a: string, b: string, t: number): string {
   return toHex(x.map((v, i) => v + (y[i]! - v) * t))
 }
 
-export interface BlockColors {
+/** One block state (design-system 4.6): every fill is opaque. */
+export interface BlockState {
   fill: string
   hover: string
   text: string
+  border: string
 }
+
+export interface BlockColors extends BlockState {
+  /** Dashed border of a future recurring occurrence (same fill as upcoming). */
+  ghostBorder: string
+  /** A block whose end is past: a dark tint of the pastel with light text, never opacity. */
+  past: BlockState
+}
+
+/** Text on past blocks; at least 4.78:1 on every past fill. */
+export const BLOCK_PAST_TEXT = '#d5d6d7'
+const PAST_BASE = '#161616'
 
 /**
  * Block fills by hue family: ClickUp's pastels, one step deeper so they sit calmly on the dark
@@ -58,7 +71,20 @@ export function blockColors(spaceColor: string | null): BlockColors {
   const rgb = spaceColor ? parseHex(spaceColor) : null
   const [hue, sat] = rgb ? hueSat(rgb) : [0, 0]
   const fill = sat < 0.25 ? GREY_FILL : FILLS.find(([max]) => hue < max)![1]
-  return { fill, hover: mix(fill, '#000000', 0.1), text: BLOCK_TEXT }
+  const pastFill = mix(PAST_BASE, fill, 0.38)
+  return {
+    fill,
+    hover: mix(fill, '#000000', 0.08),
+    text: BLOCK_TEXT,
+    border: mix(fill, '#000000', 0.25),
+    ghostBorder: mix(fill, '#000000', 0.45),
+    past: {
+      fill: pastFill,
+      hover: mix(pastFill, '#000000', 0.08),
+      text: BLOCK_PAST_TEXT,
+      border: mix(PAST_BASE, fill, 0.5),
+    },
+  }
 }
 
 export const statusColor = (status: Status): string => statusPillColor(status)

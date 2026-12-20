@@ -1,6 +1,6 @@
-import { useState, type ReactNode } from 'react'
+import { useState, type ReactNode, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
-import { ArrowLeftToLine, ArrowRightToLine, EyeOff, Pencil } from 'lucide-react'
+import { GripVertical } from 'lucide-react'
 import {
   dropDownOptions,
   dropDownSelection,
@@ -14,24 +14,47 @@ import type { FieldDef, Status } from '../lib/types'
 import { formatDuration, fromDateInput, isoDate } from '../lib/format'
 import { parseDuration } from '../lib/duration'
 import {
+  DATE_RELS,
+  dateValue,
   describe,
+  GROUP,
   isComplete,
   newFilter,
-  OPS,
+  opsFor,
   uiOp,
   withOp,
   type Filter,
   type FilterField,
 } from '../lib/listFilter'
 import type { StatusRow } from '../lib/status'
-import { calcLabel, calcOps, type Col } from '../lib/views'
+import { calcMenuLabel, calcOps, type Col } from '../lib/views'
+import { DateInput, Menu, Popover as AnchoredPopover, Select, type MenuItem } from './controls'
 import { Popover } from './Popover'
 import { DatePicker } from './DatePicker'
 import { ListPick } from './SlashPickers'
-import { ArrowDown, ArrowUp, Check, Plus, StatusIcon, Trash2, X } from './icons'
+import { Check, Plus, StatusIcon, X } from './icons'
 
-/** Header menu of a column: sort, calculation, hide and move. */
+/** A fixed element as a menu or popover anchor. */
+export const refOf = (el: HTMLElement | null): RefObject<HTMLElement | null> => ({ current: el })
+
+/** The Calculate choices of a column, the current one checked, then None. */
+export function calcItems(col: Col, onCalc: (op: string | null) => void): MenuItem[] {
+  return [
+    ...calcOps(col).map((op) => ({
+      label: calcMenuLabel(op, col.kind),
+      check: col.calc === op,
+      onClick: () => onCalc(op),
+    })),
+    { label: 'None', check: !col.calc, sep: true, onClick: () => onCalc(null) },
+  ]
+}
+
+/**
+ * Header menu of a column (screens §4): Sort ascending, Sort descending, Clear sort, Calculate
+ * (a submenu beside the menu), Hide column, Move to start, Move to end. Name only sorts.
+ */
 export function ColumnMenu({
+  anchor,
   col,
   label,
   sortDir,
@@ -39,10 +62,10 @@ export function ColumnMenu({
   onCalc,
   onHide,
   onMove,
-  onRename,
   onClose,
 }: {
-  /** Null for the Name column, which only sorts. */
+  anchor: RefObject<HTMLElement | null>
+  /** Null for the Name column. */
   col: Col | null
   label: string
   sortDir: number
@@ -50,139 +73,189 @@ export function ColumnMenu({
   onCalc: (op: string | null) => void
   onHide: () => void
   onMove: (to: 'start' | 'end') => void
-  /** Renames the custom field behind the column; absent for built-in columns. */
-  onRename?: (name: string) => void
   onClose: () => void
 }) {
-  const [renaming, setRenaming] = useState(false)
-  const [name, setName] = useState(label)
-  const act = (fn: () => void) => () => {
-    onClose()
-    fn()
-  }
-  if (renaming && onRename) {
-    return (
-      <Popover label={`Rename ${label}`} className="lv-menu" onClose={onClose}>
-        <form
-          onSubmit={(e) => {
-            e.preventDefault()
-            onClose()
-            onRename(name)
-          }}
-        >
-          <input
-            autoFocus
-            className="lv-fval"
-            aria-label="Field name"
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            onFocus={(e) => e.currentTarget.select()}
-          />
-        </form>
-      </Popover>
-    )
-  }
+  const items: MenuItem[] = [
+    { label: 'Sort ascending', check: sortDir === 1, onClick: () => onSort(1) },
+    { label: 'Sort descending', check: sortDir === -1, onClick: () => onSort(-1) },
+    ...(sortDir !== 0 ? [{ label: 'Clear sort', onClick: () => onSort(0) }] : []),
+    ...(col
+      ? [
+          { label: 'Calculate', sep: true, children: calcItems(col, onCalc) },
+          { label: 'Hide column', onClick: onHide },
+          { label: 'Move to start', onClick: () => onMove('start') },
+          { label: 'Move to end', onClick: () => onMove('end') },
+        ]
+      : []),
+  ]
+  return <Menu anchor={anchor} items={items} label={`${label} column`} onClose={onClose} />
+}
+
+/**
+ * Reordering by drag within one list: the grip starts it, rows carrying `data-reorder` are the
+ * targets, and the row moves before the one under the pointer. Escape cancels.
+ */
+export function useReorder(onMove: (from: number, to: number) => void) {
+  const [drag, setDrag] = useState<{ from: number; to: number } | null>(null)
+  const grip = (i: number) => ({
+    onPointerDown: (e: React.PointerEvent) => {
+      if (e.button !== 0) return
+      e.preventDefault()
+      let to = i
+      setDrag({ from: i, to })
+      const move = (ev: PointerEvent) => {
+        const row = document
+          .elementFromPoint(ev.clientX, ev.clientY)
+          ?.closest<HTMLElement>('[data-reorder]')
+        if (!row) return
+        const r = row.getBoundingClientRect()
+        const at = Number(row.dataset.reorder)
+        to = ev.clientY > r.top + r.height / 2 ? at + 1 : at
+        setDrag({ from: i, to })
+      }
+      const end = (commit: boolean) => {
+        window.removeEventListener('pointermove', move)
+        window.removeEventListener('pointerup', up)
+        window.removeEventListener('keydown', key, true)
+        setDrag(null)
+        const dest = to > i ? to - 1 : to
+        if (commit && dest !== i) onMove(i, dest)
+      }
+      const up = () => end(true)
+      const key = (ev: KeyboardEvent) => {
+        if (ev.key !== 'Escape') return
+        ev.stopPropagation()
+        end(false)
+      }
+      window.addEventListener('pointermove', move)
+      window.addEventListener('pointerup', up)
+      window.addEventListener('keydown', key, true)
+    },
+  })
+  /** Class of row `i` while dragging: the insertion line above or below it. */
+  const mark = (i: number, count: number) =>
+    !drag || drag.to === drag.from || drag.to === drag.from + 1
+      ? ''
+      : drag.to === i
+        ? ' drop-before'
+        : drag.to === count && i === count - 1
+          ? ' drop-after'
+          : ''
+  return { grip, mark, dragging: drag !== null }
+}
+
+/** Moves entry `from` of a list to index `to`. */
+export const moved = <T,>(list: T[], from: number, to: number): T[] => {
+  const next = [...list]
+  const [x] = next.splice(from, 1)
+  next.splice(to, 0, x!)
+  return next
+}
+
+/** An on/off switch, for the Fields panel. */
+function Switch({ on, label, onChange }: { on: boolean; label: string; onChange: () => void }) {
   return (
-    <Popover label={`${label} column`} className="lv-menu" onClose={onClose}>
-      <button className={`pop-row${sortDir === 1 ? ' on' : ''}`} onClick={act(() => onSort(1))}>
-        <ArrowUp size={14} /> <span>Sort ascending</span>
-        {sortDir === 1 && <Check size={14} className="check" />}
-      </button>
-      <button className={`pop-row${sortDir === -1 ? ' on' : ''}`} onClick={act(() => onSort(-1))}>
-        <ArrowDown size={14} /> <span>Sort descending</span>
-        {sortDir === -1 && <Check size={14} className="check" />}
-      </button>
-      {sortDir !== 0 && (
-        <button className="pop-row" onClick={act(() => onSort(0))}>
-          <X size={14} /> <span>Clear sort</span>
-        </button>
-      )}
-      {col && (
-        <>
-          <div className="lv-menu-sep" />
-          <div className="pop-title">Calculate</div>
-          <div className="lv-calcpick">
-            {calcOps(col).map((op) => (
-              <button
-                key={op}
-                className={`lv-calcopt${col.calc === op ? ' on' : ''}`}
-                aria-pressed={col.calc === op}
-                onClick={act(() => onCalc(op))}
-              >
-                {calcLabel(op, col.kind)}
-              </button>
-            ))}
-            <button
-              className={`lv-calcopt${col.calc ? '' : ' on'}`}
-              aria-pressed={!col.calc}
-              onClick={act(() => onCalc(null))}
-            >
-              None
-            </button>
-          </div>
-          <div className="lv-menu-sep" />
-          {onRename && (
-            <button className="pop-row" onClick={() => setRenaming(true)}>
-              <Pencil size={14} /> <span>Rename</span>
-            </button>
-          )}
-          <button className="pop-row" onClick={act(onHide)}>
-            <EyeOff size={14} /> <span>Hide column</span>
-          </button>
-          <button className="pop-row" onClick={act(() => onMove('start'))}>
-            <ArrowLeftToLine size={14} /> <span>Move to start</span>
-          </button>
-          <button className="pop-row" onClick={act(() => onMove('end'))}>
-            <ArrowRightToLine size={14} /> <span>Move to end</span>
-          </button>
-        </>
-      )}
-    </Popover>
+    <button
+      type="button"
+      role="switch"
+      aria-checked={on}
+      aria-label={label}
+      className={`lv-switch${on ? ' on' : ''}`}
+      onClick={onChange}
+    >
+      <span />
+    </button>
   )
 }
 
-/** Group by: a field and a direction (statuses follow their sequence). */
-export function GroupByPopover({
-  field,
-  dir,
-  options,
-  onChange,
+/**
+ * Fields panel (screens §4): word-prefix search, Shown fields in column order with drag handles
+ * and switches, then Hidden fields. Name is always first and cannot be hidden.
+ */
+export function FieldsPanel({
+  anchor,
+  all,
+  shown,
+  onToggle,
+  onOrder,
+  onManage,
   onClose,
 }: {
-  field: string
-  dir: number
-  options: { field: string; label: string }[]
-  onChange: (field: string, dir: number) => void
+  anchor: RefObject<HTMLElement | null>
+  all: Col[]
+  shown: Col[]
+  onToggle: (field: string, show: boolean) => void
+  /** The shown fields in their new order. */
+  onOrder: (fields: string[]) => void
+  onManage?: () => void
   onClose: () => void
 }) {
+  const [q, setQ] = useState('')
+  const order = shown.map((c) => c.field)
+  const { grip, mark } = useReorder((from, to) => onOrder(moved(order, from, to)))
+  const match = (list: Col[]) => (q.trim() ? rankMatches(q, list, (c) => c.label) : list)
+  const hidden = all.filter((c) => !order.includes(c.field))
+  const searching = q.trim() !== ''
   return (
-    <Popover label="Group by" className="lv-gpop" onClose={onClose}>
-      <div className="lv-pop-head">Group by</div>
-      <div className="lv-gpop-row">
-        <select
-          className="lv-fsel"
-          aria-label="Group by field"
-          value={field}
-          onChange={(e) => onChange(e.target.value, dir)}
-        >
-          {options.map((o) => (
-            <option key={o.field} value={o.field}>
-              {o.label}
-            </option>
-          ))}
-        </select>
-        <select
-          className="lv-fsel"
-          aria-label="Group direction"
-          value={dir}
-          disabled={field === 'none'}
-          onChange={(e) => onChange(field, Number(e.target.value))}
-        >
-          <option value={1}>Ascending</option>
-          <option value={-1}>Descending</option>
-        </select>
-      </div>
-    </Popover>
+    <AnchoredPopover label="Fields" anchor={anchor} className="lv-fields" onClose={onClose}>
+      <input
+        className="ui-input lv-fields-q"
+        aria-label="Search fields"
+        placeholder="Search fields"
+        value={q}
+        onChange={(e) => setQ(e.target.value)}
+      />
+      <div className="lv-fields-h">Shown</div>
+      {/* Name is always first; while searching it shows only when it matches. */}
+      {(!searching || rankMatches(q, ['Name'], (x) => x).length > 0) && (
+        <div className="lv-fields-row locked">
+          <span className="lv-fields-grip" />
+          <span className="lv-fields-l">Name</span>
+        </div>
+      )}
+      {match(shown).map((c) => {
+        const i = order.indexOf(c.field)
+        return (
+          <div
+            key={c.field}
+            className={`lv-fields-row${mark(i, order.length)}`}
+            data-reorder={searching ? undefined : i}
+          >
+            {searching ? (
+              <span className="lv-fields-grip" />
+            ) : (
+              <span
+                className="lv-fields-grip"
+                role="button"
+                aria-label={`Drag ${c.label}`}
+                title={`Drag ${c.label}`}
+                {...grip(i)}
+              >
+                <GripVertical size={14} />
+              </span>
+            )}
+            <span className="lv-fields-l">{c.label}</span>
+            <Switch on label={`Show ${c.label}`} onChange={() => onToggle(c.field, false)} />
+          </div>
+        )
+      })}
+      {hidden.length > 0 && <div className="lv-fields-h">Hidden</div>}
+      {match(hidden).map((c) => (
+        <div key={c.field} className="lv-fields-row">
+          <span className="lv-fields-grip" />
+          <span className="lv-fields-l">{c.label}</span>
+          <Switch on={false} label={`Show ${c.label}`} onChange={() => onToggle(c.field, true)} />
+        </div>
+      ))}
+      {searching && !match(shown).length && !match(hidden).length && (
+        <p className="lv-fempty">No fields match.</p>
+      )}
+      {onManage && (
+        <button type="button" className="lv-linkbtn lv-fadd" onClick={onManage}>
+          Manage custom fields
+        </button>
+      )}
+    </AnchoredPopover>
   )
 }
 
@@ -199,33 +272,44 @@ function FilterValue({
   onChange: (f: Filter) => void
 }) {
   const [open, setOpen] = useState(false)
-  const op = OPS[field.kind].find((o) => o.op === uiOp(f, field.kind))
+  const op = opsFor(field.kind, f).find((o) => o.op === uiOp(f, field.kind))
   const [text, setText] = useState(() =>
     field.kind === 'duration' && f.values.length ? formatDuration(Number(f.values[0])) : '',
   )
   if (!op || op.value === 'none') return null
-  if (op.value === 'date') {
-    const ms = (f.values[0] as { date?: number } | undefined)?.date
+  if (op.value === 'when') {
+    const v = dateValue(f.values[0])
+    const set = (x: { rel?: string; date?: number }) =>
+      onChange({ ...f, op: 'EQ', values: [{ op: op.op, ...x }] })
     return (
-      <input
-        type="date"
-        className="lv-fval"
-        aria-label="Date"
-        value={typeof ms === 'number' ? isoDate(ms) : ''}
-        onChange={(e) => {
-          const date = fromDateInput(e.target.value)
-          onChange({
-            ...f,
-            values: [date === null ? { op: op.op } : { op: op.op, date }],
-          })
-        }}
-      />
+      <span className="lv-frange">
+        <Select
+          label="Date"
+          hideLabel
+          value={v.rel ?? 'date'}
+          options={[
+            ...DATE_RELS.map(([value, label]) => ({ value, label })),
+            { value: 'date', label: 'Exact date' },
+          ]}
+          onChange={(x) =>
+            set(x === 'date' ? { date: v.date ?? fromDateInput(isoDate(Date.now()))! } : { rel: x })
+          }
+        />
+        {!v.rel && (
+          <DateInput
+            label="Exact date"
+            hideLabel
+            value={v.date !== undefined ? isoDate(v.date) : null}
+            onChange={(day) => set(day ? { date: fromDateInput(day)! } : {})}
+          />
+        )}
+      </span>
     )
   }
   if (op.value === 'range') {
     const v = (f.values[0] ?? {}) as { startDate?: number; dueDate?: number }
-    const set = (k: 'startDate' | 'dueDate', s: string) => {
-      const date = fromDateInput(s)
+    const set = (k: 'startDate' | 'dueDate', day: string | null) => {
+      const date = day ? fromDateInput(day) : null
       const next: Record<string, unknown> = { ...v, op: 'ra' }
       if (date === null) delete next[k]
       else next[k] = date
@@ -234,13 +318,12 @@ function FilterValue({
     return (
       <span className="lv-frange">
         {(['startDate', 'dueDate'] as const).map((k) => (
-          <input
+          <DateInput
             key={k}
-            type="date"
-            className="lv-fval"
-            aria-label={k === 'startDate' ? 'From' : 'To'}
-            value={typeof v[k] === 'number' ? isoDate(v[k]) : ''}
-            onChange={(e) => set(k, e.target.value)}
+            label={k === 'startDate' ? 'From' : 'To'}
+            hideLabel
+            value={typeof v[k] === 'number' ? isoDate(v[k]) : null}
+            onChange={(day) => set(k, day)}
           />
         ))}
       </span>
@@ -253,7 +336,7 @@ function FilterValue({
         <input
           type="number"
           min={1}
-          className="lv-fval"
+          className="ui-input lv-fval"
           aria-label="Years"
           value={typeof x === 'number' ? x : ''}
           onChange={(e) =>
@@ -271,7 +354,7 @@ function FilterValue({
     if (field.kind === 'duration') {
       return (
         <input
-          className="lv-fval"
+          className="ui-input lv-fval"
           aria-label="Duration"
           placeholder="1h 30m"
           value={text}
@@ -285,7 +368,7 @@ function FilterValue({
     }
     return (
       <input
-        className="lv-fval"
+        className="ui-input lv-fval"
         aria-label="Value"
         type={field.kind === 'number' ? 'number' : 'text'}
         placeholder="Value"
@@ -319,7 +402,7 @@ function FilterValue({
     <span className="lv-fmulti">
       <button
         type="button"
-        className="lv-fval lv-fpick"
+        className="ui-input lv-fval lv-fpick"
         aria-expanded={open}
         onClick={() => setOpen(!open)}
       >
@@ -341,110 +424,211 @@ function FilterValue({
               <span className="lv-fopt-l">{c.label}</span>
             </label>
           ))}
-          {!choices.length && <span className="muted small">No options</span>}
+          {!choices.length && <span className="lv-fempty">No options</span>}
         </span>
       )}
     </span>
   )
 }
 
-/** The filter builder: Field | Operator | Value rows, all of which must match. */
+type Join = 'AND' | 'OR'
+
+/** One Field | Operator | Value | × row. */
+function FilterRow({
+  f,
+  fields,
+  statusRows,
+  onChange,
+  onRemove,
+}: {
+  f: Filter
+  fields: FilterField[]
+  statusRows: StatusRow[]
+  onChange: (f: Filter) => void
+  onRemove: () => void
+}) {
+  const field = fields.find((x) => x.field === f.field)
+  return (
+    <>
+      {field ? (
+        <>
+          <Select
+            label="Field"
+            hideLabel
+            className="lv-ffield"
+            value={f.field}
+            options={fields.map((x) => ({ value: x.field, label: x.label }))}
+            onChange={(v) => {
+              const next = fields.find((x) => x.field === v)
+              if (next) onChange(newFilter(next))
+            }}
+          />
+          <Select
+            label="Operator"
+            hideLabel
+            className="lv-fop"
+            value={uiOp(f, field.kind)}
+            options={opsFor(field.kind, f).map((o) => ({ value: o.op, label: o.label }))}
+            onChange={(v) => onChange(withOp(f, field.kind, v))}
+          />
+          <span className="lv-fcell">
+            <FilterValue
+              key={`${f.field}|${uiOp(f, field.kind)}`}
+              f={f}
+              field={field}
+              statusRows={statusRows}
+              onChange={onChange}
+            />
+          </span>
+        </>
+      ) : (
+        <span className="lv-funknown">{describe(f, undefined)} (from ClickUp)</span>
+      )}
+      <button
+        type="button"
+        className="lv-fdel"
+        aria-label="Remove filter"
+        title="Remove filter"
+        onClick={onRemove}
+      >
+        <X size={14} />
+      </button>
+    </>
+  )
+}
+
+/** The joiner column: Where, then an And/Or toggle on the second row, then the same word. */
+function Joiner({ i, op, onOp }: { i: number; op: Join; onOp: (op: Join) => void }) {
+  if (i === 0) return <span className="lv-fjoin">Where</span>
+  if (i > 1) return <span className="lv-fjoin">{op === 'OR' ? 'or' : 'and'}</span>
+  return (
+    <button
+      type="button"
+      className="lv-fjoin lv-fjoin-btn"
+      aria-label={`Rows join with ${op === 'OR' ? 'Or' : 'And'}; switch`}
+      title="Switch between And and Or"
+      onClick={() => onOp(op === 'OR' ? 'AND' : 'OR')}
+    >
+      {op === 'OR' ? 'Or' : 'And'}
+    </button>
+  )
+}
+
+/**
+ * The filter builder (screens §4): rows `Field | Operator | Value | ×`, an And/Or toggle for the
+ * whole group on the second row, one nested group with its own And/Or, and Clear all.
+ */
 export function FilterBuilder({
+  anchor,
   filters,
+  op,
   fields,
   statusRows,
   onChange,
   onClose,
 }: {
+  anchor: RefObject<HTMLElement | null>
   filters: Filter[]
+  op: Join
   fields: FilterField[]
   statusRows: StatusRow[]
-  onChange: (filters: Filter[]) => void
+  onChange: (filters: Filter[], op: Join) => void
   onClose: () => void
 }) {
-  const fieldOf = (f: string) => fields.find((x) => x.field === f)
-  const set = (i: number, f: Filter) => onChange(filters.map((x, n) => (n === i ? f : x)))
+  const set = (i: number, f: Filter) =>
+    onChange(
+      filters.map((x, n) => (n === i ? f : x)),
+      op,
+    )
+  const drop = (i: number) =>
+    onChange(
+      filters.filter((_, n) => n !== i),
+      op,
+    )
+  const hasGroup = filters.some((f) => f.field === GROUP)
+  const first = fields[0]!
   return (
-    <Popover label="Filters" className="lv-fpop" onClose={onClose}>
+    <AnchoredPopover label="Filters" anchor={anchor} className="lv-fpop" onClose={onClose}>
       <div className="lv-pop-head">
-        Filters
+        {/* A phone sheet names itself; the heading shows in the floating panel only. */}
+        <span className="lv-pop-title">Filters</span>
         {filters.length > 0 && (
-          <button className="lv-linkbtn" onClick={() => onChange([])}>
+          <button type="button" className="lv-linkbtn" onClick={() => onChange([], op)}>
             Clear all
           </button>
         )}
       </div>
-      {filters.length === 0 && <p className="lv-fempty">No filters. Add one to narrow the list.</p>}
       {filters.map((f, i) => {
-        const field = fieldOf(f.field)
+        if (f.field !== GROUP) {
+          return (
+            <div className="lv-frow" key={i}>
+              <Joiner i={i} op={op} onOp={(o) => onChange(filters, o)} />
+              <FilterRow
+                f={f}
+                fields={fields}
+                statusRows={statusRows}
+                onChange={(x) => set(i, x)}
+                onRemove={() => drop(i)}
+              />
+            </div>
+          )
+        }
+        const rows = f.values as Filter[]
+        const gop: Join = f.op === 'OR' ? 'OR' : 'AND'
+        const setGroup = (next: Filter[], o: Join = gop) =>
+          next.length ? set(i, { field: GROUP, op: o, values: next }) : drop(i)
         return (
-          <div className="lv-frow" key={i}>
-            <span className="lv-fjoin">{i === 0 ? 'Where' : 'and'}</span>
-            {field ? (
-              <>
-                <select
-                  className="lv-fsel lv-ffield"
-                  aria-label="Field"
-                  value={f.field}
-                  onChange={(e) => {
-                    const next = fieldOf(e.target.value)
-                    if (next) set(i, newFilter(next))
-                  }}
-                >
-                  {fields.map((x) => (
-                    <option key={x.field} value={x.field}>
-                      {x.label}
-                    </option>
-                  ))}
-                </select>
-                <select
-                  className="lv-fsel lv-fop"
-                  aria-label="Operator"
-                  value={uiOp(f, field.kind)}
-                  onChange={(e) => set(i, withOp(f, field.kind, e.target.value))}
-                >
-                  {OPS[field.kind].map((o) => (
-                    <option key={o.op} value={o.op}>
-                      {o.label}
-                    </option>
-                  ))}
-                </select>
-                <span className="lv-fcell">
-                  <FilterValue
-                    key={`${f.field}|${uiOp(f, field.kind)}`}
-                    f={f}
-                    field={field}
+          <div className="lv-frow lv-fgroup-row" key={i}>
+            <Joiner i={i} op={op} onOp={(o) => onChange(filters, o)} />
+            <div className="lv-fgroup">
+              {rows.map((g, n) => (
+                <div className="lv-frow" key={n}>
+                  <Joiner i={n} op={gop} onOp={(o) => setGroup(rows, o)} />
+                  <FilterRow
+                    f={g}
+                    fields={fields}
                     statusRows={statusRows}
-                    onChange={(x) => set(i, x)}
+                    onChange={(x) => setGroup(rows.map((y, k) => (k === n ? x : y)))}
+                    onRemove={() => setGroup(rows.filter((_, k) => k !== n))}
                   />
-                </span>
-              </>
-            ) : (
-              <span className="lv-funknown">{describe(f, undefined)} (from ClickUp)</span>
-            )}
-            <button
-              className="lv-fdel"
-              aria-label="Remove filter"
-              title="Remove filter"
-              onClick={() => onChange(filters.filter((_, n) => n !== i))}
-            >
-              <Trash2 size={14} />
-            </button>
-            {field && !isComplete(f, field.kind) && <span className="lv-fhint">Needs a value</span>}
+                </div>
+              ))}
+              <button
+                type="button"
+                className="lv-linkbtn lv-fadd"
+                onClick={() => setGroup([...rows, newFilter(first)])}
+              >
+                <Plus size={14} /> Add filter
+              </button>
+            </div>
           </div>
         )
       })}
-      <button
-        className="lv-linkbtn lv-fadd"
-        onClick={() => onChange([...filters, newFilter(fields[0]!)])}
-      >
-        <Plus size={14} /> Add filter
-      </button>
-    </Popover>
+      <div className="lv-ffoot">
+        <button
+          type="button"
+          className="lv-linkbtn lv-fadd"
+          onClick={() => onChange([...filters, newFilter(first)], op)}
+        >
+          <Plus size={14} /> Add filter
+        </button>
+        {!hasGroup && (
+          <button
+            type="button"
+            className="lv-linkbtn lv-fadd"
+            onClick={() =>
+              onChange([...filters, { field: GROUP, op: 'AND', values: [newFilter(first)] }], op)
+            }
+          >
+            <Plus size={14} /> Add filter group
+          </button>
+        )}
+      </div>
+    </AnchoredPopover>
   )
 }
 
-/** Active filters as removable chips under the toolbar. */
+/** Active filters as removable chips under the toolbar; a group reads as one chip. */
 export function FilterChips({
   filters,
   fields,
@@ -456,20 +640,30 @@ export function FilterChips({
   onRemove: (i: number) => void
   onOpen: () => void
 }) {
+  const text = (f: Filter): string | null => {
+    if (f.field === GROUP) {
+      const rows = (f.values as Filter[]).map(text).filter((x): x is string => !!x)
+      return rows.length ? `(${rows.join(f.op === 'OR' ? ' or ' : ' and ')})` : null
+    }
+    const field = fields.find((x) => x.field === f.field)
+    return field && isComplete(f, field.kind) ? describe(f, field) : null
+  }
   const shown = filters
-    .map((f, i) => ({ f, i, field: fields.find((x) => x.field === f.field) }))
-    .filter((x) => x.field && isComplete(x.f, x.field.kind))
+    .map((f, i) => ({ i, t: text(f) }))
+    .filter((x): x is { i: number; t: string } => !!x.t)
   if (!shown.length) return null
   return (
     <div className="lv-fchips">
-      {shown.map(({ f, i, field }) => (
+      {shown.map(({ i, t }) => (
         <span key={i} className="lv-fchip">
-          <button className="lv-fchip-l" onClick={onOpen} title="Edit filters">
-            {describe(f, field)}
+          <button type="button" className="lv-fchip-l" onClick={onOpen} title="Edit filters">
+            {t}
           </button>
           <button
+            type="button"
             className="lv-fchip-x"
-            aria-label={`Remove filter ${describe(f, field)}`}
+            aria-label={`Remove filter ${t}`}
+            title={`Remove filter ${t}`}
             onClick={() => onRemove(i)}
           >
             <X size={12} />
@@ -480,13 +674,18 @@ export function FilterChips({
   )
 }
 
-/** Sort rules: field and direction per row, applied in order; Clear returns to manual order. */
-export function SortPopover({
+/**
+ * Sort panel (screens §4): rules in precedence order, each `field · direction · ×`, dragged to
+ * reorder precedence; `+ Add sort` and `Clear sort`.
+ */
+export function SortPanel({
+  anchor,
   sorting,
   options,
   onChange,
   onClose,
 }: {
+  anchor: RefObject<HTMLElement | null>
   sorting: { field: string; dir: number }[]
   options: { field: string; label: string }[]
   onChange: (sorting: { field: string; dir: number }[]) => void
@@ -495,62 +694,75 @@ export function SortPopover({
   const set = (i: number, s: { field: string; dir: number }) =>
     onChange(sorting.map((x, n) => (n === i ? s : x)))
   const free = options.filter((o) => !sorting.some((s) => s.field === o.field))
+  const { grip, mark } = useReorder((from, to) => onChange(moved(sorting, from, to)))
   return (
-    <Popover label="Sort" className="lv-fpop lv-spop" onClose={onClose}>
+    <AnchoredPopover label="Sort" anchor={anchor} className="lv-fpop lv-spop" onClose={onClose}>
       <div className="lv-pop-head">
-        Sort
+        <span className="lv-pop-title">Sort</span>
         {sorting.length > 0 && (
-          <button className="lv-linkbtn" onClick={() => onChange([])}>
-            Clear all
+          <button type="button" className="lv-linkbtn" onClick={() => onChange([])}>
+            Clear sort
           </button>
         )}
       </div>
-      {sorting.length === 0 && <p className="lv-fempty">Manual order. Add a sort to order rows.</p>}
+      {sorting.length === 0 && <p className="lv-fempty">Rows are in manual order.</p>}
       {sorting.map((s, i) => (
-        <div className="lv-frow" key={s.field}>
-          <span className="lv-fjoin">{i === 0 ? 'Sort by' : 'then'}</span>
-          <select
-            className="lv-fsel lv-ffield"
-            aria-label={`Sort field ${i + 1}`}
+        <div className={`lv-frow${mark(i, sorting.length)}`} key={s.field} data-reorder={i}>
+          {sorting.length > 1 ? (
+            <span
+              className="lv-fields-grip"
+              role="button"
+              aria-label={`Drag sort rule ${i + 1}`}
+              title={`Drag sort rule ${i + 1}`}
+              {...grip(i)}
+            >
+              <GripVertical size={14} />
+            </span>
+          ) : (
+            <span className="lv-fields-grip" />
+          )}
+          <Select
+            label={`Sort field ${i + 1}`}
+            hideLabel
+            className="lv-ffield"
             value={s.field}
-            onChange={(e) => set(i, { field: e.target.value, dir: s.dir })}
-          >
-            {options
+            options={options
               .filter((o) => o.field === s.field || !sorting.some((x) => x.field === o.field))
-              .map((o) => (
-                <option key={o.field} value={o.field}>
-                  {o.label}
-                </option>
-              ))}
-          </select>
-          <select
-            className="lv-fsel lv-fop"
-            aria-label={`Sort direction ${i + 1}`}
-            value={s.dir}
-            onChange={(e) => set(i, { field: s.field, dir: Number(e.target.value) })}
-          >
-            <option value={1}>Ascending</option>
-            <option value={-1}>Descending</option>
-          </select>
+              .map((o) => ({ value: o.field, label: o.label }))}
+            onChange={(v) => set(i, { field: v, dir: s.dir })}
+          />
+          <Select
+            label={`Sort direction ${i + 1}`}
+            hideLabel
+            className="lv-fop"
+            value={String(s.dir)}
+            options={[
+              { value: '1', label: 'Ascending' },
+              { value: '-1', label: 'Descending' },
+            ]}
+            onChange={(v) => set(i, { field: s.field, dir: Number(v) })}
+          />
           <button
+            type="button"
             className="lv-fdel"
             aria-label="Remove sort"
             title="Remove sort"
             onClick={() => onChange(sorting.filter((_, n) => n !== i))}
           >
-            <Trash2 size={14} />
+            <X size={14} />
           </button>
         </div>
       ))}
       {free.length > 0 && (
         <button
+          type="button"
           className="lv-linkbtn lv-fadd"
           onClick={() => onChange([...sorting, { field: free[0]!.field, dir: 1 }])}
         >
           <Plus size={14} /> Add sort
         </button>
       )}
-    </Popover>
+    </AnchoredPopover>
   )
 }
 
@@ -562,57 +774,73 @@ export interface ViewOptions {
   showParentNames: boolean
 }
 
-/** Customize view: ClickUp's subtask mode and display toggles, saved with the view. */
+/** View options: ClickUp's subtask mode and display toggles, saved with the view. */
 export function CustomizePopover({
+  anchor,
   options,
-  board,
   onChange,
+  onAddView,
   onClose,
 }: {
+  anchor: RefObject<HTMLElement | null>
   options: ViewOptions
-  board?: boolean
   onChange: (patch: Record<string, unknown>) => void
+  /** Offered while the location has one view, so its tab row stays hidden. */
+  onAddView?: () => void
   onClose: () => void
 }) {
   const toggle = (label: string, key: string, on: boolean) => (
-    <label className="lv-colrow">
-      <input type="checkbox" checked={on} onChange={() => onChange({ [key]: !on })} />
-      {label}
-    </label>
+    <div className="lv-fields-row">
+      <span className="lv-fields-l">{label}</span>
+      <Switch on={on} label={label} onChange={() => onChange({ [key]: !on })} />
+    </div>
   )
   return (
-    <Popover label="Customize view" className="lv-colpop lv-custpop" onClose={onClose}>
-      <div className="lv-pop-head">Customize view</div>
-      {!board && (
-        <>
-          <div className="pop-title">Subtasks</div>
-          <div className="lv-calcpick" role="radiogroup" aria-label="Subtasks">
-            {(
-              [
-                [1, 'Collapsed'],
-                [2, 'Expanded'],
-                [3, 'As separate tasks'],
-              ] as const
-            ).map(([v, label]) => (
-              <button
-                key={v}
-                role="radio"
-                aria-checked={options.showSubtasks === v}
-                className={`lv-calcopt${options.showSubtasks === v ? ' on' : ''}`}
-                onClick={() => onChange({ show_subtasks: v })}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-          <div className="lv-menu-sep" />
-        </>
+    <AnchoredPopover
+      label="View options"
+      anchor={anchor}
+      className="lv-fields lv-custpop"
+      onClose={onClose}
+    >
+      <div className="lv-fields-h">Subtasks</div>
+      <div className="lv-calcpick" role="radiogroup" aria-label="Subtasks">
+        {(
+          [
+            [1, 'Collapsed'],
+            [2, 'Expanded'],
+            [3, 'As separate tasks'],
+          ] as const
+        ).map(([v, label]) => (
+          <button
+            key={v}
+            type="button"
+            role="radio"
+            aria-checked={options.showSubtasks === v}
+            className={`lv-calcopt${options.showSubtasks === v ? ' on' : ''}`}
+            onClick={() => onChange({ show_subtasks: v })}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+      <div className="lv-fields-h">Show</div>
+      {toggle('Empty statuses', 'show_empty_statuses', options.showEmptyStatuses)}
+      {toggle('Closed subtasks', 'show_closed_subtasks', options.showClosedSubtasks)}
+      {toggle('Task locations', 'show_task_locations', options.showTaskLocations)}
+      {toggle('Subtask parent names', 'show_subtask_parent_names', options.showParentNames)}
+      {onAddView && (
+        <button
+          type="button"
+          className="lv-linkbtn lv-fadd"
+          onClick={() => {
+            onClose()
+            onAddView()
+          }}
+        >
+          <Plus size={14} /> Add view
+        </button>
       )}
-      {toggle('Show empty statuses', 'show_empty_statuses', options.showEmptyStatuses)}
-      {!board && toggle('Show closed subtasks', 'show_closed_subtasks', options.showClosedSubtasks)}
-      {toggle('Show task locations', 'show_task_locations', options.showTaskLocations)}
-      {toggle('Show subtask parent names', 'show_subtask_parent_names', options.showParentNames)}
-    </Popover>
+    </AnchoredPopover>
   )
 }
 
@@ -832,6 +1060,23 @@ export function CellEditor({
       />
     )
   }
+  if (def.type === 'date') {
+    const n = toNumber(value)
+    return (
+      <Popover label={`Edit ${def.name}`} className="lv-menu lv-cellpop" onClose={onClose}>
+        <DateInput
+          label={def.name}
+          hideLabel
+          optional
+          value={n === null ? null : isoDate(n)}
+          onChange={(day) => {
+            const next = day ? fromDateInput(day) : null
+            if (next !== n) onChange(next)
+          }}
+        />
+      </Popover>
+    )
+  }
   return (
     <Popover label={`Edit ${def.name}`} className="lv-menu lv-cellpop" onClose={onClose}>
       <form
@@ -845,7 +1090,7 @@ export function CellEditor({
           autoFocus
           className="lv-fval"
           aria-label={def.name}
-          type={def.type === 'date' ? 'date' : numeric ? 'number' : 'text'}
+          type={numeric ? 'number' : 'text'}
           value={text}
           onChange={(e) => setText(e.target.value)}
           onBlur={commit}

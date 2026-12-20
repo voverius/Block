@@ -1,25 +1,15 @@
+import { wall, zoneAddDays, zoneDayStart } from './zone'
+
 export const QUARTER = 15 * 60_000
 const DAY_MS = 86_400_000
 
 export const snap = (ms: number, step = QUARTER) => Math.round(ms / step) * step
 
-export const dayStart = (ms: number) => {
-  const d = new Date(ms)
-  return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()
-}
+/** Midnight of the day of `ms` in the Settings time zone. */
+export const dayStart = (ms: number) => zoneDayStart(ms)
 
-export const addDays = (ms: number, n: number) => {
-  const d = new Date(ms)
-  return new Date(
-    d.getFullYear(),
-    d.getMonth(),
-    d.getDate() + n,
-    d.getHours(),
-    d.getMinutes(),
-    d.getSeconds(),
-    d.getMilliseconds(),
-  ).getTime()
-}
+/** The same wall-clock time `n` days later in the Settings time zone. */
+export const addDays = (ms: number, n: number) => zoneAddDays(ms, n)
 
 /** Days since the epoch of a local calendar date, free of DST shifts. */
 const dayNumber = (y: number, m: number, d: number) => Math.floor(Date.UTC(y, m, d) / DAY_MS)
@@ -33,9 +23,10 @@ const mondayIndex = (y: number, m: number, d: number) =>
  * of its Sunday, so the week with 1 January is always week 1 of the new year.
  */
 export function weekNumber(date: Date): number {
-  const y = date.getFullYear()
-  const day = dayNumber(y, date.getMonth(), date.getDate())
-  const monday = day - mondayIndex(y, date.getMonth(), date.getDate())
+  const w = wall(date.getTime())
+  const y = w.y
+  const day = dayNumber(y, w.m, w.d)
+  const monday = day - mondayIndex(y, w.m, w.d)
   const year = new Date((monday + 6) * DAY_MS).getUTCFullYear()
   const week1 = dayNumber(year, 0, 1) - mondayIndex(year, 0, 1)
   return (monday - week1) / 7 + 1
@@ -105,15 +96,14 @@ export function applyChange(i: Schedulable, ev: Change, old: Span): Dates {
 }
 
 export function fmtTime(ms: number, h24: boolean): string {
-  const d = new Date(ms)
-  const mm = String(d.getMinutes()).padStart(2, '0')
-  if (h24) return `${d.getHours()}:${mm}`
-  const h = d.getHours() % 12 || 12
-  return `${h}:${mm}${d.getHours() < 12 ? 'am' : 'pm'}`
+  const d = wall(ms)
+  const mm = String(d.min).padStart(2, '0')
+  if (h24) return `${d.h}:${mm}`
+  return `${d.h % 12 || 12}:${mm} ${d.h < 12 ? 'am' : 'pm'}`
 }
 
 export const fmtRange = (a: number, b: number, h24: boolean) =>
-  `${fmtTime(a, h24)}-${fmtTime(b, h24)}`
+  `${fmtTime(a, h24)}–${fmtTime(b, h24)}`
 
 const clock = (min: number) =>
   `${String(Math.floor(min / 60)).padStart(2, '0')}:${String(min % 60).padStart(2, '0')}:00`
@@ -143,20 +133,90 @@ export type BlockMode = 'tiny' | 'one' | 'two'
 export const blockMode = (heightPx: number): BlockMode =>
   heightPx < 28 ? 'tiny' : heightPx <= 44 ? 'one' : 'two'
 
-const long = (ms: number, o: Intl.DateTimeFormatOptions) =>
-  new Date(ms).toLocaleDateString('en-US', o)
+const MONTHS = [
+  'January',
+  'February',
+  'March',
+  'April',
+  'May',
+  'June',
+  'July',
+  'August',
+  'September',
+  'October',
+  'November',
+  'December',
+]
+const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
 
-/** Toolbar title: "December 14 - December 20", "Friday, December 18" or "December 2026". */
-export function calendarTitle(view: string, start: number, end: number): string {
+/** "Sat 19 Dec" in the Settings time zone. */
+export function shortDay(ms: number): string {
+  const w = wall(ms)
+  return `${DAYS[w.wd]} ${w.d} ${MONTHS[w.m]!.slice(0, 3)}`
+}
+
+/**
+ * Range label (Settings zone): "December 14 – 20", "December 28 – January 3", "Saturday,
+ * December 19" for a day and "December 2026" for a month.
+ */
+export function calendarTitle(
+  view: string,
+  start: number,
+  end: number,
+  now: number = Date.now(),
+): string {
   if (view === 'dayGridMonth') {
-    const mid = start + (end - start) / 2
-    return long(mid, { month: 'long', year: 'numeric' })
+    const mid = wall(start + (end - start) / 2)
+    return `${MONTHS[mid.m]} ${mid.y}`
   }
-  if (view === 'timeGridDay') return long(start, { weekday: 'long', month: 'long', day: 'numeric' })
-  const md = { month: 'long', day: 'numeric' } as const
-  return `${long(start, md)} - ${long(addDays(end, -1), md)}`
+  const thisYear = wall(now).y
+  const a = wall(start)
+  if (view === 'timeGridDay') {
+    const long = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
+    return `${long[a.wd]}, ${MONTHS[a.m]} ${a.d}${a.y === thisYear ? '' : `, ${a.y}`}`
+  }
+  const b = wall(addDays(end, -1))
+  // The year shows outside the current year, on both ends when the range crosses one.
+  if (a.y !== b.y) return `${MONTHS[a.m]} ${a.d}, ${a.y} – ${MONTHS[b.m]} ${b.d}, ${b.y}`
+  const year = a.y === thisYear ? '' : `, ${a.y}`
+  return a.m === b.m
+    ? `${MONTHS[a.m]} ${a.d} – ${b.d}${year}`
+    : `${MONTHS[a.m]} ${a.d} – ${MONTHS[b.m]} ${b.d}${year}`
 }
 
 /** The calendar view a fresh install opens: a day on phones, where a week is unreadable. */
 export const defaultCalendarView = (narrow: boolean) =>
   narrow ? ('timeGridDay' as const) : ('timeGridWeek' as const)
+
+/** The focused window of a day: working start − 1h to working end + 1h, in minutes. */
+export function workWindow(workStart: number, workEnd: number): { from: number; to: number } {
+  return { from: Math.max(0, workStart - 60), to: Math.min(1440, workEnd + 60) }
+}
+
+/**
+ * One uniform hour height (screens §1): the window fills `px` when that gives at least `min`
+ * pixels an hour (at most `max`); otherwise `min` and the window scrolls.
+ */
+export function hourHeight(px: number, windowMin: number, min = 40, max = 64): number {
+  const hours = Math.max(1, windowMin / 60)
+  return Math.max(min, Math.min(max, Math.floor(px / hours)))
+}
+
+/**
+ * A block's time text: `8:30` + `–9:30`, or for a block ending on a later day `14:45` +
+ * ` → next day 9:00`; a later day's part of it reads `→ 9:00` (it continues from before).
+ */
+export function blockTimes(
+  start: number,
+  end: number,
+  isStart: boolean,
+  h24: boolean,
+): { start: string; end: string; full: string } {
+  const a = fmtTime(start, h24)
+  const b = fmtTime(end, h24)
+  const days = Math.round((dayStart(end - 1) - dayStart(start)) / DAY_MS)
+  if (days <= 0) return { start: a, end: `–${b}`, full: `${a}–${b}` }
+  const when = days === 1 ? 'next day' : shortDay(end)
+  if (!isStart) return { start: `→ ${b}`, end: '', full: `${a} → ${when} ${b}` }
+  return { start: a, end: ` → ${when} ${b}`, full: `${a} → ${when} ${b}` }
+}

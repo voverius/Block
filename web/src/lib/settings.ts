@@ -1,14 +1,27 @@
 /** General app settings: one synced JSON value (budget_settings, key `app`). */
 
+import { DEFAULT_ZONE, isZone, wall } from './zone'
+
 export type TimeFormat = '24h' | '12h'
-export type DateFormat = 'iso' | 'dmy' | 'mdy'
+/** iso = 2026-12-19, ymd = 2026/12/19, dmy = 19/12/2026, mdy = 12/19/2026. */
+export type DateFormat = 'iso' | 'ymd' | 'dmy' | 'mdy'
+export type ColorBy = 'space' | 'list' | 'status'
+
+/** The four date formats in the order Settings offers them. */
+export const DATE_FORMATS: { value: DateFormat; label: string }[] = [
+  { value: 'iso', label: 'yyyy-mm-dd' },
+  { value: 'ymd', label: 'yyyy/mm/dd' },
+  { value: 'dmy', label: 'dd/mm/yyyy' },
+  { value: 'mdy', label: 'mm/dd/yyyy' },
+]
 
 export interface Settings {
   /** 1 = Monday, 0 = Sunday. */
   weekStart: 0 | 1
   timeFormat: TimeFormat
-  /** iso = 2026-12-19, dmy = 19/12/2026, mdy = 12/19/2026. */
   dateFormat: DateFormat
+  /** IANA zone every day boundary uses (default Europe/Madrid, the ClickUp workspace zone). */
+  timeZone: string
   /** 0 = Sunday ... 6 = Saturday. */
   workDays: number[]
   /** Minutes after midnight. */
@@ -17,6 +30,10 @@ export interface Settings {
   showWeekends: boolean
   showWeekNumbers: boolean
   fadePast: boolean
+  /** Calendar Customize: ghost blocks of future recurring occurrences. */
+  showRecurring: boolean
+  /** Calendar Customize: what a block's colour follows. */
+  colorBy: ColorBy
 }
 
 export const SETTINGS_KEY = 'app'
@@ -25,12 +42,15 @@ export const DEFAULT_SETTINGS: Settings = {
   weekStart: 1,
   timeFormat: '24h',
   dateFormat: 'iso',
+  timeZone: DEFAULT_ZONE,
   workDays: [1, 2, 3, 4, 5],
   workStart: 7 * 60,
   workEnd: 18 * 60,
   showWeekends: true,
   showWeekNumbers: true,
   fadePast: true,
+  showRecurring: true,
+  colorBy: 'space',
 }
 
 const isMin = (v: unknown): v is number =>
@@ -49,13 +69,18 @@ export function normalizeSettings(raw: unknown): Settings {
   return {
     weekStart: r.weekStart === 0 ? 0 : 1,
     timeFormat: r.timeFormat === '12h' ? '12h' : '24h',
-    dateFormat: r.dateFormat === 'dmy' || r.dateFormat === 'mdy' ? r.dateFormat : 'iso',
+    dateFormat: DATE_FORMATS.some((f) => f.value === r.dateFormat)
+      ? (r.dateFormat as DateFormat)
+      : 'iso',
+    timeZone: isZone(r.timeZone) ? r.timeZone : d.timeZone,
     workDays: days.sort((a, b) => a - b),
     workStart: start,
     workEnd: end,
     showWeekends: typeof r.showWeekends === 'boolean' ? r.showWeekends : d.showWeekends,
     showWeekNumbers: typeof r.showWeekNumbers === 'boolean' ? r.showWeekNumbers : d.showWeekNumbers,
     fadePast: typeof r.fadePast === 'boolean' ? r.fadePast : d.fadePast,
+    showRecurring: typeof r.showRecurring === 'boolean' ? r.showRecurring : d.showRecurring,
+    colorBy: r.colorBy === 'list' || r.colorBy === 'status' ? r.colorBy : d.colorBy,
   }
 }
 
@@ -81,11 +106,11 @@ export function businessHours(s: Settings) {
   }
 }
 
-/** A time of day in the chosen format: "07:00" or "7:00 am". */
+/** A time of day (Settings zone) in the chosen format: "7:00" or "7:00 am" (design-system 5). */
 export function clockText(ms: number, format: TimeFormat): string {
-  const d = new Date(ms)
-  if (format === '24h') return `${p2(d.getHours())}:${p2(d.getMinutes())}`
-  return `${d.getHours() % 12 || 12}:${p2(d.getMinutes())} ${d.getHours() < 12 ? 'am' : 'pm'}`
+  const d = wall(ms)
+  if (format === '24h') return `${d.h}:${p2(d.min)}`
+  return `${d.h % 12 || 12}:${p2(d.min)} ${d.h < 12 ? 'am' : 'pm'}`
 }
 
 /** A minute of the day (0..1440) in the chosen format: "07:00" or "7:00 am". */
@@ -127,13 +152,10 @@ export function parseDayText(text: string, format: DateFormat): string | null {
   return `${y}-${p2(mm)}-${p2(dd)}`
 }
 
-/** A calendar day in the chosen format. */
+/** The calendar day of a moment (Settings zone) in the chosen format. */
 export function dateText(ms: number, format: DateFormat): string {
-  const d = new Date(ms)
-  const [y, m, day] = [d.getFullYear(), p2(d.getMonth() + 1), p2(d.getDate())]
-  if (format === 'dmy') return `${day}/${m}/${y}`
-  if (format === 'mdy') return `${m}/${day}/${y}`
-  return `${y}-${m}-${day}`
+  const d = wall(ms)
+  return dayText(`${d.y}-${p2(d.m + 1)}-${p2(d.d)}`, format)
 }
 
 /** A moment as date and time in the chosen formats: "2026-12-09 07:05" or "09/12/2026 7:05 am". */
@@ -145,6 +167,7 @@ export function dateTimeText(ms: number, s: Pick<Settings, 'dateFormat' | 'timeF
 export function dayText(day: string, format: DateFormat): string {
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(day)
   if (!m || format === 'iso') return day
+  if (format === 'ymd') return `${m[1]}/${m[2]}/${m[3]}`
   return format === 'dmy' ? `${m[3]}/${m[2]}/${m[1]}` : `${m[2]}/${m[3]}/${m[1]}`
 }
 

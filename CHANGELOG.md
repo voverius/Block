@@ -8,14 +8,94 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 ### Added
-- `web` - Lists and boards: view tabs always show, with "+ View" (List or Board) and a tab menu to
-  rename, duplicate, set as default or delete; views made in Block sync like imported ones.
+- `web` - Frame (round 5): rail Calendar, Today, Folders, Budget, Reports with Settings at the
+  bottom; a 48px page header on every page whose timer control sits just left of Search and
+  whose middle holds the page's own toolbar (Calendar, Today, Budget, Reports); the sync chip
+  appears only when offline, pending or failing; phone bottom bar with a centre Timer item.
+- `web` - Timer: no floating button; a header pill with list dot, task and ticking time, its
+  stop button and a popover (Switch task, Add time, today's entries); starting another task
+  switches at the same instant with an Undo toast; a timer sheet on phones.
+- `web` - Settings: Time zone (default Europe/Madrid) used for every day boundary, working
+  hours, recurrence and Today; a fourth date format `yyyy/mm/dd`; times read `7:00`, not
+  `07:00`; calendar view options moved to the Calendar's Customize popover.
+- `web` - Calendar: opaque blocks in every state (past blocks a dark tint with light text),
+  18px minimum height, content by height, status stripe menu, hour scale that fits working
+  hours ± 1h at 40–64px an hour, labelled working boundaries, all-day row only when needed,
+  `Today` scrolls to now (opening never does), phone chooser sheet for short or overlapping
+  blocks.
+- `web` - Recurrence: confident patterns (Gym) repeat on their own with one Undo toast; series
+  members are linked tasks, never same-named ones; ghosts can be moved or skipped for this
+  occurrence or this and future ones (synced, kept across reload and re-import); `Stop
+  repeating` is permanent; ghosts appear only on Calendar and Today.
+- `web` - Calendar: completed blocks carry a check; narrow blocks keep their name and drop the
+  end time rather than cutting it; overnight blocks read `14:45 → next day 9:00`; labels stay
+  in view when a block starts above the visible hours; a fixed 64px gutter; the year shows
+  outside the current year; a ghost opens a menu naming its occurrence; skipping one has Undo.
+- `web` - Settings: a new device waits for its first sync before saving a setting, so its
+  defaults never overwrite the synced values.
+- `web` - Today: timeline (7 of 12 columns) on the calendar scale, with tracked time in a lane
+  beside the planned blocks, next to Now, Overdue and due today, Routines and Tracked this week.
+- `web` - Lists (round 5): the Group chip opens a field menu and its arrow reverses the group
+  order at once; Fields panel (search, shown fields reordered by drag, switches, Manage custom
+  fields); Filter builder with operators per type, And/Or, one nested group and relative dates;
+  Sort panel with rules reordered by drag; header menu with Calculate beside it.
+- `web` - Lists: footers per group with Calculate on hover and calculations by type (Sum,
+  Average, Median, Min, Max, Range; Earliest, Latest; Count and Percent checked; counts and
+  percentages), over the visible top-level rows; labels truncate, values never.
+- `web` - Lists: default column widths by type, Name up to 480px then the table ends, columns
+  never narrower than their widest value, resize handles with a guide and width readout,
+  double-click to fit; widths, order and calculations sync with the view.
+- `web` - Lists: centred full-width dropdown and label pills, Time tracked in 13/500 with `–`
+  for none and the live value in accent, formula fields formatted as Number, Currency (Price by
+  default), Duration or Percent; row menu Start timer, Move up and Move down.
+- `server` - Locations have an icon and a favourite flag (migration 0012, synced).
+- `web` - Folders: menu Rename, Colour & icon (swatch and icon grids beside the menu, no hex
+  codes, current marked), New list/folder, Add to favourites, Archive, Delete; Favorites section.
+- `web` - Folders: carets always show on rows that fold; a location opened from search or a
+  breadcrumb is revealed (ancestors expanded), highlighted and scrolled into view.
+- `web` - Lists: one empty mark (`–`) for every cell type; parent hints give way before task
+  names and are left out when the parent has the same name; a location's default columns come
+  from fields its open tasks use.
+- `web` - Phone Folders is the full-page tree (44px rows and chevrons); a list opens on tap.
+  Lists: footers add the values as rows show them (whole euros) and open with their labels in
+  full; double-click fits pills and text too; a 10px resize zone inside each header cell; the
+  row "..." offers Unschedule only on dated tasks; the inline subtask Save sits by the name.
+- `web` - Deleting a space, folder or list asks in the shared confirmation (red Delete); task
+  menus list Copy link, Copy ID and Open in new tab as ordinary one-line entries.
+- `web` - Lists: tooltips on every tree and list icon button; phone breadcrumbs and filter chips
+  44px tall; checkbox cells use the shared checkbox; a distinct "make subtask" drop highlight;
+  inline add fields grow with the text so Save sits beside it; Filter offers Date updated and
+  Date done; phone view tabs open their menu on a second tap; phone delete text has no Ctrl+Z.
+- `web` - Search: paths in one column with › separators; no series count badge.
+- `web` - Phone lists: names on up to two lines with 12px indents, a 44px subtask toggle with its
+  count, row actions on a long press, a fade showing the toolbar scrolls; phone search shows the
+  path on its own line and a close button. Filter and Sort sheets show their title once; empty
+  dropdown cells centre their dash; a parent's money tooltip explains its roll-up.
+- `web` - Phone lists: holding a row still for about half a second opens its actions (the row
+  shows pressed; moving cancels; the release opens nothing); names wrap only between words;
+  a stronger fade with a chevron marks that the toolbar scrolls.
+- `web` - Single-key shortcuts do nothing while a sheet, dialog, popover or menu is open; Ctrl K
+  and Escape work as before.
+- `web` - Search: Recent without a query (a recurring series once), Tasks then Locations with
+  icons, paths and dates, `No matches for "…"`; a full-screen sheet on phones that Back closes.
+- `web` - Budget: the year, categories, rate link, CSV, KPI cards and stacked bar stay fixed while
+  scrolling; Labour by month is one matrix (months across, Hours and Cost, Total) whose month
+  popover reconciles exactly to the cells; Expenses sit left of Renewals and Year comparison.
+- `web` - Budget: Add expense and each group's "+ Add expense" open the Edit dialog (shared date
+  picker in the Settings date format); rows open Edit on click with Edit, Duplicate and Delete
+  under the row's "..."; renewals have one Record payment button and a row popover.
+- `server` - Builds are their own records (`builds`, migration 0013, synced): name, date and
+  notes with no amount; parts point at them and a build's total is the sum of its parts. Existing
+  build parents are converted and the ClickUp budget import writes builds.
+- `web` - Reports: Overall and By Project cards are paired per period in a fixed order, two pairs
+  per row in equal 300px cards; Add period, Change period and Remove period act on the pair.
+- `web` - Lists: view tabs with "+ View" and a tab menu to rename, duplicate or delete; views
+  made in Block sync like imported ones.
 - `web` - Lists: row checkboxes (hover, shift-click ranges, select a whole group; Select in the
   row menu on phones) and a bulk bar for status, dates, move, archive and delete, one undo step.
 - `web` - Lists: the status icon and Status column open the location's statuses; date, drop
   down, labels, number, money and text cells edit in place; Time tracked has a separate play
-  button and "Add time" opens a manual entry. Columns reorder by dragging the header and resize
-  from its edge.
+  button and its value opens a manual entry.
 - `web` - Lists: multi-rule sort, a Customize view popover (Collapsed, Expanded or separate
   subtasks, empty statuses, closed subtasks, locations, parent names), grouping by due or start
   date, and Task name plus every custom field of the location in Fields, Sort, Filter and Group.
@@ -211,6 +291,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   button, and the row menu names "Open in new tab".
 
 ### Changed
+- `web` - Budget renewals: Record payment books the payment on the day it is made and keeps the
+  renewal day (the next due date is the paid due date plus one cycle, migration 0014).
+- `web` - Budget: labour hours are rounded up per rate segment and costed at that segment's rate;
+  money reads in whole euros everywhere, CSV included (negative as `−€120`); there is no Other
+  category; renewal due dates read `2027-01-01 · in 13 days`, warn-coloured within 14 days.
+- `web` - Reports: durations read `25h 30m`; periods follow the Settings time zone and week
+  start; cards can no longer be renamed, resized, duplicated or regrouped one by one.
+- `web` - task modal redesigned: a 760px modal (full-screen sheet on phones) with a header of
+  breadcrumb, Move, "..." and close; the title; then actions (status and one primary Start,
+  Stop or Switch timer naming the task it stops), properties (Dates on its own one-line row, then
+  Tracked, Repeat and the list's custom fields in a two-column grid that turns to one column
+  rather than cut a value) and body (description, subtasks, checklists, one "+ Subtask
+  + Checklist" row)
+- `web` - task modal: time entries live in the Tracked popover (edit, delete, Add time); Dates
+  edits with the shared date and time inputs in the Settings formats; formulas read by their
+  format (Price `€2,025`); the Move and Change parent pickers open beside their button (sheets on
+  phones) and list "Recent" first
+- `web` - a date picker opened inside a popover or sheet replaces its content with a back arrow
+  instead of floating a second panel
+- `web` - task modal: the Dates popover opens beside the row so Tracked stays visible; an empty
+  time list opens at the working-day start; a typed time commits on Enter or leaving the field
+  and the popover stays open; Delete shows "Deleted “name”" with Undo; the complete check is a
+  filled green "Reopen task" button on done tasks; unset rating marks are rings
+- `web` - popovers no longer close when a list inside them or the page behind (the calendar
+  re-scrolling after an edit) scrolls; numbers in the modal, date and time inputs, the time list
+  and the calendar are tabular
 - `web` - drag and drop works with mouse and touch through pointer events (no HTML5 drag): list
   rows by their grip (reorder, drop into another status group, drop onto a row's middle to make a
   subtask, cross-list moves carry the subtree), board cards between and within lanes, and task
@@ -241,6 +347,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   calendar and reports open from the rail, or from the header icons on phones
 - `web` - list and board are touch-friendly: sticky Name column, 40px hit areas, scrollable tabs
 ### Removed
+- `web` - Board views: no Board tab, no board creation, imported boards are not listed. View
+  tabs show only when a location has more than one view; "+ View" adds a list view.
+- `web` - task modal: prev/next chevrons, the Fields heading and "No fields on this list.", the
+  separate Time entries section, the subtask row play buttons and field label icons
 - `web` - list view: group Move up/down and group header dragging (use Group by direction), the
   local sort, column and closed overrides (now saved in the view), and priority columns, groups
   and flags
@@ -249,6 +359,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `web` - task view: the Task type chip, the "3m left" label, the comment composer, the
   activity side column, the maximize button and the second Start button under time entries
 ### Fixed
+- `web` - phone sheets: every search field is full width and 44px high with 16px text; a menu
+  row's check mark sits at the row's end
+- `web` - task modal: Tracked opens a breakdown first (total, this task, subtasks, entries) with
+  an explicit Add time; the manual-time form has a labelled Billable checkbox and keeps Save
+  disabled until the entry lasts more than 0m; ratings use the field's own symbols with the
+  value in words; on phones the status pill shows its full label and Mark complete sits in the
+  status menu
+- `web` - an edit made just before the tab or app closes still reaches the server: the page
+  sends unsent edits with a keepalive request when it hides or unloads
+- `web` - task modal: the time list opens at the field's time; on phones Move and Change parent
+  show a back arrow to the task menu; subtask rows without a date show "–" instead of a stray
+  icon
+- `web` - checkboxes share one 16px look and get a 44px hit area on touch; numbers are tabular
+  everywhere; tertiary text (#959595) reads at 4.5:1 or better on every surface
+- `web` - deleting a space, folder or list writes it with its tasks in one local step, so the
+  "Deleted “name”" toast with Undo appears at once even for hundreds of tasks; Undo and Ctrl+Z
+  put every container and task back as it was
 - `web` - Budget: the year select always shows the displayed year and lists every year with data;
   Plan next and Mark paid no longer jump to another year.
 - `web` - Budget: a renewal's next due date follows its cycle from the due date, not the day it

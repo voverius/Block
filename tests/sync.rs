@@ -415,3 +415,29 @@ async fn a_view_edited_on_a_client_syncs_its_settings_and_keeps_its_clickup_id()
     assert_eq!(view["settings"]["sorting"][0]["field"], "dueDate");
     assert_eq!(view["clickup_id"], "cu-v1");
 }
+
+#[tokio::test]
+async fn a_location_icon_and_favourite_sync() {
+    let app = app().await;
+    let mut row = container("a", "A", 10);
+    row["icon"] = json!("rocket");
+    row["favorite"] = json!(1);
+    let (status, body) = app.push(json!({"containers": [row]})).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let pulled = app.pull(0).await;
+    let got = &pulled["changes"]["containers"][0];
+    assert_eq!(got["icon"], "rocket");
+    assert_eq!(got["favorite"], 1);
+    app.push(json!({"containers": [container("b", "B", 10)]}))
+        .await;
+    let pulled = app.pull(0).await;
+    let b = pulled["changes"]["containers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["id"] == "b")
+        .cloned()
+        .unwrap();
+    assert_eq!(b["favorite"], 0);
+    assert!(b["icon"].is_null());
+}

@@ -123,7 +123,7 @@ type Row = (
 
 async fn rows(pool: &SqlitePool) -> Vec<Row> {
     sqlx::query_as(
-        "SELECT date, amount, category, name, status, kind, parent_id, hours FROM expenses \
+        "SELECT date, amount, category, name, status, kind, build_id, hours FROM expenses \
          WHERE deleted_at IS NULL ORDER BY date, name",
     )
     .fetch_all(pool)
@@ -236,19 +236,59 @@ async fn builds_group_their_parts_and_parts_without_a_date_follow_the_build() {
         [None, None, Some("0"), Some("100"), None],
     )
     .await;
-    budget::import(&pool, NOW).await.unwrap();
+    let summary = budget::import(&pool, NOW).await.unwrap();
+    assert_eq!(summary.counts["builds"], 1);
     let got = rows(&pool).await;
-    assert_eq!(got.len(), 3);
-    assert_eq!(got[0].3, "Beast 1.0");
-    assert_eq!(got[0].1, 0);
-    assert!(got[0].6.is_none());
-    let parent: String = sqlx::query_scalar("SELECT id FROM expenses WHERE name = 'Beast 1.0'")
+    assert_eq!(got.len(), 2, "the build itself is no expense");
+    let (build, name, date): (String, String, String) =
+        sqlx::query_as("SELECT id, name, date FROM builds WHERE clickup_id = 'c-p'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!((name.as_str(), date.as_str()), ("Beast 1.0", "2020-03-01"));
+    assert_eq!(got[0].3, "Case");
+    assert_eq!(got[0].0, "2020-03-01");
+    assert_eq!(got[0].6.as_deref(), Some(build.as_str()));
+    assert_eq!(got[1].3, "GPU");
+    assert_eq!(got[1].0, "2020-04-01");
+    assert_eq!(got[1].6.as_deref(), Some(build.as_str()));
+    // A rerun changes nothing; a vanished build stops counting.
+    budget::import(&pool, NOW + 1).await.unwrap();
+    assert_eq!(rows(&pool).await, got);
+    exec(&pool, "UPDATE items SET deleted_at = 5 WHERE id = 'p'", &[]).await;
+    budget::import(&pool, NOW + 2).await.unwrap();
+    let live: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM builds WHERE deleted_at IS NULL")
         .fetch_one(&pool)
         .await
         .unwrap();
-    assert_eq!(got[1].6.as_deref(), Some(parent.as_str()));
-    assert_eq!(got[1].0, "2020-03-01");
-    assert_eq!(got[2].6.as_deref(), Some(parent.as_str()));
+    assert_eq!(live, 0);
+}
+
+#[tokio::test]
+async fn a_cost_on_a_build_parent_stays_as_a_part_of_the_build() {
+    let (_dir, pool) = fixture().await;
+    item(
+        &pool,
+        "p",
+        "Sin 1.0",
+        "paid",
+        None,
+        [Some("1"), Some("0"), Some("0"), Some("50"), None],
+    )
+    .await;
+    item(
+        &pool,
+        "k",
+        "RAM",
+        "paid",
+        Some("p"),
+        [Some("1"), Some("0"), Some("0"), Some("42"), None],
+    )
+    .await;
+    budget::import(&pool, NOW).await.unwrap();
+    let got = rows(&pool).await;
+    assert_eq!(got.iter().map(|r| r.1).sum::<i64>(), 9_200);
+    assert!(got.iter().all(|r| r.6.is_some()));
 }
 
 #[tokio::test]
@@ -374,4 +414,30 @@ async fn lists_without_budget_fields_are_ignored() {
     let pool = block::db::open(&dir.path().join("block.db")).await.unwrap();
     let summary = budget::import(&pool, NOW).await.unwrap();
     assert_eq!(summary.counts["expenses"], 0);
+}
+
+#[tokio::test]
+async fn a_payment_keeps_the_due_date_it_paid_and_a_rerun_leaves_it() {
+    let (_dir, pool) = fixture().await;
+    item(
+        &pool,
+        "a",
+        "Cursor",
+        "paid",
+        None,
+        [Some("6"), Some("0"), Some("1"), Some("20"), None],
+    )
+    .await;
+    budget::import(&pool, NOW).await.unwrap();
+    exec(&pool, "UPDATE expenses SET due = '2027-01-01'", &[]).await;
+    budget::import(&pool, NOW + 1).await.unwrap();
+    let due: Option<String> = sqlx::query_scalar("SELECT due FROM expenses")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(due.as_deref(), Some("2027-01-01"));
+    let bad = sqlx::query("UPDATE expenses SET due = 'soon'")
+        .execute(&pool)
+        .await;
+    assert!(bad.is_err());
 }

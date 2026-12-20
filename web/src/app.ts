@@ -4,7 +4,7 @@ import { db } from './data/db'
 import { store } from './data/store'
 import { createSync, type SyncStatus } from './data/sync'
 import { readStored, writeStored } from './lib/persist'
-import { shownState } from './lib/syncAlert'
+import { PENDING_QUIET_MS, shownState } from './lib/syncAlert'
 import { makeStatusColors } from './lib/statusColors'
 
 let status: SyncStatus = { state: 'idle', pending: 0, lastSync: null }
@@ -45,6 +45,27 @@ export function useSyncStatus(): SyncStatus {
     pending,
     state: !online ? 'offline' : (shownState(s.state, pending) as SyncStatus['state']),
   }
+}
+
+/**
+ * How long changes have been waiting to sync (0 while none are); re-renders once they pass
+ * `PENDING_QUIET_MS`, so the pending chip appears only for a queue that is actually stuck.
+ */
+export function usePendingFor(pending: number): number {
+  const [since, setSince] = useState<number | null>(null)
+  const [, wake] = useState(0)
+  const waiting = pending > 0
+  useEffect(() => {
+    if (!waiting) {
+      setSince(null)
+      return
+    }
+    const start = Date.now()
+    setSince(start)
+    const t = setTimeout(() => wake((n) => n + 1), PENDING_QUIET_MS + 50)
+    return () => clearTimeout(t)
+  }, [waiting])
+  return since === null ? 0 : Date.now() - since
 }
 
 /** Current time, re-rendering every `ms` while active. */

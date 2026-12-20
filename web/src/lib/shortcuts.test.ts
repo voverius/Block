@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import { createBus, isEditable, keyInfo, resolveShortcut, type KeyInfo } from './shortcuts'
+import {
+  createBus,
+  isEditable,
+  keyInfo,
+  layerOpen,
+  resolveShortcut,
+  type KeyInfo,
+} from './shortcuts'
 
 const k = (key: string, extra: Partial<KeyInfo> = {}): KeyInfo => ({
   key,
@@ -79,5 +86,25 @@ describe('typing never triggers single-key shortcuts', () => {
     } finally {
       ;(globalThis as { document?: unknown }).document = was
     }
+  })
+})
+
+describe('single-key shortcuts behind open layers', () => {
+  /** A page whose open elements match these selectors. */
+  const page = (...open: string[]) => ({
+    querySelector: (sel: string) =>
+      sel.split(',').some((s) => open.includes(s.trim())) ? {} : null,
+  })
+  it('sees any shared layer, dialog, alert dialog, legacy overlay or menu', () => {
+    for (const s of [
+      '[data-layer]',
+      '[role="dialog"]',
+      '[role="alertdialog"]',
+      '.overlay',
+      '.cm',
+    ]) {
+      expect(layerOpen(page(s))).toBe(true)
+    }
+    expect(layerOpen(page())).toBe(false)
   })
 })

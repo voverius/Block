@@ -1,4 +1,5 @@
 import type { BlockDB } from './db'
+import type { Written } from './store'
 import { mergeRow, pushPayload, rowKey } from '../lib/merge'
 import { TABLES, type TableName } from '../lib/types'
 
@@ -66,10 +67,9 @@ export function createSync({
     }
   }
 
-  /** Send every queued row; rows edited during the request stay queued. */
-  async function push(): Promise<void> {
+  /** The queued rows as a push body, and what was sent (rows gone from the table are dropped). */
+  async function payload() {
     const entries = await db.outbox.toArray()
-    if (!entries.length) return
     const changes: Changes = {}
     const sent: { k: string; updated_at: unknown; table: TableName; key: string }[] = []
     for (const e of entries) {
@@ -81,11 +81,17 @@ export function createSync({
       ;(changes[e.table] ??= []).push(pushPayload(row))
       sent.push({ k: e.k, table: e.table, key: e.key, updated_at: row.updated_at })
     }
-    if (!sent.length) return
+    return { body: sent.length ? JSON.stringify({ changes }) : null, sent }
+  }
+
+  /** Send every queued row; rows edited during the request stay queued. */
+  async function push(): Promise<void> {
+    const { body, sent } = await payload()
+    if (!body) return
     await request('/api/sync', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ changes }),
+      body,
     })
     await db.transaction('rw', db.allTables(), async () => {
       for (const s of sent) {
@@ -93,6 +99,47 @@ export function createSync({
         if (!now || now.updated_at === s.updated_at) await db.outbox.delete(s.k)
       }
     })
+    for (const s of sent) {
+      if (fresh.get(s.k)?.row.updated_at === s.updated_at) fresh.delete(s.k)
+    }
+    await prepare()
+  }
+
+  /**
+   * The queued edits ready to send while the page unloads, when there is no time left to read
+   * IndexedDB: refreshed after every local write and every push.
+   */
+  let ready: string | null = null
+  async function prepare(): Promise<void> {
+    ready = (await payload()).body
+  }
+
+  /** Rows written locally that no push has confirmed yet, readable without IndexedDB. */
+  const fresh = new Map<string, Written>()
+  function note(rows: readonly Written[] = []): void {
+    for (const w of rows) fresh.set(`${w.table}|${w.key}`, w)
+  }
+
+  /**
+   * Sends the prepared edits at once with a request that outlives the page (browsers cap such
+   * bodies at 64 KB). The rows stay queued: the next sync sends them again, which is harmless.
+   */
+  function beacon(): void {
+    const send = (body: string) => {
+      if (body.length >= 60_000) return
+      void doFetch('/api/sync', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body,
+        keepalive: true,
+      }).catch(() => undefined)
+    }
+    if (ready) send(ready)
+    if (fresh.size) {
+      const changes: Changes = {}
+      for (const w of fresh.values()) (changes[w.table] ??= []).push(pushPayload(w.row))
+      send(JSON.stringify({ changes }))
+    }
   }
 
   async function findRow(table: TableName, key: string) {
@@ -205,8 +252,15 @@ export function createSync({
     debounce = setTimeout(() => void sync(), ms)
   }
 
-  /** Browser wiring: on start, every 30 s, on `online` and after edits. */
-  function start(subscribe: (fn: () => void) => () => void): () => void {
+  /** Sends queued edits now, skipping the debounce: the page is being hidden or closed. */
+  async function flush(): Promise<void> {
+    clearTimeout(debounce)
+    await prepare()
+    beacon()
+  }
+
+  /** Browser wiring: on start, every 30 s, on `online`, after edits and when the page hides. */
+  function start(subscribe: (fn: (rows?: Written[]) => void) => () => void): () => void {
     const tick = () => {
       if (navigator.onLine) void sync()
       else void set({ state: 'offline' })
@@ -216,8 +270,17 @@ export function createSync({
     const onOffline = () => void set({ state: 'offline' })
     window.addEventListener('online', onOnline)
     window.addEventListener('offline', onOffline)
-    const unsub = subscribe(() => {
+    // A tab or PWA closed right after an edit must not lose the server push.
+    const onHide = () => {
+      if (document.visibilityState === 'hidden') beacon()
+    }
+    const onPageHide = () => beacon()
+    document.addEventListener('visibilitychange', onHide)
+    window.addEventListener('pagehide', onPageHide)
+    const unsub = subscribe((rows) => {
+      note(rows)
       void set({})
+      void prepare()
       schedule()
     })
     tick()
@@ -226,6 +289,8 @@ export function createSync({
       clearTimeout(debounce)
       window.removeEventListener('online', onOnline)
       window.removeEventListener('offline', onOffline)
+      document.removeEventListener('visibilitychange', onHide)
+      window.removeEventListener('pagehide', onPageHide)
       unsub()
     }
   }
@@ -233,6 +298,10 @@ export function createSync({
   return {
     sync,
     push,
+    flush,
+    prepare,
+    beacon,
+    note,
     pull,
     fullResync,
     start,

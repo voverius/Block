@@ -1,8 +1,11 @@
 import { addDays, dayStart, itemSpan } from './calendar'
+import { wall } from './zone'
+import { formatDuration } from './format'
 import { containerPath, liveContainerIds, archivedIds } from './tree'
 import { DEFAULT_RULE, futureOccurrences, occurrenceId, type RecurrenceRule } from './recurrence'
 import { entryTrackedMs, overlapMs } from './report'
 import { isClosed } from './status'
+import { isSeriesMember } from './recurrenceInfer'
 import type { Container, Item, Recurrence, TimeEntry } from './types'
 
 /** A not yet created occurrence of a recurring task (see `tracking.ghosts`). */
@@ -131,6 +134,8 @@ export interface Block {
   start: number
   end: number
   closed: boolean
+  /** The task's status; null for a ghost occurrence. */
+  status: Item['status'] | null
   /** Tracked on the task itself during the day asked for (blocks only). */
   trackedMs: number
 }
@@ -170,6 +175,7 @@ export function blocksOn(
       start: s.start,
       end: s.end,
       closed: isClosed(i.status),
+      status: i.status,
       trackedMs: trackedOn(i.id),
     })
   }
@@ -187,6 +193,7 @@ export function blocksOn(
       start: s.start,
       end: s.end,
       closed: false,
+      status: null,
       trackedMs: 0,
     })
   }
@@ -202,7 +209,7 @@ export interface DaySummary {
   trackedMs: number
 }
 
-/** Planned (blocks clipped to the day) and tracked (all entries in the scope) for one day. */
+/** Planned (task blocks clipped to the day, no ghosts) and tracked (all entries in scope). */
 export function daySummary(
   data: Pick<HomeData, 'items' | 'entries'>,
   blocks: Block[],
@@ -211,7 +218,10 @@ export function daySummary(
   now: number,
 ): DaySummary {
   const range = { from: day, to: addDays(day, 1) }
-  const plannedMs = blocks.reduce((a, b) => a + overlapMs(b.start, b.end, range.from, range.to), 0)
+  const plannedMs = blocks.reduce(
+    (a, b) => (b.ghost ? a : a + overlapMs(b.start, b.end, range.from, range.to)),
+    0,
+  )
   const place = new Map(data.items.map((i) => [i.id, i.container_id]))
   let trackedMs = 0
   for (const e of data.entries) {
@@ -231,15 +241,10 @@ export interface WeekRow {
   ms: number
 }
 
-/** The local week around `now`, starting on `weekStart` (1 Monday, 0 Sunday). */
+/** The week around `now` in the Settings zone, starting on `weekStart` (1 Monday, 0 Sunday). */
 export function weekRange(now: number, weekStart: 0 | 1 = 1): { from: number; to: number } {
-  const d = new Date(now)
-  const back = (d.getDay() + 7 - weekStart) % 7
-  const [y, m, day] = [d.getFullYear(), d.getMonth(), d.getDate()]
-  return {
-    from: new Date(y, m, day - back).getTime(),
-    to: new Date(y, m, day - back + 7).getTime(),
-  }
+  const from = addDays(dayStart(now), -((wall(now).wd + 7 - weekStart) % 7))
+  return { from, to: addDays(from, 7) }
 }
 
 /** Tracked time of the current week per space, and the total. */
@@ -306,19 +311,17 @@ export function routines(
   for (const r of data.recurrences) {
     const head = byId.get(r.item_id)
     if (r.deleted_at !== null || !head || head.deleted_at !== null) continue
+    if (readRule(r).dismissed) continue
     if (!scope.keeps(head.container_id)) continue
     const rule = readRule(r)
     const headAt = head.start_at ?? head.due_at
     let done = 0
     let total = 0
-    // Completed tasks of the series: the head and its created occurrences share name and list.
+    // Completed tasks of the series: its head, linked tasks and created occurrences, never a
+    // task that only shares the name.
     const same = data.items.filter(
       (i) =>
-        i.deleted_at === null &&
-        !i.archived &&
-        i.status === 'complete' &&
-        i.container_id === head.container_id &&
-        i.name.trim().toLowerCase() === head.name.trim().toLowerCase(),
+        i.deleted_at === null && !i.archived && i.status === 'complete' && isSeriesMember(r, i),
     )
     if (rule.trigger === 'complete') {
       // After completion rules have no calendar: this week's completions and the open task.
@@ -363,9 +366,8 @@ export function routines(
   return out.sort((a, b) => a.name.localeCompare(b.name))
 }
 
-/** Today's timeline: pixels per hour, and the least a block is drawn tall. */
-export const HOUR_PX = 56
-export const MIN_BLOCK_PX = 20
+/** The least a block is drawn tall (design-system 4.6). */
+export const MIN_BLOCK_PX = 18
 
 const MIN_MS = 60_000
 
@@ -376,50 +378,21 @@ export interface TimelineWindow {
 }
 
 /**
- * Minutes on the local wall clock of `day` (0 to 1440), not minutes elapsed since midnight:
- * on a daylight saving day those differ by an hour, and labels, blocks and the now line all
- * read the wall clock. Before the day gives 0, after it 1440.
+ * Minutes on the wall clock of `day` in the Settings zone (0 to 1440), not minutes elapsed since
+ * midnight: on a daylight saving day those differ by an hour, and labels, blocks and the now line
+ * all read the wall clock. Before the day gives 0, after it 1440.
  */
 function minutesIn(ms: number, day: number): number {
   if (ms <= day) return 0
   if (ms >= addDays(day, 1)) return 1440
-  const d = new Date(ms)
-  return d.getHours() * 60 + d.getMinutes() + d.getSeconds() / 60 + d.getMilliseconds() / MIN_MS
+  const w = wall(ms)
+  return w.h * 60 + w.min + w.s / 60 + w.ms / MIN_MS
 }
 
-/**
- * The window of the day: the working hours (whole hours), widened to hold every block, or the
- * full 24 hours.
- */
-export function timelineWindow(
-  work: { start: number; end: number },
-  blocks: Pick<Block, 'start' | 'end'>[],
-  day: number,
-  full = false,
-): TimelineWindow {
-  if (full) return { fromMin: 0, toMin: 1440 }
-  let from = Math.floor(work.start / 60) * 60
-  let to = Math.ceil(work.end / 60) * 60
-  for (const b of blocks) {
-    from = Math.min(from, Math.floor(minutesIn(b.start, day) / 60) * 60)
-    to = Math.max(to, Math.ceil(minutesIn(b.end, day) / 60) * 60)
-  }
-  return { fromMin: Math.max(0, from), toMin: Math.min(1440, Math.max(to, from + 60)) }
-}
-
-export const windowHeight = (w: TimelineWindow, pxPerHour = HOUR_PX) =>
-  ((w.toMin - w.fromMin) / 60) * pxPerHour
-
-/** Offset in pixels of a moment inside the window; null when it is not on the day. */
-export function timeTop(
-  ms: number,
-  day: number,
-  w: TimelineWindow,
-  pxPerHour = HOUR_PX,
-): number | null {
-  const next = addDays(day, 1)
-  if (ms < day || ms >= next) return null
-  return ((minutesIn(ms, day) - w.fromMin) / 60) * pxPerHour
+/** Offset in pixels of a moment on the whole-day grid; null when it is not on the day. */
+export function timeTop(ms: number, day: number, pxPerHour: number): number | null {
+  if (ms < day || ms >= addDays(day, 1)) return null
+  return (minutesIn(ms, day) / 60) * pxPerHour
 }
 
 export interface Placed<T> {
@@ -431,13 +404,17 @@ export interface Placed<T> {
   cols: number
 }
 
-/** Blocks positioned and sized by their times; overlapping blocks share the width. */
+/**
+ * Blocks positioned by their times on the whole-day grid; overlapping blocks share the width. A
+ * block shorter than the minimum height counts as lasting that long, so it never hides under
+ * the next one.
+ */
 export function placeBlocks<T extends Pick<Block, 'start' | 'end'>>(
   blocks: T[],
   day: number,
-  w: TimelineWindow,
-  pxPerHour = HOUR_PX,
+  pxPerHour: number,
 ): Placed<T>[] {
+  const minMs = (MIN_BLOCK_PX / pxPerHour) * 3_600_000
   const sorted = [...blocks].sort((a, b) => a.start - b.start || a.end - b.end)
   const out: Placed<T>[] = []
   let group: Placed<T>[] = []
@@ -450,45 +427,135 @@ export function placeBlocks<T extends Pick<Block, 'start' | 'end'>>(
     ends.length = 0
   }
   for (const b of sorted) {
-    const top = ((minutesIn(b.start, day) - w.fromMin) / 60) * pxPerHour
-    const bottom = ((minutesIn(b.end, day) - w.fromMin) / 60) * pxPerHour
+    const top = (minutesIn(b.start, day) / 60) * pxPerHour
+    const bottom = (minutesIn(b.end, day) / 60) * pxPerHour
+    const end = Math.max(b.end, b.start + minMs)
     if (b.start >= groupEnd) flush()
     let col = ends.findIndex((e) => e <= b.start)
     if (col < 0) col = ends.length
-    ends[col] = b.end
-    groupEnd = Math.max(groupEnd, b.end)
+    ends[col] = end
+    groupEnd = Math.max(groupEnd, end)
     group.push({ block: b, top, height: Math.max(MIN_BLOCK_PX, bottom - top), col, cols: 1 })
   }
   flush()
   return out
 }
 
-/** The label of an hour in the timeline gutter: "7:00" or "7 am". */
-export const hourText = (hour: number, h24: boolean) =>
-  h24 ? `${hour}:00` : `${hour % 12 || 12} ${hour < 12 ? 'am' : 'pm'}`
+/** The share (0 to 1) of a block's planned time that was tracked on it. */
+export function trackedShare(b: Pick<Block, 'start' | 'end' | 'trackedMs'>): number {
+  const planned = b.end - b.start
+  return planned > 0 ? Math.min(1, b.trackedMs / planned) : 0
+}
 
-/** The parts of the window outside working time: all of it on a day off. */
-export function shadedRanges(
-  w: TimelineWindow,
-  work: { days: number[]; start: number; end: number },
-  day: number,
-): TimelineWindow[] {
-  if (!work.days.includes(new Date(day).getDay())) return [w]
+type Work = { days: number[]; start: number; end: number }
+
+/** The parts of the day outside working time: all of it on a day off. */
+export function shadedRanges(work: Work, day: number): TimelineWindow[] {
+  if (!work.days.includes(wall(day).wd)) return [{ fromMin: 0, toMin: 1440 }]
   const out: TimelineWindow[] = []
-  if (w.fromMin < work.start) out.push({ fromMin: w.fromMin, toMin: Math.min(work.start, w.toMin) })
-  if (w.toMin > work.end) out.push({ fromMin: Math.max(work.end, w.fromMin), toMin: w.toMin })
+  if (work.start > 0) out.push({ fromMin: 0, toMin: work.start })
+  if (work.end < 1440) out.push({ fromMin: work.end, toMin: 1440 })
   return out
 }
 
-/** Where the timeline opens: an hour before now inside working hours, else the window's top. */
-export function timelineScroll(
-  now: number,
+/**
+ * The gutter labels: every hour, plus the working start and end (strong) on a working day. An
+ * hour within half an hour of an off-the-hour boundary is dropped so labels never touch.
+ */
+export function gutterLabels(work: Work, day: number): { min: number; strong: boolean }[] {
+  const bounds = work.days.includes(wall(day).wd) ? [work.start, work.end] : []
+  const out: { min: number; strong: boolean }[] = []
+  for (let h = 0; h < 24; h++) {
+    const min = h * 60
+    const near = bounds.some((b) => b !== min && Math.abs(b - min) <= 30)
+    if (!near) out.push({ min, strong: bounds.includes(min) })
+  }
+  for (const b of bounds) if (b % 60 !== 0 && b < 1440) out.push({ min: b, strong: true })
+  return out.sort((a, b) => a.min - b.min)
+}
+
+const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+
+/** The page title: "Today · Sat 19 Dec" (day of the Settings zone). */
+export function todayTitle(now: number): string {
+  const w = wall(now)
+  return `Today · ${WEEKDAYS[w.wd]} ${w.d} ${MONTHS[w.m]}`
+}
+
+/** "in 40 min" below an hour, "in 1h 30m" above. */
+export function untilText(ms: number): string {
+  if (ms >= 3_600_000) return `in ${formatDuration(ms)}`
+  return `in ${Math.max(1, Math.floor(ms / MIN_MS))} min`
+}
+
+/** The spaces with a block, a due task or an overdue task today (ids, in space order). */
+export function activeSpaces(
+  data: Pick<HomeData, 'items' | 'entries'>,
+  ghosts: GhostLike[],
+  scope: Scope,
   day: number,
-  w: TimelineWindow,
-  work: { start: number; end: number },
-  pxPerHour = HOUR_PX,
-): number {
-  const nowMin = minutesIn(now, day)
-  const from = nowMin >= work.start && nowMin < work.end ? nowMin - 60 : work.start
-  return Math.max(0, ((from - w.fromMin) / 60) * pxPerHour)
+  now: number,
+): string[] {
+  const ids = new Set<string>()
+  const add = (containerId: string) => {
+    const s = scope.spaceOf(containerId)
+    if (s) ids.add(s.id)
+  }
+  for (const b of blocksOn(data, ghosts, scope, day, now)) add(b.containerId)
+  const due = overdueAndToday(data.items, scope, now)
+  for (const i of [...due.overdue, ...due.today]) add(i.container_id)
+  return scope.spaces.map((s) => s.id).filter((id) => ids.has(id))
+}
+
+const FAMILIES: Record<string, string> = {
+  '#e8a3ac': 'rose',
+  '#e6b48a': 'orange',
+  '#d9c874': 'yellow',
+  '#86c4a2': 'green',
+  '#98b6e8': 'blue',
+  '#b6a6e8': 'violet',
+  '#e0a6cb': 'pink',
+}
+
+/** The past-colour family of a block fill (the `--block-past-*` tokens); grey otherwise. */
+export const pastFamily = (fill: string): string => FAMILIES[fill.toLowerCase()] ?? 'grey'
+
+/** A stretch of tracked time on the Today timeline, clipped to the day. */
+export interface TrackedSpan {
+  key: string
+  itemId: string | null
+  containerId: string | null
+  /** The task's name, or `No task`. */
+  name: string
+  start: number
+  end: number
+}
+
+/**
+ * Today's tracked time as it happened (screens §3: tracked against the plan), the running timer
+ * up to now; entries of tasks outside the space filter are left out.
+ */
+export function trackedSpans(
+  entries: readonly TimeEntry[],
+  items: readonly Pick<Item, 'id' | 'container_id' | 'name'>[],
+  scope: Pick<Scope, 'keeps'>,
+  day: number,
+  now: number,
+): TrackedSpan[] {
+  const next = addDays(day, 1)
+  const byId = new Map(items.map((i) => [i.id, i]))
+  const out: TrackedSpan[] = []
+  for (const e of entries) {
+    if (e.deleted_at !== null) continue
+    const start = Math.max(e.start_at, day)
+    const end = Math.min(e.end_at ?? now, next)
+    if (end <= start) continue
+    const item = e.item_id ? byId.get(e.item_id) : undefined
+    const containerId = item?.container_id ?? null
+    if (containerId !== null && !scope.keeps(containerId)) continue
+    const name = item?.name ?? 'No task'
+    out.push({ key: e.id, itemId: e.item_id, containerId, name, start, end })
+  }
+  return out.sort((a, b) => a.start - b.start)
 }

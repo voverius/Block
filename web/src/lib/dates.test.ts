@@ -92,20 +92,20 @@ describe('formatDateRange', () => {
   const at = (d: number, h = 0, m = 0, mo = 11, y = 2026) => new Date(y, mo, d, h, m).getTime()
   it('puts a same-day block on one line with a time range', () => {
     expect(formatDateRange(at(18, 10, 30), at(18, 11, 30), NOW)).toBe('Today 10:30–11:30')
-    expect(formatDateRange(at(22, 7), at(22, 7, 15), NOW)).toBe('Tue 22 Dec 07:00–07:15')
-    expect(formatDateRange(at(19, 9), at(19, 10), NOW)).toBe('Tomorrow 09:00–10:00')
+    expect(formatDateRange(at(22, 7), at(22, 7, 15), NOW)).toBe('Tue 22 Dec 7:00–7:15')
+    expect(formatDateRange(at(19, 9), at(19, 10), NOW)).toBe('Tomorrow 9:00–10:00')
   })
   it('joins different days with an arrow', () => {
     expect(formatDateRange(at(15, 14, 45), at(16, 9), NOW)).toBe(
-      'Tue 15 Dec 14:45 → Wed 16 Dec 09:00',
+      'Tue 15 Dec 14:45 → Wed 16 Dec 9:00',
     )
     expect(formatDateRange(at(17), at(25), NOW)).toBe('Yesterday → Fri 25 Dec')
   })
   it('shows a single date, a start only, nothing, and the year when it is not this one', () => {
     expect(formatDateRange(null, at(25), NOW)).toBe('Fri 25 Dec')
     expect(formatDateRange(at(18), at(18), NOW)).toBe('Today')
-    expect(formatDateRange(at(18, 9), at(18, 9), NOW)).toBe('Today 09:00')
-    expect(formatDateRange(at(25, 8), null, NOW)).toBe('Starts Fri 25 Dec 08:00')
+    expect(formatDateRange(at(18, 9), at(18, 9), NOW)).toBe('Today 9:00')
+    expect(formatDateRange(at(25, 8), null, NOW)).toBe('Starts Fri 25 Dec 8:00')
     expect(formatDateRange(null, null, NOW)).toBe('')
     expect(formatDateRange(null, at(30, 0, 0, 10, 2025), NOW)).toBe('Sun 30 Nov 2025')
   })

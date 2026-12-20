@@ -1,30 +1,10 @@
-import { Check, ChevronRight } from './icons'
-import { isTouch } from '../lib/touch'
-import {
-  inLayer,
-  shouldDismissOnScroll,
-  swallowNextClick,
-  wheelOverFixedLayerCloses,
-} from '../lib/dismiss'
+import { inLayer, swallowNextClick } from '../lib/dismiss'
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { Menu, type MenuItem } from './controls/Menu'
+import { useDismissOnScroll, useLayer } from './controls/layers'
 
-export interface MenuItem {
-  label: string
-  onClick?: () => void
-  danger?: boolean
-  disabled?: boolean
-  hint?: string
-  /** Opens a flyout instead of acting. */
-  children?: MenuItem[]
-  /** Draws a divider above this entry. */
-  sep?: boolean
-  /** Colour dot shown before the label. */
-  dot?: string
-  /** Leading icon. */
-  icon?: ReactNode
-  /** Shows a check mark: the current choice. */
-  check?: boolean
-}
+export type { MenuItem }
+export { useDismissOnScroll }
 
 interface Props {
   x: number
@@ -34,20 +14,13 @@ interface Props {
   onClose: () => void
 }
 
-/** Closes on Escape before any other layer (task panel, modal) sees the key. */
+/**
+ * Closes on Escape before any other layer (task panel, modal) sees the key: the layer joins
+ * the shared stack of `./controls`, so only the newest open layer closes.
+ */
 export function useEscape(onClose: () => void) {
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      // An open slash menu or picker takes the key first (it closes only itself).
-      if (e.key === 'Escape' && !document.querySelector('.slash-menu, .slash-anchor')) {
-        e.stopImmediatePropagation()
-        e.preventDefault()
-        onClose()
-      }
-    }
-    window.addEventListener('keydown', onKey, true)
-    return () => window.removeEventListener('keydown', onKey, true)
-  }, [onClose])
+  const ref = useRef<Element | null>(null)
+  useLayer({ ref, onEscape: onClose })
 }
 
 /** Keeps a fixed-position box inside the viewport. */
@@ -78,103 +51,26 @@ function useOutside(ref: React.RefObject<HTMLElement | null>, onClose: () => voi
   }, [ref, onClose])
 }
 
-/**
- * Scrolling the page behind a floating layer closes it, so the layer never floats away from
- * its anchor. A wheel over a short fixed layer closes it too instead of being swallowed.
- */
-export function useDismissOnScroll(ref: React.RefObject<HTMLElement | null>, onClose: () => void) {
-  useEffect(() => {
-    const onScroll = (e: Event) => {
-      if (shouldDismissOnScroll(ref.current, e.target)) onClose()
-    }
-    const onWheel = (e: WheelEvent) => {
-      const el = ref.current
-      if (
-        el &&
-        el.contains(e.target as Node) &&
-        wheelOverFixedLayerCloses(el.scrollHeight, el.clientHeight)
-      ) {
-        onClose()
-      }
-    }
-    window.addEventListener('scroll', onScroll, true)
-    window.addEventListener('wheel', onWheel, { passive: true })
-    return () => {
-      window.removeEventListener('scroll', onScroll, true)
-      window.removeEventListener('wheel', onWheel)
-    }
-  }, [ref, onClose])
-}
-
-function Entries({ items, onClose }: { items: MenuItem[]; onClose: () => void }) {
-  const [open, setOpen] = useState<number | null>(null)
-  return (
-    <>
-      {items.map((m, i) => (
-        <div
-          key={m.label}
-          className={`cm-item-wrap${m.sep ? ' sep' : ''}`}
-          onMouseEnter={() => setOpen(m.children ? i : null)}
-        >
-          <button
-            type="button"
-            role="menuitem"
-            disabled={m.disabled}
-            className={`cm-item${m.danger ? ' danger' : ''}`}
-            onClick={() => {
-              if (m.children) {
-                setOpen(i)
-                return
-              }
-              onClose()
-              m.onClick?.()
-            }}
-          >
-            {m.icon && <span className="cm-icon">{m.icon}</span>}
-            {m.dot && <span className="cm-dot" style={{ background: m.dot }} />}
-            <span className="cm-label">{m.label}</span>
-            {m.check && <Check size={14} className="cm-check" />}
-            {m.hint && !isTouch() && <span className="cm-hint">{m.hint}</span>}
-            {m.children && <ChevronRight size={14} className="cm-hint" />}
-          </button>
-          {m.children && open === i && (
-            <div className="cm cm-fly" role="menu">
-              <Entries items={m.children} onClose={onClose} />
-            </div>
-          )}
-        </div>
-      ))}
-    </>
-  )
-}
-
+/** Right-click menu at a point: the shared `Menu` (submenus beside it, a sheet on phones). */
 export function ContextMenu({ x, y, items, chips, onClose }: Props) {
-  const { ref, pos } = useClamp(x, y)
-  useOutside(ref, onClose)
-  useDismissOnScroll(ref, onClose)
-  useEscape(onClose)
-  return (
-    <div ref={ref} className="cm" role="menu" style={pos} onContextMenu={(e) => e.preventDefault()}>
-      {chips && (
-        <div className="cm-chips top">
-          {chips.map((c) => (
-            <button
-              key={c.label}
-              type="button"
-              className="cm-chip"
-              onClick={() => {
-                onClose()
-                c.onClick()
-              }}
-            >
-              {c.label}
-            </button>
-          ))}
-        </div>
-      )}
-      <Entries items={items} onClose={onClose} />
+  const header = chips && (
+    <div className="cm-chips top">
+      {chips.map((c) => (
+        <button
+          key={c.label}
+          type="button"
+          className="cm-chip"
+          onClick={() => {
+            onClose()
+            c.onClick()
+          }}
+        >
+          {c.label}
+        </button>
+      ))}
     </div>
   )
+  return <Menu anchor={{ x, y }} items={items} label="Actions" header={header} onClose={onClose} />
 }
 
 interface PickerProps<T> {

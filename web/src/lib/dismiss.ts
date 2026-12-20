@@ -5,11 +5,22 @@ export interface Containing {
 
 /**
  * Whether a scroll or wheel event should close a floating layer: only when it happens outside
- * the layer. Scrolling a long menu itself must keep it open.
+ * every floating layer. Scrolling a long menu itself must keep it open.
  */
-export function shouldDismissOnScroll(layer: Containing | null, target: unknown): boolean {
-  if (!layer) return false
-  return !layer.contains(target)
+export function shouldDismissOnScroll(
+  layer: Containing | null,
+  target: unknown,
+  trigger?: unknown,
+): boolean {
+  if (!layer || layer.contains(target)) return false
+  // Only a scroller that moves the trigger takes the layer away from it (a calendar behind a
+  // modal re-scrolling after an edit does not).
+  const box = target as Partial<Containing> | null
+  if (trigger && typeof box?.contains === 'function' && !box.contains(trigger)) return false
+  // A list opened from inside the layer (a time list) floats in its own layer: it scrolling
+  // is not the page moving away.
+  const t = target as { closest?: (sel: string) => unknown } | null
+  return !(typeof t?.closest === 'function' && t.closest('[data-layer]'))
 }
 
 /**
@@ -47,4 +58,5 @@ export function swallowNextClick(
 }
 
 /** A click inside a floating layer (popover, menu) is never swallowed. */
-export const inLayer = (t: unknown): boolean => !!(t as Element | null)?.closest?.('.pop, .cm')
+export const inLayer = (t: unknown): boolean =>
+  !!(t as Element | null)?.closest?.('.pop, .cm, [data-layer]')

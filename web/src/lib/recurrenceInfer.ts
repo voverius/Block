@@ -1,7 +1,8 @@
 import { addDays, dayStart, itemSpan } from './calendar'
-import { DEFAULT_RULE, type RecurrenceRule } from './recurrence'
-import { clockText, type TimeFormat } from './settings'
+import { DEFAULT_RULE, occurrenceId, type RecurrenceRule } from './recurrence'
+import { clockLabel, type TimeFormat } from './settings'
 import type { Item, Recurrence } from './types'
+import { wall } from './zone'
 
 /**
  * ClickUp's API hides recurrence rules, so a series such as "Gym" arrives as separate tasks.
@@ -23,7 +24,17 @@ export interface SeriesSuggestion {
   durationMin: number
   rule: RecurrenceRule
   occurrences: number
+  /**
+   * Meets the bar for applying on its own (screens §1, measured on the current habit): ≥6
+   * occurrences at the usual start, that start on ≥80% of the task's days in the last four
+   * weeks, each weekday of the pattern kept in two of the last three weeks.
+   */
+  confident: boolean
 }
+
+/** A recurrence row as the series helpers read it. */
+export type SeriesRow = Pick<Recurrence, 'item_id' | 'deleted_at'> &
+  Partial<Pick<Recurrence, 'id' | 'rule'>>
 
 type Probe = Pick<
   Item,
@@ -46,13 +57,50 @@ const WEEK_SHARE = 0.6
 const RECENT_WEEKS = 3
 const RECENT_SHARE = 0.6
 
+const CONFIDENT_MIN = 6
+const CONFIDENT_SHAPE = 0.8
+const CONFIDENT_WEEKS = 0.66
+
 const minuteOf = (ms: number) => {
-  const d = new Date(ms)
-  return d.getHours() * 60 + d.getMinutes()
+  const d = wall(ms)
+  return d.h * 60 + d.min
 }
-const weekKey = (ms: number) => {
-  const d = new Date(ms)
-  return dayStart(addDays(ms, -((d.getDay() + 6) % 7)))
+const weekKey = (ms: number) => dayStart(addDays(ms, -((wall(ms).wd + 6) % 7)))
+
+const ruleOf = (r: SeriesRow): RecurrenceRule =>
+  ({
+    ...DEFAULT_RULE,
+    ...((typeof r.rule === 'string' ? JSON.parse(r.rule) : r.rule) as object),
+  }) as RecurrenceRule
+
+/** Live (not stopped) series rows. */
+export const liveSeries = <R extends SeriesRow>(rows: readonly R[]): R[] =>
+  rows.filter((r) => r.deleted_at === null && !ruleOf(r).dismissed)
+
+/** Keys (`listId|name`) of series the owner undid or stopped: never inferred again. */
+export function dismissedKeys(rows: readonly SeriesRow[]): Set<string> {
+  const out = new Set<string>()
+  for (const r of rows) {
+    const rule = ruleOf(r)
+    if (rule.dismissed && rule.key) out.add(rule.key)
+  }
+  return out
+}
+
+/**
+ * Whether a task belongs to a series: its head, a task linked when the series was inferred or
+ * moved on its own, or an occurrence created from the series (its id derives from the series
+ * and the day). A task that merely shares the name or the slot never belongs.
+ */
+export function isSeriesMember(
+  r: SeriesRow,
+  item: Pick<Item, 'id' | 'start_at' | 'due_at'>,
+): boolean {
+  if (r.item_id === item.id) return true
+  const rule = ruleOf(r)
+  if (rule.members?.includes(item.id)) return true
+  const at = item.start_at ?? item.due_at
+  return !!r.id && at !== null && occurrenceId(r.id, at) === item.id
 }
 
 export const seriesKey = (containerId: string, name: string) =>
@@ -61,12 +109,17 @@ export const seriesKey = (containerId: string, name: string) =>
 /** Series worth suggesting, the most frequent first. Tasks that already repeat are skipped. */
 export function suggestSeries(
   items: readonly Probe[],
-  recurrences: readonly Pick<Recurrence, 'item_id' | 'deleted_at'>[],
+  recurrences: readonly SeriesRow[],
   now: number,
   /** Containers whose tasks never count: hidden, archived or deleted ones and below. */
   excluded: ReadonlySet<string> = new Set(),
 ): SeriesSuggestion[] {
-  const repeating = new Set(recurrences.filter((r) => r.deleted_at === null).map((r) => r.item_id))
+  const live = liveSeries(recurrences)
+  const repeating = (i: Probe) => live.some((r) => isSeriesMember(r, i))
+  const taken = new Set([
+    ...dismissedKeys(recurrences),
+    ...live.map((r) => ruleOf(r).key).filter((k): k is string => !!k),
+  ])
   const from = now - LOOKBACK_DAYS * 86_400_000
   const to = addDays(dayStart(now), 1)
   const groups = new Map<string, { item: Probe; start: number; end: number }[]>()
@@ -80,7 +133,7 @@ export function suggestSeries(
   }
   const out: SeriesSuggestion[] = []
   for (const [key, all] of groups) {
-    if (all.some((o) => repeating.has(o.item.id))) continue
+    if (taken.has(key) || all.some((o) => repeating(o.item))) continue
     // One occurrence per day.
     const byDay = new Map<number, (typeof all)[number]>()
     for (const o of all.sort((a, b) => a.start - b.start)) {
@@ -102,7 +155,7 @@ export function suggestSeries(
     if (span < 2) continue
     const perDay = new Map<number, Set<number>>()
     for (const o of fits) {
-      const wd = new Date(o.start).getDay()
+      const wd = wall(o.start).wd
       perDay.set(wd, (perDay.get(wd) ?? new Set()).add(weekKey(o.start)))
     }
     const need = Math.max(2, Math.ceil(WEEK_SHARE * span))
@@ -115,7 +168,7 @@ export function suggestSeries(
       )
       .map(([d]) => d)
       .sort((a, b) => a - b)
-    const covered = fits.filter((o) => weekdays.includes(new Date(o.start).getDay()))
+    const covered = fits.filter((o) => weekdays.includes(wall(o.start).wd))
     if (covered.length < MIN_OCCURRENCES || covered.length / days.length < TIME_SHARE) continue
     const head = covered[covered.length - 1]!
     const lengths = new Map<number, number>()
@@ -125,6 +178,28 @@ export function suggestSeries(
     }
     const durationMin = [...lengths].sort((a, b) => b[1] - a[1] || a[0] - b[0])[0]![0]
     const daily = weekdays.length === 7
+    // The bar for applying without asking (screens §1), measured on the habit as it is now, so
+    // a phase with other sessions or a week off does not hide a settled routine: at least six
+    // occurrences at the usual start; over the last four weeks that start on ≥80% of the days
+    // the task occurred; each weekday of the pattern kept in most of the last three weeks.
+    const lastDay = dayStart(head.start)
+    const recentDays = days.filter((o) => o.start >= addDays(lastDay, -27))
+    const recentShare =
+      recentDays.filter((o) => shape(o) === usual).length / Math.max(1, recentDays.length)
+    const headWeek = weekKey(head.start)
+    const weekdayKept = (wd: number) => {
+      let possible = 0
+      let present = 0
+      for (let k = 0; k < RECENT_WEEKS; k++) {
+        const day = addDays(addDays(headWeek, -7 * k), (wd + 6) % 7)
+        if (day > lastDay) continue
+        possible++
+        if (fits.some((o) => dayStart(o.start) === day)) present++
+      }
+      return possible > 0 && present / possible >= CONFIDENT_WEEKS
+    }
+    const confident =
+      fits.length >= CONFIDENT_MIN && recentShare >= CONFIDENT_SHAPE && weekdays.every(weekdayKept)
     out.push({
       key,
       name: head.item.name,
@@ -135,6 +210,7 @@ export function suggestSeries(
       timeMin: minuteOf(head.start),
       durationMin,
       occurrences: covered.length,
+      confident,
       rule: {
         ...DEFAULT_RULE,
         every: 1,
@@ -144,6 +220,8 @@ export function suggestSeries(
         trigger: 'schedule',
         action: 'create',
         durationMin,
+        inferred: true,
+        key,
       },
     })
   }
@@ -162,12 +240,28 @@ export function weekdaysLabel(weekdays: readonly number[]): string {
   return order.map((d) => DAY[d]).join(', ')
 }
 
-/** "Gym repeats Mon–Sat 07:00–07:15". */
+/** A minute of the day as design-system 5 writes it: `7:00`, `14:30` or `7:00 am`. */
+export const minuteText = (min: number, format: TimeFormat = '24h'): string =>
+  format === '12h'
+    ? clockLabel(min % 1440, format)
+    : `${Math.floor(min / 60) % 24}:${String(min % 60).padStart(2, '0')}`
+
+/** "Mon–Sat 7:00–7:15" (or "daily 7:00"): the days and times of a pattern. */
+export function patternText(
+  weekdays: readonly number[],
+  timeMin: number | null,
+  durationMin: number | null,
+  format: TimeFormat = '24h',
+): string {
+  const days = weekdaysLabel(weekdays)
+  if (timeMin === null) return days
+  const end = durationMin ? `–${minuteText(timeMin + durationMin, format)}` : ''
+  return `${days} ${minuteText(timeMin, format)}${end}`
+}
+
+/** "Gym repeats Mon–Sat 7:00–7:15". */
 export function suggestionText(s: SeriesSuggestion, format: TimeFormat = '24h'): string {
-  const at = dayStart(Date.now()) + s.timeMin * 60_000
-  const days = weekdaysLabel(s.weekdays)
-  const when = `${clockText(at, format)}–${clockText(at + s.durationMin * 60_000, format)}`
-  return `${s.name} repeats ${days === 'daily' ? 'daily' : days} ${when}`
+  return `${s.name} repeats ${patternText(s.weekdays, s.timeMin, s.durationMin, format)}`
 }
 
 /** The suggestion an item belongs to, if any. */
@@ -198,26 +292,18 @@ export function editedRule(
 }
 
 /**
- * The live rule of the series an item belongs to: its own, or that of a task with the same name
- * in the same list (the series head), as `[headId, rule]`.
+ * The live series an item belongs to (see `isSeriesMember`) as `{ seriesId, headId, rule }`, or
+ * null. Sharing a name with a series task is not enough.
  */
 export function existingSeries(
-  items: readonly Pick<Item, 'id' | 'container_id' | 'name' | 'deleted_at'>[],
-  recurrences: readonly Pick<Recurrence, 'item_id' | 'deleted_at' | 'rule'>[],
+  items: readonly Pick<Item, 'id' | 'start_at' | 'due_at'>[],
+  recurrences: readonly SeriesRow[],
   itemId: string,
-): { headId: string; rule: RecurrenceRule } | null {
+): { seriesId: string; headId: string; rule: RecurrenceRule } | null {
   const me = items.find((i) => i.id === itemId)
   if (!me) return null
-  const key = seriesKey(me.container_id, me.name)
-  const live = recurrences.filter((r) => r.deleted_at === null)
-  const own = live.find((r) => r.item_id === itemId)
-  const hit =
-    own ??
-    live.find((r) => {
-      const head = items.find((i) => i.id === r.item_id)
-      return !!head && head.deleted_at === null && seriesKey(head.container_id, head.name) === key
-    })
+  const live = liveSeries(recurrences)
+  const hit = live.find((r) => r.item_id === itemId) ?? live.find((r) => isSeriesMember(r, me))
   if (!hit) return null
-  const rule = (typeof hit.rule === 'string' ? JSON.parse(hit.rule) : hit.rule) as RecurrenceRule
-  return { headId: hit.item_id, rule: { ...DEFAULT_RULE, ...rule } }
+  return { seriesId: hit.id ?? '', headId: hit.item_id, rule: ruleOf(hit) }
 }

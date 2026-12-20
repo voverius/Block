@@ -1,13 +1,26 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
-import { useContainers, useItems } from '../app'
-import { calendarBus, keyInfo, resolveShortcut, SHORTCUT_HELP, type Action } from '../lib/shortcuts'
+import { useContainers, useItems, usePersisted, useStatusColors } from '../app'
+import { useSettings } from '../data/settings'
+import { dateText } from '../lib/settings'
+import { spaceOf } from '../lib/tree'
+import {
+  calendarBus,
+  keyInfo,
+  layerOpen,
+  resolveShortcut,
+  SHORTCUT_HELP,
+  type Action,
+} from '../lib/shortcuts'
 import { rankMatches } from '../lib/match'
-import { HIT_GROUPS, searchAll, type HitGroup } from '../lib/panel'
-import { Folder, Layers, ListTodo, Search, SquareCheckBig } from './icons'
+import { recentHits, searchAll, type Hit, type RecentRef } from '../lib/panel'
+import { Search, StatusIcon, X } from './icons'
+import { useLayer } from './controls'
+import { LocationIcon, SpaceAvatar } from './Sidebar'
 import { isTouch } from '../lib/touch'
 import { undoStack } from '../lib/undo'
 import { useEscape } from './ContextMenu'
 import { QuickCreate } from './QuickCreate'
+import { showToast, toaster } from './controls/toastStore'
 
 interface Props {
   view: string
@@ -22,12 +35,18 @@ interface Props {
 /** Opens the command palette from anywhere (the top bar search pill). */
 export const openPalette = () => window.dispatchEvent(new Event('block:palette'))
 
+/** Undoes the last action and says so in the toast; with nothing to undo the toast goes. */
+async function undo() {
+  const label = await undoStack.undo()
+  if (label) showToast({ text: `Undid: ${label}` })
+  else toaster.dismiss()
+}
+
 /** Global key handling, command palette, shortcut help, quick create and the undo toast. */
 export function Globals(p: Props) {
   const [palette, setPalette] = useState(false)
   const [help, setHelp] = useState(false)
   const [create, setCreate] = useState(false)
-  const [toast, setToast] = useState<{ text: string; undo: boolean } | null>(null)
   const pr = useRef(p)
   pr.current = p
 
@@ -44,15 +63,10 @@ export function Globals(p: Props) {
   useEffect(
     () =>
       undoStack.subscribe((e) => {
-        if (e) setToast({ text: e.label, undo: true })
+        if (e) showToast({ text: e.label, action: { label: 'Undo', keys: 'Ctrl Z', run: undo } })
       }),
     [],
   )
-  useEffect(() => {
-    if (!toast) return
-    const t = setTimeout(() => setToast(null), 6000)
-    return () => clearTimeout(t)
-  }, [toast])
 
   useEffect(() => {
     const run = async (a: Action) => {
@@ -69,8 +83,7 @@ export function Globals(p: Props) {
           setCreate(true)
           break
         case 'undo': {
-          const label = await undoStack.undo()
-          setToast(label ? { text: `Undid: ${label}`, undo: false } : null)
+          await undo()
           break
         }
         case 'toggle-explorer':
@@ -91,7 +104,8 @@ export function Globals(p: Props) {
       const a = resolveShortcut(keyInfo(e))
       if (!a) return
       const chord = e.ctrlKey || e.metaKey
-      if (!chord && document.querySelector('.overlay, .cm')) return
+      // Single keys never act behind an open sheet, dialog, popover or menu; chords (Ctrl K) do.
+      if (!chord && layerOpen(document)) return
       e.preventDefault()
       void run(a)
     }
@@ -112,24 +126,6 @@ export function Globals(p: Props) {
           onClose={() => setCreate(false)}
         />
       )}
-      {toast && (
-        <div className="toast" role="status">
-          {toast.text}
-          {toast.undo && (
-            <button
-              className="link toast-undo"
-              onClick={() => {
-                void undoStack
-                  .undo()
-                  .then((l) => setToast(l ? { text: `Undid: ${l}`, undo: false } : null))
-              }}
-            >
-              Undo
-              {!isTouch() && <kbd className="toast-kbd">Ctrl Z</kbd>}
-            </button>
-          )}
-        </div>
-      )}
     </>
   )
 }
@@ -140,21 +136,22 @@ interface Cmd {
   run: () => void
 }
 
-interface Row extends Cmd {
-  section: string
-  icon?: HitGroup
-  detail?: string
-  count?: number
+interface Row {
+  section: 'Recent' | 'Tasks' | 'Locations' | 'Commands'
+  label: string
+  run: () => void
+  /** A task's or location's result; commands have none. */
+  hit?: Hit
+  hint?: string
 }
 
-function PalIcon({ kind }: { kind?: HitGroup }) {
-  if (kind === 'Lists') return <ListTodo size={14} />
-  if (kind === 'Folders') return <Folder size={14} />
-  if (kind === 'Spaces') return <Layers size={14} />
-  if (kind === 'Tasks') return <SquareCheckBig size={14} />
-  return <Search size={14} />
-}
+const sameRef = (a: RecentRef, b: RecentRef) => a.kind === b.kind && a.id === b.id
 
+/**
+ * Search palette (screens §10): Tasks (status icon, name, breadcrumb, date) and Locations
+ * (avatar or icon, path), at most 8 each, word-prefix matched; Recent without a query. Arrows
+ * move, Enter opens, Escape (and Back on phones) closes.
+ */
 function Palette({
   onClose,
   onHelp,
@@ -167,9 +164,13 @@ function Palette({
 }) {
   const items = useItems()
   const containers = useContainers()
+  const statusColors = useStatusColors()
+  const cfg = useSettings()
+  const [recent, setRecent] = usePersisted<RecentRef[]>('block.recent', [])
   const [q, setQ] = useState('')
   const [sel, setSel] = useState(0)
-  useEscape(onClose)
+  const box = useRef<HTMLDivElement>(null)
+  useLayer({ ref: box, onEscape: onClose, onBack: onClose })
 
   const cmds = useMemo<Cmd[]>(
     () => [
@@ -179,66 +180,88 @@ function Palette({
       { label: 'Go to Budget', run: () => onView('budget') },
       { label: 'Go to Reports', run: () => onView('reports') },
       { label: 'Go to Settings', run: () => onView('settings') },
-      {
-        label: 'Calendar: Day',
-        hint: 'D',
-        run: () => {
-          onView('calendar')
-          calendarBus.emit('cal-day')
-        },
-      },
-      {
-        label: 'Calendar: 4 Days',
-        hint: '4',
-        run: () => {
-          onView('calendar')
-          calendarBus.emit('cal-4days')
-        },
-      },
-      {
-        label: 'Calendar: Week',
-        hint: 'W',
-        run: () => {
-          onView('calendar')
-          calendarBus.emit('cal-week')
-        },
-      },
-      {
-        label: 'Calendar: Month',
-        hint: 'M',
-        run: () => {
-          onView('calendar')
-          calendarBus.emit('cal-month')
-        },
-      },
       { label: 'Keyboard shortcuts', hint: '?', run: onHelp },
     ],
     [onView, onHelp],
   )
 
-  const rows = useMemo(() => {
-    const words = q.toLowerCase().split(/\s+/).filter(Boolean)
-    const commands = (list: Cmd[]): Row[] => list.map((c) => ({ ...c, section: 'Commands' }))
-    if (!words.length) return commands(cmds)
-    const hits = searchAll(q, items, containers).map<Row>((h) => ({
-      section: h.group,
-      icon: h.group,
+  const rows = useMemo<Row[]>(() => {
+    const open = (h: Hit) => () => {
+      const ref: RecentRef = { kind: h.kind, id: h.id }
+      setRecent([ref, ...recent.filter((r) => !sameRef(r, ref))].slice(0, 12))
+      if (h.kind === 'item') onOpen(h.id)
+      else onSelect(h.id)
+    }
+    const row = (section: Row['section']) => (h: Hit) => ({
+      section,
       label: h.label,
-      hint: h.hint,
-      detail: h.detail,
-      count: h.count,
-      run: () => (h.kind === 'item' ? onOpen(h.id) : onSelect(h.id)),
-    }))
-    const ordered = HIT_GROUPS.flatMap((g) => hits.filter((h) => h.section === g).slice(0, 8))
-    return [...ordered, ...commands(rankMatches(q, cmds, (c) => c.label))]
-  }, [q, items, containers, cmds, onOpen, onSelect])
+      hit: h,
+      run: open(h),
+    })
+    if (!q.trim()) {
+      // What was opened here first, then the tasks changed last.
+      const changed = [...items]
+        .sort((a, b) => b.updated_at - a.updated_at)
+        .slice(0, 40)
+        .map((i): RecentRef => ({ kind: 'item', id: i.id }))
+        .filter((r) => !recent.some((x) => sameRef(x, r)))
+      return recentHits([...recent, ...changed], items, containers)
+        .slice(0, 8)
+        .map(row('Recent'))
+    }
+    const hits = searchAll(q, items, containers, 60)
+    return [
+      ...hits
+        .filter((h) => h.group === 'Tasks')
+        .slice(0, 8)
+        .map(row('Tasks')),
+      ...hits
+        .filter((h) => h.group !== 'Tasks')
+        .slice(0, 8)
+        .map(row('Locations')),
+      ...rankMatches(q, cmds, (c) => c.label).map((c) => ({
+        section: 'Commands' as const,
+        label: c.label,
+        hint: c.hint,
+        run: c.run,
+      })),
+    ]
+  }, [q, items, containers, cmds, recent, setRecent, onOpen, onSelect])
 
   const selRef = useRef<HTMLButtonElement>(null)
   useEffect(() => {
     selRef.current?.scrollIntoView({ block: 'nearest' })
   }, [sel, rows])
 
-  const go = (r: Cmd | undefined) => {
+  const byItem = useMemo(() => new Map(items.map((i) => [i.id, i])), [items])
+  const byC = useMemo(() => new Map(containers.map((c) => [c.id, c])), [containers])
+  const lead = (h: Hit | undefined) => {
+    if (!h) return <Search size={14} />
+    if (h.kind === 'item') {
+      const i = byItem.get(h.id)
+      return i ? <StatusIcon status={i.status} color={statusColors.colorOf(i)} size={14} /> : null
+    }
+    const c = byC.get(h.id)
+    if (!c) return null
+    if (h.group === 'Spaces') return <SpaceAvatar space={c} size={16} />
+    const space = byC.get(spaceOf(containers, c.id)?.id ?? '')
+    return (
+      <LocationIcon
+        c={c}
+        kind={h.group === 'Folders' ? 'folder' : 'list'}
+        color={h.group === 'Lists' ? (c.color ?? space?.color) : c.color}
+      />
+    )
+  }
+  const dateOf = (h: Hit | undefined) => {
+    if (h?.kind !== 'item') return ''
+    if (h.detail) return h.detail
+    const i = byItem.get(h.id)
+    const at = i?.due_at ?? i?.start_at ?? null
+    return at === null ? '' : dateText(at, cfg.dateFormat)
+  }
+
+  const go = (r: Row | undefined) => {
     if (r) {
       onClose()
       r.run()
@@ -246,31 +269,42 @@ function Palette({
   }
   return (
     <div className="overlay top" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="modal palette" role="dialog" aria-label="Search">
-        <input
-          autoFocus
-          placeholder="Search tasks, spaces, folders, lists and commands"
-          value={q}
-          aria-label="Search"
-          onChange={(e) => {
-            setQ(e.target.value)
-            setSel(0)
-          }}
-          onKeyDown={(e) => {
-            if (e.key === 'ArrowDown') {
-              e.preventDefault()
-              setSel(Math.min(sel + 1, rows.length - 1))
-            }
-            if (e.key === 'ArrowUp') {
-              e.preventDefault()
-              setSel(Math.max(sel - 1, 0))
-            }
-            if (e.key === 'Enter') go(rows[sel])
-          }}
-        />
+      <div className="modal palette" role="dialog" aria-label="Search" ref={box}>
+        <div className="pal-top">
+          <input
+            autoFocus
+            placeholder="Search tasks and locations"
+            value={q}
+            aria-label="Search"
+            onChange={(e) => {
+              setQ(e.target.value)
+              setSel(0)
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'ArrowDown') {
+                e.preventDefault()
+                setSel(Math.min(sel + 1, rows.length - 1))
+              }
+              if (e.key === 'ArrowUp') {
+                e.preventDefault()
+                setSel(Math.max(sel - 1, 0))
+              }
+              if (e.key === 'Enter') go(rows[sel])
+            }}
+          />
+          <button
+            type="button"
+            className="pal-close"
+            aria-label="Close search"
+            title="Close search"
+            onClick={onClose}
+          >
+            <X size={20} />
+          </button>
+        </div>
         <ul role="listbox" aria-label="Results">
           {rows.map((r, i) => (
-            <Fragment key={`${r.section}${r.label}${i}`}>
+            <Fragment key={`${r.section}${r.hit?.id ?? r.label}${i}`}>
               {r.section !== rows[i - 1]?.section && (
                 <li role="presentation" className="pal-head">
                   {r.section}
@@ -287,20 +321,21 @@ function Palette({
                   onClick={() => go(r)}
                 >
                   <span className="pal-ico" aria-hidden>
-                    <PalIcon kind={r.icon} />
+                    {lead(r.hit)}
                   </span>
                   <span className="pal-label">{r.label}</span>
-                  {r.count && r.count > 1 && <span className="pal-badge">{r.count}</span>}
-                  {r.detail && <span className="pal-detail">{r.detail}</span>}
-                  {r.hint && (r.icon || !isTouch()) && (
-                    <span className="muted small pal-hint">{r.hint}</span>
+                  {/* Path and date sit in fixed columns, so paths line up on every row. */}
+                  {r.hit && <span className="pal-hint">{r.hit.hint.split(' / ').join(' › ')}</span>}
+                  {r.hit && <span className="pal-detail">{dateOf(r.hit)}</span>}
+                  {!r.hit && r.hint && !isTouch() && (
+                    <span className="pal-hint pal-key">{r.hint}</span>
                   )}
                 </button>
               </li>
             </Fragment>
           ))}
         </ul>
-        {q.trim() && !rows.length && <p className="muted pad">No results</p>}
+        {q.trim() && !rows.length && <p className="pal-empty">No matches for “{q.trim()}”</p>}
       </div>
     </div>
   )

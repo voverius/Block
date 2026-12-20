@@ -1,5 +1,6 @@
-import type { Item, TimeEntry } from './types'
-import { formatDuration, pad2 } from './format'
+import type { Container, Item, TimeEntry } from './types'
+import { formatDuration } from './format'
+import { wall, zoneAddDays, zoneDayKey, zoneDayStart } from './zone'
 import { parseDuration, parseTimeRange, rangeToTimes } from './duration'
 import { isClosed } from './status'
 
@@ -88,16 +89,15 @@ export interface DayGroup {
   entries: TimeEntry[]
 }
 
-/** Entries by the local day they started, newest day first, each day newest entry first. */
+/** Entries by the Settings-zone day they started, newest day first, each day newest entry first. */
 export function groupByDay(entries: TimeEntry[], now: number): DayGroup[] {
   const days = new Map<string, DayGroup>()
   for (const e of entries) {
     if (e.deleted_at !== null) continue
-    const d = new Date(e.start_at)
-    const key = `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`
+    const key = zoneDayKey(e.start_at)
     const g = days.get(key) ?? {
       key,
-      dayStart: new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime(),
+      dayStart: zoneDayStart(e.start_at),
       totalMs: 0,
       entries: [],
     }
@@ -189,9 +189,49 @@ export function trackedWithSubtasks(
   }
 }
 
-/** Scrolling down tucks the floating button away; scrolling up, or a moment of rest, brings it back. */
-export function nextTuck(tucked: boolean, dy: number): boolean {
-  if (dy > 4) return true
-  if (dy < -4) return false
-  return tucked
+/** The colour a timer's dot takes: its list's, else the nearest coloured parent (the space). */
+export function timerColor(containers: Container[], containerId: string): string | null {
+  const byId = new Map(containers.map((c) => [c.id, c]))
+  const seen = new Set<string>()
+  let cur = byId.get(containerId)
+  while (cur && !seen.has(cur.id)) {
+    if (cur.color) return cur.color
+    seen.add(cur.id)
+    cur = cur.parent_id ? byId.get(cur.parent_id) : undefined
+  }
+  return null
+}
+
+/** Live entries that started on the Settings-zone day of `now`, newest first. */
+export function entriesOnDay(entries: TimeEntry[], now: number): TimeEntry[] {
+  const from = zoneDayStart(now)
+  const to = zoneAddDays(from, 1)
+  return entries
+    .filter((e) => e.deleted_at === null && e.start_at < to && (e.end_at ?? now) > from)
+    .sort((a, b) => b.start_at - a.start_at)
+}
+
+/** Time tracked within the day of `now` (an entry crossing midnight counts its part). */
+export function trackedOnDay(entries: TimeEntry[], now: number): number {
+  const from = zoneDayStart(now)
+  const to = zoneAddDays(from, 1)
+  return entriesOnDay(entries, now).reduce(
+    (sum, e) => sum + Math.max(0, Math.min(e.end_at ?? now, to) - Math.max(e.start_at, from)),
+    0,
+  )
+}
+
+const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+
+/** Design-system 5: a relative word within a day, else `Tue 15 Dec`, the year outside this one. */
+export function entryDayLabel(ms: number, now: number): string {
+  const today = zoneDayStart(now)
+  const day = zoneDayStart(ms)
+  if (day === today) return 'Today'
+  if (day === zoneAddDays(today, -1)) return 'Yesterday'
+  if (day === zoneAddDays(today, 1)) return 'Tomorrow'
+  const w = wall(ms)
+  const year = w.y === wall(now).y ? '' : ` ${w.y}`
+  return `${WEEKDAYS[w.wd]} ${w.d} ${MONTHS[w.m]}${year}`
 }

@@ -1,4 +1,14 @@
-import { defaultCards, parseConfig, type CardConfig } from '../lib/reportCards'
+import {
+  KIND_LABEL,
+  cardConfigOf,
+  cardKind,
+  defaultCards,
+  levelsOf,
+  pairCardId,
+  periodKey,
+  type CardConfig,
+} from '../lib/reportCards'
+import type { DateSpec } from '../lib/reportRange'
 import type { ReportCard } from '../lib/types'
 import type { BlockDB } from './db'
 import type { Store } from './store'
@@ -47,42 +57,44 @@ export function makeReportCards(store: Store, now: () => number = Date.now) {
     return card
   }
 
-  const rename = (id: string, title: string) => store.update('report_cards', id, { title })
-  const configure = (id: string, config: CardConfig) => store.update('report_cards', id, { config })
   const remove = (id: string) => store.remove('report_cards', id)
+  const ofPeriod = async (key: string) =>
+    (await liveCards(db)).filter((c) => periodKey(cardConfigOf(c).date) === key)
 
-  /** A copy placed right after the original. */
-  async function duplicate(id: string, newId: string): Promise<ReportCard | undefined> {
-    const cards = await liveCards(db)
-    const at = cards.findIndex((c) => c.id === id)
-    if (at < 0) return undefined
-    const src = cards[at]!
-    const next = cards[at + 1]
-    const t = now()
-    const copy: ReportCard = {
-      ...src,
-      id: newId,
-      title: `${src.title} (copy)`,
-      config: parseConfig(src.config),
-      position: next ? (src.position + next.position) / 2 : src.position + 1,
-      created_at: t,
-      updated_at: t,
+  /** Puts in the period's missing cards (Overall, By Project); a present one is left alone. */
+  async function addPeriod(spec: DateSpec) {
+    const have = new Set((await ofPeriod(periodKey(spec))).map((c) => cardKind(cardConfigOf(c))))
+    for (const kind of ['overall', 'project'] as const) {
+      if (have.has(kind)) continue
+      await add(
+        `${periodKey(spec)} - ${KIND_LABEL[kind]}`,
+        {
+          levels: levelsOf(kind),
+          date: spec,
+        },
+        pairCardId(spec, kind),
+      )
     }
-    delete copy.rev
-    await store.put('report_cards', [copy])
-    return copy
   }
 
-  /** Moves a card to `index` among the live cards; only that card's position is written. */
-  async function moveTo(id: string, index: number) {
-    const cards = (await liveCards(db)).filter((c) => c.id !== id)
-    const target = Math.max(0, Math.min(index, cards.length))
-    const prev = cards[target - 1]?.position
-    const next = cards[target]?.position
-    const position =
-      prev === undefined ? (next ?? 1) - 1 : next === undefined ? prev + 1 : (prev + next) / 2
-    await store.update('report_cards', id, { position })
+  /** Moves both cards of a period to another one; into an existing period they merge. */
+  async function changePeriod(key: string, spec: DateSpec) {
+    if (periodKey(spec) === key) return
+    const cards = await ofPeriod(key)
+    if ((await ofPeriod(periodKey(spec))).length) {
+      for (const c of cards) await remove(c.id)
+    } else {
+      for (const c of cards) {
+        await store.update('report_cards', c.id, { config: { ...cardConfigOf(c), date: spec } })
+      }
+    }
+    await addPeriod(spec)
   }
 
-  return { add, rename, configure, remove, duplicate, moveTo }
+  /** Removes both cards of a period. */
+  async function removePeriod(key: string) {
+    for (const c of await ofPeriod(key)) await remove(c.id)
+  }
+
+  return { add, remove, addPeriod, changePeriod, removePeriod }
 }

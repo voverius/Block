@@ -15,10 +15,36 @@ export const setGrouping = (raw: Raw, field: string, dir: number): Raw => ({
   grouping: { collapsed: [], ...rec(raw.grouping), field, dir },
 })
 
-export const setFilters = (raw: Raw, fields: Filter[]): Raw => ({
+/** Saves the filter rows and how they join (And or Or); `op` keeps the saved one when absent. */
+export const setFilters = (raw: Raw, fields: Filter[], op?: 'AND' | 'OR'): Raw => ({
   ...raw,
-  filters: { search: '', show_closed: false, ...rec(raw.filters), fields, op: 'AND' },
+  filters: {
+    search: '',
+    show_closed: false,
+    op: 'AND',
+    ...rec(raw.filters),
+    fields,
+    ...(op ? { op } : {}),
+  },
 })
+
+/** Saves the columns in the order given (the Fields panel drag); unknown columns keep theirs. */
+export function orderColumns(raw: Raw, shown: ViewCol[], order: string[]): Raw {
+  const cols = columnsOf(raw, shown)
+  const at = (f: unknown) => {
+    const i = order.indexOf(String(f))
+    return i < 0 ? order.length : i
+  }
+  const known = order.filter((f) => !cols.some((c) => c.field === f))
+  const added = known.map((field) => ({ field, hidden: true, width: 0, calc: null }))
+  return {
+    ...raw,
+    columns: [...cols, ...added]
+      .map((c, i) => ({ c, i }))
+      .sort((a, b) => at(a.c.field) - at(b.c.field) || a.i - b.i)
+      .map((x) => x.c),
+  }
+}
 
 export const setShowClosed = (raw: Raw, on: boolean): Raw => ({
   ...raw,

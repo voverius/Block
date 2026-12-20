@@ -4,6 +4,7 @@ import {
   dropDownSelection,
   emojiGlyph,
   encodeDropDown,
+  formulaFormat,
   newFieldConfig,
   optionNames,
   rebuildConfig,
@@ -178,5 +179,18 @@ describe('editing a definition', () => {
     expect(rebuildConfig({ type: 'rating', config: { count: 3 } }, [], () => 'n')).toEqual({
       count: 3,
     })
+  })
+})
+
+describe('formula formats', () => {
+  const f = (name: string, config: unknown = {}) => ({ name, type: 'formula', config })
+  it('reads the chosen format', () => {
+    expect(formulaFormat(f('Span', { format: 'duration' }))).toBe('duration')
+    expect(formulaFormat(f('Price', { format: 'number' }))).toBe('number')
+  })
+  it('treats money-named formulas as currency until a format is chosen', () => {
+    expect(formulaFormat(f('Price'))).toBe('currency')
+    expect(formulaFormat(f('Total cost'))).toBe('currency')
+    expect(formulaFormat(f('Average Burn'))).toBe('number')
   })
 })

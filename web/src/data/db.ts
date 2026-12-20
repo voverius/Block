@@ -37,6 +37,7 @@ export class BlockDB extends Dexie {
   declare field_locations: Tables['field_locations']
   declare views: Tables['views']
   declare report_cards: Tables['report_cards']
+  declare builds: Tables['builds']
   declare expenses: Tables['expenses']
   declare budget_settings: Tables['budget_settings']
 
@@ -72,6 +73,8 @@ export class BlockDB extends Dexie {
     })
     this.version(7).stores({ report_cards: 'id, position' })
     this.version(8).stores({ expenses: 'id, date, parent_id', budget_settings: 'id' })
+    // Area D (Budget): builds as their own records (server migration 0013).
+    this.version(13).stores({ builds: 'id, date', expenses: 'id, date, parent_id, build_id' })
   }
 
   tbl<T extends TableName>(name: T): Table<TableMap[T]> {

@@ -2,7 +2,7 @@ import { dropDownOptions, dropDownSelection, labelOptions, toBool, toNumber } fr
 import { evalFormula } from './formula'
 import { STATUSES, isClosed, mapStatus, statusLabel, type StatusRow } from './status'
 import type { FieldDef, Item, View } from './types'
-import { matches, type Filter } from './listFilter'
+import { matchesAll, type Filter } from './listFilter'
 import { matchScore } from './match'
 
 export type { Filter }
@@ -100,7 +100,7 @@ export function parseView(
   }
 }
 
-/** The views a location opens with, in ClickUp order; calendar and overview views are left out. */
+/** The views a location opens with, in ClickUp order; only list views (boards were removed). */
 export function viewsOf(views: View[], kind: View['location_kind'], id: string | null): View[] {
   return views
     .filter(
@@ -108,7 +108,7 @@ export function viewsOf(views: View[], kind: View['location_kind'], id: string |
         v.deleted_at === null &&
         v.location_kind === kind &&
         v.location_id === id &&
-        (v.type === 'list' || v.type === 'board'),
+        v.type === 'list',
     )
     .sort((a, b) => a.position - b.position || a.name.localeCompare(b.name))
 }
@@ -145,6 +145,26 @@ const BUILTIN: Record<string, { label: string; kind: ColKind }> = {
   status: { label: 'Status', kind: 'status' },
 }
 
+/** Default column widths by type (design-system 7), used until the owner resizes a column. */
+const TYPE_WIDTH: Record<string, number> = {
+  date: 112,
+  duration: 96,
+  number: 88,
+  currency: 104,
+  formula: 104,
+  checkbox: 64,
+  rating: 112,
+  emoji: 112,
+  drop_down: 140,
+  labels: 160,
+  status: 120,
+}
+const TEXT_WIDTH = 200
+
+/** The default width of a column of `kind` (a custom field's type for fields). */
+export const typeWidth = (kind: ColKind, def?: FieldDef): number =>
+  kind === 'field' ? (TYPE_WIDTH[def?.type ?? ''] ?? TEXT_WIDTH) : (TYPE_WIDTH[kind] ?? TEXT_WIDTH)
+
 /** Built-in columns every list can show, in ClickUp's Fields order (no time estimates). */
 const CHOOSABLE = [
   'status',
@@ -168,21 +188,24 @@ export function allColumns(
   extra: FieldDef[] = [],
 ): Col[] {
   const out: Col[] = []
-  const add = (field: string, width: number, calc: string | null, fixed = false) => {
+  // A saved width counts only once the owner resized the column; imported widths do not.
+  const add = (field: string, width: number | null, calc: string | null) => {
     if (field === 'timeEstimate' || out.some((c) => c.field === field)) return
     const b = BUILTIN[field]
-    const more = fixed ? { fixed } : {}
+    const more = width !== null ? { fixed: true } : {}
     if (b) {
-      out.push({ field, label: b.label, kind: b.kind, width, calc, ...more })
+      const w = width ?? typeWidth(b.kind)
+      out.push({ field, label: b.label, kind: b.kind, width: w, calc, ...more })
     } else if (field.startsWith('cf:')) {
       const def = defs.get(field.slice(3))
-      if (def) out.push({ field, label: def.name, kind: 'field', width, calc, def, ...more })
+      const w = width ?? typeWidth('field', def)
+      if (def) out.push({ field, label: def.name, kind: 'field', width: w, calc, def, ...more })
     }
   }
-  for (const c of view.columns) add(c.field, c.width, c.calc, c.fixed)
-  for (const f of CHOOSABLE) add(f, f === 'timeLogged' ? 120 : 110, null)
+  for (const c of view.columns) add(c.field, c.fixed ? c.width : null, c.calc)
+  for (const f of CHOOSABLE) add(f, null, null)
   for (const d of [...extra].sort((a, b) => a.name.localeCompare(b.name))) {
-    if (defs.has(d.id)) add(`cf:${d.id}`, 160, null)
+    if (defs.has(d.id)) add(`cf:${d.id}`, null, null)
   }
   return out
 }
@@ -561,13 +584,8 @@ export function buildGroups(items: Item[], o: BuildOptions): Group[] {
   const order = comparator(view, data, o.statusRows)
   const q = o.search.trim()
   const fs = o.filtersOn ? view.filters.fields : []
-  const passes = (i: Item): boolean => {
-    if (q && matchScore(q, i.name) === null) return false
-    if (!fs.length) return true
-    return view.filters.op === 'OR'
-      ? fs.some((f) => matches(i, f, data, o))
-      : fs.every((f) => matches(i, f, data, o))
-  }
+  const found = (i: Item) => !q || matchScore(q, i.name) !== null
+  const filtered = (i: Item) => matchesAll(i, fs, view.filters.op, data, o)
   const build = (i: Item, top: boolean, depth: number): RowNode[] => {
     const closed = isClosed(i.status)
     if (closed && !(top || separate ? o.showClosed : view.showClosedSubtasks)) return []
@@ -575,7 +593,10 @@ export function buildGroups(items: Item[], o: BuildOptions): Group[] {
       depth > 12
         ? []
         : (kids.get(i.id) ?? []).sort(order).flatMap((k) => build(k, false, depth + 1))
-    if (!passes(i)) return below
+    // A search lifts matching subtasks out of a parent that does not match.
+    if (!found(i)) return below
+    // A filter keeps a parent when it or a subtask matches; other subtasks stay hidden.
+    if (!filtered(i) && !below.length) return []
     return [{ item: i, children: below, count: below.reduce((n, c) => n + 1 + c.count, 0) }]
   }
   const built = tops.sort(order).flatMap((i) => build(i, true, 0))
@@ -647,17 +668,33 @@ export const isCollapsed = (g: Group, touched: Record<string, boolean>): boolean
 // ---------------------------------------------------------------------------------------------
 // Calculations
 
-/** Calculations a column offers, by kind; labels are ClickUp's. */
+/** Footer labels of the calculations (one short word; dates read Earliest and Latest). */
 export const CALC_LABELS: Record<string, string> = {
   sum: 'Sum',
   avg: 'Average',
+  median: 'Median',
   min: 'Min',
   max: 'Max',
   range: 'Range',
-  median: 'Median',
   count: 'Count',
+  count_filled: 'Values',
+  count_unique: 'Unique',
   count_empty: 'Empty',
-  count_filled: 'Count',
+  percent_empty: 'Empty',
+  percent_filled: 'Filled',
+  count_checked: 'Checked',
+  percent_checked: 'Checked',
+}
+
+/** Menu names of the calculations, ClickUp's wording. */
+const CALC_MENU: Record<string, string> = {
+  count_filled: 'Count values',
+  count_unique: 'Count unique',
+  count_empty: 'Count empty',
+  percent_empty: 'Percent empty',
+  percent_filled: 'Percent not empty',
+  count_checked: 'Count checked',
+  percent_checked: 'Percent checked',
 }
 
 /** The footer label of a calculation; dates read Earliest and Latest. */
@@ -668,10 +705,21 @@ export const calcLabel = (op: string, kind: ColKind): string =>
       ? 'Latest'
       : (CALC_LABELS[op] ?? op)
 
-/** The calculations offered for a column, in menu order. */
+/** The name of a calculation in the Calculate menu. */
+export const calcMenuLabel = (op: string, kind: ColKind): string =>
+  CALC_MENU[op] ?? calcLabel(op, kind)
+
+/** Whether a calculation's result is a percentage or a count rather than a column value. */
+export const calcUnit = (op: string): 'percent' | 'count' | 'value' =>
+  op.startsWith('percent') ? 'percent' : op.startsWith('count') ? 'count' : 'value'
+
+const ANY_CALCS = ['count_filled', 'count_unique', 'count_empty', 'percent_empty', 'percent_filled']
+
+/** The calculations offered for a column, in menu order (screens §4 Footer). */
 export function calcOps(col: Col): string[] {
   const t = col.def?.type
-  if (col.kind === 'date' || t === 'date') return ['min', 'max', 'range', 'count_filled']
+  if (col.kind === 'date' || t === 'date') return ['min', 'max', 'range', ...ANY_CALCS]
+  if (t === 'checkbox') return ['count_checked', 'percent_checked', ...ANY_CALCS]
   if (
     col.kind === 'duration' ||
     col.kind === 'number' ||
@@ -681,42 +729,49 @@ export function calcOps(col: Col): string[] {
     t === 'rating' ||
     t === 'emoji'
   ) {
-    return ['sum', 'avg', 'min', 'max', 'range', 'count_filled']
+    return ['sum', 'avg', 'median', 'min', 'max', 'range', ...ANY_CALCS]
   }
-  return ['count_filled', 'count_empty']
-}
-
-/** Each task under `roots` once: the roots and all their subtasks. */
-function subtrees(roots: Item[], d: Data): Item[] {
-  const seen = new Set<string>()
-  const out: Item[] = []
-  const walk = (i: Item) => {
-    if (seen.has(i.id)) return
-    seen.add(i.id)
-    out.push(i)
-    for (const k of d.kids?.get(i.id) ?? []) walk(k)
-  }
-  roots.forEach(walk)
-  return out
+  return ANY_CALCS
 }
 
 /**
- * The value of a column calculation over a group's top level rows, or null when it does not
- * apply. Rolled-up fields count each top level row's subtree total once; other fields count
- * every task of the group once, subtasks included. Expansion never changes the result.
+ * The value of a column calculation over a group's visible top level rows (their rolled-up
+ * values), or null when it does not apply. Expanding or hiding subtasks never changes it.
  */
-export function calculate(op: string, col: Col, roots: Item[], d: Data): number | null {
-  const items = isRolled(col.field, d) ? roots : subtrees(roots, d)
-  const vals = items.map((i) => rowValue(i, col.field, d))
+export function calculate(
+  op: string,
+  col: Col,
+  roots: Item[],
+  d: Data,
+  /** How a row shows a number (e.g. whole euros), so the footer adds what the rows show. */
+  round?: (n: number) => number,
+): number | null {
+  const items = roots
+  const vals = items.map((i) => {
+    const v = rowValue(i, col.field, d)
+    return round && typeof v === 'number' ? round(v) : v
+  })
   const nums = vals.filter((v): v is number => typeof v === 'number')
   const filled = vals.filter((v) => v !== null).length
+  const pct = (n: number) => (items.length ? (n / items.length) * 100 : 0)
+  const checked = vals.filter((v) => v === 1).length
   switch (op) {
     case 'count':
       return items.length
     case 'count_filled':
       return filled
+    case 'count_unique':
+      return new Set(vals.filter((v) => v !== null)).size
     case 'count_empty':
       return items.length - filled
+    case 'percent_empty':
+      return pct(items.length - filled)
+    case 'percent_filled':
+      return pct(filled)
+    case 'count_checked':
+      return checked
+    case 'percent_checked':
+      return pct(checked)
   }
   if (!nums.length) return null
   const sum = nums.reduce((a, b) => a + b, 0)

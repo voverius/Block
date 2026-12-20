@@ -2,8 +2,7 @@ import { useEffect, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db } from '../data/db'
 import { tracking } from '../data/tracking'
-import { parseTimeOfDay } from '../lib/duration'
-import { formatDuration, fromDateInput, pad2, toDateInput } from '../lib/format'
+import { formatDuration } from '../lib/format'
 import {
   DEFAULT_COPY,
   DEFAULT_RULE,
@@ -14,6 +13,9 @@ import {
   type RecurrenceRule,
   type RecurUnit,
 } from '../lib/recurrence'
+import { wall, zoneDayKey, zoneMsOfDay } from '../lib/zone'
+import { useSettings } from '../data/settings'
+import { Button, DateInput, IconButton, Select, TimeInput, showToast, timeText } from './controls'
 import { Trash2 } from './icons'
 
 const WEEKDAY_CHIPS: [number, string][] = [
@@ -67,8 +69,28 @@ const monthChoices = (d: Date): [MonthDay, string][] => [
   ['last_business', 'the last business day'],
 ]
 
-const timeText = (min: number | null) =>
-  min === null ? '' : `${pad2(Math.floor(min / 60))}:${pad2(min % 60)}`
+const WEEKEND_OPTIONS: { value: NonNullable<RecurrenceRule['weekend']>; label: string }[] = [
+  { value: 'keep', label: 'Keep it as is' },
+  { value: 'friday', label: 'Move it to Friday' },
+  { value: 'monday', label: 'Move it to Monday' },
+]
+const TRIGGER_OPTIONS: { value: RecurrenceRule['trigger']; label: string }[] = [
+  { value: 'schedule', label: 'On schedule' },
+  { value: 'complete', label: 'After this task is completed' },
+]
+const ACTION_OPTIONS: { value: RecurrenceRule['action']; label: string }[] = [
+  { value: 'reopen', label: 'Reopen the task' },
+  { value: 'create', label: 'Create a new task' },
+]
+const REOPEN_OPTIONS: { value: RecurrenceRule['reopenStatus']; label: string }[] = [
+  { value: 'todo', label: 'To do' },
+  { value: 'in_progress', label: 'In progress' },
+]
+const END_OPTIONS: { value: RecurEnd['kind']; label: string }[] = [
+  { value: 'never', label: 'Never' },
+  { value: 'date', label: 'On a date' },
+  { value: 'count', label: 'After a number of times' },
+]
 
 /** Dates > "Set Recurring": the recurrence rule of one task (ClickUp "Recur task"). */
 export function RecurrenceEditor({ itemId, onDone }: { itemId: string; onDone?: () => void }) {
@@ -77,34 +99,39 @@ export function RecurrenceEditor({ itemId, onDone }: { itemId: string; onDone?: 
   const [rule, setRule] = useState<RecurrenceRule>(DEFAULT_RULE)
   const [loaded, setLoaded] = useState(false)
   const [more, setMore] = useState(false)
-  const [timeInput, setTimeInput] = useState('')
 
   useEffect(() => {
     if (loaded || (current === undefined && item === undefined)) return
     if (current) {
       const r = tracking.readRule(current)
       setRule(r)
-      setTimeInput(timeText(r.timeMin))
       setMore(r.end.kind !== 'never' || r.skipWeekends)
     } else if (item) {
-      const d = new Date(item.start_at ?? item.due_at ?? Date.now())
-      setRule({ ...DEFAULT_RULE, unit: 'week', weekdays: [d.getDay()] })
+      const d = wall(item.start_at ?? item.due_at ?? Date.now())
+      setRule({ ...DEFAULT_RULE, unit: 'week', weekdays: [d.wd] })
     }
     setLoaded(true)
   }, [current, item, loaded])
 
   const day = new Date(item?.start_at ?? item?.due_at ?? Date.now())
+  const wd = wall(day.getTime()).wd
+  // Without a time of its own the series keeps the task's: say which, and use it in the summary.
+  const taskMin =
+    item?.start_at != null ? wall(item.start_at).h * 60 + wall(item.start_at).min : null
+  const effective: RecurrenceRule =
+    rule.timeMin === null && rule.trigger === 'schedule' ? { ...rule, timeMin: taskMin } : rule
+  const { timeFormat } = useSettings()
   const presets: [string, Partial<RecurrenceRule>][] = [
     ['Daily', { every: 1, unit: 'day', weekdays: [], trigger: 'schedule' }],
     ['Weekdays', { every: 1, unit: 'week', weekdays: [1, 2, 3, 4, 5], trigger: 'schedule' }],
-    ['Weekly', { every: 1, unit: 'week', weekdays: [day.getDay()], trigger: 'schedule' }],
+    ['Weekly', { every: 1, unit: 'week', weekdays: [wd], trigger: 'schedule' }],
     ['Monthly', { every: 1, unit: 'month', weekdays: [], trigger: 'schedule' }],
     [
       'Weekly after completion',
       {
         every: 1,
         unit: 'week',
-        weekdays: [day.getDay()],
+        weekdays: [wd],
         trigger: 'complete',
         action: 'reopen',
         reopenStatus: 'todo',
@@ -126,15 +153,21 @@ export function RecurrenceEditor({ itemId, onDone }: { itemId: string; onDone?: 
         : [...rule.weekdays, d],
     })
   const setEnd = (end: RecurEnd) => set({ end })
-  const commitTime = () => {
-    const min = parseTimeOfDay(timeInput)
-    set({ timeMin: timeInput.trim() === '' ? null : min })
-    if (min !== null) setTimeInput(timeText(min))
-  }
 
   const save = async () => {
+    const before = current ? tracking.readRule(current) : null
     await tracking.setRecurrence(itemId, rule)
     onDone?.()
+    showToast({
+      text: describeRule(effective, item?.start_at ?? item?.due_at ?? undefined).replace(/\.$/, ''),
+      action: {
+        label: 'Undo',
+        run: () =>
+          before
+            ? tracking.setRecurrence(itemId, before)
+            : tracking.clearRecurrence(itemId, { keepPattern: true }),
+      },
+    })
   }
 
   return (
@@ -150,56 +183,50 @@ export function RecurrenceEditor({ itemId, onDone }: { itemId: string; onDone?: 
         <strong>Recur task</strong>
         <span className="spacer" />
         {current && (
-          <button
-            type="button"
-            className="icon-btn red"
-            aria-label="Remove recurrence"
+          <IconButton
+            label="Remove recurrence"
+            icon={<Trash2 size={14} />}
             onClick={() => void tracking.clearRecurrence(itemId).then(() => onDone?.())}
-          >
-            <Trash2 size={14} />
-          </button>
+          />
         )}
       </div>
       <div className="rem-presets" aria-label="Presets">
         {presets.map(([label, p]) => (
-          <button
+          <Button
             key={label}
             type="button"
-            className="btn"
             onClick={() => {
               setRule({ ...rule, ...p })
-              setTimeInput(timeText(p.timeMin ?? rule.timeMin))
               if (p.trigger === 'complete') setMore(true)
             }}
           >
             {label}
-          </button>
+          </Button>
         ))}
       </div>
-      <div className="rec-row">
+      <div className="rec-row rec-field">
         Every
-        <input
-          type="number"
-          min={1}
-          max={999}
-          aria-label="Every"
-          value={rule.every}
-          onChange={(e) => set({ every: Math.max(1, Number(e.target.value) || 1) })}
-        />
-        <select
-          aria-label="Unit"
-          value={unitChoice}
-          onChange={(e) => setUnit(e.target.value as UnitChoice)}
-        >
-          {UNIT_LABELS.map(([v, l]) => (
-            <option key={v} value={v}>
-              {l}
-            </option>
-          ))}
-        </select>
+        <div className="rec-pair">
+          <input
+            type="number"
+            className="ui-input rec-num"
+            min={1}
+            max={999}
+            aria-label="Every"
+            value={rule.every}
+            onChange={(e) => set({ every: Math.max(1, Number(e.target.value) || 1) })}
+          />
+          <Select
+            label="Unit"
+            hideLabel
+            value={unitChoice}
+            options={UNIT_LABELS.map(([value, label]) => ({ value, label }))}
+            onChange={(v) => setUnit(v as UnitChoice)}
+          />
+        </div>
       </div>
       {rule.unit === 'week' && (
-        <div className="rec-row">
+        <div className="rec-row rec-field">
           On
           <div className="rec-days" role="group" aria-label="Days of the week">
             {WEEKDAY_CHIPS.map(([d, l]) => (
@@ -219,87 +246,74 @@ export function RecurrenceEditor({ itemId, onDone }: { itemId: string; onDone?: 
       )}
       {rule.unit !== 'day' && rule.unit !== 'week' && (
         <>
-          <label className="rec-row">
+          <div className="rec-row rec-field">
             On
-            <select
-              aria-label="Day of the month"
+            <Select
+              label="Day of the month"
+              hideLabel
               value={rule.monthDay ?? 'date'}
-              onChange={(e) => set({ monthDay: e.target.value as MonthDay })}
-            >
-              {monthChoices(day).map(([v, l]) => (
-                <option key={v} value={v}>
-                  {l}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="rec-row">
+              options={monthChoices(day).map(([value, label]) => ({ value, label }))}
+              onChange={(v) => set({ monthDay: v as MonthDay })}
+            />
+          </div>
+          <div className="rec-row rec-field">
             On a weekend
-            <select
-              aria-label="If the date would land on a weekend"
+            <Select
+              label="If the date would land on a weekend"
+              hideLabel
               value={rule.weekend ?? 'keep'}
-              onChange={(e) => set({ weekend: e.target.value as RecurrenceRule['weekend'] })}
-            >
-              <option value="keep">Keep it as is</option>
-              <option value="friday">Move it to Friday</option>
-              <option value="monday">Move it to Monday</option>
-            </select>
-          </label>
+              options={WEEKEND_OPTIONS}
+              onChange={(v) => set({ weekend: v })}
+            />
+          </div>
         </>
       )}
-      <div className="rec-row">
+      <div className="rec-row rec-field">
         at
-        <input
-          list="rec-times"
-          size={6}
-          aria-label="Time"
-          placeholder="same time"
-          value={timeInput}
-          onChange={(e) => setTimeInput(e.target.value)}
-          onBlur={commitTime}
-        />
-        <datalist id="rec-times">
-          {Array.from({ length: 48 }, (_, i) => timeText(i * 30)).map((t) => (
-            <option key={t} value={t} />
-          ))}
-        </datalist>
+        <div className="rec-stack">
+          <TimeInput
+            label="Time"
+            hideLabel
+            optional
+            value={rule.timeMin}
+            onChange={(timeMin) => set({ timeMin })}
+          />
+          {rule.timeMin === null && taskMin !== null && (
+            <span className="rec-hint">Use task time: {timeText(taskMin, timeFormat)}</span>
+          )}
+        </div>
       </div>
-      <label className="rec-row">
+      <div className="rec-row rec-field">
         Recurs
-        <select
-          aria-label="When it recurs"
+        <Select
+          label="When it recurs"
+          hideLabel
           value={rule.trigger}
-          onChange={(e) => set({ trigger: e.target.value as RecurrenceRule['trigger'] })}
-        >
-          <option value="schedule">On schedule</option>
-          <option value="complete">After this task is completed</option>
-        </select>
-      </label>
-      <label className="rec-row">
+          options={TRIGGER_OPTIONS}
+          onChange={(trigger) => set({ trigger })}
+        />
+      </div>
+      <div className="rec-row rec-field">
         Then
-        <select
-          aria-label="Action"
+        <Select
+          label="Action"
+          hideLabel
           value={rule.action}
-          onChange={(e) => set({ action: e.target.value as RecurrenceRule['action'] })}
-        >
-          <option value="reopen">Reopen the task</option>
-          <option value="create">Create a new task</option>
-        </select>
-      </label>
+          options={ACTION_OPTIONS}
+          onChange={(action) => set({ action })}
+        />
+      </div>
       {rule.action === 'reopen' && (
-        <label className="rec-row">
+        <div className="rec-row rec-field">
           Reopen as
-          <select
-            aria-label="Reopen as"
+          <Select
+            label="Reopen as"
+            hideLabel
             value={rule.reopenStatus}
-            onChange={(e) =>
-              set({ reopenStatus: e.target.value as RecurrenceRule['reopenStatus'] })
-            }
-          >
-            <option value="todo">To do</option>
-            <option value="in_progress">In progress</option>
-          </select>
-        </label>
+            options={REOPEN_OPTIONS}
+            onChange={(reopenStatus) => set({ reopenStatus })}
+          />
+        </div>
       )}
       {rule.action === 'create' && (
         <fieldset className="rec-copy">
@@ -319,20 +333,21 @@ export function RecurrenceEditor({ itemId, onDone }: { itemId: string; onDone?: 
         </fieldset>
       )}
       <p className="rec-sum" aria-live="polite">
-        {describeRule(rule, item?.start_at ?? item?.due_at ?? undefined)}
+        {describeRule(effective, item?.start_at ?? item?.due_at ?? undefined)}
       </p>
-      <button type="button" className="btn" aria-expanded={more} onClick={() => setMore(!more)}>
+      <Button type="button" aria-expanded={more} onClick={() => setMore(!more)}>
         + More
-      </button>
+      </Button>
       {more && (
         <div className="rec">
-          <label className="rec-row">
+          <div className="rec-row rec-field">
             Ends
-            <select
-              aria-label="End"
+            <Select
+              label="End"
+              hideLabel
               value={rule.end.kind}
-              onChange={(e) => {
-                const k = e.target.value
+              options={END_OPTIONS}
+              onChange={(k) =>
                 setEnd(
                   k === 'date'
                     ? { kind: 'date', at: Date.now() + 30 * 86_400_000 }
@@ -340,25 +355,22 @@ export function RecurrenceEditor({ itemId, onDone }: { itemId: string; onDone?: 
                       ? { kind: 'count', n: 10 }
                       : { kind: 'never' },
                 )
-              }}
-            >
-              <option value="never">Never</option>
-              <option value="date">On a date</option>
-              <option value="count">After a number of times</option>
-            </select>
+              }
+            />
             {rule.end.kind === 'date' && (
-              <input
-                type="date"
-                aria-label="End date"
-                value={toDateInput(rule.end.at)}
-                onChange={(e) => {
-                  const at = fromDateInput(e.target.value)
+              <DateInput
+                label="End date"
+                hideLabel
+                value={zoneDayKey(rule.end.at)}
+                onChange={(d) => {
+                  const at = d === null ? null : zoneMsOfDay(d)
                   if (at !== null) setEnd({ kind: 'date', at: at + 86_399_000 })
                 }}
               />
             )}
             {rule.end.kind === 'count' && (
               <input
+                className="ui-input rec-num"
                 type="number"
                 min={1}
                 aria-label="Times"
@@ -368,7 +380,7 @@ export function RecurrenceEditor({ itemId, onDone }: { itemId: string; onDone?: 
                 }
               />
             )}
-          </label>
+          </div>
           <label className="rec-row">
             <input
               type="checkbox"
@@ -385,13 +397,13 @@ export function RecurrenceEditor({ itemId, onDone }: { itemId: string; onDone?: 
         </span>
       )}
       <div className="rec-row">
-        <button type="button" className="btn" onClick={() => onDone?.()}>
+        <Button type="button" onClick={() => onDone?.()}>
           Cancel
-        </button>
+        </Button>
         <span className="spacer" />
-        <button type="submit" className="btn primary">
+        <Button type="submit" variant="primary">
           Save
-        </button>
+        </Button>
       </div>
     </form>
   )

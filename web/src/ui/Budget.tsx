@@ -1,29 +1,25 @@
-import { createContext, useContext, useMemo, useState, type KeyboardEvent } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
-import { useContainers, useEntries, useIsMobile, useItems, useNow } from '../app'
+import { useContainers, useEntries, useIsMobile, useItems, useNow, usePersisted } from '../app'
 import { db } from '../data/db'
 import { budget } from '../data/budget'
+import { useSettings } from '../data/settings'
 import {
   RATE_KEY,
   SCOPE_KEY,
-  addPeriod,
   budgetCsv,
-  buildParents,
-  categoriesOf,
   categoryClass,
+  dayIn,
+  daysBetween,
   labourMonths,
   ledger,
-  madridDay,
   monthLabel,
-  otherCurrencies,
-  parseMoney,
   parseRates,
   parseScope,
   rateAt,
   relativeDue,
   renewals,
   scopeContainers,
-  totalOf,
   trackedHours,
   yearOf,
   yearTotals,
@@ -33,1098 +29,1144 @@ import {
   type Renewal,
   type RenewalMode,
 } from '../lib/budget'
-import {
-  formatDuration,
-  formatHoursExact,
-  formatLabourHours,
-  formatMoney,
-  formatMoneyExact,
-} from '../lib/format'
+import { formatDuration, formatLabourHours, formatMoney } from '../lib/format'
 import { dayText, type DateFormat } from '../lib/settings'
-import { useSettings } from '../data/settings'
+import { toggleIn } from '../lib/persist'
 import { undoStack } from '../lib/undo'
-import type { Expense, ExpenseRepeat } from '../lib/types'
-import { Modal } from './Modal'
-import { Popover } from './Popover'
+import type { Build, Expense } from '../lib/types'
 import {
-  Check,
-  ChevronDown,
+  Button,
+  ConfirmDialog,
+  IconButton,
+  Menu,
+  Popover,
+  Select,
+  StatusPill,
+  type MenuItem,
+} from './controls'
+import { AdjustDialog, BuildDialog, ExpenseDialog } from './BudgetDialogs'
+import {
+  Caret,
+  ChevronLeft,
   ChevronRight,
+  CircleCheck,
   Download,
   Ellipsis,
-  Pencil,
   Plus,
   Repeat,
-  Trash2,
 } from './icons'
 import { downloadCsv } from './ReportsCard'
+import { PageHeader } from './PageHeader'
 
-const SOURCE_LABEL = { recorded: 'Recorded', auto: 'Automatic', adjusted: 'Adjusted' } as const
-const SHOWN = ['Labour', 'Software', 'Hardware']
+/** The three categories in display order; there is no Other (screens §6). */
+const CATS = ['Labour', 'Software', 'Hardware'] as const
+const LEDGER_CATS = ['Software', 'Hardware'] as const
+const SOURCE = { recorded: 'Recorded', auto: 'Automatic', adjusted: 'Adjusted' } as const
+/** Renewals due this soon (or overdue) read in the warning colour. */
+const WARN_DAYS = 14
+const MS_HOUR = 3_600_000
+/** Phone Year comparison headers that would not fit a 64px column. */
+const SHORT: Record<string, string> = { Hardware: 'HW', Software: 'SW' }
 
-/** Euro amount; the exact cents are in the tooltip when the rounded text hides them. */
-function Money({ cents, currency = 'EUR' }: { cents: number; currency?: string }) {
-  const exact = formatMoneyExact(cents, currency)
-  const text = formatMoney(cents, currency)
-  return (
-    <span className="num" title={exact === text ? undefined : exact}>
-      {text}
-    </span>
-  )
-}
+const Money = ({ cents, currency = 'EUR' }: { cents: number; currency?: string }) => (
+  <>{formatMoney(cents, currency)}</>
+)
+const Dot = ({ c }: { c: string }) => <span className={`bd-dot ${categoryClass(c)}`} aria-hidden />
+const monthYear = (month: string) => `${monthLabel(month)} ${month.slice(0, 4)}`
 
-const DateFormatCtx = createContext<DateFormat>('iso')
-/** A stored day in the date format of the settings (ISO by default). */
-const Day = ({ d }: { d: string }) => <>{dayText(d, useContext(DateFormatCtx))}</>
+type Editing =
+  | { kind: 'expense'; expense: Expense | null; preset?: string }
+  | { kind: 'build'; build: Build | null }
+  | null
 
-const Dot = ({ c }: { c: string }) => <span className={`bg-dot ${categoryClass(c)}`} aria-hidden />
-
-export function Budget({ onSettings }: { onSettings?: () => void }) {
+export function Budget() {
   const containers = useContainers()
   const items = useItems()
   const entries = useEntries()
   const mobile = useIsMobile()
-  const dateFormat = useSettings().dateFormat
+  const settings = useSettings()
   const expenses = useLiveQuery(() => db.expenses.toArray(), [], [] as Expense[])
-  const settings = useLiveQuery(() => db.budget_settings.toArray(), [], [])
+  const builds = useLiveQuery(() => db.builds.toArray(), [], [] as Build[])
+  const stored = useLiveQuery(() => db.budget_settings.toArray(), [], [])
   const now = useNow(60_000)
-  const today = madridDay(now)
+  const tz = settings.timeZone
+  const today = dayIn(now, tz)
   const thisYear = yearOf(today)
   const [year, setYear] = useState(thisYear)
   const [category, setCategory] = useState('All')
-  const [editing, setEditing] = useState<Expense | { category: string } | null>(null)
+  const [editing, setEditing] = useState<Editing>(null)
   const [adjusting, setAdjusting] = useState<LabourMonth | null>(null)
-  const [open, setOpen] = useState<Set<string>>(new Set())
-  const [adding, setAdding] = useState<string | null>(null)
-  const [menu, setMenu] = useState(false)
 
-  const rates = useMemo(() => parseRates(settings.find((s) => s.id === RATE_KEY)), [settings])
-  const chosen = useMemo(() => parseScope(settings.find((s) => s.id === SCOPE_KEY)), [settings])
+  const rates = useMemo(() => parseRates(stored.find((s) => s.id === RATE_KEY)), [stored])
+  const chosen = useMemo(() => parseScope(stored.find((s) => s.id === SCOPE_KEY)), [stored])
   const scope = useMemo(() => scopeContainers(containers, chosen), [containers, chosen])
   const tracked = useMemo(
-    () => trackedHours(entries, items, scope, now, rates),
-    [entries, items, scope, now, rates],
+    () => trackedHours(entries, items, scope, now, rates, tz),
+    [entries, items, scope, now, rates, tz],
   )
   const labour = useMemo(
     () => labourMonths(year, { expenses, tracked, rates }),
     [year, expenses, tracked, rates],
   )
   const totals = useMemo(() => yearTotals(year, expenses, labour), [year, expenses, labour])
-  const foreign = useMemo(() => otherCurrencies(year, expenses), [year, expenses])
   const years = useMemo(
     () => yearsWithData(expenses, tracked, thisYear, year),
     [expenses, tracked, thisYear, year],
   )
-  const categories = useMemo(() => categoriesOf(expenses), [expenses])
-  const groups = useMemo(() => ledger(expenses, year, category), [expenses, year, category])
-  const due = useMemo(() => renewals(expenses, today), [expenses, today])
+  const groups = useMemo(
+    () => ledger(expenses, builds, year, category),
+    [expenses, builds, year, category],
+  )
+  const due = useMemo(
+    () => renewals(expenses, today).filter((r) => category === 'All' || r.category === category),
+    [expenses, today, category],
+  )
   const byYear = useMemo(
     () =>
-      years.map((y) => ({
+      [...years].reverse().map((y) => ({
         year: y,
         totals: yearTotals(y, expenses, labourMonths(y, { expenses, tracked, rates })),
       })),
     [years, expenses, tracked, rates],
   )
-  const columns = useMemo(() => {
-    const seen = new Set(byYear.flatMap((r) => Object.keys(r.totals)))
-    return categories.filter((c) => seen.has(c) || SHOWN.includes(c))
-  }, [byYear, categories])
 
   const showLabour = category === 'All' || category === 'Labour'
   const showLedger = category !== 'Labour'
-  const rate = rateAt(rates, today)
+  const defaultDate = year === thisYear ? today : `${year}-01-01`
 
-  function remove(e: Expense) {
+  function removeExpense(e: Expense) {
     void budget.remove(e.id)
     undoStack.push(`Deleted ${e.name}`, async () => {
       await budget.restore(e.id)
     })
   }
-  function toggle(id: string) {
-    const next = new Set(open)
-    if (!next.delete(id)) next.add(id)
-    setOpen(next)
-  }
-  function exportCsv() {
-    downloadCsv(`budget-${year}.csv`, budgetCsv(year, category, groups, showLabour ? labour : []))
-  }
   async function renew(r: Renewal, mode: RenewalMode) {
     const before = r.last
-    const added = await budget.renew(before, mode)
+    const added = await budget.renew(before, mode, today, r.due)
     if (!added) return
-    undoStack.push(r.unpaid ? 'Recorded payment' : 'Added renewal', async () => {
-      if (r.unpaid) await budget.edit(before.id, { status: 'planned' })
-      else await budget.remove(added.id)
+    const label = mode === 'pay' ? 'Payment recorded' : 'Next payment planned'
+    undoStack.push(label, async () => {
+      if (r.unpaid) {
+        await budget.edit(before.id, {
+          status: 'planned',
+          date: before.date,
+          due: before.due ?? null,
+        })
+      } else await budget.remove(added.id)
     })
   }
-  function openSettings() {
-    if (onSettings) onSettings()
-    else window.dispatchEvent(new CustomEvent('block:go-settings', { detail: 'labour' }))
+  function stopRenewing(r: Renewal) {
+    const was = r.last.repeat
+    void budget.edit(r.last.id, { repeat: 'none' })
+    undoStack.push(`Stopped renewing ${r.name}`, async () => {
+      await budget.edit(r.last.id, { repeat: was })
+    })
   }
-  /** Inline add on the desktop, a bottom sheet on the phone. */
-  function startAdd(c: string) {
-    if (mobile) setEditing({ category: c })
-    else setAdding(c)
+  function resetMonth(m: LabourMonth) {
+    if (!m.adjustId) return
+    const id = m.adjustId
+    void budget.remove(id)
+    undoStack.push(`Reset ${monthYear(m.month)}`, async () => {
+      await budget.restore(id)
+    })
   }
+  const exportCsv = () =>
+    downloadCsv(`budget-${year}.csv`, budgetCsv(category, groups, showLabour ? labour : []))
 
-  // Expense groups by category: the three main ones always, others when they have rows.
-  const byCategory = categories
-    .filter((c) => c !== 'Labour' && (category === 'All' || category === c))
-    .map((c) => ({
-      category: c,
-      groups: groups.filter((g) => (g.parent ?? g.rows[0]!).category === c),
-    }))
-    .filter((x) => x.groups.length || SHOWN.includes(x.category))
-  const labourLedger = groups.filter((g) => (g.parent ?? g.rows[0]!).category === 'Labour')
-  if (labourLedger.length) byCategory.unshift({ category: 'Labour', groups: labourLedger })
+  const total = CATS.reduce((s, c) => s + (totals[c] ?? 0), 0)
+
+  // The toolbar sits in the page header on desktop (screens §6), in the sticky region on phones.
+  const bar = (
+    <div className="bd-bar">
+      <YearStepper year={year} years={years} thisYear={thisYear} onChange={setYear} />
+      {mobile ? (
+        <Select
+          label="Category"
+          hideLabel
+          value={category}
+          options={['All', ...CATS].map((c) => ({ value: c, label: c }))}
+          onChange={setCategory}
+          className="bd-catsel"
+        />
+      ) : (
+        <div className="bd-chips" role="group" aria-label="Category">
+          {['All', ...CATS].map((c) => (
+            <button
+              key={c}
+              type="button"
+              className={`bd-chip${category === c ? ' on' : ''}`}
+              aria-pressed={category === c}
+              onClick={() => setCategory(c)}
+            >
+              {c !== 'All' && <Dot c={c} />}
+              {c}
+            </button>
+          ))}
+        </div>
+      )}
+      <span className="spacer" />
+      {!mobile && <RateLink rate={rateAt(rates, today)} />}
+      <IconButton label="Export CSV" icon={<Download size={16} />} onClick={exportCsv} />
+    </div>
+  )
 
   return (
-    <DateFormatCtx.Provider value={dateFormat}>
-      <div className="reports budget">
-        <div className="bg-wrap">
-          <div className="bg-bar">
-            <select
-              className="bg-year"
-              aria-label="Year"
-              value={year}
-              onChange={(e) => setYear(Number(e.target.value))}
-            >
-              {years.map((y) => (
-                <option key={y} value={y}>
-                  {y}
-                </option>
-              ))}
-            </select>
-            {mobile ? (
-              <select
-                className="bg-year bg-catsel"
-                aria-label="Category"
-                value={category}
-                onChange={(e) => setCategory(e.target.value)}
-              >
-                {['All', ...categories].map((c) => (
-                  <option key={c} value={c}>
-                    {c}
-                  </option>
-                ))}
-              </select>
-            ) : (
-              <div className="bg-cats" role="group" aria-label="Category">
-                {['All', ...categories].map((c) => (
-                  <button
-                    key={c}
-                    className={`rc-chip bg-chip${category === c ? ' on' : ''}`}
-                    aria-pressed={category === c}
-                    onClick={() => setCategory(c)}
-                  >
-                    {c !== 'All' && <Dot c={c} />}
-                    {c}
-                  </button>
-                ))}
-              </div>
-            )}
-            <span className="spacer" />
-            {mobile ? (
-              <span className="bg-more">
-                <button
-                  className="btn bg-quiet"
-                  aria-label="More"
-                  aria-haspopup="menu"
-                  aria-expanded={menu}
-                  onClick={() => setMenu(!menu)}
-                >
-                  <Ellipsis size={16} />
-                </button>
-                {menu && (
-                  <Popover
-                    label="Budget actions"
-                    className="tp-menu"
-                    onClose={() => setMenu(false)}
-                  >
-                    <div role="menu">
-                      <button
-                        className="pop-row"
-                        role="menuitem"
-                        onClick={() => {
-                          setMenu(false)
-                          exportCsv()
-                        }}
-                      >
-                        <Download size={15} /> Export CSV
-                      </button>
-                    </div>
-                  </Popover>
-                )}
-              </span>
-            ) : (
-              <button className="btn bg-quiet bg-csv" onClick={exportCsv} aria-label="Export CSV">
-                <Download size={14} /> CSV
-              </button>
-            )}
-            <span className="bg-rate-link">
-              Rate {formatMoneyExact(rate)}/h ·{' '}
-              <button className="link" onClick={openSettings}>
-                Settings
-              </button>
+    <div className="bd">
+      {!mobile && <PageHeader>{bar}</PageHeader>}
+      <Sticky>
+        {mobile && bar}
+        {mobile ? (
+          <div className="bd-line">
+            <span>{year}</span>
+            <span className="bd-num">
+              <Money cents={total} />
             </span>
+            <span className="spacer" />
+            <RateLink rate={rateAt(rates, today)} />
           </div>
+        ) : (
+          <Kpis year={year} totals={totals} total={total} />
+        )}
+        <StackBar year={year} totals={totals} total={total} />
+      </Sticky>
+      {mobile && <Kpis year={year} totals={totals} total={total} />}
 
-          <Overview year={year} totals={totals} foreign={foreign} />
+      {showLabour && (
+        <LabourMatrix
+          year={year}
+          months={labour}
+          today={today}
+          onAdjust={setAdjusting}
+          onReset={resetMonth}
+        />
+      )}
 
-          {due.length > 0 && <Renewals list={due} today={today} onRenew={renew} />}
-
-          {showLabour && (
-            <section className="bg-sec">
-              <h3 className="bg-h">
-                <Dot c="Labour" /> Labour {year}
-              </h3>
-              <div className="bg-table bg-labour" role="table" aria-label="Labour by month">
-                <div className="bg-tr bg-th" role="row">
-                  <span>Month</span>
-                  <span className="num">Hours</span>
-                  <span className="num">Cost</span>
-                  <span>Source</span>
-                  <span />
-                </div>
-                {labour.map((m) => (
-                  <LabourRow
-                    key={m.month}
-                    m={m}
-                    open={open.has(m.month)}
-                    onToggle={() => toggle(m.month)}
-                    onAdjust={() => setAdjusting(m)}
-                  />
-                ))}
-                <div className="bg-tr bg-total" role="row">
-                  <span>Total</span>
-                  <span className="num">
-                    {formatLabourHours(labour.reduce((s, m) => s + m.hours, 0))}
-                  </span>
-                  <Money cents={totals.Labour ?? 0} />
-                  <span />
-                  <span />
-                </div>
-              </div>
-            </section>
-          )}
-
-          {showLedger && (
-            <section className="bg-sec">
-              <div className="bg-hrow">
-                <h3 className="bg-h">Expenses {year}</h3>
-                <button className="bg-addlink" onClick={() => setEditing({ category: 'Software' })}>
-                  Add expense
-                </button>
-              </div>
-              {byCategory.map(({ category: c, groups: gs }) => (
-                <section key={c} className={`bg-group ${categoryClass(c)}`} aria-label={c}>
-                  <div className="bg-tr bg-gh" role="row">
-                    <span className="bg-name">
-                      <Dot c={c} />
-                      <span>{c}</span>
-                      <span className="bg-count">{countRows(gs)}</span>
-                    </span>
-                    <span />
-                    <span />
-                    <Money
-                      cents={gs.reduce(
-                        (s, g) =>
-                          s + ((g.parent ?? g.rows[0]!).currency === 'EUR' ? g.subtotal : 0),
-                        0,
-                      )}
-                    />
-                    <span />
-                  </div>
-                  <div className="bg-tr bg-th" role="row">
-                    <span>Name</span>
-                    <span>Date</span>
-                    <span>Status</span>
-                    <span className="num">Amount</span>
-                    <span />
-                  </div>
-                  {gs.map((g) => (
-                    <Group
-                      key={g.parent?.id ?? g.rows[0]!.id}
-                      g={g}
-                      open={g.parent ? open.has(g.parent.id) : false}
-                      onToggle={toggle}
-                      onEdit={setEditing}
-                      onDelete={remove}
-                    />
-                  ))}
-                  {adding === c ? (
-                    <InlineAdd
-                      category={c}
-                      date={year === thisYear ? today : `${year}-01-01`}
-                      onDone={() => setAdding(null)}
-                    />
-                  ) : (
-                    <button className="bg-tr bg-addrow" onClick={() => startAdd(c)}>
-                      <span className="bg-name">
-                        <Plus size={14} /> <span>Add expense</span>
-                      </span>
-                    </button>
-                  )}
-                </section>
-              ))}
-              {groups.length === 0 && <p className="bg-empty">Nothing in {year} yet.</p>}
-            </section>
-          )}
-
-          <section className="bg-sec">
-            <h3 className="bg-h">Year comparison</h3>
-            <div
-              className="bg-table bg-yoy"
-              style={{ ['--ycols' as string]: columns.length }}
-              role="table"
-              aria-label="Year comparison"
-            >
-              <div className="bg-tr bg-th" role="row">
-                <span>Year</span>
-                {columns.map((c) => (
-                  <span className="num bg-yh" key={c}>
-                    <Dot c={c} />
-                    {c}
-                  </span>
-                ))}
-                <span className="num">Total</span>
-              </div>
-              {byYear.map((r) => (
-                <button
-                  key={r.year}
-                  role="row"
-                  className={`bg-tr bg-yrow${r.year === year ? ' on' : ''}`}
-                  aria-label={`Show ${r.year}`}
-                  onClick={() => setYear(r.year)}
-                >
-                  <span>{r.year}</span>
-                  {columns.map((c) => (
-                    <Money key={c} cents={r.totals[c] ?? 0} />
-                  ))}
-                  <Money cents={totalOf(r.totals)} />
-                </button>
-              ))}
-              <div className="bg-tr bg-total" role="row">
-                <span>All</span>
-                {columns.map((c) => (
-                  <Money key={c} cents={byYear.reduce((s, r) => s + (r.totals[c] ?? 0), 0)} />
-                ))}
-                <Money cents={byYear.reduce((s, r) => s + totalOf(r.totals), 0)} />
-              </div>
-            </div>
-          </section>
-        </div>
-
-        {editing && (
-          <ExpenseForm
-            expense={'id' in editing ? editing : null}
-            presetCategory={'id' in editing ? undefined : editing.category}
+      <div className="bd-cols">
+        {showLedger && (
+          <Expenses
             year={year}
-            today={today}
-            sheet={mobile}
-            categories={categories}
-            expenses={expenses}
-            onClose={() => setEditing(null)}
+            groups={groups}
+            categories={LEDGER_CATS.filter((c) => category === 'All' || category === c)}
+            onAdd={(preset) => setEditing({ kind: 'expense', expense: null, preset })}
+            onEdit={(expense) => setEditing({ kind: 'expense', expense })}
+            onEditBuild={(build) => setEditing({ kind: 'build', build })}
+            onDelete={removeExpense}
           />
         )}
-        {adjusting && <AdjustForm m={adjusting} onClose={() => setAdjusting(null)} />}
-      </div>
-    </DateFormatCtx.Provider>
-  )
-}
-
-function countRows(gs: LedgerGroup[]) {
-  return gs.reduce((s, g) => s + (g.parent ? 1 : 0) + Math.max(g.rows.length, g.parent ? 0 : 1), 0)
-}
-
-/** KPI cards by category and the stacked bar of the year. */
-function Overview({
-  year,
-  totals,
-  foreign,
-}: {
-  year: number
-  totals: Record<string, number>
-  foreign: Record<string, number>
-}) {
-  const total = totalOf(totals)
-  const main = ['Labour', 'Software', 'Hardware']
-  const other = total - main.reduce((s, c) => s + (totals[c] ?? 0), 0)
-  const share = (v: number) => (total > 0 ? `${Math.round((v / total) * 100)}%` : '0%')
-  const parts = [...main.map((c) => [c, totals[c] ?? 0] as const), ['Other', other] as const]
-  return (
-    <>
-      <div className="bg-kpis">
-        <div className="bg-kpi strong">
-          <span className="bg-kl">{year} total</span>
-          <span className="bg-kv" title={formatMoneyExact(total)}>
-            {formatMoney(total)}
-          </span>
-          <span className="bg-ks">All categories, EUR</span>
+        <div className="bd-right">
+          {showLedger && due.length > 0 && (
+            <Renewals
+              list={due}
+              today={today}
+              format={settings.dateFormat}
+              onRenew={renew}
+              onEdit={(expense) => setEditing({ kind: 'expense', expense })}
+              onStop={stopRenewing}
+            />
+          )}
+          <YearComparison rows={byYear} year={year} onPick={setYear} />
         </div>
-        {parts
-          .filter(([c, v]) => c !== 'Other' || v > 0)
-          .map(([c, v]) => (
-            <div className={`bg-kpi ${categoryClass(c)}`} key={c}>
-              <span className="bg-kl">
-                <Dot c={c} />
-                {c}
-              </span>
-              <span className="bg-kv" title={formatMoneyExact(v)}>
-                {formatMoney(v)}
-              </span>
-              <span className="bg-ks">{share(v)} of total</span>
-            </div>
-          ))}
       </div>
-      <div
-        className="bg-stack"
-        role="img"
-        aria-label={`${year} by category: ${parts.map(([c, v]) => `${c} ${share(v)}`).join(', ')}`}
-      >
-        {total > 0 ? (
-          parts
-            .filter(([, v]) => v > 0)
-            .map(([c, v]) => (
-              <span
-                key={c}
-                className={`bg-seg ${categoryClass(c)}`}
-                style={{ flexGrow: v }}
-                title={`${c} ${formatMoney(v)} (${share(v)})`}
-              />
-            ))
-        ) : (
-          <span className="bg-seg empty" style={{ flexGrow: 1 }} />
-        )}
-      </div>
-      {Object.keys(foreign).length > 0 && (
-        <p className="bg-foreign">
-          Not in the euro totals:{' '}
-          {Object.entries(foreign)
-            .map(([cur, v]) => formatMoney(v, cur))
-            .join(', ')}
-        </p>
-      )}
-    </>
-  )
-}
 
-function Renewals({
-  list,
-  today,
-  onRenew,
-}: {
-  list: Renewal[]
-  today: string
-  onRenew: (r: Renewal, mode: RenewalMode) => void
-}) {
-  return (
-    <section className="bg-sec">
-      <h3 className="bg-h">Renewals due</h3>
-      <div className="bg-table bg-renewals" role="table" aria-label="Renewals due">
-        <div className="bg-tr bg-th" role="row">
-          <span>Name</span>
-          <span>Due</span>
-          <span className="num">Amount</span>
-          <span />
-        </div>
-        {list.map((r) => (
-          <div className={`bg-tr bg-ren ${categoryClass(r.category)}`} role="row" key={r.last.id}>
-            <span className="bg-name">
-              <Dot c={r.category} />
-              <span>{r.name}</span>
-              <Repeat size={13} aria-label={`Repeats ${r.repeat}`} />
-            </span>
-            <span className={`bg-due${r.overdue ? ' late' : ''}`}>
-              <Day d={r.due} /> <span className="bg-rel">{relativeDue(r.due, today)}</span>
-            </span>
-            <Money cents={r.amount} currency={r.currency} />
-            <RenewalActions r={r} onRenew={onRenew} />
-          </div>
-        ))}
-      </div>
-    </section>
-  )
-}
-
-/** What each renewal action does, spelled out for tooltips and the phone menu. */
-function useRenewalHelp(r: Renewal) {
-  const next = dayText(addPeriod(r.last.date, r.repeat), useContext(DateFormatCtx))
-  return {
-    pay: r.unpaid
-      ? 'Mark this renewal as paid'
-      : `Mark paid: add the next renewal (${next}) as already paid, on its due date`,
-    plan: `Plan next: add the next renewal as planned for ${next}, not paid yet`,
-  }
-}
-
-function RenewalActions({
-  r,
-  onRenew,
-}: {
-  r: Renewal
-  onRenew: (r: Renewal, mode: RenewalMode) => void
-}) {
-  const mobile = useIsMobile()
-  const [open, setOpen] = useState(false)
-  const help = useRenewalHelp(r)
-  if (!mobile) {
-    return (
-      <span className="bg-ren-acts">
-        <button className="btn" title={help.pay} onClick={() => onRenew(r, 'pay')}>
-          Mark paid
-        </button>
-        {!r.unpaid && (
-          <button className="btn" title={help.plan} onClick={() => onRenew(r, 'schedule')}>
-            Plan next
-          </button>
-        )}
-      </span>
-    )
-  }
-  const act = (mode: RenewalMode) => {
-    setOpen(false)
-    onRenew(r, mode)
-  }
-  return (
-    <span className="bg-ren-acts">
-      <button
-        className="btn bg-quiet"
-        aria-label={`Actions for ${r.name}`}
-        aria-haspopup="menu"
-        aria-expanded={open}
-        onClick={() => setOpen(!open)}
-      >
-        <Ellipsis size={16} />
-      </button>
-      {open && (
-        <Popover label={`Actions for ${r.name}`} className="tp-menu" onClose={() => setOpen(false)}>
-          <div role="menu">
-            <button className="pop-row bg-act-row" role="menuitem" onClick={() => act('pay')}>
-              <Check size={15} />
-              <span>
-                <b>Mark paid</b>
-                <small>{r.unpaid ? 'This renewal is paid' : 'Adds the next one, paid today'}</small>
-              </span>
-            </button>
-            {!r.unpaid && (
-              <button
-                className="pop-row bg-act-row"
-                role="menuitem"
-                onClick={() => act('schedule')}
-              >
-                <Repeat size={15} />
-                <span>
-                  <b>Plan next</b>
-                  <small>Adds the next one as planned, unpaid</small>
-                </span>
-              </button>
-            )}
-          </div>
-        </Popover>
+      {editing?.kind === 'expense' && (
+        <ExpenseDialog
+          expense={editing.expense}
+          preset={editing.preset}
+          date={defaultDate}
+          builds={builds}
+          onClose={() => setEditing(null)}
+        />
       )}
-    </span>
-  )
-}
-
-function LabourRow({
-  m,
-  open,
-  onToggle,
-  onAdjust,
-}: {
-  m: LabourMonth
-  open: boolean
-  onToggle: () => void
-  onAdjust: () => void
-}) {
-  const quiet = m.hours === 0 && m.amount === 0
-  return (
-    <>
-      <div className={`bg-tr bg-lm${quiet ? ' quiet' : ''}`} role="row">
-        <button
-          className="bg-name bg-fold"
-          aria-expanded={open}
-          aria-label={`${open ? 'Hide' : 'Show'} details of ${monthLabel(m.month)}`}
-          onClick={onToggle}
-        >
-          {open ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
-          <span>{monthLabel(m.month)}</span>
-        </button>
-        <span
-          className="num"
-          title={
-            m.source === 'recorded' && !m.estimated
-              ? 'As recorded'
-              : `Tracked ${formatHoursExact(m.tracked)}`
-          }
-        >
-          {formatLabourHours(m.hours)}
-        </span>
-        <Money cents={m.amount} />
-        <span>
-          <span className={`bg-src ${m.source}`} title={m.note ?? undefined}>
-            {SOURCE_LABEL[m.source]}
-          </span>
-        </span>
-        <button
-          className="bg-act"
-          aria-label={`Adjust ${monthLabel(m.month)}`}
-          title="Adjust"
-          onClick={onAdjust}
-        >
-          <Pencil size={14} />
-        </button>
-      </div>
-      {open && <LabourDetail m={m} />}
-    </>
-  )
-}
-
-function LabourDetail({ m }: { m: LabourMonth }) {
-  const tracked = m.tracked > 0 ? formatHoursExact(m.tracked) : 'none'
-  return (
-    <div className="bg-detail">
-      <p>
-        Tracked time: <b>{tracked}</b>
-        {m.source === 'auto' && m.hours > 0 && (
-          <>
-            {' '}
-            · billed <b>{formatLabourHours(m.hours)}</b> (each started hour counts)
-          </>
-        )}
-      </p>
-      {m.rates.length > 0 && (
-        <ul>
-          {m.rates.map((r) => (
-            <li key={r.valid_from}>
-              {formatDuration(r.hours * 3_600_000, true)} at {formatMoneyExact(r.rate)}/h
-              <span className="bg-rel"> from {r.valid_from}</span>
-            </li>
-          ))}
-        </ul>
+      {editing?.kind === 'build' && (
+        <BuildDialog build={editing.build} date={defaultDate} onClose={() => setEditing(null)} />
       )}
-      {m.rates.length === 0 && <p>Rate in force: {formatMoneyExact(m.rate)}/h</p>}
-      {m.source === 'recorded' && (
-        <p>
-          Recorded in ClickUp: {formatLabourHours(m.hours)}, {formatMoneyExact(m.amount)}
-          {m.estimated && ' (hours estimated from the amount and the rate)'}. Tracked time is not
-          used for this month.
-        </p>
-      )}
-      {m.source === 'adjusted' && (
-        <p>
-          Adjusted: {formatLabourHours(m.hours)}, {formatMoneyExact(m.amount)}
-          {m.note ? ` · ${m.note}` : ''}
-        </p>
-      )}
-      {m.source === 'auto' && m.amount > 0 && <p>Cost {formatMoneyExact(m.amount)}</p>}
+      {adjusting && <AdjustDialog m={adjusting} onClose={() => setAdjusting(null)} />}
     </div>
   )
 }
 
-function Group({
-  g,
-  open,
-  onToggle,
-  onEdit,
-  onDelete,
-}: {
-  g: LedgerGroup
-  open: boolean
-  onToggle: (id: string) => void
-  onEdit: (e: Expense) => void
-  onDelete: (e: Expense) => void
-}) {
-  if (!g.parent) return <Line e={g.rows[0]!} onEdit={onEdit} onDelete={onDelete} />
-  const p = g.parent
+/** The summary region: sticks to the top of the page, with a bottom line once scrolled. */
+function Sticky({ children }: { children: ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null)
+  const [stuck, setStuck] = useState(false)
+  useEffect(() => {
+    let box = ref.current?.parentElement ?? null
+    while (box && !/(auto|scroll)/.test(getComputedStyle(box).overflowY)) box = box.parentElement
+    if (!box) return
+    const scroller = box
+    const onScroll = () => setStuck(scroller.scrollTop > 0)
+    onScroll()
+    scroller.addEventListener('scroll', onScroll, { passive: true })
+    return () => scroller.removeEventListener('scroll', onScroll)
+  }, [])
   return (
-    <>
-      <div className="bg-tr bg-build">
-        <button
-          className="bg-name bg-fold"
-          aria-expanded={open}
-          onClick={() => onToggle(p.id)}
-          aria-label={`${open ? 'Collapse' : 'Expand'} ${p.name}`}
-        >
-          {open ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
-          <span>{p.name}</span>
-          <span className="bg-count">{g.rows.length}</span>
-        </button>
-        <span className="bg-date">
-          <Day d={p.date} />
-        </span>
-        <span />
-        <Money cents={g.subtotal} currency={p.currency} />
-        <Actions e={p} onEdit={onEdit} onDelete={onDelete} />
-      </div>
-      {open &&
-        g.rows.map((e) => <Line key={e.id} e={e} child onEdit={onEdit} onDelete={onDelete} />)}
-    </>
+    <div ref={ref} className={`bd-top${stuck ? ' stuck' : ''}`}>
+      {children}
+    </div>
   )
 }
 
-function Actions({
-  e,
-  onEdit,
-  onDelete,
+function YearStepper({
+  year,
+  years,
+  thisYear,
+  onChange,
 }: {
-  e: Expense
-  onEdit: (e: Expense) => void
-  onDelete: (e: Expense) => void
+  year: number
+  years: number[]
+  thisYear: number
+  onChange: (y: number) => void
+}) {
+  const first = years[0] ?? thisYear
+  const last = Math.max(thisYear, years.at(-1) ?? thisYear)
+  return (
+    <div className="bd-year" role="group" aria-label="Year">
+      <IconButton
+        label="Previous year"
+        icon={<ChevronLeft size={16} />}
+        disabled={year <= first}
+        onClick={() => onChange(year - 1)}
+      />
+      <span className="bd-year-val" aria-live="polite">
+        {year}
+      </span>
+      <IconButton
+        label="Next year"
+        icon={<ChevronRight size={16} />}
+        disabled={year >= last}
+        onClick={() => onChange(year + 1)}
+      />
+    </div>
+  )
+}
+
+function RateLink({ rate }: { rate: number }) {
+  return (
+    <button
+      type="button"
+      className="bd-rate"
+      title="Edit rate and labour scope in Settings"
+      onClick={() =>
+        window.dispatchEvent(new CustomEvent('block:go-settings', { detail: 'labour' }))
+      }
+    >
+      Rate {formatMoney(rate)}/h
+    </button>
+  )
+}
+
+const share = (v: number, total: number) => (total > 0 ? `${Math.round((v / total) * 100)}%` : '')
+
+function Kpis({
+  year,
+  totals,
+  total,
+}: {
+  year: number
+  totals: Record<string, number>
+  total: number
 }) {
   return (
-    <span className="bg-acts">
-      <button className="bg-act" aria-label={`Edit ${e.name}`} onClick={() => onEdit(e)}>
-        <Pencil size={14} />
-      </button>
-      <button className="bg-act" aria-label={`Delete ${e.name}`} onClick={() => onDelete(e)}>
-        <Trash2 size={14} />
-      </button>
-    </span>
+    <div className="bd-kpis">
+      <div className="bd-kpi">
+        <span className="bd-kl">{year} total</span>
+        <span className="bd-kv">
+          <Money cents={total} />
+        </span>
+      </div>
+      {CATS.map((c) => (
+        <div className="bd-kpi" key={c}>
+          <span className="bd-kl">
+            <Dot c={c} />
+            <span>{c}</span>
+            <span className="bd-share">{share(totals[c] ?? 0, total)}</span>
+          </span>
+          <span className="bd-kv">
+            <Money cents={totals[c] ?? 0} />
+          </span>
+        </div>
+      ))}
+    </div>
+  )
+}
+
+function StackBar({
+  year,
+  totals,
+  total,
+}: {
+  year: number
+  totals: Record<string, number>
+  total: number
+}) {
+  const parts = CATS.map((c) => [c, totals[c] ?? 0] as const).filter(([, v]) => v > 0)
+  const pct = (c: string) => share(totals[c] ?? 0, total) || '0%'
+  return (
+    <div
+      className="bd-stack"
+      role="img"
+      aria-label={`${year} by category: ${CATS.map((c) => `${c} ${pct(c)}`).join(', ')}`}
+    >
+      {parts.map(([c, v]) => (
+        <span
+          key={c}
+          className={`bd-seg ${categoryClass(c)}`}
+          style={{ flexGrow: v }}
+          title={`${c} ${formatMoney(v)} (${share(v, total)})`}
+        />
+      ))}
+    </div>
+  )
+}
+
+// --- labour by month ----------------------------------------------------------------------------
+
+function LabourMatrix({
+  year,
+  months,
+  today,
+  onAdjust,
+  onReset,
+}: {
+  year: number
+  months: LabourMonth[]
+  today: string
+  onAdjust: (m: LabourMonth) => void
+  onReset: (m: LabourMonth) => void
+}) {
+  const [open, setOpen] = useState<{ month: string; el: HTMLElement } | null>(null)
+  const scroller = useRef<HTMLDivElement>(null)
+  const current = today.slice(0, 7)
+  const empty = (m: LabourMonth) => m.hours === 0 && m.amount === 0
+  const hours = months.reduce((s, m) => s + m.hours, 0)
+  const cost = months.reduce((s, m) => s + m.amount, 0)
+  const shown = open ? months.find((m) => m.month === open.month) : undefined
+
+  // Phones: the current month is scrolled into view on load.
+  useEffect(() => {
+    const box = scroller.current
+    const cell = box?.querySelector<HTMLElement>('th.now')
+    if (!box || !cell || box.scrollWidth <= box.clientWidth) return
+    box.scrollLeft = cell.offsetLeft - box.clientWidth / 2 + cell.offsetWidth / 2
+  }, [year])
+
+  const pick = (m: LabourMonth, el: HTMLElement) =>
+    setOpen(open?.month === m.month ? null : { month: m.month, el })
+  return (
+    <section className="bd-card bd-labour" aria-label="Labour by month">
+      <h2 className="bd-h">
+        <Dot c="Labour" /> Labour by month
+      </h2>
+      <div className="bd-scroll" ref={scroller}>
+        <table className="bd-matrix">
+          <colgroup>
+            <col className="bd-c-label" />
+            {months.map((m) => (
+              <col key={m.month} />
+            ))}
+            <col className="bd-c-total" />
+          </colgroup>
+          <thead>
+            <tr>
+              <th scope="col" className="bd-label">
+                <span className="sr-only">Row</span>
+              </th>
+              {months.map((m) => (
+                <th
+                  key={m.month}
+                  scope="col"
+                  className={`r${m.month === current ? ' now' : ''}`}
+                  aria-current={m.month === current ? 'date' : undefined}
+                >
+                  <button
+                    type="button"
+                    className="bd-mbtn"
+                    aria-haspopup="dialog"
+                    aria-expanded={open?.month === m.month}
+                    aria-label={`${monthYear(m.month)} details`}
+                    onClick={(e) => pick(m, e.currentTarget)}
+                  >
+                    {monthLabel(m.month).slice(0, 3)}
+                  </button>
+                </th>
+              ))}
+              <th scope="col" className="r bd-total">
+                Total
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <th scope="row" className="bd-label">
+                Hours
+              </th>
+              {months.map((m) => (
+                <td
+                  key={m.month}
+                  className={`r bd-num${open?.month === m.month ? ' on' : ''}`}
+                  onClick={(e) => pick(m, columnButton(e.currentTarget))}
+                >
+                  {empty(m) ? '–' : formatLabourHours(m.hours)}
+                </td>
+              ))}
+              <td className="r bd-num bd-total">{formatLabourHours(hours)}</td>
+            </tr>
+            <tr>
+              <th scope="row" className="bd-label">
+                Cost
+              </th>
+              {months.map((m) => (
+                <td
+                  key={m.month}
+                  className={`r bd-num${open?.month === m.month ? ' on' : ''}`}
+                  onClick={(e) => pick(m, columnButton(e.currentTarget))}
+                >
+                  {empty(m) ? '–' : <Money cents={m.amount} />}
+                  {m.source === 'adjusted' && (
+                    <span className="bd-adj" title="Adjusted by hand" aria-label="Adjusted" />
+                  )}
+                </td>
+              ))}
+              <td className="r bd-num bd-total">
+                <Money cents={cost} />
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      {open && shown && (
+        <Popover
+          label={monthYear(shown.month)}
+          anchor={{ current: open.el }}
+          onClose={() => setOpen(null)}
+          className="bd-pop"
+        >
+          <MonthDetail
+            m={shown}
+            onAdjust={() => {
+              setOpen(null)
+              onAdjust(shown)
+            }}
+            onReset={() => {
+              setOpen(null)
+              onReset(shown)
+            }}
+          />
+        </Popover>
+      )}
+    </section>
+  )
+}
+
+/** The month header button of the column a cell is in: the popover opens beside it. */
+function columnButton(cell: HTMLTableCellElement): HTMLElement {
+  const table = cell.closest('table')
+  const th = table?.tHead?.rows[0]?.cells[cell.cellIndex]
+  return th?.querySelector('button') ?? cell
+}
+
+/** Label/value grid whose lines add up exactly to the month's cells (screens §6). */
+function MonthDetail({
+  m,
+  onAdjust,
+  onReset,
+}: {
+  m: LabourMonth
+  onAdjust: () => void
+  onReset: () => void
+}) {
+  const mobile = useIsMobile()
+  const segs = m.segments
+  const split = m.source === 'auto' && segs.length > 1
+  return (
+    <div className="bd-month">
+      {!mobile && <h3 className="bd-month-title">{monthYear(m.month)}</h3>}
+      <dl className="bd-kvs">
+        <dt>Tracked</dt>
+        <dd className="bd-num">
+          {m.tracked > 0 ? formatDuration(Math.round(m.tracked * MS_HOUR)) : '–'}
+        </dd>
+        {split ? (
+          segs.map((s, i) => (
+            <Row key={s.valid_from} label={i === 0 ? 'Billed' : ''}>
+              {formatLabourHours(s.billed)} × {formatMoney(s.rate)} = {formatMoney(s.amount)}
+            </Row>
+          ))
+        ) : (
+          <Row label="Billed">{formatLabourHours(m.hours)}</Row>
+        )}
+        <Row label="Cost">
+          <Money cents={m.amount} />
+        </Row>
+        <dt>Source</dt>
+        <dd>{SOURCE[m.source]}</dd>
+        {m.note && (
+          <>
+            <dt>Note</dt>
+            <dd className="bd-note">{m.note}</dd>
+          </>
+        )}
+      </dl>
+      <div className="bd-month-acts">
+        <Button onClick={onAdjust}>Adjust…</Button>
+        {m.source === 'adjusted' && (
+          <Button variant="ghost" onClick={onReset}>
+            Reset to automatic
+          </Button>
+        )}
+      </div>
+    </div>
+  )
+}
+
+const Row = ({ label, children }: { label: string; children: ReactNode }) => (
+  <>
+    <dt>{label}</dt>
+    <dd className="bd-num">{children}</dd>
+  </>
+)
+
+// --- expenses -----------------------------------------------------------------------------------
+
+function useDateFormat(): DateFormat {
+  return useSettings().dateFormat
+}
+
+function Expenses({
+  year,
+  groups,
+  categories,
+  onAdd,
+  onEdit,
+  onEditBuild,
+  onDelete,
+}: {
+  year: number
+  groups: LedgerGroup[]
+  categories: readonly string[]
+  onAdd: (category?: string) => void
+  onEdit: (e: Expense) => void
+  onEditBuild: (b: Build) => void
+  onDelete: (e: Expense) => void
+}) {
+  const format = useDateFormat()
+  // Phones keep Name and Amount; date and status are in the Edit dialog.
+  const compact = useIsMobile()
+  const [open, setOpen] = usePersisted<string[]>('block.budget.builds.open', [])
+  const [menu, setMenu] = useState<{ items: MenuItem[]; el: HTMLElement; label: string } | null>(
+    null,
+  )
+  const [deleting, setDeleting] = useState<Build | null>(null)
+  const catOf = (g: LedgerGroup) => (g.build ? 'Hardware' : g.rows[0]!.category)
+  // A category without rows that year shows no group shell; the heading's Add expense adds.
+  const shown = categories.filter((c) => groups.some((g) => catOf(g) === c))
+
+  const rowMenu = (e: Expense, el: HTMLElement) =>
+    setMenu({
+      el,
+      label: `Actions for ${e.name}`,
+      items: [
+        { label: 'Edit', onClick: () => onEdit(e) },
+        { label: 'Duplicate', onClick: () => void budget.duplicate(e) },
+        { label: 'Delete', danger: true, onClick: () => onDelete(e) },
+      ],
+    })
+  const buildMenu = (b: Build, el: HTMLElement) =>
+    setMenu({
+      el,
+      label: `Actions for ${b.name}`,
+      items: [
+        { label: 'Edit build', onClick: () => onEditBuild(b) },
+        { label: 'Delete build', danger: true, onClick: () => setDeleting(b) },
+      ],
+    })
+
+  return (
+    <section className="bd-card bd-expenses" aria-label="Expenses">
+      <div className="bd-hrow">
+        <h2 className="bd-h">Expenses</h2>
+        <Button icon={<Plus size={14} />} onClick={() => onAdd()}>
+          Add expense
+        </Button>
+      </div>
+      {shown.length === 0 && <p className="bd-empty">No expenses in {year}</p>}
+      <div className="bd-tscroll" hidden={shown.length === 0}>
+        <table className="bd-table bd-ledger">
+          <colgroup>
+            <col />
+            {!compact && <col className="w-112" />}
+            {!compact && <col className="w-96" />}
+            <col className="w-104" />
+            <col className="w-40" />
+          </colgroup>
+          <thead>
+            <tr>
+              <th scope="col">Name</th>
+              {!compact && <th scope="col">Date</th>}
+              {!compact && (
+                <th scope="col" className="c">
+                  Status
+                </th>
+              )}
+              <th scope="col" className="r">
+                Amount
+              </th>
+              <th scope="col">
+                <span className="sr-only">Actions</span>
+              </th>
+            </tr>
+          </thead>
+          {shown.map((c) => {
+            const gs = groups.filter((g) => catOf(g) === c)
+            const count = gs.reduce((s, g) => s + g.rows.length, 0)
+            const sum = gs.reduce(
+              (s, g) => s + (g.build || g.rows[0]!.currency === 'EUR' ? g.subtotal : 0),
+              0,
+            )
+            return (
+              <tbody key={c} aria-label={c}>
+                <tr className="bd-gh">
+                  <th scope="rowgroup" colSpan={compact ? 1 : 3}>
+                    <span className="bd-ghname">
+                      <Dot c={c} />
+                      <span>{c}</span>
+                      <span className="bd-count">{count}</span>
+                    </span>
+                  </th>
+                  <td className="r bd-num">
+                    <Money cents={sum} />
+                  </td>
+                  <td />
+                </tr>
+                {gs.map((g) =>
+                  g.build ? (
+                    <BuildRows
+                      key={g.build.id}
+                      g={g as LedgerGroup & { build: Build }}
+                      format={format}
+                      compact={compact}
+                      open={open.includes(g.build.id)}
+                      onToggle={() => setOpen(toggleIn(open, g.build!.id))}
+                      onEdit={onEdit}
+                      onEditBuild={onEditBuild}
+                      onRowMenu={rowMenu}
+                      onBuildMenu={buildMenu}
+                    />
+                  ) : (
+                    <Line
+                      key={g.rows[0]!.id}
+                      e={g.rows[0]!}
+                      format={format}
+                      compact={compact}
+                      onEdit={onEdit}
+                      onMenu={rowMenu}
+                    />
+                  ),
+                )}
+                <tr className="bd-add">
+                  <td colSpan={compact ? 3 : 5}>
+                    <button type="button" className="bd-addbtn" onClick={() => onAdd(c)}>
+                      <Plus size={14} />
+                      Add expense
+                    </button>
+                  </td>
+                </tr>
+              </tbody>
+            )
+          })}
+        </table>
+      </div>
+      {menu && (
+        <Menu
+          label={menu.label}
+          items={menu.items}
+          anchor={{ current: menu.el }}
+          onClose={() => setMenu(null)}
+        />
+      )}
+      {deleting && (
+        <ConfirmDialog
+          title={`Delete ${deleting.name}?`}
+          message="Its parts stay in Hardware as expenses without a build."
+          confirmLabel="Delete build"
+          danger
+          onCancel={() => setDeleting(null)}
+          onConfirm={() => {
+            const b = deleting
+            setDeleting(null)
+            void budget.removeBuild(b.id).then((undo) => undoStack.push(`Deleted ${b.name}`, undo))
+          }}
+        />
+      )}
+    </section>
+  )
+}
+
+/** The `…` of a row: shown on hover or focus (always on touch), opens the row menu. */
+function MoreButton({ label, onOpen }: { label: string; onOpen: (el: HTMLElement) => void }) {
+  return (
+    <IconButton
+      label={label}
+      icon={<Ellipsis size={16} />}
+      className="bd-more"
+      aria-haspopup="menu"
+      onClick={(ev) => {
+        ev.stopPropagation()
+        onOpen(ev.currentTarget)
+      }}
+    />
   )
 }
 
 function Line({
   e,
   child,
+  format,
+  compact,
   onEdit,
-  onDelete,
+  onMenu,
 }: {
   e: Expense
   child?: boolean
+  format: DateFormat
+  compact: boolean
   onEdit: (e: Expense) => void
-  onDelete: (e: Expense) => void
+  onMenu: (e: Expense, el: HTMLElement) => void
 }) {
   return (
-    <div className={`bg-tr${child ? ' bg-child' : ''}`}>
-      <span className="bg-name">
-        <span>{e.name}</span>
-        {e.repeat !== 'none' && <Repeat size={13} aria-label={`Repeats ${e.repeat}`} />}
-      </span>
-      <span className="bg-date">
-        <Day d={e.date} />
-      </span>
-      <span>
-        <span className={`bg-status ${e.status}`}>{e.status === 'paid' ? 'Paid' : 'Planned'}</span>
-      </span>
-      <Money cents={e.amount} currency={e.currency} />
-      <Actions e={e} onEdit={onEdit} onDelete={onDelete} />
-    </div>
-  )
-}
-
-/** The last row of a category group: name, date, status and amount; Enter saves, Escape cancels. */
-function InlineAdd({
-  category,
-  date: initial,
-  onDone,
-}: {
-  category: string
-  date: string
-  onDone: () => void
-}) {
-  const [name, setName] = useState('')
-  const [date, setDate] = useState(initial)
-  const [amount, setAmount] = useState('')
-  const [status, setStatus] = useState<'paid' | 'planned'>('paid')
-  const cents = parseMoney(amount)
-  const valid = name.trim() !== '' && /^\d{4}-\d{2}-\d{2}$/.test(date) && cents !== null
-
-  async function save() {
-    if (!valid || cents === null) return
-    await budget.add({ name: name.trim(), date, amount: cents, category, status })
-    onDone()
-  }
-  const keys = (e: KeyboardEvent) => {
-    if (e.key === 'Enter') {
-      e.preventDefault()
-      void save()
-    } else if (e.key === 'Escape') {
-      e.stopPropagation()
-      onDone()
-    }
-  }
-  return (
-    <div className="bg-tr bg-inline" onKeyDown={keys}>
-      <input
-        aria-label="Name"
-        placeholder="Name"
-        value={name}
-        autoFocus
-        onChange={(e) => setName(e.target.value)}
-      />
-      <input type="date" aria-label="Date" value={date} onChange={(e) => setDate(e.target.value)} />
-      <select
-        aria-label="Status"
-        value={status}
-        onChange={(e) => setStatus(e.target.value as 'paid')}
-      >
-        <option value="paid">Paid</option>
-        <option value="planned">Planned</option>
-      </select>
-      <input
-        className="num"
-        aria-label="Amount in euro"
-        placeholder="Amount"
-        inputMode="decimal"
-        aria-invalid={amount !== '' && cents === null}
-        value={amount}
-        onChange={(e) => setAmount(e.target.value)}
-      />
-      <span className="bg-acts">
-        <button
-          className="bg-act"
-          aria-label="Save expense"
-          disabled={!valid}
-          onClick={() => void save()}
-        >
-          <Check size={14} />
-        </button>
-        <button className="bg-act" aria-label="Cancel" onClick={onDone}>
-          ×
-        </button>
-      </span>
-    </div>
-  )
-}
-
-function ExpenseForm({
-  expense,
-  presetCategory,
-  year,
-  today,
-  sheet,
-  categories,
-  expenses,
-  onClose,
-}: {
-  expense: Expense | null
-  presetCategory?: string
-  year: number
-  today: string
-  sheet: boolean
-  categories: string[]
-  expenses: Expense[]
-  onClose: () => void
-}) {
-  const [name, setName] = useState(expense?.name ?? '')
-  const [date, setDate] = useState(
-    expense?.date ?? (yearOf(today) === year ? today : `${year}-01-01`),
-  )
-  const [amount, setAmount] = useState(
-    expense ? String(expense.amount / 100).replace(/\.0+$/, '') : '',
-  )
-  const [category, setCategory] = useState(expense?.category ?? presetCategory ?? 'Software')
-  const [status, setStatus] = useState(expense?.status ?? 'paid')
-  const [repeat, setRepeat] = useState<ExpenseRepeat>(expense?.repeat ?? 'none')
-  const [parent, setParent] = useState(expense?.parent_id ?? '')
-  const [notes, setNotes] = useState(expense?.notes ?? '')
-  const cents = parseMoney(amount)
-  const valid = name.trim() !== '' && /^\d{4}-\d{2}-\d{2}$/.test(date) && cents !== null
-  // A build is one level deep and its parts share its category.
-  const parents = buildParents(expenses, expense, category)
-  const hasParts = !!expense && expenses.some((e) => e.parent_id === expense.id && !e.deleted_at)
-
-  async function save() {
-    if (!valid || cents === null) return
-    const into = parents.find((p) => p.id === parent)
-    const body = {
-      name: name.trim(),
-      date,
-      amount: cents,
-      category: into?.category ?? category,
-      status,
-      repeat,
-      parent_id: into?.id ?? null,
-      notes: notes.trim() || null,
-    }
-    if (expense) {
-      await budget.edit(expense.id, body)
-      if (hasParts && body.category !== expense.category) {
-        const parts = expenses.filter((e) => e.parent_id === expense.id && !e.deleted_at)
-        for (const part of parts) await budget.edit(part.id, { category: body.category })
-      }
-    } else await budget.add(body)
-    onClose()
-  }
-
-  return (
-    <Modal title={expense ? 'Edit expense' : 'Add expense'} onClose={onClose}>
-      <form
-        className={`bg-form${sheet ? ' bg-sheet' : ''}`}
-        onSubmit={(e) => {
-          e.preventDefault()
-          void save()
-        }}
-      >
-        <h2>{expense ? 'Edit expense' : 'Add expense'}</h2>
-        <div className="bg-two">
-          <label>
-            Name
-            <input value={name} onChange={(e) => setName(e.target.value)} autoFocus />
-          </label>
-          <label>
-            Amount (EUR)
-            <input
-              inputMode="decimal"
-              value={amount}
-              onChange={(e) => setAmount(e.target.value)}
-              aria-invalid={amount !== '' && cents === null}
-            />
-          </label>
-        </div>
-        <div className="bg-two">
-          <label>
-            Date
-            <input type="date" value={date} onChange={(e) => setDate(e.target.value)} />
-          </label>
-          <label>
-            Status
-            <select value={status} onChange={(e) => setStatus(e.target.value as 'paid')}>
-              <option value="paid">Paid</option>
-              <option value="planned">Planned</option>
-            </select>
-          </label>
-        </div>
-        <div className="bg-two">
-          <label>
-            Category
-            <input list="bg-cats" value={category} onChange={(e) => setCategory(e.target.value)} />
-            <datalist id="bg-cats">
-              {categories
-                .filter((c) => c !== 'Labour')
-                .map((c) => (
-                  <option key={c} value={c} />
-                ))}
-            </datalist>
-          </label>
-          <label>
-            Repeats
-            <select value={repeat} onChange={(e) => setRepeat(e.target.value as ExpenseRepeat)}>
-              <option value="none">Never</option>
-              <option value="monthly">Monthly</option>
-              <option value="yearly">Yearly</option>
-            </select>
-          </label>
-        </div>
-        <label>
-          Part of build
-          <select
-            value={parents.some((p) => p.id === parent) ? parent : ''}
-            disabled={hasParts}
-            title={hasParts ? 'A build with parts cannot be part of another build' : undefined}
-            onChange={(e) => setParent(e.target.value)}
+    <tr className={`bd-row${child ? ' bd-part' : ''}`} onClick={() => onEdit(e)}>
+      <td>
+        <div className="bd-cell">
+          <button
+            type="button"
+            className={`bd-open${compact ? ' bd-stack2' : ''}`}
+            onClick={(ev) => {
+              ev.stopPropagation()
+              onEdit(e)
+            }}
           >
-            <option value="">None</option>
-            {parents.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.name}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label>
-          Notes
-          <textarea rows={2} value={notes} onChange={(e) => setNotes(e.target.value)} />
-        </label>
-        <div className="bg-btns">
-          <button type="button" className="btn" onClick={onClose}>
-            Cancel
+            {compact ? (
+              <>
+                <span className="bd-trunc">{e.name}</span>
+                <span className="bd-sub">
+                  {dayText(e.date, format)} · {e.status === 'paid' ? 'Paid' : 'Planned'}
+                </span>
+              </>
+            ) : (
+              e.name
+            )}
           </button>
-          <button className="btn primary" disabled={!valid}>
-            Save
-          </button>
+          {e.repeat !== 'none' && (
+            <Repeat size={13} className="bd-rep" aria-label={`Repeats ${e.repeat}`} />
+          )}
         </div>
-      </form>
-    </Modal>
+      </td>
+      {!compact && <td className="bd-num">{dayText(e.date, format)}</td>}
+      {!compact && (
+        <td className="c">
+          {e.status === 'paid' ? (
+            <StatusPill status="complete" label="Paid" />
+          ) : (
+            <StatusPill status="todo" label="Planned" />
+          )}
+        </td>
+      )}
+      <td className="r bd-num">
+        <Money cents={e.amount} currency={e.currency} />
+      </td>
+      <td className="bd-act">
+        <MoreButton label={`Actions for ${e.name}`} onOpen={(el) => onMenu(e, el)} />
+      </td>
+    </tr>
   )
 }
 
-function AdjustForm({ m, onClose }: { m: LabourMonth; onClose: () => void }) {
-  const [hours, setHours] = useState(String(Math.round(m.hours * 100) / 100))
-  const [amount, setAmount] = useState(String(m.amount / 100))
-  const [note, setNote] = useState(m.note ?? '')
-  const [status, setStatus] = useState(m.status)
-  const cents = parseMoney(amount)
-  const h = hours.trim() === '' ? null : Number(hours.replace(',', '.'))
-  const valid = cents !== null && (h === null || Number.isFinite(h))
-
-  function onHours(v: string) {
-    setHours(v)
-    const n = Number(v.replace(',', '.'))
-    if (v.trim() !== '' && Number.isFinite(n)) setAmount(String(Math.round(n * m.rate) / 100))
-  }
-  async function save() {
-    if (!valid || cents === null) return
-    await budget.adjust(
-      m.month,
-      { amount: cents, hours: h, note: note.trim() || null, status },
-      m.adjustId,
-    )
-    onClose()
-  }
-  async function clear() {
-    if (m.adjustId) await budget.remove(m.adjustId)
-    onClose()
-  }
-
+function BuildRows({
+  g,
+  format,
+  compact,
+  open,
+  onToggle,
+  onEdit,
+  onEditBuild,
+  onRowMenu,
+  onBuildMenu,
+}: {
+  g: LedgerGroup & { build: Build }
+  format: DateFormat
+  compact: boolean
+  open: boolean
+  onToggle: () => void
+  onEdit: (e: Expense) => void
+  onEditBuild: (b: Build) => void
+  onRowMenu: (e: Expense, el: HTMLElement) => void
+  onBuildMenu: (b: Build, el: HTMLElement) => void
+}) {
+  const b = g.build
   return (
-    <Modal title={`Adjust ${monthLabel(m.month)}`} onClose={onClose}>
-      <form
-        className="bg-form"
-        onSubmit={(e) => {
-          e.preventDefault()
-          void save()
-        }}
-      >
-        <h2>Adjust {monthLabel(m.month)}</h2>
-        <p className="bg-hint">
-          Tracked {formatHoursExact(m.tracked)}, rate {formatMoneyExact(m.rate)}/h. An adjustment
-          replaces the recorded and the automatic cost of this month.
-        </p>
-        <div className="bg-two">
-          <label>
-            Hours
-            <input inputMode="decimal" value={hours} onChange={(e) => onHours(e.target.value)} />
-          </label>
-          <label>
-            Cost (EUR)
-            <input
-              inputMode="decimal"
-              value={amount}
-              onChange={(e) => setAmount(e.target.value)}
-              aria-invalid={cents === null}
-            />
-          </label>
-        </div>
-        <label>
-          Status
-          <select value={status} onChange={(e) => setStatus(e.target.value as 'paid')}>
-            <option value="paid">Paid</option>
-            <option value="planned">Planned</option>
-          </select>
-        </label>
-        <label>
-          Note
-          <input value={note} onChange={(e) => setNote(e.target.value)} />
-        </label>
-        <div className="bg-btns">
-          {m.adjustId && (
-            <button type="button" className="btn" onClick={() => void clear()}>
-              Remove adjustment
+    <>
+      <tr className="bd-row bd-build" onClick={() => onEditBuild(b)}>
+        <td>
+          <div className="bd-cell">
+            <button
+              type="button"
+              className="bd-caret"
+              aria-expanded={open}
+              aria-label={`${open ? 'Collapse' : 'Expand'} ${b.name}`}
+              title={`${open ? 'Collapse' : 'Expand'} ${b.name}`}
+              onClick={(ev) => {
+                ev.stopPropagation()
+                onToggle()
+              }}
+            >
+              <Caret open={open} size={9} />
             </button>
-          )}
-          <span className="spacer" />
-          <button type="button" className="btn" onClick={onClose}>
-            Cancel
-          </button>
-          <button className="btn primary" disabled={!valid}>
-            Save
-          </button>
-        </div>
-      </form>
-    </Modal>
+            <button
+              type="button"
+              className={`bd-open${compact ? ' bd-stack2' : ''}`}
+              onClick={(ev) => {
+                ev.stopPropagation()
+                onEditBuild(b)
+              }}
+            >
+              {compact ? (
+                <>
+                  <span className="bd-trunc">{b.name}</span>
+                  <span className="bd-sub">{dayText(b.date, format)}</span>
+                </>
+              ) : (
+                b.name
+              )}
+            </button>
+            <span className="bd-count">{g.rows.length}</span>
+          </div>
+        </td>
+        {!compact && <td className="bd-num">{dayText(b.date, format)}</td>}
+        {!compact && <td />}
+        <td className="r bd-num bd-sum">
+          <Money cents={g.subtotal} />
+        </td>
+        <td className="bd-act">
+          <MoreButton label={`Actions for ${b.name}`} onOpen={(el) => onBuildMenu(b, el)} />
+        </td>
+      </tr>
+      {open &&
+        g.rows.map((e) => (
+          <Line
+            key={e.id}
+            e={e}
+            child
+            format={format}
+            compact={compact}
+            onEdit={onEdit}
+            onMenu={onRowMenu}
+          />
+        ))}
+    </>
+  )
+}
+
+// --- renewals and year comparison --------------------------------------------------------------
+
+function Renewals({
+  list,
+  today,
+  format,
+  onRenew,
+  onEdit,
+  onStop,
+}: {
+  list: Renewal[]
+  today: string
+  format: DateFormat
+  onRenew: (r: Renewal, mode: RenewalMode) => void
+  onEdit: (e: Expense) => void
+  onStop: (r: Renewal) => void
+}) {
+  // Phones put the due date under the name so the amount and actions stay in view.
+  const compact = useIsMobile()
+  const [menu, setMenu] = useState<{ r: Renewal; el: HTMLElement } | null>(null)
+  const items = (r: Renewal): MenuItem[] => [
+    // Phones have no room for the Record payment icon; it leads the row menu there.
+    ...(compact ? [{ label: 'Record payment', onClick: () => onRenew(r, 'pay') }] : []),
+    { label: 'Edit', onClick: () => onEdit(r.last) },
+    ...(r.unpaid
+      ? []
+      : [{ label: 'Plan the next payment', onClick: () => onRenew(r, 'schedule') }]),
+    { label: 'Stop renewing', danger: true, onClick: () => onStop(r) },
+  ]
+  return (
+    <section className="bd-card bd-renewals" aria-label="Renewals due">
+      <h2 className="bd-h">Renewals due</h2>
+      <table className="bd-table">
+        <colgroup>
+          <col />
+          {!compact && <col className="w-168" />}
+          <col className={compact ? 'w-72' : 'w-88'} />
+          <col className={compact ? 'w-44' : 'w-72'} />
+        </colgroup>
+        <thead>
+          <tr>
+            <th scope="col">Name</th>
+            {!compact && <th scope="col">Due</th>}
+            <th scope="col" className="r">
+              Amount
+            </th>
+            <th scope="col">
+              <span className="sr-only">Actions</span>
+            </th>
+          </tr>
+        </thead>
+        <tbody>
+          {list.map((r) => {
+            const soon = daysBetween(today, r.due) <= WARN_DAYS
+            const due = (
+              <span className={`bd-num bd-due${soon ? ' warn' : ''}`}>
+                {dayText(r.due, format)} · {relativeDue(r.due, today)}
+              </span>
+            )
+            return (
+              <tr key={r.last.id} className="bd-row" onClick={() => onEdit(r.last)}>
+                <td>
+                  <div className="bd-cell">
+                    <Dot c={r.category} />
+                    <button
+                      type="button"
+                      className={`bd-open${compact ? ' bd-stack2' : ''}`}
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        onEdit(r.last)
+                      }}
+                    >
+                      <span className="bd-trunc">{r.name}</span>
+                      {compact && due}
+                    </button>
+                  </div>
+                </td>
+                {!compact && <td>{due}</td>}
+                <td className="r bd-num">
+                  <Money cents={r.amount} currency={r.currency} />
+                </td>
+                <td className="bd-act">
+                  <div className="bd-acts">
+                    {!compact && (
+                      <IconButton
+                        label="Record payment"
+                        icon={<CircleCheck size={16} />}
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          onRenew(r, 'pay')
+                        }}
+                      />
+                    )}
+                    <MoreButton
+                      label={`Actions for ${r.name}`}
+                      onOpen={(el) => setMenu({ r, el })}
+                    />
+                  </div>
+                </td>
+              </tr>
+            )
+          })}
+        </tbody>
+      </table>
+      {menu && (
+        <Menu
+          label={`Actions for ${menu.r.name}`}
+          items={items(menu.r)}
+          anchor={{ current: menu.el }}
+          onClose={() => setMenu(null)}
+        />
+      )}
+    </section>
+  )
+}
+
+function YearComparison({
+  rows,
+  year,
+  onPick,
+}: {
+  rows: { year: number; totals: Record<string, number> }[]
+  year: number
+  onPick: (y: number) => void
+}) {
+  const cols = ['Hardware', 'Software', 'Labour'] as const
+  // Phones drop the reserved action column and narrow the money columns to fit 375px.
+  const compact = useIsMobile()
+  const w = (desk: string) => (compact ? 'w-64' : desk)
+  return (
+    <section className="bd-card bd-yoy" aria-label="Year comparison">
+      <h2 className="bd-h">Year comparison</h2>
+      <div className="bd-tscroll">
+        <table className="bd-table">
+          <colgroup>
+            <col />
+            <col className={w('w-88')} />
+            <col className={w('w-88')} />
+            <col className={w('w-104')} />
+            <col className={w('w-104')} />
+            {!compact && <col className="w-72" />}
+          </colgroup>
+          <thead>
+            <tr>
+              <th scope="col">Year</th>
+              {cols.map((c) =>
+                compact && SHORT[c] ? (
+                  <th scope="col" className="r" key={c} title={c}>
+                    <span aria-hidden>{SHORT[c]}</span>
+                    <span className="sr-only">{c}</span>
+                  </th>
+                ) : (
+                  <th scope="col" className="r" key={c}>
+                    {c}
+                  </th>
+                ),
+              )}
+              <th scope="col" className="r">
+                Total
+              </th>
+              {!compact && (
+                <th scope="col">
+                  <span className="sr-only">Actions</span>
+                </th>
+              )}
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((r) => (
+              <tr
+                key={r.year}
+                className={`bd-row${r.year === year ? ' bd-cur' : ''}`}
+                onClick={() => onPick(r.year)}
+              >
+                <td className="bd-num">
+                  <button
+                    type="button"
+                    className="bd-open"
+                    aria-current={r.year === year ? 'true' : undefined}
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      onPick(r.year)
+                    }}
+                  >
+                    {r.year}
+                  </button>
+                </td>
+                {cols.map((c) => (
+                  <td className="r bd-num" key={c}>
+                    <Money cents={r.totals[c] ?? 0} />
+                  </td>
+                ))}
+                <td className="r bd-num">
+                  <Money cents={cols.reduce((s, c) => s + (r.totals[c] ?? 0), 0)} />
+                </td>
+                {!compact && <td />}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </section>
   )
 }

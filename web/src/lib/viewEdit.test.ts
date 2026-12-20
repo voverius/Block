@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   moveColumn,
+  orderColumns,
   placeColumn,
   setColumn,
   setFilters,
@@ -73,6 +74,23 @@ describe('columns from the chooser, header drags and view options', () => {
     const fields = (s: unknown) => parse(s).columns.map((c) => c.field)
     expect(fields(placeColumn(raw, [], 'name', 'cf:p'))).toEqual(['name', 'cf:p', 'startDate'])
     expect(fields(placeColumn(raw, [], 'cf:p', null))).toEqual(['startDate', 'name', 'cf:p'])
+  })
+
+  it('orders columns as the Fields panel lists them, adding fields shown from it', () => {
+    const fields = (s: unknown) => parse(s).columns.map((c) => c.field)
+    expect(fields(orderColumns(raw, [], ['startDate', 'dueDate', 'cf:p']))).toEqual([
+      'startDate',
+      'dueDate',
+      'cf:p',
+      'name',
+    ])
+  })
+
+  it('saves how filter rows join and keeps it when only the rows change', () => {
+    const f = { field: 'status', op: 'EQ', values: ['x'] }
+    const or = setFilters(raw, [f], 'OR')
+    expect(parse(or).filters.op).toBe('OR')
+    expect(parse(setFilters(or, [])).filters.op).toBe('OR')
   })
 
   it('keeps other options when one changes', () => {

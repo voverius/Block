@@ -2,11 +2,30 @@ import { useLiveQuery } from 'dexie-react-hooks'
 import { store as defaultStore, type Store } from './store'
 import { readStored, writeStored } from '../lib/persist'
 import { SETTINGS_KEY, normalizeSettings, type Settings } from '../lib/settings'
+import { setZone } from '../lib/zone'
 
 const CACHE = 'block.settings'
 
-/** Writes (a patch of) the synced settings; the row is `budget_settings` key `app`. */
-export function makeSettings(store: Store = defaultStore, now: () => number = Date.now) {
+/**
+ * Resolves once this device has finished a first sync (or after `waitMs`, for a device that is
+ * offline from the start), so a new device never writes its defaults over the server's values.
+ */
+export async function firstSync(db: Store['db'], waitMs = 15_000, stepMs = 200): Promise<void> {
+  for (let waited = 0; waited < waitMs; waited += stepMs) {
+    if ((await db.getMeta<number>('lastSync')) != null) return
+    await new Promise((r) => setTimeout(r, stepMs))
+  }
+}
+
+/**
+ * Writes (a patch of) the synced settings; the row is `budget_settings` key `app`. A save waits
+ * for `ready` (the first sync) and writes nothing when the patch changes nothing.
+ */
+export function makeSettings(
+  store: Store = defaultStore,
+  now: () => number = Date.now,
+  ready: () => Promise<void> = () => Promise.resolve(),
+) {
   async function load(): Promise<Settings> {
     return normalizeSettings((await store.db.budget_settings.get(SETTINGS_KEY))?.value)
   }
@@ -18,8 +37,11 @@ export function makeSettings(store: Store = defaultStore, now: () => number = Da
     return run
   }
   async function write(patch: Partial<Settings>): Promise<Settings> {
+    await ready()
     const cur = await store.db.budget_settings.get(SETTINGS_KEY)
-    const next = normalizeSettings({ ...normalizeSettings(cur?.value), ...patch })
+    const was = normalizeSettings(cur?.value)
+    const next = normalizeSettings({ ...was, ...patch })
+    if (cur && JSON.stringify(next) === JSON.stringify(was)) return was
     const t = now()
     await store.put('budget_settings', [
       {
@@ -35,14 +57,20 @@ export function makeSettings(store: Store = defaultStore, now: () => number = Da
   return { load, save }
 }
 
-export const settingsStore = makeSettings()
+export const settingsStore = makeSettings(defaultStore, Date.now, () => firstSync(defaultStore.db))
 
 /** Updates the synced settings, e.g. `saveSettings({ weekStart: 0 })`. */
 export const saveSettings = (patch: Partial<Settings>) => settingsStore.save(patch)
 
 // The latest loaded settings, so a view mounted later does not flash the values from page load.
 let first: Settings | undefined
-const initial = () => (first ??= normalizeSettings(readStored<unknown>(CACHE, undefined)))
+const initial = () => {
+  first ??= normalizeSettings(readStored<unknown>(CACHE, undefined))
+  setZone(first.timeZone)
+  return first
+}
+// The cached zone applies before the first render, so nothing paints in the browser's zone.
+if (typeof localStorage !== 'undefined') initial()
 
 /**
  * The app settings (week start, time and date format, working days and hours, calendar
@@ -54,6 +82,7 @@ export function useSettings(): Settings {
     async () => {
       const s = await settingsStore.load()
       first = s
+      setZone(s.timeZone)
       writeStored(CACHE, s)
       return s
     },

@@ -61,7 +61,7 @@ describe('item actions', () => {
     expect((await item(i.id))?.archived).toBe(0)
     await act.deleteItem(i.id)
     expect((await item(i.id))?.deleted_at).not.toBeNull()
-    await undo.undo()
+    expect(await undo.undo()).toBe('Deleted “A”')
     expect((await item(i.id))?.deleted_at).toBeNull()
   })
   it('duplicates an item with its schedule and removes the copy on undo', async () => {
@@ -178,6 +178,43 @@ describe('container actions', () => {
     await undo.undo()
     expect((await store.db.containers.get(l.id))?.deleted_at).toBeNull()
     expect((await item(i.id))?.deleted_at).toBeNull()
+  })
+  it('deletes a big folder in one batch and undo restores every row exactly', async () => {
+    const s = await store.createContainer({ name: 'W', parent_id: null })
+    const f = await act.createChild(s.id, 'Releases', 'folder')
+    const l = await act.createChild(f.id, 'Coding', 'list')
+    const items = []
+    for (let k = 0; k < 300; k++) {
+      items.push(await store.createItem({ container_id: l.id, name: `t${k}`, start_at: k }))
+    }
+    await store.addManualEntry(items[0]!.id, 10, 3_600_010)
+    const tr = makeTracking(store, () => `r${++n}`)
+    await tr.setRecurrence(items[1]!.id, { ...DEFAULT_RULE, unit: 'week', weekdays: [1] })
+    const snap = async () => ({
+      containers: await store.db.containers.toArray(),
+      items: await store.db.items.toArray(),
+      entries: await store.db.time_entries.toArray(),
+      recurrences: await store.db.recurrences.toArray(),
+    })
+    const before = await snap()
+    let writes = 0
+    const off = store.subscribe(() => writes++)
+    await act.deleteContainer(f.id)
+    off()
+    expect(writes).toBe(1)
+    expect(
+      (await store.db.items.where('container_id').equals(l.id).toArray()).every(
+        (i) => i.deleted_at !== null,
+      ),
+    ).toBe(true)
+    expect(await undo.undo()).toBe('Deleted “Releases”')
+    const after = await snap()
+    const strip = <T extends { id: string; updated_at: number }>(rows: T[]) =>
+      rows.map((r) => ({ ...r, updated_at: 0 })).sort((a, b) => (a.id < b.id ? -1 : 1))
+    expect(strip(after.containers as never)).toEqual(strip(before.containers as never))
+    expect(strip(after.items as never)).toEqual(strip(before.items as never))
+    expect(after.entries).toEqual(before.entries)
+    expect(after.recurrences).toEqual(before.recurrences)
   })
   it('does not resurrect items that were already deleted before the container', async () => {
     const s = await store.createContainer({ name: 'W', parent_id: null })

@@ -2,7 +2,7 @@ import 'fake-indexeddb/auto'
 import { describe, expect, it } from 'vitest'
 import { BlockDB } from './db'
 import { makeStore } from './store'
-import { makeSettings } from './settings'
+import { firstSync, makeSettings } from './settings'
 import { DEFAULT_SETTINGS } from '../lib/settings'
 
 const fresh = () => {
@@ -40,5 +40,40 @@ describe('settings persistence', () => {
     expect(a.weekStart).toBe(0)
     expect(b).toMatchObject({ weekStart: 0, timeFormat: '12h' })
     expect(await s.load()).toMatchObject({ weekStart: 0, timeFormat: '12h' })
+  })
+})
+
+describe('a new device', () => {
+  it("waits for the first sync and never writes its defaults over the server's", async () => {
+    let n = 0
+    const store = makeStore(
+      new BlockDB(`s${Math.random()}`),
+      () => 1000,
+      () => `id${++n}`,
+    )
+    const s = makeSettings(
+      store,
+      () => 2000,
+      () => firstSync(store.db, 2_000, 10),
+    )
+    const saving = s.save({ timeFormat: '12h' })
+    // The first sync brings the owner's settings (Sunday, dd/mm/yyyy) before the save lands.
+    await store.db.budget_settings.put({
+      id: 'app',
+      value: { ...DEFAULT_SETTINGS, weekStart: 0, dateFormat: 'dmy' },
+      created_at: 1,
+      updated_at: 1,
+      deleted_at: null,
+    })
+    await store.db.setMeta('lastSync', 1500)
+    expect(await saving).toMatchObject({ weekStart: 0, dateFormat: 'dmy', timeFormat: '12h' })
+  })
+
+  it('writes nothing when a save changes nothing', async () => {
+    const { store, s } = fresh()
+    await s.save({ weekStart: 0 })
+    await store.db.outbox.clear()
+    await s.save({ weekStart: 0 })
+    expect(await store.db.outbox.count()).toBe(0)
   })
 })
