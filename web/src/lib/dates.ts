@@ -1,21 +1,9 @@
+import { SHORT_DAYS, SHORT_MONTHS } from './dayFormat'
 import { pad2 } from './format'
 import { clockText, type TimeFormat } from './settings'
 
-const DAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
-const MONTH_NAMES = [
-  'Jan',
-  'Feb',
-  'Mar',
-  'Apr',
-  'May',
-  'Jun',
-  'Jul',
-  'Aug',
-  'Sep',
-  'Oct',
-  'Nov',
-  'Dec',
-]
+const DAY_NAMES = SHORT_DAYS
+const MONTH_NAMES = SHORT_MONTHS
 
 export const startOfDay = (ms: number) => {
   const d = new Date(ms)

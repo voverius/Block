@@ -251,3 +251,91 @@ async fn migration_0003_maps_cancelled_source_statuses_and_leaves_others() {
     assert!(rev("a") > counter && rev("b") > counter && rev("c2") > counter);
     assert!(rev("d") <= counter && rev("e") <= counter);
 }
+
+#[tokio::test]
+async fn migration_0016_sets_time_blocking_statuses_and_protects_local_edits() {
+    let dir = tempfile::tempdir().unwrap();
+    let options = sqlx::sqlite::SqliteConnectOptions::new()
+        .filename(dir.path().join("old.db"))
+        .create_if_missing(true)
+        .foreign_keys(true);
+    let pool = sqlx::sqlite::SqlitePoolOptions::new()
+        .max_connections(1)
+        .connect_with(options)
+        .await
+        .unwrap();
+    let mut old = sqlx::migrate!("./migrations");
+    old.migrations = old
+        .migrations
+        .iter()
+        .filter(|m| m.version <= 15)
+        .cloned()
+        .collect();
+    old.run(&pool).await.unwrap();
+    for sql in [
+        "INSERT INTO containers (id, name, created_at, updated_at) VALUES ('a', 'Time Blocking', 1, 1)",
+        "INSERT INTO containers (id, name, created_at, updated_at) VALUES ('b', 'Time Blocking', 1, 1)",
+        "INSERT INTO items (id, container_id, name, status, created_at, updated_at) \
+         VALUES ('i', 'b', 'x', 'in_progress', 1, 1)",
+    ] {
+        sqlx::query(sql).execute(&pool).await.unwrap();
+    }
+    for (position, (id, container, name, kind)) in [
+        ("s1", "a", "to do", "open"),
+        ("s2", "a", "in progress", "custom"),
+        ("s3", "a", "complete", "closed"),
+        ("s4", "b", "to do", "open"),
+        ("s5", "b", "in progress", "custom"),
+        ("s6", "b", "complete", "closed"),
+    ]
+    .iter()
+    .enumerate()
+    .map(|(n, r)| (n % 3, *r))
+    {
+        sqlx::query(
+            "INSERT INTO statuses (id, container_id, name, color, type, position, created_at, \
+             updated_at) VALUES (?, ?, ?, '#87909e', ?, ?, 1, 1)",
+        )
+        .bind(id)
+        .bind(container)
+        .bind(name)
+        .bind(kind)
+        .bind(position as i64)
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+    sqlx::migrate!("./migrations").run(&pool).await.unwrap();
+
+    let live = |container: &'static str| {
+        let pool = pool.clone();
+        async move {
+            sqlx::query_scalar::<_, String>(
+                "SELECT name FROM statuses WHERE container_id = ? AND deleted_at IS NULL \
+                 ORDER BY position, name",
+            )
+            .bind(container)
+            .fetch_all(&pool)
+            .await
+            .unwrap()
+        }
+    };
+    assert_eq!(live("a").await, ["to do", "cancelled", "complete"]);
+    // A task still sits in In progress there: the status stays until the owner maps it.
+    assert_eq!(
+        live("b").await,
+        ["to do", "in progress", "cancelled", "complete"]
+    );
+    let red: String = sqlx::query_scalar(
+        "SELECT color FROM statuses WHERE container_id = 'a' AND name = 'cancelled'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(red, "#D21E24");
+    let edited: i64 = sqlx::query_scalar("SELECT local_edit FROM statuses WHERE id = 's2'")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(edited, 1);
+}

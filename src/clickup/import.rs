@@ -7,7 +7,7 @@ use sqlx::SqlitePool;
 use super::client::{ApiError, Client};
 use super::parse;
 use super::store::{
-    AttachmentRow, CommentRow, ContainerRow, EntryRow, ItemRow, StatusRow, Store, ViewRow,
+    AttachmentRow, CommentRow, ContainerRow, EntryRow, Gate, ItemRow, StatusRow, Store, ViewRow,
 };
 
 #[derive(Debug, Clone)]
@@ -58,21 +58,7 @@ pub async fn run(
     pool: &SqlitePool,
     options: &ImportOptions,
 ) -> anyhow::Result<Summary> {
-    let store = Store {
-        pool: pool.clone(),
-        now_ms: options.now_ms,
-    };
-    let mut importer = Importer {
-        client,
-        store,
-        lists: Vec::new(),
-        seen_tasks: HashSet::new(),
-        task_parents: Vec::new(),
-        links: Vec::new(),
-        parent_of: HashMap::new(),
-        spaces: Vec::new(),
-        folders: HashSet::new(),
-    };
+    let mut importer = Importer::new(client, pool, options.now_ms, false);
     let team = importer.team(options).await?;
     if options.views_only {
         importer.load_hierarchy().await?;
@@ -90,9 +76,86 @@ pub async fn run(
     importer.summary().await
 }
 
+/// What an incremental sync wrote.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct SyncStats {
+    pub tasks_added: usize,
+    pub tasks_updated: usize,
+    pub entries_added: usize,
+    pub entries_updated: usize,
+}
+
+/// A day, the overlap kept below the newest task already stored.
+const DAY_MS: i64 = 86_400_000;
+
+/// Incremental "sync latest" from ClickUp, for a database the owner also edits in Block.
+///
+/// Newest wins per task: one Block lacks is inserted; one it has is updated, with its tags,
+/// checklists, custom fields, comments and attachments, only when ClickUp's `date_updated` is
+/// later than both `items.source_updated_at` and `items.updated_at` (a Block edit bumps it).
+/// A task deleted in Block stays deleted. Otherwise the task and its children are not touched,
+/// and no detail call is made for it. Time entries follow the same rule with ClickUp's `at`
+/// against `time_entries.updated_at`, from 30 days before the newest imported entry up to
+/// now; a running ClickUp timer never becomes a second running entry. Containers, statuses,
+/// field definitions and tags are only inserted when missing. Views are not synced, and a task
+/// deleted in ClickUp is not detected. Tasks come from one paged team query (`date_updated_gt`
+/// = newest `source_updated_at` minus a day, zero for an empty database), without walking the
+/// hierarchy; a list not stored yet is added with its field locations. Expenses of the
+/// budget list are inserted for new tasks only, never changed or removed.
+pub async fn sync_latest(
+    client: &Client,
+    pool: &SqlitePool,
+    team: Option<String>,
+    now_ms: i64,
+) -> anyhow::Result<SyncStats> {
+    let mut importer = Importer::new(client, pool, now_ms, true);
+    let options = ImportOptions {
+        team,
+        since: None,
+        views_only: false,
+        now_ms,
+    };
+    let team = importer.team(&options).await?;
+    importer.load_hierarchy().await?;
+    let newest: Option<i64> = sqlx::query_scalar("SELECT MAX(source_updated_at) FROM items")
+        .fetch_one(pool)
+        .await?;
+    let since = newest.map_or(0, |newest| (newest - DAY_MS).max(0));
+    importer.latest_tasks(&team, since).await?;
+    importer.store.unite_repeats().await?;
+    let last_entry: Option<i64> =
+        sqlx::query_scalar("SELECT MAX(start_at) FROM time_entries WHERE clickup_id IS NOT NULL")
+            .fetch_one(pool)
+            .await?;
+    let window = ImportOptions {
+        since: last_entry
+            .map(|last| last - CHUNK_MS)
+            .or_else(|| parse::parse_date(DEFAULT_SINCE)),
+        ..options
+    };
+    importer.time_entries(&team, &window).await?;
+    if !importer.new_tasks.is_empty() {
+        let new: HashSet<String> = importer.new_tasks.iter().cloned().collect();
+        super::budget::import_new(pool, now_ms, &new).await?;
+    }
+    Ok(SyncStats {
+        tasks_added: importer.new_tasks.len(),
+        tasks_updated: importer.tasks_updated,
+        entries_added: importer.entries_added,
+        entries_updated: importer.entries_updated,
+    })
+}
+
 struct Importer<'a> {
     client: &'a Client,
     store: Store,
+    /// Incremental sync: gate every task and entry on the newest-wins rule.
+    incremental: bool,
+    /// ClickUp ids of the tasks inserted by an incremental sync.
+    new_tasks: Vec<String>,
+    tasks_updated: usize,
+    entries_added: usize,
+    entries_updated: usize,
     /// (ClickUp list id, Block container id) for every imported list.
     lists: Vec<(String, String)>,
     seen_tasks: HashSet<String>,
@@ -110,6 +173,31 @@ struct Importer<'a> {
 struct Listed {
     object: Value,
     fetched_archived: bool,
+}
+
+impl<'a> Importer<'a> {
+    fn new(client: &'a Client, pool: &SqlitePool, now_ms: i64, incremental: bool) -> Self {
+        Self {
+            client,
+            store: Store {
+                pool: pool.clone(),
+                now_ms,
+                insert_only: incremental,
+            },
+            incremental,
+            new_tasks: Vec::new(),
+            tasks_updated: 0,
+            entries_added: 0,
+            entries_updated: 0,
+            lists: Vec::new(),
+            seen_tasks: HashSet::new(),
+            task_parents: Vec::new(),
+            links: Vec::new(),
+            parent_of: HashMap::new(),
+            spaces: Vec::new(),
+            folders: HashSet::new(),
+        }
+    }
 }
 
 impl Importer<'_> {
@@ -367,6 +455,9 @@ impl Importer<'_> {
         };
         self.list(&listed, &parent).await?;
         self.link_parents().await?;
+        if self.incremental {
+            self.list_fields(list_id).await?;
+        }
         tracing::info!(list_id, "list outside the hierarchy listings imported");
         Ok(true)
     }
@@ -454,12 +545,83 @@ impl Importer<'_> {
                 }
             }
         }
+        self.link_tasks().await?;
+        tracing::info!(tasks = self.seen_tasks.len(), "tasks imported");
+        Ok(())
+    }
+
+    /// Links the parents and the dependencies of the tasks stored in this run.
+    async fn link_tasks(&mut self) -> anyhow::Result<()> {
         for (child, parent) in std::mem::take(&mut self.task_parents) {
             self.store.link_item_parent(&child, &parent).await?;
         }
-        self.item_links().await?;
-        tracing::info!(tasks = self.seen_tasks.len(), "tasks imported");
+        self.item_links().await
+    }
+
+    /// Incremental: the tasks updated since `since` (ms), from the workspace-wide query.
+    async fn latest_tasks(&mut self, team: &str, since: i64) -> anyhow::Result<()> {
+        for archived in [false, true] {
+            let mut page = 0;
+            loop {
+                let query = [
+                    ("archived", archived.to_string()),
+                    ("include_closed", "true".to_string()),
+                    ("subtasks", "true".to_string()),
+                    ("include_markdown_description", "true".to_string()),
+                    ("date_updated_gt", since.to_string()),
+                    ("page", page.to_string()),
+                ];
+                let body = self
+                    .client
+                    .get(&format!("/v2/team/{team}/task"), &query)
+                    .await?;
+                let tasks = array(&body, "tasks");
+                tracing::info!(archived, page, tasks = tasks.len(), "latest task page");
+                for task in &tasks {
+                    let list = parse::id(task.get("list").and_then(|list| list.get("id")));
+                    let Some(list) = list else { continue };
+                    if !self.ensure_list(&list).await? {
+                        continue;
+                    }
+                    let container = self
+                        .lists
+                        .iter()
+                        .find(|(known, _)| *known == list)
+                        .map(|(_, container)| container.clone());
+                    if let Some(container) = container {
+                        self.task(task, &container, archived).await?;
+                    }
+                }
+                let last = body.get("last_page").and_then(Value::as_bool);
+                if last.unwrap_or(tasks.is_empty()) {
+                    break;
+                }
+                page += 1;
+            }
+        }
+        self.link_tasks().await
+    }
+
+    /// Incremental: the field definitions of a list stored in this run, and where they apply.
+    async fn list_fields(&self, list_id: &str) -> anyhow::Result<()> {
+        let url = format!("/v2/list/{list_id}/field");
+        let Some(body) = self.optional(&url, &[]).await? else {
+            return Ok(());
+        };
+        for field in array(&body, "fields") {
+            if self.field_def(&field, None, false).await?.is_some()
+                && let Some(id) = parse::id(field.get("id"))
+            {
+                self.store.add_field_location(&id, list_id).await?;
+            }
+        }
         Ok(())
+    }
+
+    /// Whether Block holds the task (this run's tasks, or earlier ones in incremental mode).
+    async fn task_known(&self, clickup_id: &str) -> anyhow::Result<bool> {
+        Ok(self.seen_tasks.contains(clickup_id)
+            || (self.incremental && self.store.item_exists(clickup_id).await?))
     }
 
     async fn task(
@@ -473,6 +635,14 @@ impl Importer<'_> {
         };
         if !self.seen_tasks.insert(clickup_id.clone()) {
             return Ok(());
+        }
+        if self.incremental {
+            let updated = parse::timestamp(task.get("date_updated"));
+            match self.store.task_gate(&clickup_id, updated).await? {
+                Gate::Skip => return Ok(()),
+                Gate::Insert => self.new_tasks.push(clickup_id.clone()),
+                Gate::Update => self.tasks_updated += 1,
+            }
         }
         self.store.raw("task", &clickup_id, task).await?;
         let status = task.get("status");
@@ -934,7 +1104,7 @@ impl Importer<'_> {
     ) -> anyhow::Result<()> {
         let mut recovered = 0;
         for (task_id, (_, entries)) in &orphans {
-            if !self.seen_tasks.contains(task_id) {
+            if !self.task_known(task_id).await? {
                 let query = [("include_markdown_description", "true".to_string())];
                 let Some(task) = self
                     .optional(&format!("/v2/task/{task_id}"), &query)
@@ -959,10 +1129,7 @@ impl Importer<'_> {
                 self.store.link_entry_task(entry, task_id).await?;
             }
         }
-        for (child, parent) in std::mem::take(&mut self.task_parents) {
-            self.store.link_item_parent(&child, &parent).await?;
-        }
-        self.item_links().await?;
+        self.link_tasks().await?;
         tracing::info!(
             orphan_tasks = orphans.len(),
             recovered,
@@ -973,7 +1140,7 @@ impl Importer<'_> {
 
     /// Stores an entry; returns the task id and name when that task is not imported (yet).
     async fn time_entry(
-        &self,
+        &mut self,
         entry: &Value,
         clickup_id: &str,
     ) -> anyhow::Result<Option<(String, Option<String>)>> {
@@ -981,7 +1148,6 @@ impl Importer<'_> {
             tracing::warn!(clickup_id, "time entry without start, skipped");
             return Ok(None);
         };
-        self.store.raw("time_entry", clickup_id, entry).await?;
         let duration = parse::int(entry.get("duration"));
         let running = duration.is_some_and(|millis| millis < 0);
         let (end_at, duration_ms) = if running {
@@ -991,6 +1157,19 @@ impl Importer<'_> {
             let duration = duration.or(end.map(|end| end - start_at));
             (end.or(duration.map(|millis| start_at + millis)), duration)
         };
+        if self.incremental {
+            let changed = parse::timestamp(entry.get("at"));
+            match self
+                .store
+                .entry_gate(clickup_id, changed, end_at.is_none())
+                .await?
+            {
+                Gate::Skip => return Ok(None),
+                Gate::Insert => self.entries_added += 1,
+                Gate::Update => self.entries_updated += 1,
+            }
+        }
+        self.store.raw("time_entry", clickup_id, entry).await?;
         let task = match entry.get("task") {
             Some(Value::Object(object)) => parse::id(object.get("id")),
             other => parse::id(other).filter(|id| id != "0"),
@@ -1022,7 +1201,7 @@ impl Importer<'_> {
         let tag_ids = self.tag_ids(entry).await?;
         self.store.replace_entry_tags(&entry_id, &tag_ids).await?;
         let orphan = match &task {
-            Some(task) if !self.seen_tasks.contains(task) => {
+            Some(task) if !self.task_known(task).await? => {
                 Some((task.clone(), task_name.map(str::to_string)))
             }
             _ => None,

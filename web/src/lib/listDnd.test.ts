@@ -145,7 +145,7 @@ describe('status of a dropped-into group', () => {
 
 describe('pointer drag gestures', () => {
   it('starts a mouse drag after a small move and gives up a touch press that moves', () => {
-    expect(gestureOnMove('mouse', 2)).toBe('wait')
+    expect(gestureOnMove('mouse', 5)).toBe('wait')
     expect(gestureOnMove('mouse', 6)).toBe('start')
     expect(gestureOnMove('touch', 4)).toBe('wait')
     expect(gestureOnMove('touch', 12)).toBe('abort')

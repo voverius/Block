@@ -1,6 +1,19 @@
 import { useState } from 'react'
-import { budget } from '../data/budget'
+import { budget, seriesOps, type Undo } from '../data/budget'
 import { BUILD_CATEGORY, buildOptions, monthLabel, parseMoney, yearOf } from '../lib/budget'
+import { db } from '../data/db'
+import {
+  isVirtual,
+  parseSeries,
+  planConvert,
+  addMonths,
+  priceFor,
+  statusPatch,
+  type Series,
+  type SplitPlan,
+} from '../lib/budgetSeries'
+import { formatMoneyExact } from '../lib/format'
+import { dayText, type DateFormat } from '../lib/settings'
 import type { LabourMonth } from '../lib/budget'
 import type { Build, Expense, ExpenseRepeat, ExpenseStatus } from '../lib/types'
 import { DateInput, Dialog, Field, Select } from './controls'
@@ -14,7 +27,7 @@ const CATEGORY = [
   { value: 'Hardware', label: 'Hardware' },
 ]
 const REPEAT = [
-  { value: 'none', label: 'None' },
+  { value: 'none', label: "Doesn't repeat" },
   { value: 'monthly', label: 'Monthly' },
   { value: 'yearly', label: 'Yearly' },
 ] as const satisfies { value: ExpenseRepeat; label: string }[]
@@ -120,13 +133,16 @@ function TextField({
 export function ExpenseDialog({
   expense,
   preset,
+  presetBuild,
   date: initialDate,
   builds,
   onClose,
 }: {
   expense: Expense | null
-  /** The category of a group's "+ Add expense". */
+  /** The category to preselect: the last one used. */
   preset?: string
+  /** Add part: the build the new expense goes in (Hardware is set with it). */
+  presetBuild?: string
   date: string
   builds: Build[]
   onClose: () => void
@@ -136,9 +152,9 @@ export function ExpenseDialog({
     amount: expense ? amountText(expense.amount) : '',
     date: expense?.date ?? initialDate,
     status: expense?.status ?? 'paid',
-    category: expense?.category ?? preset ?? 'Software',
+    category: expense?.category ?? (presetBuild ? BUILD_CATEGORY : (preset ?? 'Software')),
     repeat: expense?.repeat ?? 'none',
-    build: expense?.build_id ?? NO_BUILD,
+    build: expense?.build_id ?? presetBuild ?? NO_BUILD,
     notes: expense?.notes ?? '',
   }
   const [f, setF] = useState(start)
@@ -167,14 +183,27 @@ export function ExpenseDialog({
       build_id: hardware && f.build !== NO_BUILD ? f.build : null,
       notes: f.notes.trim() || null,
     }
-    if (expense) await budget.edit(expense.id, body)
-    else await budget.add(body)
+    const monthly = body.repeat === 'monthly'
+    if (!expense && monthly) {
+      // a new monthly expense is a subscription: this payment plus the months after it
+      await seriesOps.create(body)
+    } else if (expense) {
+      await budget.edit(expense.id, body)
+      if (monthly && !expense.series_id && expense.repeat !== 'monthly') {
+        const plan = planConvert(
+          [{ ...expense, ...body }],
+          parseSeries(await db.budget_settings.toArray()),
+        )
+        if ('error' in plan) throw new Error(plan.error)
+        await seriesOps.convert(plan)
+      }
+    } else await budget.add(body)
   }, onClose)
 
   return (
     <>
       <Dialog
-        title={expense ? 'Edit expense' : 'Add expense'}
+        title={expense ? 'Edit expense' : presetBuild ? 'Add part' : 'Add expense'}
         onClose={onClose}
         dirty={dirty}
         error={error}
@@ -344,6 +373,321 @@ export function AdjustDialog({ m, onClose }: { m: LabourMonth; onClose: () => vo
         />
         <TextField label="Note" value={f.note} onChange={(v) => setF({ ...f, note: v })} />
       </div>
+    </Dialog>
+  )
+}
+
+// --- monthly subscription (migration 0015) -----------------------------------------------------
+
+const PAY_STATUS = [
+  { value: 'paid', label: 'Paid' },
+  { value: 'planned', label: 'Planned' },
+  { value: 'skipped', label: 'Skipped' },
+] as const
+
+const monthName = (period: string) => `${monthLabel(period.slice(0, 7))} ${period.slice(0, 4)}`
+
+/**
+ * The focused payment sheet of a monthly subscription: edit one month (price, due date, status,
+ * paid date, notes), add a missing month, or add a one-off extra charge. The default price of
+ * the subscription never changes here.
+ */
+export function PaymentDialog({
+  series,
+  payment,
+  mode,
+  year,
+  free,
+  today,
+  onDone,
+  onClose,
+}: {
+  series: Series
+  payment: Expense | null
+  mode: 'edit' | 'add' | 'extra'
+  year: number
+  /** Months of `year` (YYYY-MM) that have no payment: what "Add payment" may pick. */
+  free: string[]
+  today: string
+  onDone: (label: string, undo: Undo | null) => void
+  onClose: () => void
+}) {
+  const state = payment?.state === 'skipped' ? 'skipped' : (payment?.status ?? 'planned')
+  const period = payment?.period ?? free[0] ?? `${year}-01`
+  const start = {
+    period,
+    amount: amountText(payment?.amount ?? priceFor(series, period)),
+    date: payment?.date ?? (mode === 'extra' ? today : ''),
+    status: state as 'paid' | 'planned' | 'skipped',
+    paid: payment?.paid_on ?? '',
+    notes: payment?.notes ?? '',
+  }
+  const [f, setF] = useState(start)
+  const set = <K extends keyof typeof start>(k: K, v: (typeof start)[K]) =>
+    setF((cur) => ({ ...cur, [k]: v }))
+  const cents = parseMoney(f.amount)
+  const amountBad = f.amount.trim() !== '' && cents === null
+  const due = f.date || `${f.period}-${series.anchor.slice(8, 10)}`
+  const dueError =
+    mode === 'edit' && f.date && f.date.slice(0, 7) !== f.period
+      ? `Keep the due date inside ${monthName(f.period)}`
+      : null
+  const valid = cents !== null && !dueError && (mode !== 'add' || free.length > 0)
+  const dirty = (Object.keys(start) as (keyof typeof start)[]).some((k) => f[k] !== start[k])
+  const title =
+    mode === 'extra'
+      ? `Extra charge · ${series.name}`
+      : mode === 'add'
+        ? `Add payment · ${series.name}`
+        : `${monthName(f.period)} · ${series.name}`
+  const { pending, error, save } = useSave(async () => {
+    if (cents === null) return
+    const notes = f.notes.trim() || null
+    if (mode === 'edit' && payment) {
+      // One write: skip state, status, paid date and amount together, so one Undo restores all.
+      const undo = await seriesOps.edit(series, payment, {
+        amount: cents,
+        date: due,
+        notes,
+        ...statusPatch(f.status, f.paid),
+      })
+      onDone(`Edited ${monthName(f.period)}`, undo)
+      return
+    }
+    const row = await seriesOps.add(series, {
+      period: mode === 'extra' ? due.slice(0, 7) : f.period,
+      amount: cents,
+      date: mode === 'extra' ? due : undefined,
+      notes,
+      extra: mode === 'extra',
+    })
+    if (mode === 'add' && f.status !== 'planned') {
+      await seriesOps.edit(series, row, statusPatch(f.status, f.paid))
+    }
+    onDone(mode === 'extra' ? 'Extra charge added' : `Added ${monthName(f.period)}`, async () => {
+      await seriesOps.remove(series, row)
+    })
+  }, onClose)
+  return (
+    <Dialog
+      title={title}
+      onClose={onClose}
+      dirty={dirty}
+      error={error}
+      onRetry={() => void save()}
+      primary={{
+        label: mode === 'edit' ? 'Save' : 'Add',
+        onSubmit: () => void save(),
+        pending,
+        disabled: !valid,
+      }}
+      className="bd-dialog"
+    >
+      <div className="bd-form">
+        {mode === 'add' && (
+          <Select
+            label="Month"
+            value={f.period}
+            options={free.map((p) => ({ value: p, label: monthName(p) }))}
+            onChange={(v) => set('period', v)}
+          />
+        )}
+        <MoneyInput
+          label="Amount"
+          value={f.amount}
+          invalid={amountBad}
+          onChange={(v) => set('amount', v)}
+        />
+        {mode !== 'add' && (
+          <DateInput
+            label={mode === 'extra' ? 'Date' : 'Due date'}
+            value={f.date || null}
+            error={dueError}
+            onChange={(d) => d && set('date', d)}
+          />
+        )}
+        {mode !== 'extra' && (
+          <Select
+            label="Status"
+            value={f.status}
+            options={[...PAY_STATUS]}
+            onChange={(v) => {
+              set('status', v)
+              if (v === 'paid' && !f.paid) set('paid', today)
+            }}
+          />
+        )}
+        {mode !== 'extra' && f.status === 'paid' && (
+          <DateInput
+            label="Paid date"
+            value={f.paid || null}
+            optional
+            onChange={(d) => set('paid', d ?? '')}
+          />
+        )}
+        {mode !== 'extra' && f.status === 'skipped' && (
+          <p className="bd-hint bd-wide">
+            Skipped counts €0. The price stays here so you can restore it.
+          </p>
+        )}
+        <TextField label="Notes" value={f.notes} multiline onChange={(v) => set('notes', v)} />
+        {payment && isVirtual(payment) && mode === 'edit' && (
+          <p className="bd-hint bd-wide">This month was projected; saving records it.</p>
+        )}
+      </div>
+    </Dialog>
+  )
+}
+
+/** Edit subscription: a new monthly price from a chosen month on; earlier months keep theirs. */
+export function SubscriptionDialog({
+  series,
+  fromPeriod,
+  onDone,
+  onClose,
+}: {
+  series: Series
+  /** The month the new price starts in by default: the current month. */
+  fromPeriod: string
+  onDone: (label: string, undo: Undo) => void
+  onClose: () => void
+}) {
+  const [from, setFrom] = useState(fromPeriod)
+  const [amount, setAmount] = useState(amountText(priceFor(series, fromPeriod)))
+  const cents = parseMoney(amount)
+  const bad = amount.trim() !== '' && cents === null
+  const months = Array.from({ length: 13 }, (_, i) => addMonths(fromPeriod, i))
+  const earlier = priceFor(series, addMonths(from, -1))
+  const { pending, error, save } = useSave(async () => {
+    if (cents === null) return
+    const undo = await seriesOps.setDefault(series, cents, from)
+    onDone(`Changed price of ${series.name}`, undo)
+  }, onClose)
+  return (
+    <Dialog
+      title={`Edit ${series.name}`}
+      onClose={onClose}
+      dirty={amount !== amountText(priceFor(series, fromPeriod)) || from !== fromPeriod}
+      error={error}
+      onRetry={() => void save()}
+      primary={{
+        label: 'Save',
+        onSubmit: () => void save(),
+        pending,
+        disabled: cents === null || cents === priceFor(series, from),
+      }}
+      className="bd-dialog"
+    >
+      <div className="bd-form">
+        <MoneyInput label="Monthly price" value={amount} invalid={bad} onChange={setAmount} />
+        <Select
+          label="New price applies from"
+          value={from}
+          options={months.map((p) => ({
+            value: p,
+            label: p === fromPeriod ? `${monthName(p)} (this month)` : monthName(p),
+          }))}
+          onChange={setFrom}
+        />
+        <p className="bd-hint bd-wide">
+          {cents === null
+            ? 'Type the new monthly price.'
+            : `${formatMoneyExact(cents, series.currency)} from ${monthName(from)} on. Earlier months, paid or planned, stay at ${formatMoneyExact(earlier, series.currency)}. Payments you edited by hand stay as they are.`}
+        </p>
+      </div>
+    </Dialog>
+  )
+}
+
+/**
+ * "Split into monthly payments…": the preview of replacing an annual total by monthly payments.
+ * Nothing is written until Confirm; the due day can be changed here, per month later.
+ */
+export function SplitDialog({
+  plan,
+  day,
+  format,
+  onDay,
+  onConfirm,
+  onClose,
+}: {
+  plan: SplitPlan
+  day: number
+  format: DateFormat
+  onDay: (d: number) => void
+  onConfirm: () => Promise<void>
+  onClose: () => void
+}) {
+  const { pending, error, save } = useSave(onConfirm, onClose)
+  const sum = plan.rows.reduce((s, r) => s + r.amount, 0)
+  const paid = plan.rows.filter((r) => r.status === 'paid').length
+  return (
+    <Dialog
+      title={`Split ${plan.aggregate.name} ${yearOf(plan.aggregate.date)} into monthly payments`}
+      onClose={onClose}
+      error={error}
+      onRetry={() => void save()}
+      primary={{
+        label: `Split into ${plan.rows.length} payments`,
+        onSubmit: () => void save(),
+        pending,
+        disabled: sum !== plan.total,
+      }}
+      className="bd-dialog bd-split"
+    >
+      <p className="bd-hint">
+        The annual total of {formatMoneyExact(plan.total)} becomes {plan.rows.length} monthly
+        payments, so the year still adds up to {formatMoneyExact(sum)}. The annual row is kept as
+        evidence and no longer counted. Paid months are marked reconstructed from the annual total;
+        their paid dates stay empty.
+      </p>
+      <div className="bd-form">
+        <Field label="Due day of every month (1 to 28)">
+          {({ id }) => (
+            <input
+              id={id}
+              className="ui-input bd-num"
+              inputMode="numeric"
+              value={day}
+              onChange={(e) => {
+                const n = Number(e.target.value.replace(/\D/g, ''))
+                onDay(Math.min(28, Math.max(1, n || 1)))
+              }}
+            />
+          )}
+        </Field>
+      </div>
+      <table className="bd-table bd-preview">
+        <thead>
+          <tr>
+            <th scope="col">Month</th>
+            <th scope="col">Due</th>
+            <th scope="col" className="r">
+              Amount
+            </th>
+            <th scope="col">Status</th>
+          </tr>
+        </thead>
+        <tbody>
+          {plan.rows.map((r) => (
+            <tr key={r.id}>
+              <td>{monthLabel(r.period.slice(0, 7))}</td>
+              <td className="bd-num">{dayText(r.date, format)}</td>
+              <td className="r bd-num">{formatMoneyExact(r.amount)}</td>
+              <td>{r.status === 'paid' ? 'Paid' : 'Planned'}</td>
+            </tr>
+          ))}
+        </tbody>
+        <tfoot>
+          <tr>
+            <td colSpan={2}>
+              Total · {paid} paid, {plan.rows.length - paid} planned
+            </td>
+            <td className="r bd-num">{formatMoneyExact(sum)}</td>
+            <td />
+          </tr>
+        </tfoot>
+      </table>
     </Dialog>
   )
 }

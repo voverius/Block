@@ -1,11 +1,12 @@
-import { addDays, dayStart, itemSpan } from './calendar'
+import { addDays, dateHasClock, dayStart, itemSpan, type Span } from './calendar'
 import { wall } from './zone'
 import { formatDuration } from './format'
 import { containerPath, liveContainerIds, archivedIds } from './tree'
-import { DEFAULT_RULE, futureOccurrences, occurrenceId, type RecurrenceRule } from './recurrence'
+import { futureOccurrences, normalizeRule, type RecurrenceRule } from './recurrence'
 import { entryTrackedMs, overlapMs } from './report'
 import { isClosed } from './status'
 import { isSeriesMember } from './recurrenceInfer'
+import { clockText, type Settings } from './settings'
 import type { Container, Item, Recurrence, TimeEntry } from './types'
 
 /** A not yet created occurrence of a recurring task (see `tracking.ghosts`). */
@@ -16,6 +17,9 @@ export interface GhostLike {
   start_at: number | null
   due_at: number | null
   name: string
+  start_has_time?: Item['start_has_time']
+  due_has_time?: Item['due_has_time']
+  clickup_id?: Item['clickup_id']
 }
 
 export interface HomeData {
@@ -77,10 +81,15 @@ export function openItems(items: Item[], scope: Scope): Item[] {
   )
 }
 
+/** A task's dates with what says whether each has a clock time (see `dateHasClock`). */
+type Dated = Pick<Item, 'start_at' | 'due_at' | 'start_has_time' | 'due_has_time' | 'clickup_id'>
+
 /** The last local day a task is due on (an all day span ends at the next midnight). */
-export function dueDay(i: Pick<Item, 'start_at' | 'due_at'>): number | null {
+export function dueDay(i: Dated): number | null {
   const span = itemSpan(i)
-  return span ? dayStart(span.end - 1) : null
+  if (!span) return null
+  // A marker's end is its own moment; a span's end is exclusive (the next midnight).
+  return dayStart(span.point ? span.start : span.end - 1)
 }
 
 export interface Due {
@@ -88,32 +97,87 @@ export interface Due {
   today: Item[]
 }
 
-/** Open tasks due before today (oldest first) and due today. */
-export function overdueAndToday(items: Item[], scope: Scope, now: number): Due {
-  const today = dayStart(now)
-  const out: Due = { overdue: [], today: [] }
-  for (const i of openItems(items, scope)) {
-    if (i.due_at === null) continue
-    const d = dueDay(i)
-    if (d === null) continue
-    if (d < today) out.overdue.push(i)
-    else if (d === today) out.today.push(i)
-  }
-  const byDue = (a: Item, b: Item) => a.due_at! - b.due_at! || a.name.localeCompare(b.name)
-  out.overdue.sort(byDue)
-  out.today.sort(byDue)
+/**
+ * The moment a task turns late: its due time when it has one, else the next local midnight
+ * after its last day. Null without a due date (a start date alone never makes a task late).
+ */
+export function deadlineOf(i: Dated): number | null {
+  if (i.due_at === null) return null
+  if (dateHasClock(i, 'due')) return i.due_at
+  const span = itemSpan(i)
+  return span ? span.end : null
+}
+
+/** Ids of the tasks that belong to a live series (see `isSeriesMember`); stopped ones do not. */
+export function recurringIds(
+  items: readonly Pick<Item, 'id' | 'start_at' | 'due_at'>[],
+  recurrences: readonly Recurrence[],
+): Set<string> {
+  const live = recurrences.filter(
+    (r) => r.deleted_at === null && !(r.rule as { dismissed?: boolean } | null)?.dismissed,
+  )
+  const out = new Set<string>()
+  for (const i of items) if (live.some((r) => isSeriesMember(r, i))) out.add(i.id)
   return out
 }
 
+/**
+ * Open tasks that are late (most recently missed first) and open tasks due today that are not
+ * late yet (timed ones first, by time). A recurring task whose due day is before today is a
+ * past occurrence, not an obligation: it is left out. Nothing is listed twice.
+ */
+export function overdueAndToday(
+  items: Item[],
+  scope: Scope,
+  now: number,
+  recurring: ReadonlySet<string> = new Set(),
+): Due {
+  const today = dayStart(now)
+  const out: Due = { overdue: [], today: [] }
+  for (const i of openItems(items, scope)) {
+    const late = deadlineOf(i)
+    const d = dueDay(i)
+    if (late === null || d === null) continue
+    if (late <= now) {
+      if (d < today && recurring.has(i.id)) continue
+      out.overdue.push(i)
+    } else if (d === today) out.today.push(i)
+  }
+  const name = (a: Item, b: Item) => a.name.localeCompare(b.name)
+  out.overdue.sort((a, b) => deadlineOf(b)! - deadlineOf(a)! || name(a, b))
+  const rank = (i: Item) => (dateHasClock(i, 'due') ? i.due_at! : Infinity)
+  out.today.sort((a, b) => (rank(a) === rank(b) ? name(a, b) : rank(a) < rank(b) ? -1 : 1))
+  return out
+}
+
+/**
+ * How late an open task is: `Overdue · 7:15` for a time earlier today, `2 days overdue` from
+ * an earlier day; null when it is not late.
+ */
+export function lateText(i: Dated, now: number, fmt: Settings['timeFormat']): string | null {
+  const late = deadlineOf(i)
+  if (late === null || late > now) return null
+  const days = daysOverdue(i, now)
+  if (days > 0) return `${days} ${days === 1 ? 'day' : 'days'} overdue`
+  return i.due_at !== null && dateHasClock(i, 'due')
+    ? `Overdue · ${clockText(i.due_at, fmt)}`
+    : 'Overdue'
+}
+
+/** Amber date: an open task whose due date or time has passed. Lists and Home share it. */
+export function isPastDue(i: Pick<Item, 'due_at' | 'status'>, now: number): boolean {
+  return i.due_at !== null && i.due_at < now && !isClosed(i.status)
+}
+
 /** Whole days between an item's due day and today; 0 when it is not late. */
-export function daysOverdue(i: Pick<Item, 'start_at' | 'due_at'>, now: number): number {
+export function daysOverdue(i: Dated, now: number): number {
   const d = dueDay(i)
   return d === null ? 0 : Math.max(0, Math.round((dayStart(now) - d) / 86_400_000))
 }
 
 /** Dates after moving an overdue task so that it ends today; length and time of day are kept. */
 export function dateToToday(
-  i: Pick<Item, 'start_at' | 'due_at'>,
+  i: Dated,
   now: number,
 ): { start_at: number | null; due_at: number | null } | null {
   const d = dueDay(i)
@@ -136,11 +200,21 @@ export interface Block {
   closed: boolean
   /** The task's status; null for a ghost occurrence. */
   status: Item['status'] | null
+  /** The task's ClickUp status name, for the exact status colour. */
+  sourceStatus?: string | null
   /** Tracked on the task itself during the day asked for (blocks only). */
   trackedMs: number
+  /** A single timed date: a marker at `start` (= `end`), as the Calendar draws it. */
+  point?: 'start' | 'due'
 }
 
-const timed = (i: Pick<Item, 'start_at' | 'due_at'>) => {
+/** A timed span touches the day; a marker when its moment is inside it. */
+const onDay = (s: Span, day: number, to: number) =>
+  s.point ? s.start >= day && s.start < to : overlapMs(s.start, s.end, day, to) > 0
+
+const timed = (
+  i: Pick<Item, 'start_at' | 'due_at' | 'start_has_time' | 'due_has_time' | 'clickup_id'>,
+) => {
   const s = itemSpan(i)
   return s && !s.allDay ? s : null
 }
@@ -162,10 +236,10 @@ export function blocksOn(
       : data.entries.reduce((a, e) => (e.item_id === id ? a + entryTrackedMs(e, range, now) : a), 0)
   const out: Block[] = []
   for (const i of data.items) {
-    if (i.deleted_at !== null || i.archived || i.status === 'cancelled') continue
+    if (i.deleted_at !== null || i.archived) continue
     if (!scope.keeps(i.container_id)) continue
     const s = timed(i)
-    if (!s || overlapMs(s.start, s.end, day, to) === 0) continue
+    if (!s || !onDay(s, day, to)) continue
     out.push({
       key: i.id,
       itemId: i.id,
@@ -176,14 +250,16 @@ export function blocksOn(
       end: s.end,
       closed: isClosed(i.status),
       status: i.status,
+      sourceStatus: i.source_status,
       trackedMs: trackedOn(i.id),
+      ...(s.point ? { point: s.point } : {}),
     })
   }
   for (const g of ghosts) {
     const head = heads.get(g.headId)
     const s = timed(g)
     if (!head || !s || !scope.keeps(head.container_id)) continue
-    if (overlapMs(s.start, s.end, day, to) === 0) continue
+    if (!onDay(s, day, to)) continue
     out.push({
       key: g.key,
       itemId: null,
@@ -195,6 +271,7 @@ export function blocksOn(
       closed: false,
       status: null,
       trackedMs: 0,
+      ...(s.point ? { point: s.point } : {}),
     })
   }
   return out.sort((a, b) => a.start - b.start || a.end - b.end || a.name.localeCompare(b.name))
@@ -204,33 +281,14 @@ export function blocksOn(
 export const nextBlock = (blocks: Block[], now: number): Block | undefined =>
   blocks.find((b) => !b.closed && b.start > now)
 
-export interface DaySummary {
-  plannedMs: number
-  trackedMs: number
-}
+export type NowState = { kind: 'now' | 'next'; block: Block } | { kind: 'none'; block: null }
 
-/** Planned (task blocks clipped to the day, no ghosts) and tracked (all entries in scope). */
-export function daySummary(
-  data: Pick<HomeData, 'items' | 'entries'>,
-  blocks: Block[],
-  scope: Scope,
-  day: number,
-  now: number,
-): DaySummary {
-  const range = { from: day, to: addDays(day, 1) }
-  const plannedMs = blocks.reduce(
-    (a, b) => (b.ghost ? a : a + overlapMs(b.start, b.end, range.from, range.to)),
-    0,
-  )
-  const place = new Map(data.items.map((i) => [i.id, i.container_id]))
-  let trackedMs = 0
-  for (const e of data.entries) {
-    const c = e.item_id === null ? undefined : place.get(e.item_id)
-    // Entries without a task only count when no space is picked.
-    if (e.item_id === null ? scope.space !== null : c === undefined || !scope.keeps(c)) continue
-    trackedMs += entryTrackedMs(e, range, now)
-  }
-  return { plannedMs, trackedMs }
+/** What the Now card shows: the open block running now, else the next one, else nothing. */
+export function nowState(blocks: Block[], now: number): NowState {
+  const run = blocks.find((b) => !b.closed && b.start <= now && now < b.end)
+  if (run) return { kind: 'now', block: run }
+  const next = nextBlock(blocks, now)
+  return next ? { kind: 'next', block: next } : { kind: 'none', block: null }
 }
 
 export interface WeekRow {
@@ -292,12 +350,11 @@ export interface Routine {
   total: number
 }
 
-const readRule = (r: Recurrence): RecurrenceRule => ({ ...DEFAULT_RULE, ...(r.rule as object) })
+const readRule = (r: Recurrence): RecurrenceRule => normalizeRule(r.rule)
 
 /**
- * Recurring series with their occurrences this week (from the week start setting). An occurrence counts as
- * done when its task is complete, or when the series moved on past it (a reopened task keeps no
- * history, so a skipped occurrence reads as done too).
+ * Recurring series with their occurrences this week (from the week start setting). Done counts the
+ * series' completed tasks of the week, nothing else: a day the series moved past is not done.
  */
 export function routines(
   data: HomeData,
@@ -314,16 +371,15 @@ export function routines(
     if (readRule(r).dismissed) continue
     if (!scope.keeps(head.container_id)) continue
     const rule = readRule(r)
-    const headAt = head.start_at ?? head.due_at
-    let done = 0
-    let total = 0
+    let done: number
+    let total: number
     // Completed tasks of the series: its head, linked tasks and created occurrences, never a
     // task that only shares the name.
     const same = data.items.filter(
       (i) =>
         i.deleted_at === null && !i.archived && i.status === 'complete' && isSeriesMember(r, i),
     )
-    if (rule.trigger === 'complete') {
+    if (rule.unit === 'days_after') {
       // After completion rules have no calendar: this week's completions and the open task.
       const d = dueDay(head)
       const inWeek = d !== null && d >= week.from && d < week.to
@@ -333,24 +389,22 @@ export function routines(
       done = closed.length
       total = (inWeek && !isClosed(head.status) ? 1 : 0) + done
     } else {
-      const doneDays = new Set(
-        same.map((i) => i.start_at ?? i.due_at).map((t) => (t === null ? -1 : dayStart(t))),
-      )
-      const times = futureOccurrences({
+      // Only real completions count: a task finished late counts once, a day the series moved
+      // past without anyone finishing it counts for nothing.
+      const finished = same.filter((i) => {
+        const t = i.done_at ?? i.start_at ?? i.due_at
+        return t !== null && t >= week.from && t < week.to
+      })
+      const scheduled = futureOccurrences({
         rule,
         anchorAt: r.anchor_at,
         headAt: r.anchor_at - 1,
         generated: 0,
         from: week.from,
         to: week.to - 1,
-      })
-      for (const t of times) {
-        total += 1
-        const own = byId.get(occurrenceId(r.id, t))
-        if (own?.status === 'complete' || doneDays.has(dayStart(t))) done += 1
-        else if (own) continue
-        else if (headAt !== null && dayStart(t) < dayStart(headAt)) done += 1
-      }
+      }).length
+      total = Math.max(scheduled, finished.length)
+      done = finished.length
     }
     if (total > 0) {
       out.push({
@@ -375,112 +429,6 @@ const MIN_MS = 60_000
 export interface TimelineWindow {
   fromMin: number
   toMin: number
-}
-
-/**
- * Minutes on the wall clock of `day` in the Settings zone (0 to 1440), not minutes elapsed since
- * midnight: on a daylight saving day those differ by an hour, and labels, blocks and the now line
- * all read the wall clock. Before the day gives 0, after it 1440.
- */
-function minutesIn(ms: number, day: number): number {
-  if (ms <= day) return 0
-  if (ms >= addDays(day, 1)) return 1440
-  const w = wall(ms)
-  return w.h * 60 + w.min + w.s / 60 + w.ms / MIN_MS
-}
-
-/** Offset in pixels of a moment on the whole-day grid; null when it is not on the day. */
-export function timeTop(ms: number, day: number, pxPerHour: number): number | null {
-  if (ms < day || ms >= addDays(day, 1)) return null
-  return (minutesIn(ms, day) / 60) * pxPerHour
-}
-
-export interface Placed<T> {
-  block: T
-  top: number
-  height: number
-  /** Column inside a group of overlapping blocks, and how many columns the group has. */
-  col: number
-  cols: number
-}
-
-/**
- * Blocks positioned by their times on the whole-day grid; overlapping blocks share the width. A
- * block shorter than the minimum height counts as lasting that long, so it never hides under
- * the next one.
- */
-export function placeBlocks<T extends Pick<Block, 'start' | 'end'>>(
-  blocks: T[],
-  day: number,
-  pxPerHour: number,
-): Placed<T>[] {
-  const minMs = (MIN_BLOCK_PX / pxPerHour) * 3_600_000
-  const sorted = [...blocks].sort((a, b) => a.start - b.start || a.end - b.end)
-  const out: Placed<T>[] = []
-  let group: Placed<T>[] = []
-  let groupEnd = -Infinity
-  const ends: number[] = []
-  const flush = () => {
-    for (const p of group) p.cols = ends.length
-    out.push(...group)
-    group = []
-    ends.length = 0
-  }
-  for (const b of sorted) {
-    const top = (minutesIn(b.start, day) / 60) * pxPerHour
-    const bottom = (minutesIn(b.end, day) / 60) * pxPerHour
-    const end = Math.max(b.end, b.start + minMs)
-    if (b.start >= groupEnd) flush()
-    let col = ends.findIndex((e) => e <= b.start)
-    if (col < 0) col = ends.length
-    ends[col] = end
-    groupEnd = Math.max(groupEnd, end)
-    group.push({ block: b, top, height: Math.max(MIN_BLOCK_PX, bottom - top), col, cols: 1 })
-  }
-  flush()
-  return out
-}
-
-/** The share (0 to 1) of a block's planned time that was tracked on it. */
-export function trackedShare(b: Pick<Block, 'start' | 'end' | 'trackedMs'>): number {
-  const planned = b.end - b.start
-  return planned > 0 ? Math.min(1, b.trackedMs / planned) : 0
-}
-
-type Work = { days: number[]; start: number; end: number }
-
-/** The parts of the day outside working time: all of it on a day off. */
-export function shadedRanges(work: Work, day: number): TimelineWindow[] {
-  if (!work.days.includes(wall(day).wd)) return [{ fromMin: 0, toMin: 1440 }]
-  const out: TimelineWindow[] = []
-  if (work.start > 0) out.push({ fromMin: 0, toMin: work.start })
-  if (work.end < 1440) out.push({ fromMin: work.end, toMin: 1440 })
-  return out
-}
-
-/**
- * The gutter labels: every hour, plus the working start and end (strong) on a working day. An
- * hour within half an hour of an off-the-hour boundary is dropped so labels never touch.
- */
-export function gutterLabels(work: Work, day: number): { min: number; strong: boolean }[] {
-  const bounds = work.days.includes(wall(day).wd) ? [work.start, work.end] : []
-  const out: { min: number; strong: boolean }[] = []
-  for (let h = 0; h < 24; h++) {
-    const min = h * 60
-    const near = bounds.some((b) => b !== min && Math.abs(b - min) <= 30)
-    if (!near) out.push({ min, strong: bounds.includes(min) })
-  }
-  for (const b of bounds) if (b % 60 !== 0 && b < 1440) out.push({ min: b, strong: true })
-  return out.sort((a, b) => a.min - b.min)
-}
-
-const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
-const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
-
-/** The page title: "Today · Sat 19 Dec" (day of the Settings zone). */
-export function todayTitle(now: number): string {
-  const w = wall(now)
-  return `Today · ${WEEKDAYS[w.wd]} ${w.d} ${MONTHS[w.m]}`
 }
 
 /** "in 40 min" below an hour, "in 1h 30m" above. */
@@ -520,42 +468,3 @@ const FAMILIES: Record<string, string> = {
 
 /** The past-colour family of a block fill (the `--block-past-*` tokens); grey otherwise. */
 export const pastFamily = (fill: string): string => FAMILIES[fill.toLowerCase()] ?? 'grey'
-
-/** A stretch of tracked time on the Today timeline, clipped to the day. */
-export interface TrackedSpan {
-  key: string
-  itemId: string | null
-  containerId: string | null
-  /** The task's name, or `No task`. */
-  name: string
-  start: number
-  end: number
-}
-
-/**
- * Today's tracked time as it happened (screens §3: tracked against the plan), the running timer
- * up to now; entries of tasks outside the space filter are left out.
- */
-export function trackedSpans(
-  entries: readonly TimeEntry[],
-  items: readonly Pick<Item, 'id' | 'container_id' | 'name'>[],
-  scope: Pick<Scope, 'keeps'>,
-  day: number,
-  now: number,
-): TrackedSpan[] {
-  const next = addDays(day, 1)
-  const byId = new Map(items.map((i) => [i.id, i]))
-  const out: TrackedSpan[] = []
-  for (const e of entries) {
-    if (e.deleted_at !== null) continue
-    const start = Math.max(e.start_at, day)
-    const end = Math.min(e.end_at ?? now, next)
-    if (end <= start) continue
-    const item = e.item_id ? byId.get(e.item_id) : undefined
-    const containerId = item?.container_id ?? null
-    if (containerId !== null && !scope.keeps(containerId)) continue
-    const name = item?.name ?? 'No task'
-    out.push({ key: e.id, itemId: e.item_id, containerId, name, start, end })
-  }
-  return out.sort((a, b) => a.start - b.start)
-}

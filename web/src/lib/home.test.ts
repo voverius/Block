@@ -6,25 +6,20 @@ import { describe, expect, it } from 'vitest'
 import {
   blocksOn,
   dateToToday,
-  daySummary,
+  isPastDue,
   dueDay,
   makeScope,
   nextBlock,
+  nowState,
   daysOverdue,
   overdueAndToday,
+  recurringIds,
+  lateText,
   routines,
   weekBySpace,
   type GhostLike,
   activeSpaces,
-  gutterLabels,
-  MIN_BLOCK_PX,
   pastFamily,
-  placeBlocks,
-  shadedRanges,
-  timeTop,
-  todayTitle,
-  trackedShare,
-  trackedSpans,
   untilText,
 } from './home'
 import { occurrenceId } from './recurrence'
@@ -133,8 +128,81 @@ describe('overdue and due today', () => {
   ]
   it('splits open tasks by due day, oldest first', () => {
     const r = overdueAndToday(items, scopeAll, NOW)
-    expect(r.overdue.map((i) => i.id)).toEqual(['older', 'old', 'allday'])
-    expect(r.today.map((i) => i.id)).toEqual(['todayDate', 'todayBlock'])
+    // Most recently missed first; today's timed tasks before its date-only ones.
+    expect(r.overdue.map((i) => i.id)).toEqual(['allday', 'old', 'older'])
+    expect(r.today.map((i) => i.id)).toEqual(['todayBlock', 'todayDate'])
+  })
+  it('turns a date-only task late at the next midnight and a timed one after its time', () => {
+    const d = [item('date', 'wl', { due_at: at(19) }), item('timed', 'wl', { due_at: at(19, 11) })]
+    const ids = (r: { overdue: Item[]; today: Item[] }) => [
+      r.overdue.map((i) => i.id),
+      r.today.map((i) => i.id),
+    ]
+    expect(ids(overdueAndToday(d, scopeAll, at(19, 10, 59)))).toEqual([[], ['timed', 'date']])
+    expect(ids(overdueAndToday(d, scopeAll, at(19, 11)))).toEqual([['timed'], ['date']])
+    expect(ids(overdueAndToday(d, scopeAll, at(19, 23, 59)))).toEqual([['timed'], ['date']])
+    expect(ids(overdueAndToday(d, scopeAll, at(20)))).toEqual([['date', 'timed'], []])
+  })
+  describe('a single date at 0:00 that has a time (a marker)', () => {
+    const midnight = (id: string, d: number) => item(id, 'wl', { due_at: at(d), due_has_time: 1 })
+    it('belongs to its own day, not the day before', () => {
+      expect(dueDay(midnight('m', 19))).toBe(at(19))
+      expect(dueDay(midnight('m', 20))).toBe(at(20))
+      expect(daysOverdue(midnight('m', 19), NOW)).toBe(0)
+    })
+    it('a recurring one due today 0:00 is late today, not a past occurrence', () => {
+      const r = overdueAndToday([midnight('gym', 19)], scopeAll, NOW, new Set(['gym']))
+      expect(r.overdue.map((i) => i.id)).toEqual(['gym'])
+      expect(lateText(midnight('gym', 19), NOW, '24h')).toBe('Overdue · 0:00')
+    })
+    it('one due tomorrow 0:00 is neither late nor due today', () => {
+      const r = overdueAndToday([midnight('t', 20)], scopeAll, NOW)
+      expect([...r.overdue, ...r.today]).toEqual([])
+      expect(dateToToday(midnight('t', 20), NOW)).toBeNull()
+    })
+    it('an imported date without a time (ClickUp keeps it at 4:00) is late after its day', () => {
+      const i = item('cu', 'wl', { due_at: at(19, 4), due_has_time: 0, clickup_id: 'x' })
+      expect(overdueAndToday([i], scopeAll, NOW).today.map((x) => x.id)).toEqual(['cu'])
+      expect(lateText(i, at(20, 1), '24h')).toBe('1 day overdue')
+    })
+  })
+  it('never lists a task for a start date alone', () => {
+    const r = overdueAndToday([item('s', 'wl', { start_at: at(10, 9) })], scopeAll, NOW)
+    expect([...r.overdue, ...r.today]).toEqual([])
+  })
+  it('drops recurring tasks due before today, but keeps today as it passes', () => {
+    const gym = (id: string, day: number) =>
+      item(id, 'wl', { start_at: at(day, 7), due_at: at(day, 7, 15) })
+    const items = [gym('g18', 18), gym('g19', 19), item('plain', 'wl', { due_at: at(18) })]
+    const rec = (itemId: string) => ({
+      ...stamp,
+      id: `s-${itemId}`,
+      item_id: itemId,
+      rule: {},
+      anchor_at: at(1),
+      generated: 0,
+    })
+    const series = [{ ...rec('g19'), rule: { members: ['g18'] } }]
+    const recurring = recurringIds(items, series)
+    expect([...recurring].sort()).toEqual(['g18', 'g19'])
+    const r = overdueAndToday(items, scopeAll, NOW, recurring)
+    expect(r.overdue.map((i) => i.id)).toEqual(['g19', 'plain'])
+    const next = overdueAndToday(items, scopeAll, at(20, 1), recurring)
+    expect(next.overdue.map((i) => i.id)).toEqual(['plain'])
+  })
+  it('does not treat a stopped series as recurring', () => {
+    const items = [item('g', 'wl', { due_at: at(18) })]
+    const row = { ...stamp, id: 's', item_id: 'g', rule: {}, anchor_at: at(1), generated: 0 }
+    expect(recurringIds(items, [row]).size).toBe(1)
+    expect(recurringIds(items, [{ ...row, rule: { dismissed: true } }]).size).toBe(0)
+    expect(recurringIds(items, [{ ...row, deleted_at: 5 }]).size).toBe(0)
+  })
+  it('words lateness as a time today and whole days before', () => {
+    const t = item('t', 'wl', { due_at: at(19, 7, 15) })
+    expect(lateText(t, NOW, '24h')).toBe('Overdue · 7:15')
+    expect(lateText(item('d', 'wl', { due_at: at(18) }), NOW, '24h')).toBe('1 day overdue')
+    expect(lateText(item('e', 'wl', { due_at: at(15) }), NOW, '24h')).toBe('4 days overdue')
+    expect(lateText(item('f', 'wl', { due_at: at(19, 15) }), NOW, '24h')).toBeNull()
   })
   it('keeps only the picked space', () => {
     const r = overdueAndToday(items, makeScope(containers, 's'), NOW)
@@ -180,12 +248,35 @@ describe('today blocks', () => {
     entry('e4', 'b2', at(19, 14), at(19, 14, 30)),
   ]
   const data = { items, entries }
+  it('carries the source status so the stripe colour follows the real status', () => {
+    const b = blocksOn(
+      {
+        items: [item('c', 'wl', { start_at: at(19, 9), due_at: at(19, 10), source_status: 'x' })],
+        entries: [],
+      },
+      [],
+      scopeAll,
+      at(19),
+      NOW,
+    )
+    expect(b[0]?.sourceStatus).toBe('x')
+  })
   it('lists timed blocks in time order with the time tracked on the task that day', () => {
     const b = blocksOn(data, [], scopeAll, at(19), NOW)
-    expect(b.map((x) => x.key)).toEqual(['done', 'b1', 'b2'])
+    expect(b.map((x) => x.key)).toEqual(['done', 'b1', 'cancelled', 'b2'])
     expect(b.find((x) => x.key === 'b1')?.trackedMs).toBe(45 * 60_000 + 10 * 60_000)
     expect(b.find((x) => x.key === 'b2')?.trackedMs).toBe(30 * 60_000)
     expect(b.find((x) => x.key === 'done')?.closed).toBe(true)
+  })
+  it('keeps a cancelled block on the timeline, out of Now and Next', () => {
+    const only = [
+      item('x', 'wl', { start_at: at(19, 12), due_at: at(19, 13), status: 'cancelled' }),
+    ]
+    const d = { items: only, entries: [entry('t', 'x', at(19, 12), at(19, 12, 20))] }
+    const b = blocksOn(d, [], scopeAll, at(19), NOW)
+    expect(b.map((x) => [x.key, x.status, x.closed])).toEqual([['x', 'cancelled', true]])
+    expect(nowState(b, at(19, 12, 30))).toEqual({ kind: 'none', block: null })
+    expect(nowState(b, NOW)).toEqual({ kind: 'none', block: null })
   })
   it('includes ghost occurrences and honours the space filter', () => {
     const ghost: GhostLike = {
@@ -201,39 +292,37 @@ describe('today blocks', () => {
     expect(blocksOn(data, [ghost], work, at(19), NOW).map((x) => x.key)).toEqual([
       'done',
       'b1',
+      'cancelled',
       'g',
     ])
+  })
+  it('shows a single timed date as a marker at its time (as the Calendar)', () => {
+    const one = [
+      item('due', 'wl', { start_at: null, due_at: at(19, 16) }),
+      item('start', 'wl', { start_at: at(19, 17, 30), due_at: null }),
+      item('dateOnly', 'wl', { start_at: null, due_at: at(19) }),
+      item('late', 'wl', { start_at: null, due_at: at(20, 9) }),
+    ]
+    const b = blocksOn({ items: one, entries: [] }, [], scopeAll, at(19), NOW)
+    expect(b.map((x) => [x.key, x.start, x.end, x.point])).toEqual([
+      ['due', at(19, 16), at(19, 16), 'due'],
+      ['start', at(19, 17, 30), at(19, 17, 30), 'start'],
+    ])
+    // Never "now", but it can be up next.
+    expect(nowState(b, at(19, 16))).toMatchObject({ kind: 'next', block: { key: 'start' } })
   })
   it('picks the next open block after now', () => {
     const b = blocksOn(data, [], scopeAll, at(19), NOW)
     expect(nextBlock(b, NOW)?.key).toBe('b2')
     expect(nextBlock(b, at(19, 16))).toBeUndefined()
   })
-  it('sums planned and tracked time of the day', () => {
+  it('says what the Now card shows: the running block, the next one, or nothing', () => {
     const b = blocksOn(data, [], scopeAll, at(19), NOW)
-    const stray = entry('e5', null, at(19, 8), at(19, 8, 30))
-    const s = daySummary({ items, entries: [...entries, stray] }, b, scopeAll, at(19), NOW)
-    expect(s.plannedMs).toBe(1 * H + 2 * H + 90 * 60_000)
-    const ghost: GhostLike = {
-      key: 'g',
-      seriesId: 'r',
-      headId: 'b1',
-      name: 'Gym',
-      start_at: at(19, 18),
-      due_at: at(19, 19),
-    }
-    const withGhost = blocksOn(data, [ghost], scopeAll, at(19), NOW)
-    expect(daySummary(data, withGhost, scopeAll, at(19), NOW).plannedMs).toBe(s.plannedMs)
-    expect(s.trackedMs).toBe(55 * 60_000 + 30 * 60_000 + 30 * 60_000)
-    const work = makeScope(containers, 'w')
-    const sw = daySummary(
-      { items, entries: [...entries, stray] },
-      b.filter((x) => x.key !== 'b2'),
-      work,
-      at(19),
-      NOW,
-    )
-    expect(sw.trackedMs).toBe(55 * 60_000)
+    expect(nowState(b, NOW)).toMatchObject({ kind: 'now', block: { key: 'b1' } })
+    expect(nowState(b, at(19, 12))).toMatchObject({ kind: 'next', block: { key: 'b2' } })
+    expect(nowState(b, at(19, 16))).toEqual({ kind: 'none', block: null })
+    // A finished task is not "now" even inside its slot.
+    expect(nowState(b, at(19, 7, 30)).block?.key).toBe('b1')
   })
 })
 
@@ -291,8 +380,8 @@ describe('routines', () => {
     // Mon 14 and Wed 16 are complete, Fri 18 is the current task, still open.
     const items = [
       item('gym', 'wl', { name: 'Gym', start_at: at(18, 18), due_at: at(18, 19) }),
-      item('mon', 'wl', { status: 'complete' }),
-      item('wed', 'wl', { status: 'complete' }),
+      item('mon', 'wl', { status: 'complete', start_at: at(14, 18), done_at: at(14, 19) }),
+      item('wed', 'wl', { status: 'complete', start_at: at(16, 18), done_at: at(16, 19) }),
     ]
     items[1] = { ...items[1]!, id: occurrenceId('series', at(14, 18)) }
     items[2] = { ...items[2]!, id: occurrenceId('series', at(16, 18)) }
@@ -300,13 +389,33 @@ describe('routines', () => {
     expect(r).toHaveLength(1)
     expect(r[0]).toMatchObject({ name: 'Gym', itemId: 'gym', done: 2, total: 3 })
   })
-  it('counts occurrences the series moved past as done, and filters by space', () => {
+  it('counts only real completions and filters by space', () => {
     const items = [item('gym', 'wl', { name: 'Gym', start_at: at(18, 18), due_at: at(18, 19) })]
     const data = { containers, items, entries: [], recurrences: [rec('gym')] }
-    expect(routines(data, scopeAll, NOW)[0]).toMatchObject({ done: 2, total: 3 })
+    // Mon and Wed were passed over, not finished: nothing is done.
+    expect(routines(data, scopeAll, NOW)[0]).toMatchObject({ done: 0, total: 3 })
     expect(routines(data, makeScope(containers, 's'), NOW)).toEqual([])
-    const done = { ...data, items: [{ ...items[0]!, status: 'complete' as const }] }
-    expect(routines(done, scopeAll, NOW)[0]).toMatchObject({ done: 3, total: 3 })
+    const done = {
+      ...data,
+      items: [{ ...items[0]!, status: 'complete' as const, done_at: at(19, 9) }],
+    }
+    expect(routines(done, scopeAll, NOW)[0]).toMatchObject({ done: 1, total: 3 })
+  })
+  it('counts a task finished days late once', () => {
+    // Daily Gym since Mon 14; the Monday task was finished on Sat 19 and nothing else was.
+    const daily = { ...rule, unit: 'day', weekdays: [], timeMin: 7 * 60 }
+    const r = { ...rec('gym'), rule: daily, anchor_at: at(14, 7) }
+    const items = [
+      item('gym', 'wl', {
+        name: 'Gym',
+        status: 'complete',
+        start_at: at(14, 7),
+        due_at: at(14, 8),
+        done_at: at(19, 10),
+      }),
+    ]
+    const out = routines({ containers, items, entries: [], recurrences: [r] }, scopeAll, NOW)
+    expect(out[0]).toMatchObject({ done: 1, total: 7 })
   })
   it('counts a completed occurrence that is not at the rule time', () => {
     // Today is Sat Dec 19; a copy of today's Gym was completed at another time than the rule's.
@@ -321,7 +430,17 @@ describe('routines', () => {
     expect(out[0]).toMatchObject({ done: 1, total: 7 })
   })
   it('counts completions of an after-completion series this week', () => {
-    const r = { ...rec('gym'), rule: { ...rule, trigger: 'complete', members: ['prev'] } }
+    const r = {
+      ...rec('gym'),
+      rule: {
+        ...rule,
+        v: 2,
+        unit: 'days_after',
+        weekdays: [],
+        trigger: 'complete',
+        members: ['prev'],
+      },
+    }
     const items = [
       item('gym', 'wl', { name: 'Gym', start_at: at(20, 18), due_at: at(20, 19) }),
       item('prev', 'wl', {
@@ -353,96 +472,7 @@ describe('days overdue', () => {
   })
 })
 
-describe('today timeline', () => {
-  const day = new Date(2026, 11, 19).getTime()
-  const t = (h: number, m = 0) => new Date(2026, 11, 19, h, m).getTime()
-  const PX = 48
-  const blk = (sh: number, sm: number, eh: number, em: number) => ({
-    start: t(sh, sm),
-    end: t(eh, em),
-  })
-
-  it('positions a block by its start on the whole day and sizes it by its duration', () => {
-    const [p] = placeBlocks([blk(7, 0, 7, 30)], day, PX)
-    expect(p).toMatchObject({ top: 7 * PX, height: PX / 2, col: 0, cols: 1 })
-    const [q] = placeBlocks([blk(9, 30, 11, 0)], day, PX)
-    expect(q!.top).toBeCloseTo(9.5 * PX)
-    expect(q!.height).toBeCloseTo(1.5 * PX)
-  })
-
-  it('never draws a block shorter than 18px', () => {
-    expect(MIN_BLOCK_PX).toBe(18)
-    expect(placeBlocks([blk(8, 0, 8, 5)], day, PX)[0]!.height).toBe(MIN_BLOCK_PX)
-  })
-
-  it('puts overlapping blocks side by side and lets later ones reuse columns', () => {
-    const p = placeBlocks([blk(9, 0, 10, 0), blk(9, 30, 10, 30), blk(10, 0, 11, 0)], day, PX)
-    expect(p.map((x) => [x.col, x.cols])).toEqual([
-      [0, 2],
-      [1, 2],
-      [0, 2],
-    ])
-    expect(placeBlocks([blk(12, 0, 13, 0)], day, PX)[0]).toMatchObject({ col: 0, cols: 1 })
-  })
-
-  it('splits columns when the 18px minimum height reaches the next block', () => {
-    // 5 minutes is 4px at 48px/h, drawn 18px: that reaches 9:22, so 9:15 shares the width.
-    const p = placeBlocks([blk(9, 0, 9, 5), blk(9, 15, 10, 0)], day, PX)
-    expect(p.map((x) => [x.col, x.cols])).toEqual([
-      [0, 2],
-      [1, 2],
-    ])
-    const far = placeBlocks([blk(9, 0, 9, 5), blk(9, 30, 10, 0)], day, PX)
-    expect(far.map((x) => x.cols)).toEqual([1, 1])
-  })
-
-  it('places the now line on the same scale, and nowhere outside the day', () => {
-    expect(timeTop(t(0, 0), day, PX)).toBe(0)
-    expect(timeTop(t(12, 30), day, PX)).toBeCloseTo(12.5 * PX)
-    expect(timeTop(day - 1, day, PX)).toBeNull()
-    expect(timeTop(day + 86_400_000, day, PX)).toBeNull()
-  })
-
-  it('shows tracked time as a share of the planned block, at most all of it', () => {
-    const b = (trackedMs: number) => ({ ...blk(9, 0, 10, 0), trackedMs })
-    expect(trackedShare(b(15 * 60_000))).toBe(0.25)
-    expect(trackedShare(b(3 * H))).toBe(1)
-    expect(trackedShare(b(0))).toBe(0)
-  })
-})
-
 describe('timeline helpers', () => {
-  const day = new Date(2026, 11, 18).getTime() // a Friday
-  const work = { days: [1, 2, 3, 4, 5], start: 420, end: 1080 }
-  it('shades what is outside working time', () => {
-    expect(shadedRanges(work, day)).toEqual([
-      { fromMin: 0, toMin: 420 },
-      { fromMin: 1080, toMin: 1440 },
-    ])
-    const sat = new Date(2026, 11, 19).getTime()
-    expect(shadedRanges(work, sat)).toEqual([{ fromMin: 0, toMin: 1440 }])
-  })
-  it('marks the two working boundaries, and none on a day off', () => {
-    expect(gutterLabels(work, day).filter((l) => l.strong)).toEqual([
-      { min: 420, strong: true },
-      { min: 1080, strong: true },
-    ])
-    expect(gutterLabels(work, day)).toHaveLength(24)
-    const sat = new Date(2026, 11, 19).getTime()
-    expect(gutterLabels(work, sat).some((l) => l.strong)).toBe(false)
-  })
-  it('labels a boundary between hours and drops the hour label it would touch', () => {
-    const half = { days: [1, 2, 3, 4, 5], start: 510, end: 1080 }
-    const labels = gutterLabels(half, day)
-    expect(labels.find((l) => l.min === 510)).toEqual({ min: 510, strong: true })
-    expect(labels.some((l) => l.min === 480 || l.min === 540)).toBe(false)
-    expect(labels.some((l) => l.min === 420)).toBe(true)
-  })
-  it('titles the page with the weekday, day and month in the Settings zone', () => {
-    expect(todayTitle(new Date(2026, 11, 19, 10).getTime())).toBe('Today · Sat 19 Dec')
-    // 23:30 UTC on the 18th is already the 19th in Madrid.
-    expect(todayTitle(Date.UTC(2026, 11, 18, 23, 30))).toBe('Today · Sat 19 Dec')
-  })
   it('says when the next block starts', () => {
     expect(untilText(40 * 60_000)).toBe('in 40 min')
     expect(untilText(90 * 60_000)).toBe('in 1h 30m')
@@ -482,36 +512,19 @@ describe('week start setting', () => {
     const head = item('g', 'wl', { name: 'Gym', start_at: at(18, 18), due_at: at(18, 19) })
     const data = { containers, items: [head], entries: [], recurrences: [rec as Recurrence] }
     expect(routines(data, scopeAll, NOW)[0]).toMatchObject({ done: 0, total: 1 }) // Sun 20
-    expect(routines(data, scopeAll, NOW, 0)[0]).toMatchObject({ done: 1, total: 1 }) // Sun 13
+    expect(routines(data, scopeAll, NOW, 0)[0]).toMatchObject({ done: 0, total: 1 }) // Sun 13
   })
 })
 
-describe('tracked spans on the timeline', () => {
-  it('clips entries to the day, runs the timer to now and keeps the filter', () => {
-    const day = at(19, 0)
-    const e = (id: string, item: string | null, s: number, end: number | null) =>
-      ({ id, item_id: item, start_at: s, end_at: end, deleted_at: null }) as TimeEntry
-    const items = [
-      { id: 'a', container_id: 'wl', name: 'WH' },
-      { id: 'b', container_id: 'other', name: 'AI' },
-    ]
-    const keeps = { keeps: (c: string) => c === 'wl' }
-    const out = trackedSpans(
-      [
-        e('1', 'a', at(18, 23), at(19, 1)),
-        e('2', 'b', at(19, 9), at(19, 10)),
-        e('3', null, at(19, 11), at(19, 12)),
-        e('4', 'a', at(19, 13), null),
-      ],
-      items,
-      keeps,
-      day,
-      at(19, 14),
-    )
-    expect(out.map((s) => [s.key, s.start, s.end])).toEqual([
-      ['1', day, at(19, 1)],
-      ['3', at(19, 11), at(19, 12)],
-      ['4', at(19, 13), at(19, 14)],
-    ])
+describe('isPastDue', () => {
+  const at = new Date(2026, 11, 22, 9, 0).getTime()
+  const now = new Date(2026, 11, 22, 17, 0).getTime()
+  it('is true once the due time has passed on an open task', () => {
+    expect(isPastDue({ due_at: at, status: 'todo' }, now)).toBe(true)
+    expect(isPastDue({ due_at: now + 1, status: 'todo' }, now)).toBe(false)
+  })
+  it('ignores closed tasks and tasks without a due date', () => {
+    expect(isPastDue({ due_at: at, status: 'complete' }, now)).toBe(false)
+    expect(isPastDue({ due_at: null, status: 'todo' }, now)).toBe(false)
   })
 })

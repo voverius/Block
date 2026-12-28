@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { DEFAULT_RULE } from './recurrence'
-import { compactRange, formulaText, repeatText, timerAction } from './taskModal'
+import { compactRange, formulaText, timerAction } from './taskModal'
 
 const entry = (item_id: string | null, start_at: number, end_at: number | null = null) => ({
   item_id,
@@ -57,28 +56,6 @@ describe('formulaText formats', () => {
   it('reads a percent formula as a whole percent', () => {
     const f = { name: 'Done', type: 'formula', config: { formula: 'X', format: 'percent' } }
     expect(formulaText(f, 93.6, 0)).toBe('94%')
-  })
-})
-
-describe('repeatText', () => {
-  const gym = { ...DEFAULT_RULE, unit: 'week' as const, weekdays: [1, 2, 3, 4, 5, 6], timeMin: 420 }
-
-  it('reads a weekly series as its days and time', () => {
-    expect(repeatText({ rule: gym }, '24h')).toBe('Mon–Sat 7:00')
-  })
-
-  it('marks an inferred series', () => {
-    expect(repeatText({ rule: gym, inferred: true }, '24h')).toBe('Mon–Sat 7:00 · inferred')
-  })
-
-  it('reads a daily series without a fixed time', () => {
-    expect(repeatText({ rule: { ...DEFAULT_RULE, unit: 'day', timeMin: null } }, '24h')).toBe(
-      'Daily',
-    )
-  })
-
-  it('is a dash without a series', () => {
-    expect(repeatText(null, '24h')).toBe('–')
   })
 })
 

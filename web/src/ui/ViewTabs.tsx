@@ -19,6 +19,9 @@ interface Props {
   onDelete: (id: string) => void
 }
 
+/** The By year tab is the app's own: it has no rename, copy or delete. */
+const fixed = (id: string) => id.startsWith('default.year.')
+
 type Menu = { x: number; y: number; id: string }
 
 /**
@@ -101,17 +104,17 @@ export function ViewTabs({
               role="tab"
               aria-selected={on}
               className={on ? 'on' : ''}
-              onClick={(e) => (phone && on ? open(e, v.id) : onPick(v.id))}
-              onDoubleClick={() => setRenaming(v.id)}
+              onClick={(e) => (phone && on && !fixed(v.id) ? open(e, v.id) : onPick(v.id))}
+              onDoubleClick={() => !fixed(v.id) && setRenaming(v.id)}
               onContextMenu={(e) => {
                 e.preventDefault()
-                setMenu({ x: e.clientX, y: e.clientY, id: v.id })
+                if (!fixed(v.id)) setMenu({ x: e.clientX, y: e.clientY, id: v.id })
               }}
             >
               {icon}
               <span>{v.name}</span>
             </button>
-            {on && !phone && (
+            {on && !phone && !fixed(v.id) && (
               <button
                 className="vt-more"
                 aria-label={`Options for view ${v.name}`}

@@ -151,12 +151,12 @@ describe('applyEntryText', () => {
       end: at2(18, 12),
     })
   })
-  it('a bare number is hours, as in ClickUp', () => {
+  it("a bare number is minutes (not ClickUp's surprising hours)", () => {
     expect(applyEntryText('45', form, day, undefined, at2(18, 12))).toEqual({
-      start: at2(18, 12) - 45 * H,
+      start: at2(18, 12) - 45 * 60_000,
       end: at2(18, 12),
     })
-    expect(applyEntryText('1.5', form, day)).toEqual({ start: at2(18, 16), end: at2(18, 17, 30) })
+    expect(applyEntryText('90', form, day)).toEqual({ start: at2(18, 16), end: at2(18, 17, 30) })
   })
   it('an edited duration keeps the end and moves the start', () => {
     expect(applyEntryText('2h', form, day, undefined, form.end)).toEqual({
@@ -210,8 +210,8 @@ const box = (id: string, parent: string | null, color: string | null): Container
 
 describe('timerColor', () => {
   const tree = [box('s', null, '#aa0000'), box('f', 's', null), box('l', 'f', '#00bb00')]
-  it('uses the list colour, else the nearest coloured parent, else the space', () => {
-    expect(timerColor(tree, 'l')).toBe('#00bb00')
+  it('is the colour of the space, never of the list', () => {
+    expect(timerColor(tree, 'l')).toBe('#aa0000')
     expect(
       timerColor([box('s', null, '#aa0000'), box('f', 's', null), box('l', 'f', null)], 'l'),
     ).toBe('#aa0000')

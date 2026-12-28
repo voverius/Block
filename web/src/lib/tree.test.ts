@@ -11,6 +11,7 @@ import {
   liveContainerIds,
   moveTargets,
   openCounts,
+  listColor,
   planMove,
   spaceOf,
 } from './tree'
@@ -235,5 +236,16 @@ describe('container move targets', () => {
       c('o', 's'),
     ]
     expect(moveTargets(list, 'f').map((x) => x.id)).toEqual(['s', 'o'])
+  })
+})
+
+describe('listColor', () => {
+  const rows = [c('s', null, { color: '#12A594' }), c('f', 's'), c('l', 'f', { color: '#FF0000' })]
+  it('is the list own colour, else its space colour', () => {
+    expect(listColor(rows, 'l')).toBe('#FF0000')
+    expect(listColor(rows, 'f')).toBe('#12A594')
+  })
+  it('is null for an unknown list', () => {
+    expect(listColor(rows, 'x')).toBeNull()
   })
 })

@@ -6,7 +6,15 @@ pub fn map_status(name: &str, kind: &str) -> &'static str {
     if name_lower == "cancelled" || name_lower == "canceled" {
         return "cancelled";
     }
-    if kind == "done" || kind == "closed" {
+    if kind == "done" {
+        // ClickUp's `done` group mixes finished and abandoned outcomes: decide by meaning.
+        let abandoned = matches!(
+            name_lower.as_str(),
+            "migrated" | "rejected" | "skipped" | "declined" | "abandoned" | "won't do" | "wont do"
+        );
+        return if abandoned { "cancelled" } else { "complete" };
+    }
+    if kind == "closed" {
         return "complete";
     }
     if kind == "custom" || name.trim().eq_ignore_ascii_case("in progress") {
@@ -232,9 +240,12 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn status_done_and_closed_types_are_complete() {
+    fn status_closed_is_complete_and_done_follows_its_meaning() {
         assert_eq!(map_status("COMPLETE", "closed"), "complete");
         assert_eq!(map_status("shipped", "done"), "complete");
+        assert_eq!(map_status("migrated", "done"), "cancelled");
+        assert_eq!(map_status("rejected", "done"), "cancelled");
+        assert_eq!(map_status("cancelled", "done"), "cancelled");
     }
 
     #[test]

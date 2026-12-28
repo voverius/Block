@@ -35,11 +35,11 @@ interface Props {
 /** Opens the command palette from anywhere (the top bar search pill). */
 export const openPalette = () => window.dispatchEvent(new Event('block:palette'))
 
-/** Undoes the last action and says so in the toast; with nothing to undo the toast goes. */
-async function undo() {
-  const label = await undoStack.undo()
-  if (label) showToast({ text: `Undid: ${label}` })
-  else toaster.dismiss()
+/** Undoes the last action, saying so only where the action itself had a toast. */
+async function undo(id?: number) {
+  const e = await (id === undefined ? undoStack.undo() : undoStack.undoEntry(id))
+  if (e?.loud) showToast({ text: `Undid: ${e.label}` })
+  else if (!e && id === undefined) toaster.dismiss()
 }
 
 /** Global key handling, command palette, shortcut help, quick create and the undo toast. */
@@ -49,9 +49,26 @@ export function Globals(p: Props) {
   const [create, setCreate] = useState(false)
   const pr = useRef(p)
   pr.current = p
+  // What had focus when search opened (its header field): it gets focus back on close.
+  const trigger = useRef<HTMLElement | null>(null)
+  const openSearch = (toggle: boolean) => {
+    trigger.current = document.activeElement as HTMLElement | null
+    setPalette((v) => (toggle ? !v : true))
+  }
+  const closeSearch = () => {
+    setPalette(false)
+    const back = trigger.current
+    // After the sheet is gone: unless focus went somewhere on purpose (a task, a dialog).
+    setTimeout(() => {
+      const now = document.activeElement
+      if ((!now || now === document.body) && back?.isConnected) back.focus({ preventScroll: true })
+    })
+  }
+  const openRef = useRef(openSearch)
+  openRef.current = openSearch
 
   useEffect(() => {
-    const pal = () => setPalette(true)
+    const pal = () => openRef.current(false)
     const add = () => setCreate(true)
     window.addEventListener('block:palette', pal)
     window.addEventListener('block:create-task', add)
@@ -63,7 +80,11 @@ export function Globals(p: Props) {
   useEffect(
     () =>
       undoStack.subscribe((e) => {
-        if (e) showToast({ text: e.label, action: { label: 'Undo', keys: 'Ctrl Z', run: undo } })
+        if (e?.loud)
+          showToast({
+            text: e.label,
+            action: { label: 'Undo', keys: 'Ctrl Z', run: () => undo(e.id) },
+          })
       }),
     [],
   )
@@ -71,10 +92,11 @@ export function Globals(p: Props) {
   useEffect(() => {
     const run = async (a: Action) => {
       const cur = pr.current
-      const calendar = cur.view === 'calendar'
+      // The Overview holds the same calendar.
+      const calendar = cur.view === 'calendar' || cur.view === 'home'
       switch (a) {
         case 'palette':
-          setPalette((v) => !v)
+          openRef.current(true)
           break
         case 'help':
           setHelp((v) => !v)
@@ -115,7 +137,7 @@ export function Globals(p: Props) {
 
   return (
     <>
-      {palette && <Palette {...p} onClose={() => setPalette(false)} onHelp={() => setHelp(true)} />}
+      {palette && <Palette {...p} onClose={closeSearch} onHelp={() => setHelp(true)} />}
       {help && <Help onClose={() => setHelp(false)} />}
       {create && (
         <QuickCreate
@@ -175,7 +197,7 @@ function Palette({
   const cmds = useMemo<Cmd[]>(
     () => [
       { label: 'Go to Calendar', hint: 'C', run: () => onView('calendar') },
-      { label: 'Go to Today', run: () => onView('home') },
+      { label: 'Go to Overview', run: () => onView('home') },
       { label: 'Go to Folders', hint: 'L', run: () => onView('list') },
       { label: 'Go to Budget', run: () => onView('budget') },
       { label: 'Go to Reports', run: () => onView('reports') },

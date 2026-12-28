@@ -3,14 +3,14 @@ import { useLiveQuery } from 'dexie-react-hooks'
 import { db } from '../data/db'
 import { tracking } from '../data/tracking'
 import { TrackTimePanel } from './TrackTimePanel'
-import { Button, Popover } from './controls'
-import { useNow, usePendingFor, useSyncStatus } from '../app'
+import { Button, Popover, showToast } from './controls'
+import { syncClickUp, useNow, usePendingFor, useSyncStatus } from '../app'
 import { formatClock } from '../lib/format'
 import { timerColor } from '../lib/timer'
 import { syncAlert } from '../lib/syncAlert'
 import { CloudAlert, CloudOff, Play, RefreshCw, Square, Timer } from './icons'
 
-/** Opens the timer popover (desktop) or sheet (phone) from anywhere (menus, shortcuts). */
+/** Opens the timer popover (desktop) or page (phone, see App) from anywhere. */
 export const openTrackTime = () => window.dispatchEvent(new Event('block:track-time'))
 
 /** The running entry with its task and the colour of the task's list (or space). */
@@ -32,7 +32,7 @@ function useRunning() {
 
 const useFailure = () => useSyncExternalStore(tracking.failure.subscribe, tracking.failure.get)
 
-/** One shared state: the panel's open flag, set by the control or by `openTrackTime`. */
+/** The popover's open flag, set by the control or by `openTrackTime`. */
 function useOpen() {
   const [open, setOpen] = useState(false)
   useEffect(() => {
@@ -87,50 +87,50 @@ export function TimerControl({ onOpen }: { onOpen: (id: string) => void }) {
   return (
     <span
       ref={anchor}
-      className={`timer-ctl${run ? ' running' : ''}${failure ? ' error' : ''}`}
+      className={`tm-ctl${run ? ' running' : ''}${failure ? ' error' : ''}`}
       title={failure ? `Timer failed: ${failure.reason}` : undefined}
     >
       {run ? (
         <>
           <button
             type="button"
-            className="timer-body"
+            className="tm-btn-stop"
+            aria-label="Stop timer"
+            title="Stop timer"
+            onClick={() => void tracking.stopTimer()}
+          >
+            <Square size={12} fill="currentColor" />
+          </button>
+          <button
+            type="button"
+            className="tm-btn-body"
             aria-haspopup="dialog"
             aria-expanded={open}
             aria-label={`Timer running on ${name}. Open timer`}
             aria-describedby={clockId}
             onClick={toggle}
           >
-            <span className="timer-dot" style={run.color ? { background: run.color } : undefined} />
-            <span className="timer-name">{name}</span>
+            <span className="tm-btn-name">{name}</span>
             {/* The ticking time is read on request (description), never announced live. */}
-            <span className="timer-clock" id={clockId}>
+            <span className="tm-btn-clock" id={clockId}>
               {elapsed}
             </span>
-          </button>
-          <button
-            type="button"
-            className="timer-stop"
-            aria-label="Stop timer"
-            title="Stop timer"
-            onClick={() => void tracking.stopTimer()}
-          >
-            <Square size={10} fill="currentColor" />
           </button>
         </>
       ) : (
         <Button
-          variant="ghost"
+          variant="primary"
+          className="tm-btn"
           icon={<Play size={12} fill="currentColor" />}
           aria-haspopup="dialog"
           aria-expanded={open}
           onClick={toggle}
         >
-          Timer
+          Track time
         </Button>
       )}
       {open && (
-        <Popover label="Timer" anchor={anchor} onClose={() => setOpen(false)} className="timer-pop">
+        <Popover label="Timer" anchor={anchor} onClose={() => setOpen(false)} className="tm-pop">
           <KeyFence>
             <TrackTimePanel onClose={() => setOpen(false)} onOpen={onOpen} />
           </KeyFence>
@@ -140,23 +140,48 @@ export function TimerControl({ onOpen }: { onOpen: (id: string) => void }) {
   )
 }
 
-/** Phone bottom-bar Timer item (centre): always labelled, accent icon and dot while running. */
-export function TimerBarItem({ onOpen }: { onOpen: (id: string) => void }) {
+/** Temporary: brings in the latest from ClickUp (header, right of Track time). */
+export function ClickUpSync() {
+  const [busy, setBusy] = useState(false)
+  const run = async () => {
+    setBusy(true)
+    try {
+      showToast({ text: await syncClickUp() })
+    } catch (e) {
+      showToast({ text: (e as Error).message })
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <Button
+      variant="secondary"
+      className={`cu-sync${busy ? ' busy' : ''}`}
+      icon={<RefreshCw size={14} />}
+      disabled={busy}
+      aria-label="Sync from ClickUp"
+      onClick={() => void run()}
+    >
+      {busy ? 'Syncing' : 'Sync'}
+    </Button>
+  )
+}
+
+/** Phone bottom-bar Timer item: opens the Track time page; accent icon and dot while running. */
+export function TimerBarItem({ on, onClick }: { on: boolean; onClick: () => void }) {
   const run = useRunning()
   const now = useNow(1000, run !== null)
   const failure = useFailure()
-  const [open, setOpen] = useOpen()
   const elapsed = run ? formatClock(now - run.entry.start_at) : null
   useTimerTitle(run?.item?.name ?? null, elapsed)
   return (
     <div className={`bn-timer${run ? ' running' : ''}${failure ? ' error' : ''}`}>
       <button
         type="button"
-        className="bn-btn"
-        aria-haspopup="dialog"
-        aria-expanded={open}
+        className={`bn-btn${on ? ' on' : ''}`}
+        aria-current={on ? 'page' : undefined}
         aria-label={run ? 'Timer, running' : 'Timer'}
-        onClick={() => setOpen(!open)}
+        onClick={onClick}
       >
         <span className="bn-ico">
           <Timer size={20} />
@@ -164,13 +189,6 @@ export function TimerBarItem({ onOpen }: { onOpen: (id: string) => void }) {
         </span>
         <span>Timer</span>
       </button>
-      {open && (
-        <Popover label="Timer" title="Timer" onClose={() => setOpen(false)}>
-          <KeyFence>
-            <TrackTimePanel large onClose={() => setOpen(false)} onOpen={onOpen} />
-          </KeyFence>
-        </Popover>
-      )}
     </div>
   )
 }
@@ -188,7 +206,7 @@ const PASS = new Set([
 ])
 
 /**
- * While the timer popover or sheet is open, the app's single-key shortcuts (e.g. T for a new
+ * While the timer popover is open, the app's single-key shortcuts (e.g. T for a new
  * task) never fire behind it: a key that is not typed into the timer itself, nor a key that
  * closes or moves through it, stops here. Escape still reaches the layer stack.
  */

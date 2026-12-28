@@ -1,17 +1,32 @@
 import { describe, expect, it } from 'vitest'
 import {
   blockTimes,
+  blockLayout,
+  fitHourPx,
+  fitWindow,
+  foldOf,
+  foldTarget,
   hourHeight,
+  parseZoom,
+  nowIn,
+  stepZoom,
+  slotRange,
+  zoomPercent,
   workWindow,
   addDays,
   applyChange,
   calendarTitle,
+  periodLabel,
   dayStart,
   defaultCalendarView,
   fmtRange,
   fmtTime,
   isClosed,
   itemSpan,
+  markerEnd,
+  markerTimes,
+  timeFlags,
+  dateHasClock,
   blockMode,
   scrollTimeFor,
   snap,
@@ -53,14 +68,89 @@ describe('itemSpan', () => {
       allDay: true,
     })
   })
-  it('shows an item with a single date on that day', () => {
-    expect(itemSpan({ start_at: null, due_at: at(5, 15) })).toEqual({
+  it('shows an item with a single date only on that day in the all day row', () => {
+    expect(itemSpan({ start_at: null, due_at: at(5, 0) })).toEqual({
       start: at(5, 0),
       end: at(6, 0),
       allDay: true,
     })
-    expect(itemSpan({ start_at: at(5, 15), due_at: null })?.start).toBe(at(5, 0))
-    expect(itemSpan({ start_at: at(5, 15), due_at: at(5, 15) })?.allDay).toBe(true)
+    expect(itemSpan({ start_at: at(5, 0), due_at: null })?.allDay).toBe(true)
+  })
+  it('puts a single timed date on the grid at its time as a marker (ClickUp)', () => {
+    expect(itemSpan({ start_at: null, due_at: at(5, 15) })).toEqual({
+      start: at(5, 15),
+      end: at(5, 15),
+      allDay: false,
+      point: 'due',
+    })
+    expect(itemSpan({ start_at: at(5, 9, 30), due_at: null })).toEqual({
+      start: at(5, 9, 30),
+      end: at(5, 9, 30),
+      allDay: false,
+      point: 'start',
+    })
+    expect(itemSpan({ start_at: at(5, 15), due_at: at(5, 15) })).toMatchObject({
+      start: at(5, 15),
+      allDay: false,
+      point: 'due',
+    })
+  })
+})
+
+describe('ClickUp dates without a time', () => {
+  it('an imported date flagged without a time stays all day whatever its clock', () => {
+    const d = { start_at: null, due_at: at(5, 4), due_has_time: 0 as const }
+    expect(itemSpan(d)).toEqual({ start: at(5, 0), end: at(6, 0), allDay: true })
+    const s = {
+      start_at: at(5, 4),
+      due_at: at(5, 4),
+      start_has_time: 0 as const,
+      due_has_time: 0 as const,
+    }
+    expect(itemSpan(s)?.allDay).toBe(true)
+    expect(itemSpan({ ...d, due_has_time: 1 as const })).toMatchObject({
+      allDay: false,
+      point: 'due',
+    })
+    // A task made in Block carries only the database default: its clock decides.
+    expect(itemSpan({ ...d, clickup_id: null })).toMatchObject({ allDay: false, point: 'due' })
+    expect(itemSpan({ ...d, clickup_id: 'abc' })?.allDay).toBe(true)
+  })
+  it('an explicit time at midnight is a time: the task shows at 0:00 on the grid', () => {
+    const d = { start_at: null, due_at: at(5, 0), due_has_time: 1 as const }
+    expect(itemSpan(d)).toMatchObject({ start: at(5, 0), allDay: false, point: 'due' })
+    expect(itemSpan({ ...d, clickup_id: null })).toMatchObject({ allDay: false, point: 'due' })
+    expect(dateHasClock(d, 'due')).toBe(true)
+    expect(dateHasClock({ ...d, due_has_time: 0, clickup_id: 'x' }, 'due')).toBe(false)
+  })
+  it('a new clock time on a date marks it timed; a day shift keeps the flag', () => {
+    const cur = {
+      start_at: null,
+      due_at: at(5, 4),
+      start_has_time: 0 as const,
+      due_has_time: 0 as const,
+    }
+    expect(timeFlags(cur, { due_at: at(5, 15) })).toEqual({ due_has_time: 1 })
+    expect(timeFlags(cur, { due_at: at(7, 4) })).toEqual({})
+    // A move onto midnight is still a time: only the picker or the All day row says otherwise.
+    expect(timeFlags({ ...cur, due_has_time: 1 }, { due_at: at(5, 0) })).toEqual({})
+    expect(timeFlags(cur, { start_at: at(5, 9), due_at: at(5, 10) })).toEqual({
+      start_has_time: 1,
+      due_has_time: 1,
+    })
+    // Rows without the flags (made in Block) get none.
+    expect(timeFlags({ start_at: null, due_at: at(5, 4) }, { due_at: at(5, 15) })).toEqual({})
+  })
+})
+
+describe('markerTimes', () => {
+  it('shows one time and says whether it is the due or the start', () => {
+    expect(markerTimes(at(5, 15), 'due', true)).toEqual({
+      start: '15:00',
+      end: '',
+      full: 'Due 15:00',
+    })
+    expect(markerTimes(at(5, 9, 30), 'start', false).full).toBe('Starts 9:30 am')
   })
 })
 
@@ -69,11 +159,21 @@ describe('applyChange', () => {
   const span = { start: at(1, 9), end: at(1, 10), allDay: false }
   it('moves both edges by the same delta, snapped', () => {
     const r = applyChange(item, { start: at(2, 9, 20), end: at(2, 10, 20), allDay: false }, span)
-    expect(r).toEqual({ start_at: at(2, 9, 15), due_at: at(2, 10, 15) })
+    expect(r).toEqual({
+      start_at: at(2, 9, 15),
+      due_at: at(2, 10, 15),
+      start_has_time: 1,
+      due_has_time: 1,
+    })
   })
   it('resizes one edge', () => {
     const r = applyChange(item, { start: at(1, 9), end: at(1, 11, 30), allDay: false }, span)
-    expect(r).toEqual({ start_at: at(1, 9), due_at: at(1, 11, 30) })
+    expect(r).toEqual({
+      start_at: at(1, 9),
+      due_at: at(1, 11, 30),
+      start_has_time: 1,
+      due_has_time: 1,
+    })
   })
   it('keeps clock times of a multi-day item when dragged by days', () => {
     const multi = { start_at: at(1, 10), due_at: at(3, 12), time_estimate_ms: null }
@@ -83,14 +183,16 @@ describe('applyChange', () => {
   })
   it('turns a timed block into a midnight aligned day when dropped on the all day row', () => {
     const r = applyChange(item, { start: at(2, 0), end: null, allDay: true }, span)
-    expect(r).toEqual({ start_at: at(2, 0), due_at: at(3, 0) })
+    expect(r).toEqual({ start_at: at(2, 0), due_at: at(3, 0), start_has_time: 0, due_has_time: 0 })
   })
   it('gives an all day item an hour (or its estimate) when dropped on the grid', () => {
     const day = { start_at: at(1, 0), due_at: at(2, 0), time_estimate_ms: null }
     const old = { start: at(1, 0), end: at(2, 0), allDay: true }
-    expect(applyChange(day, { start: at(3, 14), end: null, allDay: false }, old)).toEqual({
+    expect(applyChange(day, { start: at(3, 14), end: null, allDay: false }, old)).toMatchObject({
       start_at: at(3, 14),
       due_at: at(3, 15),
+      start_has_time: 1,
+      due_has_time: 1,
     })
     expect(
       applyChange(
@@ -98,7 +200,45 @@ describe('applyChange', () => {
         { start: at(3, 14), end: null, allDay: false },
         old,
       ),
-    ).toEqual({ start_at: at(3, 14), due_at: at(3, 15, 30) })
+    ).toMatchObject({ start_at: at(3, 14), due_at: at(3, 15, 30) })
+  })
+  it('drags a timed marker: only its own date moves, the other stays unset', () => {
+    const due = { start_at: null, due_at: at(5, 15), time_estimate_ms: null }
+    const old = itemSpan(due)!
+    const ev = { start: at(6, 9, 5), end: at(6, 9, 20), allDay: false }
+    expect(applyChange(due, ev, old)).toEqual({ start_at: null, due_at: at(6, 9), due_has_time: 1 })
+    const start = { start_at: at(5, 15), due_at: null, time_estimate_ms: null }
+    expect(applyChange(start, ev, itemSpan(start)!)).toEqual({
+      start_at: at(6, 9),
+      due_at: null,
+      start_has_time: 1,
+    })
+  })
+  it('resizing a timed marker gives it a length from its own moment', () => {
+    const ev = { start: at(5, 12, 30), end: at(5, 13, 15), allDay: false }
+    const want = {
+      start_at: at(5, 12, 30),
+      due_at: at(5, 13, 15),
+      start_has_time: 1,
+      due_has_time: 1,
+    }
+    const due = { start_at: null, due_at: at(5, 12, 30), time_estimate_ms: null }
+    expect(applyChange(due, ev, itemSpan(due)!)).toEqual(want)
+    const start = { start_at: at(5, 12, 30), due_at: null, time_estimate_ms: null }
+    expect(applyChange(start, ev, itemSpan(start)!)).toEqual(want)
+  })
+  it('draws a marker a quarter hour long, never into the next day', () => {
+    expect(markerEnd(at(5, 12, 30))).toBe(at(5, 12, 45))
+    expect(markerEnd(at(5, 23, 50))).toBe(at(6, 0))
+  })
+  it('a timed marker dropped on the all day row keeps a single date on that day', () => {
+    const due = { start_at: null, due_at: at(5, 15), time_estimate_ms: null }
+    const ev = { start: at(7, 0), end: null, allDay: true }
+    expect(applyChange(due, ev, itemSpan(due)!)).toEqual({
+      start_at: null,
+      due_at: at(7, 0),
+      due_has_time: 0,
+    })
   })
   it('moves a due only item without inventing a start', () => {
     const due = { start_at: null, due_at: at(5, 15), time_estimate_ms: null }
@@ -156,20 +296,18 @@ describe('helpers', () => {
 
 describe('calendarTitle', () => {
   it('names the range as ClickUp does', () => {
-    expect(calendarTitle('timeGridWeek', at(14, 0), at(21, 0), at(19, 12))).toBe('December 14 – 20')
+    expect(calendarTitle('timeGridWeek', at(14, 0), at(21, 0), at(19, 12))).toBe('14 – 20 December')
     expect(calendarTitle('timeGridDay', at(18, 0), at(19, 0), at(19, 12))).toBe(
-      'Friday, December 18',
+      'Friday 18 December',
     )
     expect(calendarTitle('dayGridMonth', at(1, 0), new Date(2027, 0, 1).getTime())).toBe(
       'December 2026',
     )
     expect(
       calendarTitle('timeGridFourDay', at(30, 0), new Date(2027, 0, 3).getTime(), at(19, 12)),
-    ).toBe('December 30, 2026 – January 2, 2027')
+    ).toBe('30 December 2026 – 2 January 2027')
     const jan = (d: number) => new Date(2027, 0, d).getTime()
-    expect(calendarTitle('timeGridWeek', jan(11), jan(18), at(19, 12))).toBe(
-      'January 11 – 17, 2027',
-    )
+    expect(calendarTitle('timeGridWeek', jan(11), jan(18), at(19, 12))).toBe('11 – 17 January 2027')
   })
 })
 
@@ -222,6 +360,40 @@ describe('hour scale', () => {
   })
 })
 
+describe('calendar zoom', () => {
+  it('steps Fit, 48, 64, 96 and stops at the ends', () => {
+    expect(stepZoom('fit', 1)).toBe(48)
+    expect(stepZoom(48, 1)).toBe(64)
+    expect(stepZoom(96, 1)).toBe(96)
+    expect(stepZoom(64, -1)).toBe(48)
+    expect(stepZoom(48, -1)).toBe('fit')
+    expect(stepZoom('fit', -1)).toBe('fit')
+  })
+  it('reads an unknown stored level as fit', () => {
+    expect(parseZoom(64)).toBe(64)
+    expect(parseZoom('fit')).toBe('fit')
+    expect(parseZoom(50)).toBe('fit')
+    expect(parseZoom(null)).toBe('fit')
+  })
+})
+
+describe('now line in a block', () => {
+  it('is the px from the block top while now is inside it', () => {
+    const h = 3_600_000
+    expect(nowIn(0, 2 * h, h / 2, 60)).toBe(30)
+    expect(nowIn(0, h, h, 60)).toBeNull()
+    expect(nowIn(h, 2 * h, 0, 60)).toBeNull()
+  })
+})
+
+describe('zoom percentage', () => {
+  it('is the hour against the Fit hour, rounded to 5%', () => {
+    expect(zoomPercent(96, 58)).toBe(165)
+    expect(zoomPercent(128, 58)).toBe(220)
+    expect(zoomPercent(60, 60)).toBe(100)
+  })
+})
+
 describe('block times', () => {
   it('reads a same-day range, an overnight one and its next-day part', () => {
     expect(blockTimes(at(15, 8, 30), at(15, 9, 30), true, true).full).toBe('8:30–9:30')
@@ -229,5 +401,91 @@ describe('block times', () => {
     expect(night).toMatchObject({ start: '14:45', end: ' → next day 9:00' })
     expect(blockTimes(at(15, 14, 45), at(16, 9), false, true)).toMatchObject({ start: '→ 9:00' })
     expect(blockTimes(at(15, 8), at(16, 0), true, true).end).toBe('–0:00')
+  })
+})
+
+describe('fit window (B.1)', () => {
+  it('pads both sides by the same hour', () => {
+    expect(fitWindow(7 * 60, 18 * 60)).toEqual({ from: 6 * 60, to: 19 * 60 })
+  })
+  it('shrinks both pads to the smaller room at the day edges', () => {
+    expect(fitWindow(30, 18 * 60)).toEqual({ from: 0, to: 18 * 60 + 30 })
+    expect(fitWindow(8 * 60, 1440 - 20)).toEqual({ from: 8 * 60 - 20, to: 1440 })
+    expect(fitWindow(0, 1440)).toEqual({ from: 0, to: 1440 })
+  })
+  it('fills the scroller exactly, fractional, with a 20px floor', () => {
+    expect(fitHourPx(806, 6 * 60, 19 * 60)).toBeCloseTo(62)
+    expect(fitHourPx(800, 6 * 60, 19 * 60)).toBeCloseTo(800 / 13)
+    expect(fitHourPx(1200, 6 * 60, 19 * 60)).toBeCloseTo(1200 / 13)
+    expect(fitHourPx(150, 6 * 60, 19 * 60)).toBe(20)
+  })
+})
+
+describe('blockLayout', () => {
+  it('is one line under 40px and two from 40px', () => {
+    expect(blockLayout(21, 60)).toBe('tiny')
+    expect(blockLayout(22, 60)).toBe('one')
+    expect(blockLayout(39, 60)).toBe('one')
+    expect(blockLayout(40, 60)).toBe('two')
+  })
+  it('keeps a 30-minute block on one line however tall it is drawn', () => {
+    expect(blockLayout(96, 30)).toBe('one')
+    expect(blockLayout(18, 30)).toBe('tiny')
+  })
+})
+
+describe('fold', () => {
+  const b = (top: number, bottom: number) => ({ top, bottom })
+  it('counts blocks with under 12px in view, above and below', () => {
+    const blocks = [b(0, 50), b(90, 111), b(100, 200), b(489, 520), b(600, 700)]
+    const f = foldOf(blocks, 100, 500)
+    expect(f.above).toEqual([b(0, 50), b(90, 111)])
+    expect(f.below).toEqual([b(489, 520), b(600, 700)])
+  })
+  it('never counts a block that spans the whole view', () => {
+    expect(foldOf([b(0, 900)], 100, 500)).toEqual({ above: [], below: [] })
+  })
+  it('scrolls the nearest hidden block 28px inside the edge', () => {
+    // view 400px tall; above: the nearest is the lowest one
+    expect(foldTarget([b(0, 50), b(40, 90)], 'above', 400)).toBe(12)
+    // below: its bottom 28px above the bottom edge, its top never pushed out
+    expect(foldTarget([b(600, 630), b(700, 760)], 'below', 400)).toBe(258)
+    expect(foldTarget([b(600, 1200)], 'below', 400)).toBe(572)
+  })
+})
+
+describe('periodLabel', () => {
+  const now = at(27, 12)
+  const jan = (d: number) => new Date(2027, 0, d).getTime()
+  it('names a day the way the TimeNav date button shows it (design-r8 B)', () => {
+    expect(periodLabel('timeGridDay', at(27, 0), at(28, 0), now)).toBe('Sunday 27 December')
+    expect(periodLabel('timeGridDay', at(27, 0), at(28, 0), now, true)).toBe('Sun 27 Dec')
+    expect(periodLabel('timeGridDay', jan(2), jan(3), now)).toBe('Saturday 2 January 2027')
+  })
+
+  it('names a week with its year, short without it', () => {
+    expect(periodLabel('timeGridWeek', at(21, 0), at(28, 0), now)).toBe('21 – 27 December 2026')
+    expect(periodLabel('timeGridWeek', at(21, 0), at(28, 0), now, true)).toBe('21 – 27 Dec')
+    const nov30 = new Date(2026, 10, 30).getTime()
+    expect(periodLabel('timeGridWeek', nov30, at(7, 0), now)).toBe('30 November – 6 December 2026')
+    expect(periodLabel('timeGridWeek', nov30, at(7, 0), now, true)).toBe('30 Nov – 6 Dec')
+    expect(periodLabel('timeGridWeek', at(28, 0), jan(4), now)).toBe(
+      '28 December 2026 – 3 January 2027',
+    )
+  })
+
+  it('names a month', () => {
+    expect(periodLabel('dayGridMonth', at(1, 0), jan(1), now)).toBe('December 2026')
+    expect(periodLabel('dayGridMonth', at(1, 0), jan(1), now, true)).toBe('Dec 2026')
+  })
+})
+
+describe('slotRange', () => {
+  const t = Date.UTC(2026, 11, 27, 14, 0)
+  it('is the clicked half hour slot: what the hover highlight shows', () => {
+    expect(slotRange(t, false)).toEqual({ start: t, end: t + 1_800_000, allDay: false })
+  })
+  it('is the whole day for the all day band', () => {
+    expect(slotRange(t, true)).toEqual({ start: t, end: t + 86_400_000, allDay: true })
   })
 })

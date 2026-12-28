@@ -99,8 +99,11 @@ export function isSeriesMember(
   if (r.item_id === item.id) return true
   const rule = ruleOf(r)
   if (rule.members?.includes(item.id)) return true
-  const at = item.start_at ?? item.due_at
-  return !!r.id && at !== null && occurrenceId(r.id, at) === item.id
+  // Copies take the id of their occurrence day: the start day before, the due day now.
+  return (
+    !!r.id &&
+    [item.start_at, item.due_at].some((at) => at !== null && occurrenceId(r.id!, at) === item.id)
+  )
 }
 
 export const seriesKey = (containerId: string, name: string) =>
@@ -127,7 +130,8 @@ export function suggestSeries(
     if (i.deleted_at !== null || i.archived || !i.name.trim()) continue
     if (excluded.has(i.container_id)) continue
     const span = itemSpan(i)
-    if (!span || span.allDay || span.start < from || span.start >= to) continue
+    // Blocks with a length only: a single timed date (a marker) is not a routine block.
+    if (!span || span.allDay || span.point || span.start < from || span.start >= to) continue
     const k = seriesKey(i.container_id, i.name)
     groups.set(k, [...(groups.get(k) ?? []), { item: i, start: span.start, end: span.end }])
   }
@@ -216,11 +220,11 @@ export function suggestSeries(
         every: 1,
         unit: daily ? 'day' : 'week',
         weekdays: daily ? [] : weekdays,
-        timeMin: minuteOf(head.start),
-        trigger: 'schedule',
+        // ClickUp's routines finish with a Done status (cancelled) as often as Closed, and
+        // make a new task each time; the task keeps its own time.
+        timeMin: null,
+        trigger: 'done',
         action: 'create',
-        durationMin,
-        inferred: true,
         key,
       },
     })
@@ -267,29 +271,6 @@ export function suggestionText(s: SeriesSuggestion, format: TimeFormat = '24h'):
 /** The suggestion an item belongs to, if any. */
 export const suggestionFor = (list: readonly SeriesSuggestion[], itemId: string) =>
   list.find((s) => s.itemIds.includes(itemId))
-
-/** The rule with the days, start time and length the owner picked; seven days make it daily. */
-export function editedRule(
-  base: RecurrenceRule,
-  weekdays: readonly number[] | null,
-  timeMin: number,
-  durationMin: number,
-  trigger: RecurrenceRule['trigger'] = base.trigger,
-): RecurrenceRule {
-  // A monthly, quarterly or yearly series has no days to pick: its unit stays.
-  if (weekdays === null) return { ...base, timeMin, durationMin, trigger }
-  const days = [...new Set(weekdays)].sort((a, b) => a - b)
-  const daily = days.length === 7
-  return {
-    ...base,
-    every: 1,
-    unit: daily ? 'day' : 'week',
-    weekdays: daily ? [] : days,
-    timeMin,
-    durationMin,
-    trigger,
-  }
-}
 
 /**
  * The live series an item belongs to (see `isSeriesMember`) as `{ seriesId, headId, rule }`, or

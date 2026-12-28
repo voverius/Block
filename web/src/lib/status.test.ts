@@ -14,6 +14,8 @@ import {
   nextStatusName,
   openingStatusName,
   statusGroups,
+  calendarStatusChoices,
+  currentRowOf,
   type StatusRow,
 } from './status'
 
@@ -70,6 +72,8 @@ describe('status colours from the statuses table', () => {
     expect(mapStatus('Cancelled', 'done')).toBe('cancelled')
     expect(mapStatus('canceled', 'closed')).toBe('cancelled')
     expect(mapStatus('released', 'closed')).toBe('complete')
+    expect(mapStatus('shipped', 'done')).toBe('complete')
+    expect(mapStatus('rejected', 'done')).toBe('cancelled')
     expect(mapStatus('someday', 'custom')).toBe('in_progress')
     expect(mapStatus('In Progress', 'open')).toBe('in_progress')
     expect(mapStatus('to be paid', 'open')).toBe('todo')
@@ -152,5 +156,49 @@ describe('statusGroups (task view picker, ClickUp groups)', () => {
     expect(closingStatusName(coding)).toBe('COMPLETE')
     expect(openingStatusName(coding)).toBe('TO DO')
     expect(closingStatusName([])).toBe('COMPLETE')
+  })
+})
+
+describe('calendar status choices (round 7)', () => {
+  const row = (name: string, color: string, type: string, position: number) =>
+    ({ container_id: 'l', name, color, type, position, deleted_at: null }) as StatusRow
+  const gym = [
+    row('to do', '#6E6E6E', 'open', 0),
+    row('in progress', '#1276E2', 'custom', 1),
+    row('cancelled', '#d33d44', 'done', 2),
+    row('complete', '#2C8C5E', 'closed', 3),
+  ]
+  it('hides active statuses unless the task is in one', () => {
+    expect(calendarStatusChoices(gym, 'todo', 'to do').map((r) => r.name)).toEqual([
+      'to do',
+      'cancelled',
+      'complete',
+    ])
+    expect(calendarStatusChoices(gym, 'in_progress', 'in progress').map((r) => r.name)).toEqual([
+      'to do',
+      'in progress',
+      'cancelled',
+      'complete',
+    ])
+  })
+  it('falls back to the built-in set without rows, without In progress', () => {
+    expect(calendarStatusChoices([], 'todo', null).map((r) => r.name)).toEqual([
+      'TO DO',
+      'CANCELLED',
+      'COMPLETE',
+    ])
+  })
+  it('finds the row a task sits in by source status, else by status', () => {
+    expect(currentRowOf(gym, 'complete', 'Complete')?.name).toBe('complete')
+    expect(currentRowOf(gym, 'in_progress', null)?.name).toBe('in progress')
+    expect(currentRowOf(gym, 'cancelled', 'gone')?.name).toBe('cancelled')
+  })
+  it('keeps cancelled red whatever is stored, other done rows keep their colour', () => {
+    const migrated = [...gym, row('migrated', '#E5A893', 'done', 4)]
+    expect(statusColorIn(migrated, 'cancelled', 'cancelled')).toBe('#D21E24')
+    expect(statusColorIn(migrated, 'cancelled', 'migrated')).toBe('#E5A893')
+  })
+  it('maps the editor type for closed without completion to cancelled', () => {
+    expect(mapStatus('rejected', 'done')).toBe('cancelled')
   })
 })

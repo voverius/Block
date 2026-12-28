@@ -2,10 +2,10 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 're
 import { createPortal } from 'react-dom'
 import { useIsMobile } from '../../app'
 import { isTouch } from '../../lib/touch'
-import { Check, ChevronRight } from '../icons'
+import { ChevronRight } from '../icons'
 import { menuIntent } from './keys'
 import { useDismissOnScroll, useFocusReturn, useLayer } from './layers'
-import { placePopover, placeSubmenu } from './placement'
+import { placeAtPoint, placePopover, placeSubmenu } from './placement'
 import { anchorRect, type Anchor } from './Popover'
 import { Sheet } from './Sheet'
 
@@ -24,7 +24,10 @@ export interface MenuItem {
   dot?: string
   /** Leading 16px icon. */
   icon?: ReactNode
-  /** Shows a check mark: the current choice. */
+  /**
+   * Single choice: true marks the current entry, shown with the accent tint and no tick
+   * (design-r8 A); set it (true or false) on every entry of the choice.
+   */
   check?: boolean
 }
 
@@ -67,7 +70,8 @@ function FloatingMenu({ items, anchor, onClose, label, header, className }: Menu
     if (!el || !a) return
     const vp = { width: window.innerWidth, height: window.innerHeight }
     const box = { width: el.offsetWidth, height: el.scrollHeight }
-    const p = placePopover(a, box, vp, 'x' in anchor ? 0 : 4)
+    // At the pointer for a stripe, block or right-click; 4px below a button (design-r8 A).
+    const p = 'x' in anchor ? placeAtPoint(anchor.x, anchor.y, box, vp) : placePopover(a, box, vp)
     setPos({ left: p.left, top: p.top, maxHeight: p.maxHeight })
   }, [anchor])
   useLayer({
@@ -179,12 +183,15 @@ function MenuPanel({
                 itemRefs.current[i] = el
               }}
               type="button"
-              role="menuitem"
+              role={m.check === undefined ? 'menuitem' : 'menuitemradio'}
+              aria-checked={m.check}
               tabIndex={i === active ? 0 : -1}
               disabled={m.disabled}
               aria-haspopup={m.children ? 'menu' : undefined}
               aria-expanded={m.children ? open === i : undefined}
-              className={`cm-item${m.danger ? ' danger' : ''}${i === active ? ' on' : ''}`}
+              className={`cm-item${m.danger ? ' danger' : ''}${i === active ? ' on' : ''}${
+                m.check ? ' cur' : ''
+              }`}
               onMouseEnter={() => hover(i)}
               onClick={() => {
                 if (m.children) {
@@ -261,7 +268,6 @@ function MenuRow({ item: m }: { item: MenuItem }) {
       {m.icon && <span className="cm-icon">{m.icon}</span>}
       {m.dot && <span className="cm-dot" style={{ background: m.dot }} />}
       <span className="cm-label">{m.label}</span>
-      {m.check && <Check size={14} className="cm-check" />}
       {m.hint && !isTouch() && <span className="cm-hint">{m.hint}</span>}
       {m.children && <ChevronRight size={14} className="cm-hint" />}
     </>
@@ -285,9 +291,10 @@ function SheetMenu({ items, onClose, label, header }: MenuProps) {
           <div key={m.label + i} className={`cm-item-wrap${m.sep ? ' sep' : ''}`}>
             <button
               type="button"
-              role="menuitem"
+              role={m.check === undefined ? 'menuitem' : 'menuitemradio'}
+              aria-checked={m.check}
               disabled={m.disabled}
-              className={`cm-item${m.danger ? ' danger' : ''}`}
+              className={`cm-item${m.danger ? ' danger' : ''}${m.check ? ' cur' : ''}`}
               onClick={() => (m.children ? setPath([...path, m]) : act(m, onClose))}
             >
               <MenuRow item={m} />

@@ -31,9 +31,17 @@ describe('resolveShortcut', () => {
     expect(resolveShortcut(k('ArrowLeft'))).toBe('cal-prev')
     expect(resolveShortcut(k('k'))).toBe('cal-prev')
     expect(resolveShortcut(k('.'))).toBe('cal-today')
+    expect(resolveShortcut(k('+', { shift: true }))).toBe('cal-zoom-in')
+    expect(resolveShortcut(k('='))).toBe('cal-zoom-in')
+    expect(resolveShortcut(k('-'))).toBe('cal-zoom-out')
     expect(resolveShortcut(k('c'))).toBe('go-calendar')
     expect(resolveShortcut(k('l'))).toBe('go-list')
     expect(resolveShortcut(k('?', { shift: true }))).toBe('help')
+  })
+  it('leaves browser zoom and typing alone', () => {
+    expect(resolveShortcut(k('=', { ctrl: true }))).toBeNull()
+    expect(resolveShortcut(k('-', { meta: true }))).toBeNull()
+    expect(resolveShortcut(k('-', { editable: true }))).toBeNull()
   })
   it('handles chords', () => {
     expect(resolveShortcut(k('k', { ctrl: true }))).toBe('palette')

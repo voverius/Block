@@ -3,7 +3,7 @@ import { useLiveQuery } from 'dexie-react-hooks'
 import { db } from '../data/db'
 import { store } from '../data/store'
 import { useSettings } from '../data/settings'
-import { useContainers, useIsMobile, useItems, useNow, useStatusColors } from '../app'
+import { useContainers, useIsMobile, useNow, useStatusColors } from '../app'
 import { containerKind, containerPath } from '../lib/tree'
 import { rowsForPath } from '../lib/status'
 import { statusNameOf } from '../lib/views'
@@ -12,33 +12,34 @@ import { relevantDefs } from '../lib/fields'
 import { linksOf } from '../lib/links'
 import { renderMarkdown } from '../lib/markdown'
 import { formatDateRange } from '../lib/dates'
-import { existingSeries, suggestionFor, weekdaysLabel } from '../lib/recurrenceInfer'
-import { compactRange, repeatText } from '../lib/taskModal'
+import { compactRange } from '../lib/taskModal'
 import { toggleTaskTimer } from '../lib/timerShortcuts'
-import type { Item } from '../lib/types'
+import type { FieldDef, FieldValue, Item } from '../lib/types'
 import { Checklist } from './Checklist'
 import { Draft } from './Draft'
 import { inSlash, type SlashConfig } from './SlashField'
 import { makeActions } from '../data/actions'
 import type { SlashId } from '../lib/slash'
 import { FieldEditor } from './FieldEditor'
-import { FieldManager } from './FieldManager'
 import { Modal } from './Modal'
-import { RecurrenceEditor } from './RecurrenceEditor'
-import { SeriesSection, useSeriesSuggestions } from './SeriesSuggestion'
+import { RecurIcon } from './RecurrenceEditor'
+import { TaskRoutine } from './RoutineDialogs'
+import { DatesBody } from './DatePicker'
 import { ListPick, ParentPick, noteRecentList } from './SlashPickers'
 import { StatusPicker } from './StatusPicker'
 import { Subtasks } from './Subtasks'
-import { TimerAction, TrackedValue, useTrackedMs } from './TaskTimer'
-import { DateTimeRange, IconButton, Menu, Popover, showToast } from './controls'
+import { useTrackedMs } from './TaskTimer'
+import { TrackTimeValue } from './TrackTimePopover'
+import { FieldsPanel } from './FieldsPanel'
+import { fieldAuto } from '../data/fieldAuto'
+import { IconButton, Menu, Popover, showToast } from './controls'
 import { withKeys } from '../lib/touch'
-import { OPEN_REPEAT_EVENT } from '../lib/useReminders'
 import { formatRoute, router } from '../lib/route'
 import { copyText } from '../lib/copy'
 import { SpaceAvatar } from './Sidebar'
 import { Ellipsis, Folder, FolderInput, ListChecks, Paperclip, Plus, StatusIcon, X } from './icons'
 
-type Pop = 'status' | 'date' | 'repeat' | 'move' | 'menu' | 'parent' | null
+type Pop = 'status' | 'date' | 'move' | 'menu' | 'parent' | null
 
 const actions = makeActions(store)
 const TASK_IDS: SlashId[] = [
@@ -66,25 +67,6 @@ const DESC_IDS: SlashId[] = [
   'divider',
 ]
 
-/**
- * The last "open Repeat" request (the auto-repeat toast's Edit): a modal that mounts just after
- * it, for that task, opens its Repeat popover.
- */
-let repeatAsk: { id: string; at: number } | null = null
-const REPEAT_ASK_MS = 3000
-if (typeof window !== 'undefined') {
-  window.addEventListener(OPEN_REPEAT_EVENT, (e) => {
-    const id = (e as CustomEvent<unknown>).detail
-    if (typeof id === 'string') repeatAsk = { id, at: Date.now() }
-  })
-}
-const takeRepeatAsk = (itemId: string) => {
-  const ask = repeatAsk
-  if (!ask || ask.id !== itemId || Date.now() - ask.at > REPEAT_ASK_MS) return false
-  repeatAsk = null
-  return true
-}
-
 const live = <T extends { deleted_at: number | null }>(rows: T[]) =>
   rows.filter((r) => r.deleted_at === null)
 
@@ -109,61 +91,66 @@ function Prop({ label, wide, children }: { label: string; wide?: boolean; childr
   )
 }
 
-/** The Repeat property: the series' days and time, a detected pattern, or `–`. */
-function RepeatValue({
-  itemId,
-  open,
-  onOpenChange,
-  onOpen,
+/**
+ * The custom field rows. Their values have their own light query, and a picked value shows at
+ * once: on a parent with hundreds of subtasks the whole modal takes over half a second to render.
+ */
+function FieldProps({
+  item,
+  defs,
+  values,
+  trackedMs,
 }: {
-  itemId: string
-  open: boolean
-  onOpenChange: (open: boolean) => void
-  onOpen: (id: string) => void
+  item: Item
+  defs: FieldDef[]
+  values: FieldValue[]
+  trackedMs: number
 }) {
-  const settings = useSettings()
-  const items = useItems()
-  const recurrences = useLiveQuery(() => db.recurrences.toArray(), [], [])
-  const { all } = useSeriesSuggestions()
-  const anchor = useRef<HTMLButtonElement>(null)
-  const have = existingSeries(items, recurrences, itemId)
-  const guess = have ? undefined : suggestionFor(all, itemId)
-  const inferred = !!(have?.rule as { inferred?: unknown } | undefined)?.inferred
-  const text = have
-    ? repeatText({ rule: have.rule, inferred }, settings.timeFormat)
-    : guess
-      ? `Looks like ${weekdaysLabel(guess.weekdays)}`
-      : null
-  return (
-    <>
-      <button
-        ref={anchor}
-        type="button"
-        className="tp-value"
-        aria-label={`Repeat: ${text ?? 'none'}`}
-        aria-haspopup="dialog"
-        aria-expanded={open}
-        onClick={() => onOpenChange(!open)}
-      >
-        {text ?? <span className="tp-dash">–</span>}
-        {guess && <span className="tp-setup"> · Set up</span>}
-      </button>
-      {open && (
-        <Popover
-          label="Repeat"
-          anchor={anchor}
-          onClose={() => onOpenChange(false)}
-          className="tp-repeat-pop"
-        >
-          {have || guess ? (
-            <SeriesSection itemId={itemId} onOpen={onOpen} />
-          ) : (
-            <RecurrenceEditor itemId={itemId} onDone={() => onOpenChange(false)} />
-          )}
-        </Popover>
-      )}
-    </>
+  const itemId = item.id
+  const liveValues = useLiveQuery(
+    () => db.field_values.where('item_id').equals(itemId).toArray(),
+    [itemId],
   )
+  // A picked value shows until the light query has caught up with the write.
+  const [picked, setPicked] = useState<Map<string, { v: unknown; stored: boolean }>>(new Map())
+  const pick = (defId: string, v: unknown) => {
+    setPicked((m) => new Map(m).set(defId, { v, stored: false }))
+    const drop = () =>
+      setPicked((m) => {
+        const next = new Map(m)
+        if (m.get(defId)?.v === v) next.delete(defId)
+        return next
+      })
+    void fieldAuto.setFieldByHand(itemId, defId, v).finally(() => {
+      setPicked((m) => {
+        const cur = m.get(defId)
+        return cur?.v === v ? new Map(m).set(defId, { v, stored: true }) : m
+      })
+      // In case the query had already caught up before the write resolved.
+      setTimeout(drop, 2000)
+    })
+  }
+  useEffect(() => {
+    setPicked((m) => {
+      if (![...m.values()].some((p) => p.stored)) return m
+      return new Map([...m].filter(([, p]) => !p.stored))
+    })
+  }, [liveValues])
+  const valueOf = (defId: string) =>
+    picked.has(defId)
+      ? picked.get(defId)!.v
+      : (liveValues ?? values).find((v) => v.field_def_id === defId && v.deleted_at === null)?.value
+  return defs.map((d) => (
+    <Prop key={d.id} label={d.name}>
+      <FieldEditor
+        def={d}
+        value={valueOf(d.id)}
+        trackedMs={trackedMs}
+        task={item}
+        onChange={(v) => pick(d.id, v)}
+      />
+    </Prop>
+  ))
 }
 
 /**
@@ -179,6 +166,8 @@ export function TaskPanel({ itemId, onClose, onOpen, onNavigate }: Props) {
   const [addingSub, setAddingSub] = useState(false)
   const [newList, setNewList] = useState<string | null>(null)
   const [preview, setPreview] = useState(true)
+  const [descError, setDescError] = useState<string | null>(null)
+  const [descDraft, setDescDraft] = useState<string | null>(null)
   const [managing, setManaging] = useState(false)
   const [oneCol, setOneCol] = useState(false)
   const moveBtn = useRef<HTMLButtonElement>(null)
@@ -225,17 +214,6 @@ export function TaskPanel({ itemId, onClose, onOpen, onNavigate }: Props) {
   useEffect(() => {
     if (listId) noteRecentList(listId)
   }, [listId])
-  // Repeat opens on request: asked before this modal mounted, or while it is open.
-  useEffect(() => {
-    if (takeRepeatAsk(itemId)) setPop('repeat')
-    const onAsk = (e: Event) => {
-      if ((e as CustomEvent<unknown>).detail !== itemId) return
-      repeatAsk = null
-      setPop('repeat')
-    }
-    window.addEventListener(OPEN_REPEAT_EVENT, onAsk)
-    return () => window.removeEventListener(OPEN_REPEAT_EVENT, onAsk)
-  }, [itemId])
   // Re-render each minute so "Today" and relative dates stay right while the view is open.
   const now = useNow(60_000)
 
@@ -290,7 +268,9 @@ export function TaskPanel({ itemId, onClose, onOpen, onNavigate }: Props) {
     if (cut) setOneCol(true)
   }, [oneCol, fieldKey, trackedMs, data])
 
-  if (data === undefined) return null
+  // While the task loads, its scrim is already there: opening from search never shows the bare
+  // page between the search sheet and the task (design-r8 C1).
+  if (data === undefined) return <div className="overlay" aria-hidden />
   if (data === null || !item) {
     return (
       <Modal title="Task" onClose={onClose} className="task-modal">
@@ -319,8 +299,6 @@ export function TaskPanel({ itemId, onClose, onOpen, onNavigate }: Props) {
   const ownValues = new Set(live(values).map((v) => v.field_def_id))
   // The list's fields in the list's order (the order they were added there).
   const shownDefs = relevantDefs(live(defs), scope, ownValues, usedInList, locations)
-  const valueOf = (defId: string) =>
-    values.find((v) => v.field_def_id === defId && v.deleted_at === null)?.value
   const desc = item.description_md ?? item.description ?? ''
   const pathRows = pathIds.map((id) => containers.find((c) => c.id === id)).filter((c) => !!c)
   const space = pathRows[0]
@@ -357,53 +335,78 @@ export function TaskPanel({ itemId, onClose, onOpen, onNavigate }: Props) {
   return (
     <Modal title={item.name} onClose={onClose} className="task-modal">
       <header className="tp-head">
-        <nav className="tp-crumbs" aria-label="Location">
-          {pathRows.map((c, i) => {
-            const kind = containerKind(
-              c,
-              containers.some((k) => k.parent_id === c.id),
-            )
-            const icon =
-              i === 0 ? (
-                <SpaceAvatar space={c} size={16} />
-              ) : kind === 'folder' ? (
-                <Folder size={14} />
-              ) : (
-                <ListChecks size={14} style={{ color: c.color ?? space?.color ?? undefined }} />
-              )
-            return (
-              <span key={c.id} className={`tp-crumb${i === pathRows.length - 1 ? ' cur' : ''}`}>
-                {i > 0 && <span className="tp-sep">/</span>}
-                {onNavigate ? (
+        <div className="tp-head-lines">
+          <div className="tp-head-line">
+            <nav className="tp-crumbs" aria-label="Location">
+              {pathRows.map((c, i) => {
+                const kind = containerKind(
+                  c,
+                  containers.some((k) => k.parent_id === c.id),
+                )
+                const icon =
+                  i === 0 ? (
+                    <SpaceAvatar space={c} size={16} />
+                  ) : kind === 'folder' ? (
+                    <Folder size={14} />
+                  ) : (
+                    <ListChecks size={14} style={{ color: c.color ?? space?.color ?? undefined }} />
+                  )
+                return (
+                  <span
+                    key={c.id}
+                    className={`tp-crumb${!parent && i === pathRows.length - 1 ? ' cur' : ''}`}
+                  >
+                    {i > 0 && <span className="tp-sep">/</span>}
+                    {onNavigate ? (
+                      <button
+                        type="button"
+                        className="tp-crumb-btn"
+                        title={`Open ${c.name}`}
+                        onClick={() => onNavigate(c.id)}
+                      >
+                        {icon}
+                        <span className="tp-crumb-name">{c.name}</span>
+                      </button>
+                    ) : (
+                      <span className="tp-crumb-btn">
+                        {icon}
+                        <span className="tp-crumb-name">{c.name}</span>
+                      </span>
+                    )}
+                  </span>
+                )
+              })}
+              {parent && (
+                <span className="tp-crumb cur">
+                  <span className="tp-sep">/</span>
                   <button
                     type="button"
                     className="tp-crumb-btn"
-                    title={`Open ${c.name}`}
-                    onClick={() => onNavigate(c.id)}
+                    title={`Open ${parent.name}`}
+                    onClick={() => onOpen(parent.id)}
                   >
-                    {icon}
-                    <span className="tp-crumb-name">{c.name}</span>
+                    <StatusIcon
+                      status={parent.status}
+                      color={statusColors.colorOf(parent)}
+                      size={14}
+                    />
+                    <span className="tp-crumb-name">{parent.name}</span>
                   </button>
-                ) : (
-                  <span className="tp-crumb-btn">
-                    {icon}
-                    <span className="tp-crumb-name">{c.name}</span>
-                  </span>
-                )}
-              </span>
-            )
-          })}
-        </nav>
-        <IconButton
-          ref={moveBtn}
-          className="tp-move"
-          label="Move task"
-          title={withKeys('Move task', 'Shift+M')}
-          icon={<FolderInput size={16} />}
-          aria-haspopup="dialog"
-          aria-expanded={pop === 'move'}
-          onClick={() => setPop(pop === 'move' ? null : 'move')}
-        />
+                </span>
+              )}
+            </nav>
+            <IconButton
+              ref={moveBtn}
+              className="tp-move"
+              label="Move task"
+              title={withKeys('Move task', 'Shift+M')}
+              icon={<FolderInput size={16} />}
+              aria-haspopup="dialog"
+              aria-expanded={pop === 'move'}
+              onClick={() => setPop(pop === 'move' ? null : 'move')}
+            />
+          </div>
+        </div>
         <span className="spacer" />
         <IconButton
           ref={menuBtn}
@@ -467,28 +470,23 @@ export function TaskPanel({ itemId, onClose, onOpen, onNavigate }: Props) {
         />
       )}
       {managing && (
-        <FieldManager containerId={item.container_id} onClose={() => setManaging(false)} />
+        <FieldsPanel containerId={item.container_id} onClose={() => setManaging(false)} />
       )}
 
       <div className="tp-body">
-        {parent && (
-          <button type="button" className="tp-parent" onClick={() => onOpen(parent.id)}>
-            <span className="tp-parent-of">Subtask of</span>
-            <StatusIcon status={parent.status} color={statusColors.colorOf(parent)} size={12} />
-            <span className="tp-parent-name">{parent.name}</span>
-          </button>
-        )}
-        <Draft
-          wrap
-          className="tp-title"
-          label="Name"
-          value={item.name}
-          slash={slash(TASK_IDS)}
-          onCommit={(v) => {
-            const name = v.replace(/\s*\n\s*/g, ' ').trim()
-            if (name) void actions.renameItem(item.id, name)
-          }}
-        />
+        <div className="tp-title-row">
+          <Draft
+            wrap
+            className="tp-title"
+            label="Name"
+            value={item.name}
+            slash={slash(TASK_IDS)}
+            onCommit={(v) => {
+              const name = v.replace(/\s*\n\s*/g, ' ').trim()
+              if (name) void actions.renameItem(item.id, name)
+            }}
+          />
+        </div>
 
         <div className="tp-actions" role="group" aria-label="Actions">
           <span className="tp-status">
@@ -503,7 +501,6 @@ export function TaskPanel({ itemId, onClose, onOpen, onNavigate }: Props) {
               onChange={(_, name) => pickStatus(item.id, name)}
             />
           </span>
-          <TimerAction itemId={item.id} />
         </div>
 
         <div className="tp-props" role="group" aria-label="Properties">
@@ -521,6 +518,7 @@ export function TaskPanel({ itemId, onClose, onOpen, onNavigate }: Props) {
                 <>
                   <span className="tp-range-full">{range}</span>
                   <span className="tp-range-short">{compactRange(range)}</span>
+                  <RecurIcon itemId={item.id} format={settings.timeFormat} />
                 </>
               ) : (
                 <span className="tp-dash">–</span>
@@ -534,83 +532,114 @@ export function TaskPanel({ itemId, onClose, onOpen, onNavigate }: Props) {
                 onClose={close}
                 className="tp-date-pop"
               >
-                <DateTimeRange
-                  label="Dates"
+                <DatesBody
                   now={now}
-                  value={{ start: item.start_at, end: item.due_at }}
-                  onChange={(v) => void update({ start_at: v.start, due_at: v.end })}
+                  value={{
+                    start_at: item.start_at,
+                    due_at: item.due_at,
+                    start_has_time: item.start_has_time,
+                    due_has_time: item.due_has_time,
+                    clickup_id: item.clickup_id,
+                  }}
+                  onChange={(v) => void update(v)}
+                  onClose={close}
+                  recurItemId={item.id}
                 />
               </Popover>
             )}
           </Prop>
+          <TaskRoutine itemId={item.id} onOpenTask={onOpen} />
           <div className={`tp-grid${oneCol ? ' one' : ''}`} ref={grid}>
-            <Prop label="Tracked">
-              <TrackedValue itemId={item.id} />
+            <Prop label="Track time">
+              <TrackTimeValue itemId={item.id} />
             </Prop>
-            <Prop label="Repeat">
-              <RepeatValue
-                itemId={item.id}
-                open={pop === 'repeat'}
-                onOpenChange={(o) => setPop(o ? 'repeat' : null)}
-                onOpen={onOpen}
-              />
-            </Prop>
-            {shownDefs.map((d) => (
-              <Prop key={d.id} label={d.name}>
-                <FieldEditor
-                  def={d}
-                  value={valueOf(d.id)}
-                  trackedMs={trackedMs}
-                  onChange={(v) => void store.setFieldValue(item.id, d.id, v)}
-                />
-              </Prop>
-            ))}
+            <FieldProps item={item} defs={shownDefs} values={values} trackedMs={trackedMs} />
           </div>
         </div>
 
         <div className="tp-main">
-          {preview ? (
-            <div
-              className={`md tp-desc${desc ? '' : ' placeholder'}`}
-              role="button"
-              tabIndex={0}
-              aria-label="Edit description"
-              onClick={(e) => {
-                const link = (e.target as HTMLElement).closest<HTMLElement>('a')
-                if (link?.dataset.task) {
-                  e.preventDefault()
-                  onOpen(link.dataset.task)
-                } else if (!link) setPreview(false)
-              }}
-              onKeyDown={(e) => e.key === 'Enter' && setPreview(false)}
-              dangerouslySetInnerHTML={{
-                __html: desc ? renderMarkdown(desc) : '<p>Add a description</p>',
-              }}
-            />
-          ) : (
-            <div
-              onBlur={(e) => {
-                const to = e.relatedTarget
-                if (!inSlash(to) && !(to instanceof Node && e.currentTarget.contains(to))) {
-                  setPreview(true)
-                }
-              }}
-            >
-              <Draft
-                multiline
-                autoFocus
-                label="Description (markdown)"
-                className="desc tp-desc-edit"
-                placeholder="Add a description"
-                value={desc}
-                slash={slash(DESC_IDS, { mentions: true, markdown: true })}
-                onCommit={(v) => {
-                  void update({ description_md: v })
-                  setPreview(true)
+          <section className="tp-desc-sec" aria-label="Description">
+            <h3 className="tp-desc-label">Description</h3>
+            {preview ? (
+              <div
+                className={`md tp-desc${desc ? '' : ' placeholder'}`}
+                role="button"
+                tabIndex={0}
+                aria-label={desc ? 'Edit description' : 'Add description'}
+                onClick={(e) => {
+                  const link = (e.target as HTMLElement).closest<HTMLElement>('a')
+                  if (link?.dataset.task) {
+                    e.preventDefault()
+                    onOpen(link.dataset.task)
+                  } else if (!link) setPreview(false)
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && e.target === e.currentTarget) {
+                    e.preventDefault()
+                    setPreview(false)
+                  }
+                }}
+                dangerouslySetInnerHTML={{
+                  __html: desc ? renderMarkdown(desc) : '<p>Add description…</p>',
                 }}
               />
-            </div>
-          )}
+            ) : (
+              <div
+                className="tp-desc-wrap"
+                onBlur={(e) => {
+                  const to = e.relatedTarget
+                  if (!inSlash(to) && !(to instanceof Node && e.currentTarget.contains(to))) {
+                    setPreview(true)
+                  }
+                }}
+              >
+                <Draft
+                  multiline
+                  autoFocus
+                  label="Description (markdown)"
+                  className="desc tp-desc-edit"
+                  placeholder="Add description…"
+                  value={descDraft ?? desc}
+                  slash={slash(DESC_IDS, { mentions: true, markdown: true })}
+                  onCancel={() => setPreview(true)}
+                  onCommit={(v) => {
+                    setDescError(null)
+                    update({ description_md: v }).then(
+                      () => {
+                        setDescDraft(null)
+                        setPreview(true)
+                      },
+                      (err: unknown) => {
+                        // Keep the text: the edit stays open with a retry.
+                        setDescDraft(v)
+                        setDescError(err instanceof Error ? err.message : String(err))
+                        setPreview(false)
+                      },
+                    )
+                  }}
+                />
+                {descError && (
+                  <p className="tp-desc-fail" role="alert">
+                    Couldn’t save: {descError}{' '}
+                    <button
+                      type="button"
+                      className="link"
+                      onClick={() => {
+                        const v = descDraft ?? desc
+                        setDescError(null)
+                        void update({ description_md: v }).then(() => {
+                          setDescDraft(null)
+                          setPreview(true)
+                        })
+                      }}
+                    >
+                      Retry
+                    </button>
+                  </p>
+                )}
+              </div>
+            )}
+          </section>
 
           {showSubtasks && (
             <Subtasks
@@ -696,7 +725,7 @@ export function TaskPanel({ itemId, onClose, onOpen, onNavigate }: Props) {
             </section>
           )}
 
-          {(!showSubtasks || liveLists.length === 0) && (
+          {
             <div className="tp-addrow">
               {!showSubtasks && (
                 <button type="button" className="tp-add" onClick={() => setAddingSub(true)}>
@@ -708,8 +737,11 @@ export function TaskPanel({ itemId, onClose, onOpen, onNavigate }: Props) {
                   <Plus size={14} aria-hidden /> Checklist
                 </button>
               )}
+              <button type="button" className="tp-add" onClick={() => setManaging(true)}>
+                <Plus size={14} aria-hidden /> Field
+              </button>
             </div>
-          )}
+          }
         </div>
       </div>
     </Modal>

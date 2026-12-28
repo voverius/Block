@@ -23,12 +23,26 @@ export function shouldDismissOnScroll(
   return !(typeof t?.closest === 'function' && t.closest('[data-layer]'))
 }
 
+interface Box {
+  scrollHeight: number
+  clientHeight: number
+  parentElement: Box | null
+}
+
 /**
- * Whether a wheel event over the layer should pass through as a close: true when the layer has
- * nothing to scroll, so the gesture would otherwise be swallowed by a fixed box.
+ * Whether a wheel event over the layer should pass through as a close: true when neither the
+ * layer nor anything in it under the pointer has something to scroll, so the gesture would
+ * otherwise be swallowed by a fixed box.
  */
-export function wheelOverFixedLayerCloses(scrollHeight: number, clientHeight: number): boolean {
-  return scrollHeight <= clientHeight
+export function wheelOverFixedLayerCloses(
+  layer: Box,
+  target: Box | null,
+  scrolls: (el: Box) => boolean,
+): boolean {
+  for (let el = target; el && el !== layer; el = el.parentElement) {
+    if (el.scrollHeight > el.clientHeight && scrolls(el)) return false
+  }
+  return layer.scrollHeight <= layer.clientHeight
 }
 
 /**

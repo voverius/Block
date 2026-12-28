@@ -38,10 +38,11 @@ function fakeEnv(start = '') {
 }
 
 describe('routes', () => {
-  it('parses every destination and defaults to the calendar', () => {
-    expect(parseRoute('').dest).toBe('calendar')
-    expect(parseRoute('#/nonsense').dest).toBe('calendar')
+  it('parses every destination and defaults to Home', () => {
+    expect(parseRoute('').dest).toBe('today')
+    expect(parseRoute('#/nonsense').dest).toBe('today')
     expect(parseRoute('#/today').dest).toBe('today')
+    expect(parseRoute('#/timer/task/T1')).toMatchObject({ dest: 'timer', taskId: 'T1' })
     expect(parseRoute('#/settings/sync')).toMatchObject({ dest: 'settings', settingsAt: 'sync' })
     expect(parseRoute('#/folders/list/L1/view/V2')).toMatchObject({
       dest: 'folders',

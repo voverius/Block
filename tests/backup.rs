@@ -15,7 +15,7 @@ fn keeps_the_newest_30_days_and_the_first_backup_of_each_month() {
     let mut names: Vec<String> = (1..=31).map(|d| name(&format!("202612{d:02}"))).collect();
     names.extend((1..=30).map(|d| name(&format!("202611{d:02}"))));
     names.extend((15..=17).map(|d| name(&format!("202610{d:02}"))));
-    let deleted = retention_deletions(&names);
+    let deleted = retention_deletions(&names, 30);
     assert!(!deleted.contains(&name("20261231")));
     assert!(!deleted.contains(&name("20261202")));
     assert!(deleted.contains(&name("20261128")));
@@ -34,13 +34,24 @@ fn only_the_newest_file_of_a_day_counts_as_its_daily_backup() {
         "block-20261218-010000.db".to_string(),
         "block-20261218-230000.db".to_string(),
     ];
-    assert_eq!(retention_deletions(&names), ["block-20261218-010000.db"]);
+    assert_eq!(
+        retention_deletions(&names, 30),
+        ["block-20261218-010000.db"]
+    );
+}
+
+#[test]
+fn a_shorter_retention_keeps_fewer_days_and_still_the_first_of_the_month() {
+    let names: Vec<String> = (1..=10).map(|d| name(&format!("202612{d:02}"))).collect();
+    let deleted = retention_deletions(&names, 2);
+    let kept: Vec<&String> = names.iter().filter(|n| !deleted.contains(n)).collect();
+    assert_eq!(kept, [&names[0], &names[8], &names[9]]);
 }
 
 #[test]
 fn nothing_to_delete_under_the_limits() {
     let names = vec![name("20261217"), name("20261218")];
-    assert!(retention_deletions(&names).is_empty());
+    assert!(retention_deletions(&names, 30).is_empty());
 }
 
 #[tokio::test]
@@ -62,7 +73,7 @@ async fn run_writes_a_consistent_copy_and_prunes_only_its_own_files() {
         std::fs::write(backups.join(name(&format!("202603{day:02}"))), "d").unwrap();
     }
     let now = 1_797_567_906_000;
-    let outcome = run(&pool, &backups, now).await.unwrap();
+    let outcome = run(&pool, &backups, now, 30).await.unwrap();
     assert_eq!(outcome.path, backups.join("block-20261218-042506.db"));
     let copy = block::db::open(&outcome.path).await.unwrap();
     let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM tags")

@@ -1,4 +1,5 @@
 import { parseNaturalDate } from '../../lib/dates'
+import { dayWords, partsOfDate } from '../../lib/dayFormat'
 import { pad2 } from '../../lib/format'
 import {
   clockLabel,
@@ -27,22 +28,42 @@ export function msOfDay(day: string): number | null {
   return dayOfMs(d.getTime()) === day ? d.getTime() : null
 }
 
+/** Whether a day is after the latest allowed one (`max`, YYYY-MM-DD; none = no limit). */
+export const afterMax = (day: string, max?: string | null): boolean => !!max && day > max
+
+const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec']
+
+/** A day as the date field shows it at rest (design-r8 A): `Sun 27 Dec 2026`. */
+export function fieldDateText(day: string): string {
+  const ms = msOfDay(day)
+  if (ms === null) return day
+  return dayWords(partsOfDate(new Date(ms)), { year: true })
+}
+
+/** `Sun 27 Dec 2026`, `Sun, 27 Dec 2026` (still read), `27 December 2026`: a day with its month named and the year. */
+function parseLongDay(t: string): string | null {
+  const m = /^(?:[a-z]{2,9}\.?,?\s+)?(\d{1,2})\s+([a-z]{3,9})\.?,?\s+(\d{4})$/i.exec(t)
+  if (!m) return null
+  const month = MONTHS.indexOf(m[2]!.slice(0, 3).toLowerCase())
+  if (month < 0) return null
+  return msOfDay(`${m[3]}-${pad2(month + 1)}-${pad2(Number(m[1]))}`) === null
+    ? null
+    : `${m[3]}-${pad2(month + 1)}-${pad2(Number(m[1]))}`
+}
+
 /**
- * The YYYY-MM-DD day typed into a DateInput, or null: the Settings format, ISO (dashes or
- * slashes), a short day and month in the Settings order ("3/1"), and the natural words of
+ * The YYYY-MM-DD day typed into a DateInput, or null: a full date, ISO (dashes or
+ * slashes), a short day and month, day first ("3/1"), and the natural words of
  * lib/dates ("today", "tomorrow", "yesterday", "fri", "25 dec", "in 3 days").
  */
-export function parseDateInput(text: string, format: DateFormat, now: number): string | null {
+export function parseDateInput(text: string, now: number): string | null {
   const t = text.trim()
   if (!t) return null
-  const exact = parseDayText(t, format)
+  const exact = parseDayText(t) ?? parseLongDay(t)
   if (exact) return exact
   const short = /^(\d{1,2})[/.](\d{1,2})$/.exec(t)
   const natural = short
-    ? parseNaturalDate(
-        format === 'mdy' ? `${short[2]}/${short[1]}` : `${short[1]}/${short[2]}`,
-        now,
-      )
+    ? parseNaturalDate(`${short[1]}/${short[2]}`, now)
     : parseNaturalDate(t, now)
   return natural ? dayOfMs(natural.at) : null
 }

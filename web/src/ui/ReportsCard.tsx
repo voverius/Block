@@ -1,12 +1,11 @@
-import { useMemo, useRef, useState } from 'react'
+import { useMemo, type CSSProperties, type PointerEvent } from 'react'
 import { toggleIn } from '../lib/persist'
 import { toCsv } from '../lib/csv'
-import { formatDuration } from '../lib/format'
+import { formatDuration, formatTracked } from '../lib/format'
 import { exportRows, type CardData, type CardKind, type CardRow } from '../lib/reportCards'
 import type { Container } from '../lib/types'
-import { IconButton, Menu } from './controls'
 import { SpaceAvatar } from './Sidebar'
-import { Caret, Ellipsis, Folder } from './icons'
+import { Caret, Folder } from './icons'
 
 export function downloadCsv(name: string, rows: (string | number)[][]) {
   const url = URL.createObjectURL(new Blob([toCsv(rows)], { type: 'text/csv' }))
@@ -28,37 +27,39 @@ export function cardCsv(out: CardData, isOpen: (id: string) => boolean): (string
 }
 
 /**
- * One fixed-size dashboard card (screens §5): a title and `…`, the Tracked caption, rows that
- * scroll inside the card and the Total pinned at the bottom.
+ * One dashboard card (screens §5): its title (Overall or By Project) with the Tracked caption
+ * beside it, rows and the Total pinned at the bottom. It fits its rows up to 360px, or takes the
+ * height the owner gave its period; more rows scroll.
  */
 export function ReportsCard({
   id,
   title,
+  label,
   kind,
   out,
   open,
   onOpen,
   containers,
-  onExport,
-  onChange,
-  onRemove,
+  onGrab,
 }: {
   id: string
   title: string
+  /** The accessible name: the period and the title. */
+  label: string
   kind: CardKind
   out: CardData
   open: string[]
   onOpen: (ids: string[]) => void
   containers: Container[]
-  onExport: () => void
-  onChange: (anchor: HTMLElement) => void
-  onRemove: () => void
+  /** A press on the header, which moves the card. */
+  onGrab: (e: PointerEvent<HTMLElement>) => void
 }) {
-  const [menu, setMenu] = useState(false)
-  const more = useRef<HTMLButtonElement>(null)
   const openSet = useMemo(() => new Set(open), [open])
   const spaces = useMemo(() => new Map(containers.map((c) => [c.id, c])), [containers])
   const toggle = (rowId: string) => onOpen(toggleIn(open, rowId))
+
+  const shownRows = (rows: CardRow[]): number =>
+    rows.reduce((n, r) => n + 1 + (openSet.has(r.id) ? shownRows(r.children) : 0), 0)
 
   const renderRow = (r: CardRow, depth: number) => {
     const can = r.children.length > 0
@@ -86,7 +87,7 @@ export function ReportsCard({
             <span className="rp-title">{r.name}</span>
             {r.path && <span className="rp-path">{r.path}</span>}
           </span>
-          <span className="rp-time">{formatDuration(r.trackedMs)}</span>
+          <span className="rp-time">{formatTracked(r.trackedMs)}</span>
           <span className="rp-chev">
             {can && (
               <button
@@ -112,47 +113,27 @@ export function ReportsCard({
   return (
     <section
       className={`rp-card k-${kind}${out.rows.length ? '' : ' empty'}`}
-      aria-label={title}
+      aria-label={label}
       data-card={id}
     >
-      <header className="rp-head">
-        <h3 className="rp-h" title={title}>
-          {title}
-        </h3>
-        <IconButton
-          ref={more}
-          label="Card menu"
-          icon={<Ellipsis size={16} />}
-          aria-haspopup="menu"
-          aria-expanded={menu}
-          onClick={() => setMenu(!menu)}
-        />
-        {menu && (
-          <Menu
-            label="Card menu"
-            anchor={more}
-            onClose={() => setMenu(false)}
-            items={[
-              { label: 'Export CSV', onClick: onExport },
-              { label: 'Change period…', onClick: () => more.current && onChange(more.current) },
-              { label: 'Remove period', danger: true, onClick: onRemove },
-            ]}
-          />
+      <header className="rp-head rp-grab" onPointerDown={onGrab}>
+        <h3 className="rp-h">{title}</h3>
+        {out.rows.length > 0 && (
+          <span className="rp-cap" aria-hidden>
+            Tracked
+          </span>
         )}
       </header>
       {out.rows.length === 0 ? (
         <p className="rp-empty">No time tracked</p>
       ) : (
-        <>
-          <div className="rp-cap" aria-hidden>
-            Tracked
-          </div>
-          <ul className="rp-rows">{out.rows.map((r) => renderRow(r, 0))}</ul>
-        </>
+        <ul className="rp-rows" style={{ '--rp-n': shownRows(out.rows) } as CSSProperties}>
+          {out.rows.map((r) => renderRow(r, 0))}
+        </ul>
       )}
       <footer className="rp-total">
         <span>Total</span>
-        <span className="rp-time">{formatDuration(out.trackedMs)}</span>
+        <span className="rp-time">{formatTracked(out.trackedMs)}</span>
       </footer>
     </section>
   )

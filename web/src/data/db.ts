@@ -40,6 +40,9 @@ export class BlockDB extends Dexie {
   declare builds: Tables['builds']
   declare expenses: Tables['expenses']
   declare budget_settings: Tables['budget_settings']
+  declare routines: Tables['routines']
+  declare routine_targets: Tables['routine_targets']
+  declare routine_checkins: Tables['routine_checkins']
 
   constructor(name = 'block') {
     super(name)
@@ -75,6 +78,15 @@ export class BlockDB extends Dexie {
     this.version(8).stores({ expenses: 'id, date, parent_id', budget_settings: 'id' })
     // Area D (Budget): builds as their own records (server migration 0013).
     this.version(13).stores({ builds: 'id, date', expenses: 'id, date, parent_id, build_id' })
+    // Round 7: routines, their weekly goals and their check-ins (server migration 0017).
+    this.version(17)
+      .stores({
+        routines: 'id, position',
+        routine_targets: '[routine_id+effective_from], routine_id',
+        routine_checkins: '[routine_id+date], routine_id, date',
+      })
+      // An older cached build advanced `rev` past routine rows it ignored: pull them again.
+      .upgrade((tx) => tx.table('meta').put({ key: 'rev', value: 0 }))
   }
 
   tbl<T extends TableName>(name: T): Table<TableMap[T]> {

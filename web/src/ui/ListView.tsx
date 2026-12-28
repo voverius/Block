@@ -8,10 +8,17 @@ import {
   type ReactNode,
 } from 'react'
 import { GripVertical } from 'lucide-react'
-import { useContainers, useEntries, useNow, usePersisted, useStatusColors } from '../app'
+import {
+  useContainers,
+  useEntries,
+  useIsMobile,
+  useNow,
+  usePersisted,
+  useStatusColors,
+} from '../app'
 import { store } from '../data/store'
-import { formatDuration, formatMoney } from '../lib/format'
-import { formulaFormat } from '../lib/fields'
+import { formatDuration, formatMoney, formatTracked } from '../lib/format'
+import { formulaFormat, numberPrecision, numberText } from '../lib/fields'
 import { useSettings } from '../data/settings'
 import { dateText, type DateFormat } from '../lib/settings'
 import {
@@ -37,6 +44,8 @@ import {
 import { toggleIn } from '../lib/persist'
 import { pillColors } from './controls/contrast'
 import { ColumnResizeHandle, Menu } from './controls'
+import { PageHeader } from './PageHeader'
+import { isPastDue } from '../lib/home'
 import { isClosed, mapStatus, statusPillColor } from '../lib/status'
 import { runningEntries } from '../lib/timer'
 import { containerKind } from '../lib/tree'
@@ -138,8 +147,8 @@ function textWidth(text: string, font: string): number {
   return measure.measureText(text).width
 }
 const INDENT = 20
-/** Left padding of a top-level row: the drag grip and the select box sit in this gutter. */
-const BASE = 32
+/** Left padding of a top-level row: the 32px drag grip and the select box sit in this gutter. */
+const BASE = 52
 
 /** Columns whose values are numbers: right-aligned, like their footers. */
 const isNumeric = (c: Col) =>
@@ -172,7 +181,7 @@ function formatNumber(n: number, def: FieldDef | undefined): string {
     if (f === 'duration') return formatDuration(n * 3_600_000, true)
     if (f === 'percent') return `${Math.round(n)}%`
   }
-  return n.toLocaleString('en-US', { maximumFractionDigits: 2 })
+  return numberText(n, def)
 }
 
 /** The rounding a cell applies to a number, so footers add what the rows show. */
@@ -182,6 +191,8 @@ function roundingOf(c: Col): ((n: number) => number) | undefined {
   const money =
     def.type === 'currency' || (def.type === 'formula' && formulaFormat(def) === 'currency')
   if (money || (def.type === 'formula' && formulaFormat(def) === 'percent')) return Math.round
+  const p = numberPrecision(def)
+  if (def.type === 'number' && p !== null) return (n: number) => Math.round(n * 10 ** p) / 10 ** p
   if (def.type === 'number' || def.type === 'formula') {
     return formulaFormat(def) === 'duration' && def.type === 'formula'
       ? undefined
@@ -282,6 +293,7 @@ export function ListView({
   onAddView,
   onMaterialize,
 }: ViewProps) {
+  const phone = useIsMobile()
   const statusColors = useStatusColors()
   const cfg = useSettings()
   const entries = useEntries()
@@ -586,7 +598,7 @@ export function ListView({
     const shown = ms === null ? <span className="lv-none">–</span> : dateText(ms, cfg.dateFormat)
     if (c.field !== 'startDate' && c.field !== 'dueDate') return shown
     const which = c.field === 'startDate' ? 'start_at' : 'due_at'
-    const overdue = which === 'due_at' && ms !== null && ms < now && !isClosed(i.status)
+    const overdue = which === 'due_at' && isPastDue({ due_at: ms, status: i.status }, now)
     return (
       <span className="lv-datecell">
         <button
@@ -645,16 +657,16 @@ export function ListView({
             <span className="lv-anchor">
               <button
                 className={`lv-tracktext${t ? '' : ' lv-none'}`}
-                aria-label={`Time tracked on ${i.name}: ${t ? formatDuration(t) : 'none'}`}
+                aria-label={`Time tracked on ${i.name}: ${t ? formatTracked(t) : 'none'}`}
                 title={split || undefined}
                 onClick={(e) => setEdit(e, i.id, c.field)}
               >
-                {t ? formatDuration(t) : '–'}
+                {t ? formatTracked(t) : '–'}
               </button>
               {editing(i, c.field) &&
                 anchor(
                   <TimePopover
-                    total={formatDuration(t)}
+                    total={formatTracked(t)}
                     split={split}
                     onAdd={(ms) => void actions.addTime(i.id, ms)}
                     onClose={closeEdit}
@@ -936,7 +948,7 @@ export function ListView({
               aria-label={`Drag ${i.name}`}
               title="Drag to reorder; drop onto a task to make it a subtask"
             >
-              <GripVertical size={14} />
+              <GripVertical size={18} />
             </span>
           )}
           <input
@@ -987,12 +999,11 @@ export function ListView({
                 )}
             </span>
             <button className={`lv-title${depth === 0 ? ' top' : ''}`} onClick={() => onOpen(i.id)}>
-              {i.name}
+              <span className="lv-title-text">{i.name}</span>
             </button>
             {showParent && (
               <span className="lv-parent" title={`Subtask of ${parent.name}`}>
-                <SubtaskIcon size={11} />
-                {parent.name}
+                <SubtaskIcon size={11} /> {parent.name}
               </span>
             )}
             {where && <span className="lv-where">{where}</span>}
@@ -1059,8 +1070,13 @@ export function ListView({
     return v === null ? null : { label: calcLabel(c.calc, c.kind), value: calcText(c, v, c.calc) }
   }
 
+  // With no calculation set the footer row stays collapsed until the group is hovered.
   const calcRow = (g: Group): ReactNode => (
-    <tr className="lv-calcrow" key={`calc-${g.key}`} data-dnd-group={g.key}>
+    <tr
+      className={`lv-calcrow${columns.some((c) => footOf(c, g)) ? '' : ' empty'}`}
+      key={`calc-${g.key}`}
+      data-dnd-group={g.key}
+    >
       <td className="lv-name" />
       {columns.map((c) => {
         const foot = footOf(c, g)
@@ -1073,7 +1089,6 @@ export function ListView({
                 aria-label={`${c.label}: ${foot.label} ${foot.value}. Change calculation`}
                 onClick={(e) => setCalcMenu({ field: c.field, el: e.currentTarget })}
               >
-                <span className="lv-calc-l">{foot.label}</span>
                 <span className="lv-calc-v">{foot.value}</span>
               </button>
             ) : (
@@ -1268,7 +1283,7 @@ export function ListView({
     }
     if (c.kind === 'duration') {
       const t = breakdown(i, c.field, data).total
-      return t ? formatDuration(t) : null
+      return t ? formatTracked(t) : null
     }
     if (!isNumeric(c) && c.def?.type !== 'date') return null
     const v = rowValue(i, c.field, data)
@@ -1346,10 +1361,10 @@ export function ListView({
       : Math.max(c.fixed ? minOf(c) : (sizes.get(c.field)?.base ?? minOf(c)), c.width)
   const others = columns.reduce((a, c) => a + widthOf(c), 0)
   // Name takes what is left up to 480px, then the table simply ends; phones keep it sticky at
-  // 140–169px while the other columns scroll.
+  // 140–169px only when the other columns must scroll.
   const nameW =
     room < 768
-      ? Math.round(Math.max(140, Math.min(169, window.innerWidth * 0.45)))
+      ? Math.max(Math.round(Math.max(140, Math.min(169, window.innerWidth * 0.45))), room - others)
       : Math.max(NAME_MIN, Math.min(NAME_MAX, room - others))
   const total = nameW + others
   const narrowed = !!search || filters.length > 0
@@ -1493,214 +1508,233 @@ export function ListView({
   const pickedItems = picked.map((x) => byId.get(x)).filter((x): x is Item => !!x)
   const showAddFallback = !!target && (!groups.length || !firstAddable)
 
+  const tools = (
+    <>
+      {searching ? (
+        <span className="lv-search">
+          <Search size={14} />
+          <input
+            autoFocus
+            aria-label="Search tasks"
+            placeholder="Search tasks"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') {
+                setSearch('')
+                setSearching(false)
+              }
+            }}
+          />
+          <button
+            className="tbtn icon"
+            aria-label="Clear search"
+            title="Clear search"
+            onClick={() => {
+              setSearch('')
+              setSearching(false)
+            }}
+          >
+            <X size={14} />
+          </button>
+        </span>
+      ) : (
+        <button
+          className="tbtn icon"
+          aria-label="Search tasks"
+          title="Search tasks"
+          onClick={() => setSearching(true)}
+        >
+          <Search size={16} />
+        </button>
+      )}
+      <button
+        ref={fieldsRef}
+        className={`tbtn icon${colsOpen ? ' on' : ''}`}
+        aria-label="Fields"
+        title="Fields"
+        aria-expanded={colsOpen}
+        onClick={() => setColsOpen(!colsOpen)}
+      >
+        <Columns3 size={16} />
+      </button>
+      {colsOpen && (
+        <FieldsPanel
+          anchor={fieldsRef}
+          all={chooser}
+          shown={columns}
+          onToggle={(f, show) => save(setColumn(raw, effective.columns, f, { hidden: !show }))}
+          onOrder={(order) => save(orderColumns(raw, effective.columns, order))}
+          onManage={
+            listId
+              ? () => {
+                  setColsOpen(false)
+                  setManaging(true)
+                }
+              : undefined
+          }
+          onClose={() => setColsOpen(false)}
+        />
+      )}
+      <button
+        className={`tbtn icon${showClosed ? ' on' : ''}`}
+        aria-pressed={showClosed}
+        aria-label={showClosed ? 'Hide closed tasks' : 'Show closed tasks'}
+        title={showClosed ? 'Hide closed tasks' : 'Show closed tasks'}
+        onClick={() => save(setShowClosed(raw, !showClosed))}
+      >
+        <CircleCheck size={16} />
+      </button>
+      <button
+        ref={custRef}
+        className={`tbtn icon${custOpen ? ' on' : ''}`}
+        aria-label="View options"
+        title="View options"
+        aria-expanded={custOpen}
+        onClick={() => setCustOpen(!custOpen)}
+      >
+        <SlidersHorizontal size={16} />
+      </button>
+      {custOpen && (
+        <CustomizePopover
+          anchor={custRef}
+          options={options}
+          onChange={customize}
+          onAddView={onAddView}
+          onClose={() => setCustOpen(false)}
+        />
+      )}
+    </>
+  )
+  const newTask = target && (
+    <button
+      className="lv-newtask"
+      aria-label="New task"
+      onClick={() => startAdd(firstAddable ?? null)}
+    >
+      <Plus size={14} /> <span>Task</span>
+    </button>
+  )
+
   return (
     <div
       className={`list-view${drag ? ' dragging' : ''}${picked.length ? ' picking' : ''}`}
       ref={rootRef}
     >
-      <div className="lv-toolbar">
-        <span className={`lv-chip lv-groupchip${grouped ? ' on' : ''}`}>
-          <button
-            ref={groupRef}
-            className="lv-chip-main"
-            aria-haspopup="menu"
-            aria-expanded={groupOpen}
-            aria-label={`Group by: ${grouped ? groupLabel : 'None'}`}
-            onClick={() => setGroupOpen(!groupOpen)}
-          >
-            <Layers size={13} /> {grouped ? groupLabel : 'Group'}
-          </button>
-          {grouped && (
-            <button
-              className="lv-chip-dir"
-              aria-label={
-                effective.grouping.dir === -1
-                  ? 'Groups in reverse order; show in order'
-                  : 'Groups in order; reverse'
-              }
-              title="Reverse group order"
-              onClick={() =>
-                save(setGrouping(raw, effective.grouping.field, -effective.grouping.dir))
-              }
-            >
-              {effective.grouping.dir === -1 ? <ArrowUp size={12} /> : <ArrowDown size={12} />}
-            </button>
-          )}
-        </span>
-        {groupOpen && (
-          <Menu
-            anchor={groupRef}
-            label="Group by"
-            onClose={() => setGroupOpen(false)}
-            items={groupOptions.map((o) => ({
-              label: o.label,
-              check: o.field === effective.grouping.field,
-              onClick: () =>
-                save(
-                  setGrouping(
-                    raw,
-                    o.field,
-                    o.field === effective.grouping.field ? effective.grouping.dir : 1,
-                  ),
-                ),
-            }))}
-          />
-        )}
-        {!separate && (
-          <button
-            className={`lv-chip${expandAll ? ' on' : ''}`}
-            aria-pressed={expandAll}
-            onClick={() => customize({ show_subtasks: expandAll ? 1 : 2 })}
-          >
-            <SubtaskIcon size={13} /> {expandAll ? 'Expanded' : 'Collapsed'}
-          </button>
-        )}
-        <button
-          ref={filterRef}
-          className={`lv-chip${activeFilters ? ' on' : ''}`}
-          aria-expanded={filterOpen}
-          aria-label={activeFilters ? `Filter, ${activeFilters} active` : 'Filter'}
-          onClick={() => setFilterOpen(!filterOpen)}
-        >
-          <Filter size={13} /> Filter
-          {activeFilters > 0 && <span className="lv-count">{activeFilters}</span>}
-        </button>
-        {filterOpen && (
-          <FilterBuilder
-            anchor={filterRef}
-            filters={filters}
-            op={effective.filters.op}
-            fields={fields}
-            statusRows={locationStatuses(statusRows)}
-            onChange={(f, op) => save(setFilters(raw, f, op))}
-            onClose={() => setFilterOpen(false)}
-          />
-        )}
-        <button
-          ref={sortRef}
-          className={`lv-chip${sorted ? ' on' : ''}`}
-          aria-expanded={sortOpen}
-          aria-label={sorted ? `Sort, ${effective.sorting.length} rules` : 'Sort'}
-          title={sorted ? 'Clear sort to reorder by hand' : undefined}
-          onClick={() => setSortOpen(!sortOpen)}
-        >
-          <ArrowUpDown size={13} /> Sort
-          {sorted && <span className="lv-count">{effective.sorting.length}</span>}
-        </button>
-        {sortOpen && (
-          <SortPanel
-            anchor={sortRef}
-            sorting={effective.sorting}
-            options={sortFields}
-            onChange={(next) => save(setSorting(raw, next))}
-            onClose={() => setSortOpen(false)}
-          />
-        )}
-        <span className="spacer" />
-        {searching ? (
-          <span className="lv-search">
-            <Search size={14} />
-            <input
-              autoFocus
-              aria-label="Search tasks"
-              placeholder="Search tasks"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Escape') {
-                  setSearch('')
-                  setSearching(false)
-                }
-              }}
-            />
-            <button
-              className="tbtn icon"
-              aria-label="Clear search"
-              title="Clear search"
-              onClick={() => {
-                setSearch('')
-                setSearching(false)
-              }}
-            >
-              <X size={14} />
-            </button>
-          </span>
-        ) : (
-          <button
-            className="tbtn icon"
-            aria-label="Search tasks"
-            title="Search tasks"
-            onClick={() => setSearching(true)}
-          >
-            <Search size={16} />
-          </button>
-        )}
-        <button
-          ref={fieldsRef}
-          className={`tbtn icon${colsOpen ? ' on' : ''}`}
-          aria-label="Fields"
-          title="Fields"
-          aria-expanded={colsOpen}
-          onClick={() => setColsOpen(!colsOpen)}
-        >
-          <Columns3 size={16} />
-        </button>
-        {colsOpen && (
-          <FieldsPanel
-            anchor={fieldsRef}
-            all={chooser}
-            shown={columns}
-            onToggle={(f, show) => save(setColumn(raw, effective.columns, f, { hidden: !show }))}
-            onOrder={(order) => save(orderColumns(raw, effective.columns, order))}
-            onManage={
-              listId
-                ? () => {
-                    setColsOpen(false)
-                    setManaging(true)
+      {/* The page frame (design-r8 B): Group, Filter and Sort on the second toolbar row; search,
+          display options and + Task at the right of the toolbar (phones keep them on the row). */}
+      <PageHeader
+        sub={
+          <div className="lv-toolbar">
+            <span className={`lv-chip lv-groupchip${grouped ? ' on' : ''}`}>
+              <button
+                ref={groupRef}
+                className="lv-chip-main"
+                aria-haspopup="menu"
+                aria-expanded={groupOpen}
+                aria-label={`Group by: ${grouped ? groupLabel : 'None'}`}
+                onClick={() => setGroupOpen(!groupOpen)}
+              >
+                <Layers size={13} /> {grouped ? groupLabel : 'Group'}
+              </button>
+              {grouped && (
+                <button
+                  className="lv-chip-dir"
+                  aria-label={
+                    effective.grouping.dir === -1
+                      ? 'Groups in reverse order; show in order'
+                      : 'Groups in order; reverse'
                   }
-                : undefined
-            }
-            onClose={() => setColsOpen(false)}
-          />
-        )}
-        <button
-          className={`tbtn icon${showClosed ? ' on' : ''}`}
-          aria-pressed={showClosed}
-          aria-label={showClosed ? 'Hide closed tasks' : 'Show closed tasks'}
-          title={showClosed ? 'Hide closed tasks' : 'Show closed tasks'}
-          onClick={() => save(setShowClosed(raw, !showClosed))}
-        >
-          <CircleCheck size={16} />
-        </button>
-        <button
-          ref={custRef}
-          className={`tbtn icon${custOpen ? ' on' : ''}`}
-          aria-label="View options"
-          title="View options"
-          aria-expanded={custOpen}
-          onClick={() => setCustOpen(!custOpen)}
-        >
-          <SlidersHorizontal size={16} />
-        </button>
-        {custOpen && (
-          <CustomizePopover
-            anchor={custRef}
-            options={options}
-            onChange={customize}
-            onAddView={onAddView}
-            onClose={() => setCustOpen(false)}
-          />
-        )}
-        {target && (
-          <button
-            className="lv-newtask"
-            aria-label="New task"
-            onClick={() => startAdd(firstAddable ?? null)}
-          >
-            <Plus size={14} /> <span>Task</span>
-          </button>
-        )}
-      </div>
+                  title="Reverse group order"
+                  onClick={() =>
+                    save(setGrouping(raw, effective.grouping.field, -effective.grouping.dir))
+                  }
+                >
+                  {effective.grouping.dir === -1 ? <ArrowUp size={12} /> : <ArrowDown size={12} />}
+                </button>
+              )}
+            </span>
+            {groupOpen && (
+              <Menu
+                anchor={groupRef}
+                label="Group by"
+                onClose={() => setGroupOpen(false)}
+                items={groupOptions.map((o) => ({
+                  label: o.label,
+                  check: o.field === effective.grouping.field,
+                  onClick: () =>
+                    save(
+                      setGrouping(
+                        raw,
+                        o.field,
+                        o.field === effective.grouping.field ? effective.grouping.dir : 1,
+                      ),
+                    ),
+                }))}
+              />
+            )}
+            {!separate && (
+              <button
+                className={`lv-chip${expandAll ? ' on' : ''}`}
+                aria-label={expandAll ? 'Subtasks expanded' : 'Subtasks collapsed'}
+                aria-pressed={expandAll}
+                onClick={() => customize({ show_subtasks: expandAll ? 1 : 2 })}
+              >
+                <SubtaskIcon size={13} />{' '}
+                <span className="lv-sub-word">{expandAll ? 'Expanded' : 'Collapsed'}</span>
+              </button>
+            )}
+            <button
+              ref={filterRef}
+              className={`lv-chip${activeFilters ? ' on' : ''}`}
+              aria-expanded={filterOpen}
+              aria-label={activeFilters ? `Filter, ${activeFilters} active` : 'Filter'}
+              onClick={() => setFilterOpen(!filterOpen)}
+            >
+              <Filter size={13} /> Filter
+              {activeFilters > 0 && <span className="lv-count">{activeFilters}</span>}
+            </button>
+            {filterOpen && (
+              <FilterBuilder
+                anchor={filterRef}
+                filters={filters}
+                op={effective.filters.op}
+                fields={fields}
+                statusRows={locationStatuses(statusRows)}
+                onChange={(f, op) => save(setFilters(raw, f, op))}
+                onClose={() => setFilterOpen(false)}
+              />
+            )}
+            <button
+              ref={sortRef}
+              className={`lv-chip${sorted ? ' on' : ''}`}
+              aria-expanded={sortOpen}
+              aria-label={sorted ? `Sort, ${effective.sorting.length} rules` : 'Sort'}
+              title={sorted ? 'Clear sort to reorder by hand' : undefined}
+              onClick={() => setSortOpen(!sortOpen)}
+            >
+              <ArrowUpDown size={13} /> Sort
+              {sorted && <span className="lv-count">{effective.sorting.length}</span>}
+            </button>
+            {sortOpen && (
+              <SortPanel
+                anchor={sortRef}
+                sorting={effective.sorting}
+                options={sortFields}
+                onChange={(next) => save(setSorting(raw, next))}
+                onClose={() => setSortOpen(false)}
+              />
+            )}
+            {phone && tools}
+          </div>
+        }
+        actions={
+          <div className="lv-tools">
+            {!phone && tools}
+            {newTask}
+          </div>
+        }
+      />
       <FilterChips
         filters={filters}
         fields={fields}

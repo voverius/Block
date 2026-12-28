@@ -872,7 +872,7 @@ export function StatusMenu({
               type="button"
               role="option"
               aria-selected={on}
-              className={`pop-row${on ? ' on' : ''}`}
+              className={`pop-row${on ? ' cur' : ''}`}
               onClick={() => {
                 onClose()
                 if (!on) onPick(r.name)
@@ -880,7 +880,6 @@ export function StatusMenu({
             >
               <StatusIcon status={r.status} color={r.color} size={14} />
               <span>{r.name.toUpperCase()}</span>
-              {on && <Check size={14} className="check" />}
             </button>
           )
         })}
@@ -968,7 +967,7 @@ function OptionsPicker({
           <button
             key={o.id || '-'}
             type="button"
-            className={`pop-row${i === at ? ' on' : ''}`}
+            className={`pop-row${i === at ? ' on' : ''}${!multi && isOn(o.id) ? ' cur' : ''}`}
             role="option"
             aria-selected={isOn(o.id)}
             onMouseEnter={() => setActive(i)}
@@ -984,7 +983,7 @@ function OptionsPicker({
             ) : (
               <span className="muted">{o.name}</span>
             )}
-            {isOn(o.id) && <Check size={14} className="check" />}
+            {multi && isOn(o.id) && <Check size={14} className="check" />}
           </button>
         ))}
         {!shown.length && <p className="lv-fempty">No options match.</p>}

@@ -61,7 +61,10 @@ fn container(id: &str, name: &str, updated_at: i64) -> Value {
 #[tokio::test]
 async fn health_reports_ok() {
     let (status, body) = app().await.get("/api/health").await;
-    assert_eq!((status, body), (StatusCode::OK, json!({"ok": true})));
+    assert_eq!(
+        (status, body),
+        (StatusCode::OK, json!({"ok": true, "min_build": 0}))
+    );
 }
 
 #[tokio::test]
@@ -440,4 +443,169 @@ async fn a_location_icon_and_favourite_sync() {
         .unwrap();
     assert_eq!(b["favorite"], 0);
     assert!(b["icon"].is_null());
+}
+
+async fn gated(min_build: u64) -> (Router, tempfile::TempDir) {
+    let dir = tempfile::tempdir().unwrap();
+    let pool = block::db::open(&dir.path().join("block.db")).await.unwrap();
+    (block::server::router_with(pool, None, min_build), dir)
+}
+
+async fn send_push(router: &Router, build: Option<&str>, rows: Value) -> (StatusCode, Value) {
+    let mut request = Request::post("/api/sync").header("content-type", "application/json");
+    if let Some(build) = build {
+        request = request.header("x-block-build", build);
+    }
+    let body = json!({ "changes": rows }).to_string();
+    let response = router
+        .clone()
+        .oneshot(request.body(Body::from(body)).unwrap())
+        .await
+        .unwrap();
+    let status = response.status();
+    let bytes = response.into_body().collect().await.unwrap().to_bytes();
+    (
+        status,
+        serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+    )
+}
+
+#[tokio::test]
+async fn pushes_from_a_build_older_than_the_minimum_are_refused() {
+    let (router, _dir) = gated(100).await;
+    let rows = json!({"containers": [container("a", "A", 10)]});
+    for build in [None, Some("99"), Some("junk"), Some("")] {
+        let (status, body) = send_push(&router, build, rows.clone()).await;
+        assert_eq!(status, StatusCode::UPGRADE_REQUIRED, "{build:?} {body}");
+        assert_eq!(body["min_build"], 100);
+    }
+    let pulled = router
+        .clone()
+        .oneshot(
+            Request::get("/api/sync?since=0")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(pulled.status(), StatusCode::OK, "reads stay allowed");
+    let bytes = pulled.into_body().collect().await.unwrap().to_bytes();
+    let pulled: Value = serde_json::from_slice(&bytes).unwrap();
+    assert!(
+        pulled["changes"].as_object().unwrap().is_empty(),
+        "nothing was written"
+    );
+}
+
+#[tokio::test]
+async fn pushes_from_the_minimum_build_or_newer_go_through() {
+    let (router, _dir) = gated(100).await;
+    for (i, build) in ["100", "101"].into_iter().enumerate() {
+        let rows = json!({"containers": [container(&format!("c{i}"), "C", 10)]});
+        let (status, body) = send_push(&router, Some(build), rows).await;
+        assert_eq!(status, StatusCode::OK, "{build} {body}");
+    }
+}
+
+#[tokio::test]
+async fn without_a_minimum_every_push_is_accepted() {
+    let (router, _dir) = gated(0).await;
+    let rows = json!({"containers": [container("a", "A", 10)]});
+    let (status, _) = send_push(&router, None, rows).await;
+    assert_eq!(status, StatusCode::OK);
+}
+
+#[test]
+fn the_minimum_comes_from_the_override_or_the_deployed_bundle() {
+    let dir = tempfile::tempdir().unwrap();
+    assert_eq!(block::server::min_build(Some(dir.path()), None), 0);
+    std::fs::write(dir.path().join("build.json"), r#"{"id": 1798300000}"#).unwrap();
+    assert_eq!(
+        block::server::min_build(Some(dir.path()), None),
+        1_798_300_000
+    );
+    assert_eq!(block::server::min_build(Some(dir.path()), Some("7")), 7);
+    assert_eq!(block::server::min_build(None, Some("0")), 0);
+    assert_eq!(block::server::min_build(None, None), 0);
+}
+
+fn routine_rows(updated_at: i64) -> Value {
+    json!({
+        "routines": [{"id": "series-1", "position": 1.0, "started_on": "2026-12-21",
+            "pauses": [{"from": "2026-12-28", "to": null}], "archived": 0,
+            "created_at": 1, "updated_at": updated_at}],
+        "routine_targets": [{"routine_id": "series-1", "effective_from": "2026-12-21",
+            "mode": "weekly", "per_week": 3, "weekdays": 0, "created_at": 1,
+            "updated_at": updated_at}],
+        "routine_checkins": [{"routine_id": "series-1", "date": "2026-12-22",
+            "state": "done", "item_id": "task-1", "source": "task", "created_at": 1,
+            "updated_at": updated_at}],
+    })
+}
+
+#[tokio::test]
+async fn routines_targets_and_check_ins_sync_with_pauses_as_json() {
+    let app = app().await;
+    let (status, body) = app.push(routine_rows(5)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let pulled = app.pull(0).await;
+    let changes = &pulled["changes"];
+    assert_eq!(
+        changes["routines"][0]["pauses"],
+        json!([{"from": "2026-12-28", "to": null}])
+    );
+    assert_eq!(changes["routine_targets"][0]["per_week"], json!(3));
+    assert_eq!(changes["routine_checkins"][0]["state"], json!("done"));
+    assert!(changes["routine_checkins"][0]["rev"].as_i64().unwrap() > 0);
+}
+
+#[tokio::test]
+async fn the_same_check_in_from_two_devices_is_one_row() {
+    let app = app().await;
+    app.push(routine_rows(5)).await;
+    // A second device records the same day with a later clock and another task link.
+    let again = json!({"routine_checkins": [{"routine_id": "series-1", "date": "2026-12-22",
+        "state": "done", "item_id": "task-2", "source": "task", "updated_at": 9}]});
+    let (status, body) = app.push(again).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let rows = app.pull(0).await["changes"]["routine_checkins"].clone();
+    assert_eq!(rows.as_array().unwrap().len(), 1);
+    assert_eq!(rows[0]["item_id"], json!("task-2"));
+    // An older retry never overwrites the newer row.
+    let stale = json!({"routine_checkins": [{"routine_id": "series-1", "date": "2026-12-22",
+        "state": "skipped", "updated_at": 3}]});
+    app.push(stale).await;
+    let rows = app.pull(0).await["changes"]["routine_checkins"].clone();
+    assert_eq!(rows[0]["state"], json!("done"));
+}
+
+#[tokio::test]
+async fn an_undone_check_in_is_a_soft_delete_that_syncs_and_can_come_back() {
+    let app = app().await;
+    app.push(routine_rows(5)).await;
+    let undo = json!({"routine_checkins": [{"routine_id": "series-1", "date": "2026-12-22",
+        "state": "done", "updated_at": 6, "deleted_at": 6}]});
+    app.push(undo).await;
+    let rows = app.pull(0).await["changes"]["routine_checkins"].clone();
+    assert_eq!(rows[0]["deleted_at"], json!(6));
+    let redo = json!({"routine_checkins": [{"routine_id": "series-1", "date": "2026-12-22",
+        "state": "done", "updated_at": 7, "deleted_at": null}]});
+    app.push(redo).await;
+    let rows = app.pull(0).await["changes"]["routine_checkins"].clone();
+    assert_eq!(
+        (rows.as_array().unwrap().len(), &rows[0]["deleted_at"]),
+        (1, &json!(null))
+    );
+}
+
+#[tokio::test]
+async fn a_check_in_with_an_unknown_state_or_bad_date_is_rejected() {
+    let app = app().await;
+    app.push(routine_rows(5)).await;
+    for (state, date) in [("migrated", "2026-12-23"), ("done", "tomorrow")] {
+        let row = json!({"routine_checkins": [{"routine_id": "series-1", "date": date,
+            "state": state, "updated_at": 8}]});
+        let (status, _) = app.push(row).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{state} {date}");
+    }
 }

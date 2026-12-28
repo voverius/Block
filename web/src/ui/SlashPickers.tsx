@@ -1,20 +1,20 @@
-import { useMemo, useState, type KeyboardEvent } from 'react'
-import { useLiveQuery } from 'dexie-react-hooks'
-import { db } from '../data/db'
-import { useContainers, usePersisted, useStatusColors } from '../app'
-import { matchRanges, matches, rankMatches } from '../lib/match'
+import { useTable } from '../lib/sharedLive'
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
+import { useContainers, useIsMobile, usePersisted, useStatusColors } from '../app'
+import { matchRanges, rankMatches } from '../lib/match'
 import {
-  bestTarget,
+  listMatches,
   locationRows,
-  openFor,
   parentRows,
   pickableContainers,
   pushRecent,
+  recentLists,
   taskHint,
+  wrapIndex,
 } from '../lib/picker'
 import { isClosed, STATUSES } from '../lib/status'
 import { parentCandidates } from '../lib/subtasks'
-import { containerKind, containerLabel, containerPath, unpickableIds } from '../lib/tree'
+import { containerLabel, containerPath, unpickableIds } from '../lib/tree'
 import type { Container, Status } from '../lib/types'
 import { readStored, writeStored } from '../lib/persist'
 import { Popover, type Anchor } from './controls'
@@ -104,9 +104,9 @@ export function noteRecentList(id: string): void {
 }
 
 /**
- * Where a task can move, as ClickUp's move picker: Recents, then the Space > Folder > List tree
- * with avatars and icons, the current list checked. Search keeps the ancestors of matching
- * lists; archived and hidden locations never show.
+ * Where a task can move. With text typed: one flat list of the matching lists (best name match,
+ * then recent use, then path), the first preselected, arrows wrapping, Enter picking. Without:
+ * up to three Recent lists, then Browse with every space collapsed. The current list is checked.
  */
 export function ListPick({
   onPick,
@@ -115,58 +115,70 @@ export function ListPick({
   label = 'Move task',
   anchor,
   onBack,
+  onHighlight,
+  placement,
 }: {
   onPick: (id: string) => void
   onClose: () => void
+  /** The list the user moves to (arrows or pointer), before picking it; not the first row. */
+  onHighlight?: (id: string | null) => void
   /** The trigger: the picker opens beside it (a sheet on phones); in place without one. */
   anchor?: Anchor
   /** Phones: a back arrow to the menu the picker was opened from. */
   onBack?: () => void
-  /** The task's list: checked, and its space and folder open. */
+  /** The task's list: checked. */
   current?: string
   label?: string
+  /** `under`: the picker opens 4px under the anchor control, at least as wide. */
+  placement?: 'below' | 'under'
 }) {
   const containers = useContainers()
   const [q, setQ] = useState('')
   const [recents, setRecents] = usePersisted<string[]>(RECENTS, [])
-  // Spaces and folders the user opened or closed, flipping the default (the current path).
-  const [flipped, setFlipped] = useState<Set<string>>(new Set())
+  // Phones start with no row selected: a touch has no hover to explain a highlighted row.
+  const phone = useIsMobile()
+  const [active, setActive] = useState(phone ? -1 : 0)
+  // Spaces and folders the user opened in Browse; all start collapsed.
+  const [opened, setOpened] = useState<Set<string>>(new Set())
   const live = useMemo(() => pickableContainers(containers), [containers])
-  const expanded = useMemo(() => {
-    const out = new Set(openFor(live, current))
-    flipped.forEach((id) => (out.has(id) ? out.delete(id) : out.add(id)))
-    return out
-  }, [live, current, flipped])
-  const rows = useMemo(() => locationRows(containers, q, expanded), [containers, q, expanded])
-  const recent = useMemo(() => {
-    const byId = new Map(live.map((c) => [c.id, c]))
-    const parents = new Set(live.map((c) => c.parent_id))
-    return recents
-      .map((id) => byId.get(id))
-      .filter((c): c is Container => !!c && containerKind(c, parents.has(c.id)) === 'list')
-      .filter((c) => matches(q, c.name))
-  }, [live, recents, q])
-  const options = [
-    ...recent.map((c) => c.id),
-    ...rows.filter((r) => r.target).map((r) => r.container.id),
-  ]
+  const searching = q.trim() !== ''
+  const found = useMemo(
+    () => (searching ? listMatches(live, q, recents) : []),
+    [live, q, recents, searching],
+  )
+  const rows = useMemo(() => locationRows(containers, '', opened), [containers, opened])
+  const recent = useMemo(() => recentLists(live, recents, 3), [live, recents])
+  const options = searching
+    ? found.map((m) => m.container.id)
+    : [...recent.map((c) => c.id), ...rows.filter((r) => r.target).map((r) => r.container.id)]
   const pick = (id: string) => {
     setRecents(pushRecent(recents, id))
     onPick(id)
   }
-  const nav = useActive(
-    options.length,
-    (i) => pick(options[i]!),
-    () => {
-      const best = bestTarget(rows)?.container.id ?? recent[0]?.id
-      if (best) pick(best)
-    },
-  )
+  const at = Math.min(active, options.length - 1)
+  const [moved, setMoved] = useState(false)
+  const look = useRef(onHighlight)
+  look.current = onHighlight
+  const lit = moved && at >= 0 ? (options[at] ?? null) : null
+  useEffect(() => {
+    if (moved) look.current?.(lit)
+  }, [moved, lit])
+  const onKey = (e: KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault()
+      setMoved(true)
+      const up = e.key === 'ArrowUp'
+      setActive(at < 0 && up ? options.length - 1 : wrapIndex(at, up ? -1 : 1, options.length))
+    } else if (e.key === 'Enter') {
+      e.preventDefault()
+      if (at >= 0) pick(options[at]!)
+    }
+  }
   const toggle = (id: string) => {
-    const next = new Set(flipped)
+    const next = new Set(opened)
     if (next.has(id)) next.delete(id)
     else next.add(id)
-    setFlipped(next)
+    setOpened(next)
   }
   const where = (id: string) =>
     containerPath(live, id)
@@ -184,10 +196,13 @@ export function ListPick({
         key={`${hint === undefined ? 't' : 'r'}${c.id}`}
         type="button"
         role="option"
-        aria-selected={nav.active === i}
-        className={`pk-row${nav.active === i ? ' on' : ''}`}
+        aria-selected={at === i}
+        className={`pk-row${at === i ? ' on' : ''}${c.id === current ? ' cur' : ''}`}
         style={{ paddingLeft: 8 + depth * 18 }}
-        onMouseEnter={() => nav.setActive(i)}
+        onMouseEnter={() => {
+          setMoved(true)
+          setActive(i)
+        }}
         onClick={() => pick(c.id)}
       >
         <ListChecks size={15} className="pk-ico" style={{ color: color ?? undefined }} />
@@ -195,7 +210,7 @@ export function ListPick({
           <Hl text={c.name} q={q} />
         </span>
         {hint && <span className="pk-hint">{hint}</span>}
-        {c.id === current && <Check size={14} className="check" aria-label="Current list" />}
+        {c.id === current && <span className="sr-only">Current list</span>}
       </button>
     )
   }
@@ -206,41 +221,59 @@ export function ListPick({
       onClose={onClose}
       anchor={anchor}
       onBack={onBack}
-      phone={anchor ? 'sheet' : 'popover'}
+      phone="sheet"
+      placement={placement}
     >
-      <Search label="Search lists" value={q} onChange={setQ} onKey={nav.onKey} />
+      <Search
+        label="Search lists"
+        value={q}
+        onChange={(v) => {
+          setQ(v)
+          setActive(0)
+        }}
+        onKey={onKey}
+      />
       <div role="listbox" aria-label="Lists" className="pk-scroll">
-        {recent.length > 0 && <div className="pk-title">Recent</div>}
-        {recent.map((c) => option(c, 0, c.color ?? spaceColor(c.id), where(c.id)))}
-        {rows.length > 0 && <div className="pk-title">Browse</div>}
-        {rows.map((r) =>
-          r.target ? (
-            option(r.container, r.depth, r.color)
-          ) : (
-            <button
-              key={r.container.id}
-              type="button"
-              className="pk-row pk-branch"
-              aria-expanded={r.open}
-              style={{ paddingLeft: 8 + r.depth * 18 }}
-              disabled={!!q.trim()}
-              onClick={() => toggle(r.container.id)}
-            >
-              {r.kind === 'space' ? (
-                <SpaceAvatar space={r.container} size={18} />
+        {searching ? (
+          <>
+            {found.map((m) =>
+              option(m.container, 0, m.container.color ?? spaceColor(m.container.id), m.path),
+            )}
+            {found.length === 0 && <p className="pk-empty">No lists match.</p>}
+          </>
+        ) : (
+          <>
+            {recent.length > 0 && <div className="pk-title">Recent</div>}
+            {recent.map((c) => option(c, 0, c.color ?? spaceColor(c.id), where(c.id)))}
+            {rows.length > 0 && <div className="pk-title">Browse</div>}
+            {rows.map((r) =>
+              r.target ? (
+                option(r.container, r.depth, r.color)
               ) : (
-                <Folder size={15} className="pk-ico" />
-              )}
-              <span className="pk-name">
-                <Hl text={r.container.name} q={q} />
-              </span>
-              {r.hasKids && !q.trim() && (
-                <ChevronRight size={14} className={`pk-caret${r.open ? ' open' : ''}`} />
-              )}
-            </button>
-          ),
+                <button
+                  key={r.container.id}
+                  type="button"
+                  className="pk-row pk-branch"
+                  aria-expanded={r.open}
+                  style={{ paddingLeft: 8 + r.depth * 18 }}
+                  onMouseEnter={() => setActive(-1)}
+                  onClick={() => toggle(r.container.id)}
+                >
+                  {r.kind === 'space' ? (
+                    <SpaceAvatar space={r.container} size={18} />
+                  ) : (
+                    <Folder size={15} className="pk-ico" />
+                  )}
+                  <span className="pk-name">{r.container.name}</span>
+                  {r.hasKids && (
+                    <ChevronRight size={14} className={`pk-caret${r.open ? ' open' : ''}`} />
+                  )}
+                </button>
+              ),
+            )}
+            {rows.length === 0 && recent.length === 0 && <p className="pk-empty">No lists.</p>}
+          </>
         )}
-        {rows.length === 0 && recent.length === 0 && <p className="pk-empty">No lists match.</p>}
       </div>
     </Popover>
   )
@@ -289,7 +322,7 @@ export function StatusPick({
 /** Live tasks outside archived, hidden and deleted locations. */
 function useTasks() {
   const containers = useContainers()
-  const items = useLiveQuery(() => db.items.toArray(), [], [])
+  const items = useTable('items')
   return useMemo(() => {
     const out = unpickableIds(containers)
     const known = new Set(containers.map((c) => c.id))
@@ -424,7 +457,9 @@ export function ParentPick({
         type="button"
         role="option"
         aria-selected={nav.active === at}
-        className={`pk-row pk-task${nav.active === at ? ' on' : ''}`}
+        className={`pk-row pk-task${nav.active === at ? ' on' : ''}${
+          i.id === current ? ' cur' : ''
+        }`}
         onMouseEnter={() => nav.setActive(at)}
         onClick={() => pick(i.id)}
       >
@@ -435,7 +470,7 @@ export function ParentPick({
           </span>
           <span className="pk-sub">{taskHint(i, under, now)}</span>
         </span>
-        {i.id === current && <Check size={14} className="check" aria-label="Current parent" />}
+        {i.id === current && <span className="sr-only">Current parent</span>}
       </button>
     )
   }
@@ -446,7 +481,7 @@ export function ParentPick({
       onClose={onClose}
       anchor={anchor}
       onBack={onBack}
-      phone={anchor ? 'sheet' : 'popover'}
+      phone="sheet"
     >
       <Search
         label="Search tasks in this list"

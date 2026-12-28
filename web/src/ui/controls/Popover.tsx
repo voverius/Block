@@ -3,7 +3,14 @@ import { createPortal } from 'react-dom'
 import { useIsMobile } from '../../app'
 import { isTouch } from '../../lib/touch'
 import { useDismissOnScroll, useFocusReturn, useLayer } from './layers'
-import { placeBeside, placePopover, pointRect, type Rect } from './placement'
+import {
+  placeAtPoint,
+  placeBeside,
+  placePopover,
+  placeUnder,
+  pointRect,
+  type Rect,
+} from './placement'
 import { NestBody, useNested } from './nest'
 import { Sheet } from './Sheet'
 
@@ -32,8 +39,9 @@ export interface PopoverProps {
   role?: 'dialog' | 'listbox' | 'menu'
   /** Phones: the sheet shows a back arrow to this (a picker opened from a menu). */
   onBack?: () => void
-  /** `beside`: right of the trigger (below when there is no room), keeping the rows under it. */
-  placement?: 'below' | 'beside'
+  /** `beside`: right of the trigger (below when there is no room), keeping the rows under it.
+   * `under`: 4px under the anchor control, at least as wide, moving up only if it must. */
+  placement?: 'below' | 'beside' | 'under'
 }
 
 /**
@@ -70,7 +78,12 @@ function Floating({
 }: PopoverProps) {
   const ref = useRef<HTMLDivElement>(null)
   const parent = useRef<Element | null>(null)
-  const [pos, setPos] = useState<{ left: number; top: number; maxHeight: number } | null>(null)
+  const [pos, setPos] = useState<{
+    left: number
+    top: number
+    maxHeight: number
+    minWidth?: number
+  } | null>(null)
 
   const place = () => {
     const el = ref.current
@@ -79,17 +92,29 @@ function Floating({
     const a = anchorRect(anchor, parent.current)
     if (!a) return
     const vp = { width: window.innerWidth, height: window.innerHeight }
-    const gap = anchor && 'x' in anchor ? 0 : 4
     // Measure the natural size: the cap from the last placement must not feed back.
+    const capped = el.style.maxHeight
+    el.style.maxHeight = ''
     const box = { width: el.offsetWidth, height: el.scrollHeight }
+    el.style.maxHeight = capped
+    // Opened at a pointer: its corner at the pointer; else 4px below or beside the trigger.
     const p =
-      placement === 'beside' && !('x' in (anchor ?? {}))
-        ? placeBeside(a, box, vp)
-        : placePopover(a, box, vp, gap)
+      anchor && 'x' in anchor
+        ? placeAtPoint(anchor.x, anchor.y, box, vp)
+        : placement === 'beside'
+          ? placeBeside(a, box, vp)
+          : placement === 'under'
+            ? placeUnder(a, box, vp)
+            : placePopover(a, box, vp)
+    const minWidth = placement === 'under' ? Math.round(a.width) : undefined
     setPos((old) =>
-      old && old.left === p.left && old.top === p.top && old.maxHeight === p.maxHeight
+      old &&
+      old.left === p.left &&
+      old.top === p.top &&
+      old.maxHeight === p.maxHeight &&
+      old.minWidth === minWidth
         ? old
-        : { left: p.left, top: p.top, maxHeight: p.maxHeight },
+        : { left: p.left, top: p.top, maxHeight: p.maxHeight, minWidth },
     )
   }
   useLayoutEffect(place)
@@ -136,6 +161,7 @@ function Floating({
         left: pos?.left ?? 0,
         top: pos?.top ?? 0,
         maxHeight: pos?.maxHeight,
+        minWidth: pos?.minWidth,
         visibility: pos ? 'visible' : 'hidden',
       }}
     >

@@ -1,9 +1,6 @@
 import { formatDuration, formatMoney } from './format'
 import { evalFormula } from './formula'
 import { formulaFormat, toNumber } from './fields'
-import { afterCompletionText, describeRule, type RecurrenceRule } from './recurrence'
-import { weekdaysLabel } from './recurrenceInfer'
-import { clockLabel, type TimeFormat } from './settings'
 import type { TimeEntry } from './types'
 
 /** The task modal's one primary action (screens 2, Codex Q12). */
@@ -46,33 +43,6 @@ export function formulaText(def: FormulaDef, stored: unknown, trackedMs: number)
   if (format === 'percent') return `${Math.round(n)}%`
   if (format === 'duration') return formatDuration(n * 3_600_000)
   return n.toLocaleString('en-US', { maximumFractionDigits: 2 })
-}
-
-const clock = (min: number, format: TimeFormat) =>
-  format === '12h'
-    ? clockLabel(min, format)
-    : `${Math.floor(min / 60) % 24}:${String(min % 60).padStart(2, '0')}`
-
-/**
- * The Repeat property: `Mon–Sat 7:00`, `Daily`, `… · inferred` for a series Block found on its
- * own, `–` without one.
- */
-export function repeatText(
-  series: { rule: RecurrenceRule; inferred?: boolean } | null,
-  format: TimeFormat,
-): string {
-  if (!series) return '–'
-  const r = series.rule
-  const days =
-    r.trigger === 'complete'
-      ? afterCompletionText(r)
-      : r.unit === 'day' && r.every === 1
-        ? 'Daily'
-        : r.unit === 'week' && r.every === 1 && r.weekdays.length > 0
-          ? weekdaysLabel(r.weekdays).replace(/^daily$/, 'Daily')
-          : describeRule({ ...r, timeMin: null }).replace(/^Repeats /, '')
-  const time = r.trigger === 'complete' || r.timeMin === null ? '' : ` ${clock(r.timeMin, format)}`
-  return `${days}${time}${series.inferred ? ' · inferred' : ''}`
 }
 
 /** The phone's one-line Dates summary: the human range without weekday names. */

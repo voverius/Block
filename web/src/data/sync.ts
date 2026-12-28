@@ -1,7 +1,8 @@
 import type { BlockDB } from './db'
 import type { Written } from './store'
 import { mergeRow, pushPayload, rowKey } from '../lib/merge'
-import { TABLES, type TableName } from '../lib/types'
+import { BUILD_ID } from '../lib/build'
+import { KEY_COLUMNS, TABLES, type TableName } from '../lib/types'
 
 export interface SyncStatus {
   state: 'idle' | 'syncing' | 'synced' | 'offline' | 'error'
@@ -19,6 +20,10 @@ interface Opts {
   timeoutMs?: number
   /** Wait before retrying after a failed run that left changes queued. */
   retryMs?: number
+  /** This build's number, sent with every request; the server refuses writes from old builds. */
+  build?: number
+  /** The server answered 426: this build is too old to write. Queued edits stay queued. */
+  onStale?: () => void
 }
 
 type Changes = Record<string, Record<string, unknown>[]>
@@ -32,6 +37,8 @@ export function createSync({
   onStatus,
   timeoutMs = 20_000,
   retryMs = 8_000,
+  build = BUILD_ID,
+  onStale,
 }: Opts) {
   const doFetch: typeof fetch = (...a) => (fetchFn ?? fetch)(...a)
   let running: Promise<SyncStatus> | null = null
@@ -49,15 +56,30 @@ export function createSync({
     return status
   }
 
-  class HttpError extends Error {}
+  class HttpError extends Error {
+    constructor(readonly status: number) {
+      super(`HTTP ${status}`)
+    }
+  }
+
+  /** Every request carries the build number (also the beacon, which has no other chance). */
+  const withBuild = (headers: Record<string, string> = {}) => ({
+    ...headers,
+    'X-Block-Build': String(build),
+  })
 
   async function request(url: string, init?: RequestInit) {
     // A stalled connection must not hold the single run slot forever.
     const ctl = new AbortController()
     const timer = setTimeout(() => ctl.abort(), timeoutMs)
     try {
-      const res = await doFetch(url, { ...init, signal: ctl.signal })
-      if (!res.ok) throw new HttpError(`HTTP ${res.status}`)
+      const res = await doFetch(url, {
+        ...init,
+        headers: withBuild(init?.headers as Record<string, string> | undefined),
+        signal: ctl.signal,
+      })
+      if (res.status === 426) onStale?.()
+      if (!res.ok) throw new HttpError(res.status)
       return (await res.json()) as { rev: number; db_id?: string; changes?: Changes }
     } catch (e) {
       if (ctl.signal.aborted) throw new Error('Timed out', { cause: e })
@@ -129,7 +151,7 @@ export function createSync({
       if (body.length >= 60_000) return
       void doFetch('/api/sync', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: withBuild({ 'Content-Type': 'application/json' }),
         body,
         keepalive: true,
       }).catch(() => undefined)
@@ -150,31 +172,36 @@ export function createSync({
   }
 
   async function pull(): Promise<void> {
-    let since = (await db.getMeta<number>('rev')) ?? 0
-    let res = await request(`/api/sync?since=${since}`)
+    const since = (await db.getMeta<number>('rev')) ?? 0
+    const res = await request(`/api/sync?since=${since}`)
     const known = await db.getMeta<string>('dbId')
     // A different database id (or a copy from before ids existed) means the mirror may belong to
     // another database, whatever its rev says; the rev check also catches an older server.
     const replaced = !!res.db_id && since > 0 && res.db_id !== known
     const rewound = res.rev < since && !(await db.outbox.count())
-    if (replaced || rewound) {
-      await clearMirror()
-      since = 0
-      res = await request('/api/sync?since=0')
-    }
-    await db.transaction('rw', db.allTables(), async () => {
+    if (replaced || rewound) await rebuild(false)
+    else await apply(res, since)
+  }
+
+  type Pulled = Awaited<ReturnType<typeof request>>
+
+  /** Saves pulled rows a whole table at a time: row by row, a first sync took 7 s. */
+  function apply(res: Pulled, since: number, before?: () => Promise<void>): Promise<void> {
+    return db.transaction('rw', db.allTables(), async () => {
+      await before?.()
+      const queued = new Set((await db.outbox.toCollection().primaryKeys()) as string[])
       for (const table of TABLES) {
-        const rows = res.changes?.[table]
+        const rows = res.changes?.[table] as ({ updated_at: number } & Record<string, unknown>)[]
         if (!rows?.length) continue
-        for (const remote of rows) {
-          const key = rowKey(table, remote)
-          const local = (await findRow(table, key)) as { updated_at: number } | undefined
-          const merged = mergeRow(local, remote as { updated_at: number })
-          if (merged.remoteWon) {
-            await db.table(table).put(merged.row)
-            await db.outbox.delete(`${table}|${key}`)
-          }
-        }
+        const t = db.table(table)
+        const keys = rows.map((r) => rowKey(table, r))
+        const local = (await t.count())
+          ? await t.bulkGet(keys.map((k) => (KEY_COLUMNS[table].length > 1 ? k.split('|') : k)))
+          : []
+        const won = rows.map((r, i) => mergeRow(local[i], r).remoteWon)
+        await t.bulkPut(rows.filter((_, i) => won[i]))
+        const sent = keys.map((k) => `${table}|${k}`).filter((k, i) => won[i] && queued.has(k))
+        if (sent.length) await db.outbox.bulkDelete(sent)
       }
       await db.setMeta('rev', Math.max(since, res.rev))
       if (res.db_id) await db.setMeta('dbId', res.db_id)
@@ -182,11 +209,23 @@ export function createSync({
     })
   }
 
-  function clearMirror() {
-    return db.transaction('rw', db.allTables(), async () => {
+  /**
+   * Replaces the whole mirror. The new rows are downloaded first and swapped in within one
+   * transaction, so the old data stays on screen until the new data is there. `keepQueued` keeps
+   * edits made during the download.
+   */
+  async function rebuild(keepQueued: boolean): Promise<void> {
+    const res = await request('/api/sync?since=0')
+    await apply(res, 0, async () => {
+      const kept: { table: TableName; row: Record<string, unknown> }[] = []
+      if (keepQueued) {
+        for (const e of await db.outbox.toArray()) {
+          const row = await findRow(e.table, e.key)
+          if (row) kept.push({ table: e.table, row })
+        }
+      } else await db.outbox.clear()
       for (const t of TABLES) await db.table(t).clear()
-      await db.outbox.clear()
-      await db.setMeta('rev', 0)
+      for (const k of kept) await db.table(k.table).put(k.row)
     })
   }
 
@@ -238,8 +277,7 @@ export function createSync({
     await set({ state: 'syncing' })
     try {
       await push()
-      await clearMirror()
-      await pull()
+      await rebuild(true)
       return await set({ state: 'synced', error: undefined })
     } catch (e) {
       return await fail(e)

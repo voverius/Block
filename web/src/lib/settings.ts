@@ -1,18 +1,19 @@
 /** General app settings: one synced JSON value (budget_settings, key `app`). */
 
+import { NO_LAYOUT, normalizeLayout, type ReportLayout } from './reportLayout'
+import { DEFAULT_ACCENT, isAccent, type Accent } from './accent'
 import { DEFAULT_ZONE, isZone, wall } from './zone'
 
 export type TimeFormat = '24h' | '12h'
-/** iso = 2026-12-19, ymd = 2026/12/19, dmy = 19/12/2026, mdy = 12/19/2026. */
-export type DateFormat = 'iso' | 'ymd' | 'dmy' | 'mdy'
+/** iso = 2026-12-19, ymd = 2026/12/19, dmy = 19/12/2026. Never month first. */
+export type DateFormat = 'iso' | 'ymd' | 'dmy'
 export type ColorBy = 'space' | 'list' | 'status'
 
-/** The four date formats in the order Settings offers them. */
+/** The date formats in the order Settings offers them. */
 export const DATE_FORMATS: { value: DateFormat; label: string }[] = [
   { value: 'iso', label: 'yyyy-mm-dd' },
   { value: 'ymd', label: 'yyyy/mm/dd' },
   { value: 'dmy', label: 'dd/mm/yyyy' },
-  { value: 'mdy', label: 'mm/dd/yyyy' },
 ]
 
 export interface Settings {
@@ -34,6 +35,10 @@ export interface Settings {
   showRecurring: boolean
   /** Calendar Customize: what a block's colour follows. */
   colorBy: ColorBy
+  /** Settings › Appearance: the accent of current and selected things (design-r8 A). */
+  accent: Accent
+  /** The owner's arrangement of the Reports dashboard. */
+  reportLayout: ReportLayout
 }
 
 export const SETTINGS_KEY = 'app'
@@ -51,6 +56,8 @@ export const DEFAULT_SETTINGS: Settings = {
   fadePast: true,
   showRecurring: true,
   colorBy: 'space',
+  accent: DEFAULT_ACCENT,
+  reportLayout: NO_LAYOUT,
 }
 
 const isMin = (v: unknown): v is number =>
@@ -69,9 +76,13 @@ export function normalizeSettings(raw: unknown): Settings {
   return {
     weekStart: r.weekStart === 0 ? 0 : 1,
     timeFormat: r.timeFormat === '12h' ? '12h' : '24h',
-    dateFormat: DATE_FORMATS.some((f) => f.value === r.dateFormat)
-      ? (r.dateFormat as DateFormat)
-      : 'iso',
+    // A stored mm/dd/yyyy (the removed American option) reads as day first.
+    dateFormat:
+      (r.dateFormat as string) === 'mdy'
+        ? 'dmy'
+        : DATE_FORMATS.some((f) => f.value === r.dateFormat)
+          ? (r.dateFormat as DateFormat)
+          : 'iso',
     timeZone: isZone(r.timeZone) ? r.timeZone : d.timeZone,
     workDays: days.sort((a, b) => a - b),
     workStart: start,
@@ -81,6 +92,8 @@ export function normalizeSettings(raw: unknown): Settings {
     fadePast: typeof r.fadePast === 'boolean' ? r.fadePast : d.fadePast,
     showRecurring: typeof r.showRecurring === 'boolean' ? r.showRecurring : d.showRecurring,
     colorBy: r.colorBy === 'list' || r.colorBy === 'status' ? r.colorBy : d.colorBy,
+    accent: isAccent(r.accent) ? r.accent : d.accent,
+    reportLayout: normalizeLayout(r.reportLayout),
   }
 }
 
@@ -137,14 +150,14 @@ export function parseClockText(text: string): number | null {
 }
 
 /** The stored YYYY-MM-DD of a day typed in the chosen format (ISO is always accepted); else null. */
-export function parseDayText(text: string, format: DateFormat): string | null {
+export function parseDayText(text: string): string | null {
   const m = /^(\d{1,4})[-/.](\d{1,2})[-/.](\d{1,4})$/.exec(text.trim())
   if (!m) return null
   let [y, mo, d] = [m[1]!, m[2]!, m[3]!]
   if (y.length !== 4) {
     if (d.length !== 4) return null
-    // dd/mm/yyyy or mm/dd/yyyy
-    ;[y, mo, d] = format === 'mdy' ? [d, m[1]!, m[2]!] : [d, m[2]!, m[1]!]
+    // dd/mm/yyyy
+    ;[y, mo, d] = [d, m[2]!, m[1]!]
   }
   const [yy, mm, dd] = [Number(y), Number(mo), Number(d)]
   const t = new Date(Date.UTC(yy, mm - 1, dd))
@@ -168,7 +181,7 @@ export function dayText(day: string, format: DateFormat): string {
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(day)
   if (!m || format === 'iso') return day
   if (format === 'ymd') return `${m[1]}/${m[2]}/${m[3]}`
-  return format === 'dmy' ? `${m[3]}/${m[2]}/${m[1]}` : `${m[2]}/${m[3]}/${m[1]}`
+  return `${m[3]}/${m[2]}/${m[1]}`
 }
 
 /** Day numbers of the week in display order: [1..6, 0] for Monday first. */

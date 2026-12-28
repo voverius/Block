@@ -143,7 +143,7 @@ export function planBoardDrop(
 }
 
 /** Pixels a mouse moves before a press becomes a drag, and a finger before it is a scroll. */
-const MOUSE_SLOP = 4
+const MOUSE_SLOP = 6
 const TOUCH_SLOP = 8
 
 /**

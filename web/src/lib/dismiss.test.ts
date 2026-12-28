@@ -30,8 +30,20 @@ describe('dismiss on scroll', () => {
     expect(shouldDismissOnScroll(null, {})).toBe(false)
   })
   it('lets a wheel over a short fixed layer close it', () => {
-    expect(wheelOverFixedLayerCloses(100, 100)).toBe(true)
-    expect(wheelOverFixedLayerCloses(300, 200)).toBe(false)
+    const box = (scrollHeight: number, clientHeight: number, parentElement: Box | null = null) => ({
+      scrollHeight,
+      clientHeight,
+      parentElement,
+    })
+    type Box = { scrollHeight: number; clientHeight: number; parentElement: Box | null }
+    const short = box(100, 100)
+    const long = box(300, 200)
+    expect(wheelOverFixedLayerCloses(short, short, () => true)).toBe(true)
+    expect(wheelOverFixedLayerCloses(long, long, () => true)).toBe(false)
+    // The timer: its panel scrolls inside a layer that does not.
+    const row = box(20, 20, box(900, 100, short))
+    expect(wheelOverFixedLayerCloses(short, row, () => true)).toBe(false)
+    expect(wheelOverFixedLayerCloses(short, row, () => false)).toBe(true)
   })
 })
 

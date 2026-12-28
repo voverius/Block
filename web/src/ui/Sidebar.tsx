@@ -43,6 +43,7 @@ import { ContextMenu, type MenuItem } from './ContextMenu'
 import { pillColors } from './controls/contrast'
 import { ConfirmDialog } from './controls'
 import { isTouch } from '../lib/touch'
+import { StatusEditor } from './StatusEditor'
 import { Caret, Ellipsis, Folder, ListChecks, PanelLeftClose, Plus } from './icons'
 
 interface Props {
@@ -161,6 +162,7 @@ export function Sidebar({ selected, onSelect, onCollapse }: Props) {
   const [dragId, setDragId] = useState<string | null>(null)
   const [drop, setDrop] = useState<Drop>(null)
   const [deleting, setDeleting] = useState<Deleting | null>(null)
+  const [statusesOf, setStatusesOf] = useState<string | null>(null)
 
   const tree = useMemo(() => buildContainerTree(containers), [containers])
   // A location opened from elsewhere (search, a breadcrumb) is revealed and scrolled to, once.
@@ -263,6 +265,7 @@ export function Sidebar({ selected, onSelect, onCollapse }: Props) {
     return [
       { label: 'Rename', onClick: () => setRenaming(c.id) },
       { label: 'Colour & icon', children: look },
+      { label: 'Statuses…', onClick: () => setStatusesOf(c.id) },
       ...(canCreate(kind, 'list')
         ? [{ label: 'New list', onClick: () => startAdd({ parentId: c.id, kind: 'list' }) }]
         : []),
@@ -569,6 +572,7 @@ export function Sidebar({ selected, onSelect, onCollapse }: Props) {
           ]}
         />
       )}
+      {statusesOf && <StatusEditor containerId={statusesOf} onClose={() => setStatusesOf(null)} />}
       {deleting && (
         <ConfirmDialog
           title={`Delete ${deleting.name}?`}

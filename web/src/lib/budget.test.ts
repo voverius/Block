@@ -3,6 +3,8 @@ import { toCsv } from './csv'
 import { formatMoney, formatMoneyExact } from './format'
 import {
   addPeriod,
+  ledgerSortValue,
+  lastUsedCategory,
   budgetCsv,
   labourMonths,
   buildOptions,
@@ -17,7 +19,16 @@ import {
   daysBetween,
   otherCurrencies,
   planRenewal,
+  seriesToStop,
+  cancelPlan,
+  cancelText,
+  deleteBuildText,
+  buildLabel,
+  yearRows,
+  pastPayments,
   relativeDue,
+  shortDay,
+  whenLabel,
   scopeRoots,
   scopeSummary,
   scopeTree,
@@ -411,18 +422,25 @@ describe('ledger', () => {
   const key = (g: ReturnType<typeof ledger>[number]) => g.build?.id ?? g.rows[0]!.id
   it('groups the parts of a build under it, its total their sum, newest first', () => {
     const g = ledger(rows, builds, 2025, 'All')
-    expect(g.map(key)).toEqual(['sw', 'hw', 'beast'])
-    const beast = g[2]!
+    expect(g.map(key)).toEqual(['empty', 'sw', 'hw', 'beast'])
+    const beast = g[3]!
     expect(beast.rows.map((r) => r.id)).toEqual(['gpu', 'ssd'])
     expect(beast.subtotal).toBe(100000)
   })
   it('shows a build only in the years of its parts', () => {
     const later = [exp({ id: 'ram', build_id: 'beast', date: '2026-02-01', amount: 7 })]
-    expect(ledger(later, builds, 2025, 'All')).toEqual([])
+    expect(ledger(later, builds, 2025, 'All').map((x) => x.build?.id)).toEqual(['empty'])
     const g = ledger(later, builds, 2026, 'All')
     expect(g.map((x) => [x.build?.id, x.build?.date, x.rows.length])).toEqual([
       ['beast', '2025-01-01', 1],
     ])
+  })
+  it('shows a build without parts in its own year only, Hardware and All', () => {
+    expect(ledger(rows, builds, 2025, 'Hardware').map(key)).toContain('empty')
+    expect(ledger(rows, builds, 2025, 'Software').map(key)).not.toContain('empty')
+    expect(ledger(rows, builds, 2024, 'All').map(key)).not.toContain('empty')
+    const g = ledger(rows, builds, 2025, 'All').find((x) => x.build?.id === 'empty')!
+    expect([g.rows.length, g.subtotal]).toEqual([0, 0])
   })
   it('counts every part once: group totals equal the year total', () => {
     const g = ledger(rows, builds, 2025, 'Hardware')
@@ -551,6 +569,21 @@ describe('renewal actions', () => {
   })
 })
 
+describe('upcoming payment columns', () => {
+  it('words When: overdue payments count the days late', () => {
+    const today = '2025-12-19'
+    expect(whenLabel('2025-12-19', today)).toEqual({ text: 'today', overdue: false })
+    expect(whenLabel('2025-12-20', today)).toEqual({ text: 'tomorrow', overdue: false })
+    expect(whenLabel('2026-01-01', today)).toEqual({ text: 'in 13 days', overdue: false })
+    expect(whenLabel('2025-12-18', today)).toEqual({ text: '1 day overdue', overdue: true })
+    expect(whenLabel('2025-12-10', today)).toEqual({ text: '9 days overdue', overdue: true })
+  })
+  it('shows the phone date as day and month', () => {
+    expect(shortDay('2026-01-01')).toBe('1 Jan')
+    expect(shortDay('2025-12-19')).toBe('19 Dec')
+  })
+})
+
 describe('labour scope tree', () => {
   const cs = [
     space('s', 'Sabbath'),
@@ -629,5 +662,154 @@ describe('budgetCsv', () => {
     expect(csv).toHaveLength(4)
     const hardware = budgetCsv('Hardware', ledger(rows, bs, 2025, 'Hardware'), labour)
     expect(hardware).toHaveLength(3)
+  })
+})
+
+describe('seriesToStop', () => {
+  it('lists the live repeating occurrences of the same name and category', () => {
+    const a = exp({ id: 'a', name: 'Cursor', date: '2025-05-01', repeat: 'yearly' })
+    const b = exp({ id: 'b', name: 'cursor', date: '2026-05-01', repeat: 'yearly' })
+    const paid = exp({ id: 'c', name: 'Cursor', date: '2024-05-01', repeat: 'none' })
+    const gone = exp({ id: 'd', name: 'Cursor', date: '2023-05-01', repeat: 'yearly' })
+    gone.deleted_at = 1
+    const other = exp({ id: 'e', name: 'Linear', date: '2026-05-01', repeat: 'monthly' })
+    expect(seriesToStop([a, b, paid, gone, other], a).map((x) => x.id)).toEqual(['a', 'b'])
+    expect(renewals([a, b, other], '2026-05-02').map((r) => r.name)).toContain('cursor')
+    const stopped = [a, b].map((x) => ({ ...x, repeat: 'none' as const }))
+    expect(renewals(stopped, '2026-05-02')).toEqual([])
+  })
+})
+
+describe('lastUsedCategory', () => {
+  it('is the category of the newest live expense, or undefined', () => {
+    expect(lastUsedCategory([])).toBeUndefined()
+    const rows = [
+      exp({ id: 'a', category: 'Hardware', created_at: 5 }),
+      exp({ id: 'b', category: 'Software', created_at: 9 }),
+      exp({ id: 'c', category: 'Hardware', created_at: 20, deleted_at: 21 }),
+      exp({ id: 'd', category: 'Labour', created_at: 30, kind: 'labour_recorded' }),
+    ]
+    expect(lastUsedCategory(rows)).toBe('Software')
+  })
+})
+
+describe('buildLabel', () => {
+  it('reads Build · N parts with a singular for one', () => {
+    expect(buildLabel(6)).toBe('Build · 6 parts')
+    expect(buildLabel(1)).toBe('Build · 1 part')
+    expect(buildLabel(0)).toBe('Build · 0 parts')
+  })
+})
+
+describe('cancelPlan', () => {
+  const cur = exp({
+    id: 'c26',
+    name: 'Cursor',
+    category: 'Software',
+    date: '2026-01-01',
+    repeat: 'yearly',
+  })
+  const old = { ...cur, id: 'c25', date: '2025-01-01' }
+  it('stops every repeating payment, keeps past ones and names the next due date', () => {
+    const plan = cancelPlan([old, cur], cur, '2026-12-27')
+    expect(plan.name).toBe('Cursor')
+    expect(plan.nextDue).toBe('2027-01-01')
+    expect(plan.stop.map((x) => x.id).sort()).toEqual(['c25', 'c26'])
+    expect(plan.drop).toEqual([])
+  })
+  it('drops planned payments dated after today, not paid or earlier ones', () => {
+    const future = exp({
+      id: 'f',
+      name: 'Cursor',
+      category: 'Software',
+      date: '2027-01-01',
+      status: 'planned',
+      repeat: 'yearly',
+    })
+    const late = { ...future, id: 'l', date: '2026-06-01' }
+    const plan = cancelPlan([old, cur, future, late], cur, '2026-12-27')
+    expect(plan.drop.map((x) => x.id)).toEqual(['f'])
+    expect(plan.nextDue).toBe('2027-01-01')
+  })
+  it('has no next due date when nothing is left to renew', () => {
+    const none = { ...cur, repeat: 'none' as const }
+    expect(cancelPlan([none], none, '2026-12-27')).toMatchObject({ nextDue: null, stop: [] })
+  })
+})
+
+describe('yearRows', () => {
+  const cat = (hw: number, sw: number, lab: number) => ({
+    Hardware: hw,
+    Software: sw,
+    Labour: lab,
+  })
+  it('adds an All years total that sums every year and column', () => {
+    const rows = yearRows([
+      { year: 2026, totals: cat(1, 2, 3) },
+      { year: 2025, totals: cat(10, 20, 30) },
+    ])
+    expect(rows.at(-1)).toEqual({
+      key: 'all',
+      year: null,
+      label: 'All years',
+      hardware: 11,
+      software: 22,
+      labour: 33,
+      total: 66,
+    })
+    expect(rows.map((r) => r.label)).toEqual(['2026', '2025', 'All years'])
+    expect(rows[0]!.total).toBe(6)
+  })
+})
+
+describe('pastPayments', () => {
+  it('lists every live payment of that name and category, newest first', () => {
+    const a = exp({ id: 'a', name: 'Cursor', date: '2025-01-01' })
+    const b = exp({ id: 'b', name: 'cursor', date: '2026-01-01' })
+    const gone = exp({ id: 'g', name: 'Cursor', date: '2024-01-01', deleted_at: 3 })
+    const other = exp({ id: 'o', name: 'Linear' })
+    const diff = exp({ id: 'd', name: 'Cursor', category: 'Software' })
+    expect(pastPayments([a, b, gone, other, diff], a).map((x) => x.id)).toEqual(['b', 'a'])
+  })
+})
+
+describe('cancelText', () => {
+  it('names the one payment that is removed', () => {
+    expect(cancelText('Cursor', ['2027-01-01'])).toBe(
+      'Cursor will not renew. The 1 Jan 2027 payment is removed. Past payments stay.',
+    )
+  })
+  it('counts several, and says nothing is removed when none is left', () => {
+    expect(cancelText('Linear', ['2027-01-01', '2027-02-01', '2027-03-01'])).toBe(
+      'Linear will not renew. 3 future payments are removed. Past payments stay.',
+    )
+    expect(cancelText('Old', [])).toBe('Old will not renew. Past payments stay.')
+  })
+})
+
+describe('deleteBuildText', () => {
+  it('says the parts stay as separate expenses', () => {
+    expect(deleteBuildText(6)).toBe(
+      'Only the build is deleted. Its 6 parts stay in Hardware as separate expenses.',
+    )
+    expect(deleteBuildText(1)).toContain('Its 1 part stays')
+    expect(deleteBuildText(0)).toBe('The build has no parts, so nothing else changes.')
+  })
+})
+
+describe('ledgerSortValue', () => {
+  const a = exp({ id: 'a', name: 'Rent', amount: 500, date: '2025-02-01', status: 'paid' })
+  const b = exp({ id: 'b', name: 'Rent', amount: 500, date: '2025-03-01', status: 'planned' })
+  const group = { build: null, rows: [a, b], subtotal: 1000 }
+  it('gives name, latest date, status and amount of a group', () => {
+    expect(ledgerSortValue(group, 'name')).toBe('Rent')
+    expect(ledgerSortValue(group, 'date')).toBe('2025-03-01')
+    expect(ledgerSortValue(group, 'status')).toBe('Planned')
+    expect(ledgerSortValue(group, 'amount')).toBe(1000)
+  })
+  it('has no status for a build and nothing for an unknown column', () => {
+    const build = { id: 'b1', name: 'PC', date: '2025-01-05', notes: null } as never
+    expect(ledgerSortValue({ build, rows: [a], subtotal: 500 }, 'status')).toBeNull()
+    expect(ledgerSortValue(group, 'x')).toBeNull()
   })
 })

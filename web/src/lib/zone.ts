@@ -76,31 +76,41 @@ export interface WallClock {
   wd: number
 }
 
-/** The wall clock of a moment in `tz` (the Settings zone by default). */
-export function wall(ms: number, tz: string = getZone()): WallClock {
-  const p: Record<string, number> = {}
-  for (const x of formatOf(tz).formatToParts(new Date(ms))) {
-    if (x.type !== 'literal') p[x.type] = Number(x.value)
-  }
-  const y = p.year!
-  const m = p.month! - 1
-  const d = p.day!
-  return {
-    y,
-    m,
-    d,
-    h: p.hour! % 24,
-    min: p.minute!,
-    s: p.second!,
-    ms: ((ms % 1000) + 1000) % 1000,
-    wd: new Date(Date.UTC(y, m, d)).getUTCDay(),
-  }
-}
+const SLOT = 900_000
+/** Offsets already read, per zone and quarter hour: zones only change on a quarter. */
+const offsets = new Map<string, Map<number, number>>()
 
 /** Offset of `tz` from UTC at a moment, in ms (Madrid in winter: +3 600 000). */
 export function zoneOffset(ms: number, tz: string = getZone()): number {
-  const w = wall(ms, tz)
-  return Date.UTC(w.y, w.m, w.d, w.h, w.min, w.s, w.ms) - ms
+  let known = offsets.get(tz)
+  if (!known) offsets.set(tz, (known = new Map()))
+  const slot = Math.floor(ms / SLOT)
+  const hit = known.get(slot)
+  if (hit !== undefined) return hit
+  // Intl costs ~50 us a call and a page asks tens of thousands of times: ask once per quarter.
+  const p: Record<string, number> = {}
+  const at = slot * SLOT
+  for (const x of formatOf(tz).formatToParts(new Date(at))) {
+    if (x.type !== 'literal') p[x.type] = Number(x.value)
+  }
+  const offset = Date.UTC(p.year!, p.month! - 1, p.day!, p.hour! % 24, p.minute!, p.second!) - at
+  if (Number.isFinite(offset)) known.set(slot, offset)
+  return offset
+}
+
+/** The wall clock of a moment in `tz` (the Settings zone by default). */
+export function wall(ms: number, tz: string = getZone()): WallClock {
+  const t = new Date(ms + zoneOffset(ms, tz))
+  return {
+    y: t.getUTCFullYear(),
+    m: t.getUTCMonth(),
+    d: t.getUTCDate(),
+    h: t.getUTCHours(),
+    min: t.getUTCMinutes(),
+    s: t.getUTCSeconds(),
+    ms: t.getUTCMilliseconds(),
+    wd: t.getUTCDay(),
+  }
 }
 
 /**

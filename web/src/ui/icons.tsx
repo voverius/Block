@@ -12,6 +12,7 @@ export {
   ChevronUp,
   Clock,
   Copy,
+  CornerDownRight,
   Ellipsis,
   Expand,
   Filter,
@@ -89,6 +90,7 @@ export {
   CalendarPlus,
   SquareCheck,
   ArrowLeftRight,
+  GripVertical,
 } from 'lucide-react'
 
 type P = SVGProps<SVGSVGElement> & { size?: number }

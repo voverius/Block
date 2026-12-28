@@ -38,7 +38,8 @@ async fn serves_files_and_falls_back_to_index_for_spa_routes() {
 async fn api_still_wins_over_the_fallback() {
     let dir = site();
     let (status, body) = fetch(Some(dir.path()), "/api/health").await;
-    assert_eq!((status, body.as_str()), (StatusCode::OK, r#"{"ok":true}"#));
+    assert_eq!(status, StatusCode::OK);
+    assert!(body.contains(r#""ok":true"#), "{body}");
 }
 
 #[tokio::test]

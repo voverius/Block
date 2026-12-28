@@ -14,10 +14,21 @@ import {
   relevantDefs,
   toBool,
   toNumber,
+  numberText,
+  numberPrecision,
+  buildOptionsConfig,
+  fieldUsage,
+  defaultValueOf,
+  optionRows,
+  optionUsage,
+  planRemoval,
+  sortRows,
+  validateRows,
+  valueAfterRemoval,
 } from './fields'
 
 describe('fields', () => {
-  it('reads drop down options from config, sorted by orderindex', () => {
+  it('reads drop down options from config in array order', () => {
     const def = {
       config: {
         options: [
@@ -27,8 +38,8 @@ describe('fields', () => {
       },
     }
     expect(dropDownOptions(def).map((o) => [o.orderindex, o.name])).toEqual([
-      [0, 'A'],
       [1, 'B'],
+      [0, 'A'],
     ])
   })
   it('also reads options nested under type_config', () => {
@@ -95,11 +106,22 @@ describe('relevantDefs with field locations', () => {
     const out = relevantDefs(defs, new Set(['list']), new Set(), new Set(), [loc('a', 'else')])
     expect(out).toEqual([])
   })
-  it('ignores deleted locations and falls back to the def container then', () => {
+  it('lets a removed location keep the def off its own container', () => {
     const defs = [d('a', 'list')]
-    const locations = [loc('a', 'else', 9)]
-    const out = relevantDefs(defs, new Set(['list']), new Set(), new Set(), locations)
-    expect(ids(out)).toEqual(['a'])
+    const out = relevantDefs(defs, new Set(['list']), new Set(), new Set(), [loc('a', 'list', 9)])
+    expect(out).toEqual([])
+  })
+  it('does not fall back to the container when the last location was removed', () => {
+    const defs = [d('a', 'list'), d('g', null)]
+    const locations = [loc('a', 'else', 9), loc('g', 'else', 9)]
+    const out = relevantDefs(defs, new Set(['list']), new Set(), new Set(['g']), locations)
+    expect(out).toEqual([])
+  })
+  it('keeps a removed def hidden even when the task has a value', () => {
+    const defs = [d('a', 'list')]
+    const locations = [loc('a', 'list', 9)]
+    const out = relevantDefs(defs, new Set(['list']), new Set(['a']), new Set(), locations)
+    expect(out).toEqual([])
   })
   it('keeps the data derived rule for a def with no location and no container', () => {
     const defs = [d('a', null), d('b', null), d('c', null)]
@@ -164,14 +186,14 @@ describe('editing a definition', () => {
   it('lists option names', () => {
     expect(optionNames(def)).toEqual(['A', 'B'])
   })
-  it('keeps ids of options that keep their name and reorders by position', () => {
+  it('keeps ids of options that keep their name and reorders without renumbering', () => {
     const cfg = rebuildConfig(def, ['B', 'C', 'A'], () => 'new') as {
       options: { id: string; name: string; orderindex: number; color?: string }[]
     }
     expect(cfg.options.map((o) => [o.id, o.name, o.orderindex])).toEqual([
-      ['y', 'B', 0],
-      ['new', 'C', 1],
-      ['x', 'A', 2],
+      ['y', 'B', 1],
+      ['new', 'C', 2],
+      ['x', 'A', 0],
     ])
     expect(cfg.options[2]!.color).toBe('#fff')
   })
@@ -192,5 +214,161 @@ describe('formula formats', () => {
     expect(formulaFormat(f('Price'))).toBe('currency')
     expect(formulaFormat(f('Total cost'))).toBe('currency')
     expect(formulaFormat(f('Average Burn'))).toBe('number')
+  })
+})
+
+describe('option identity', () => {
+  const def = {
+    type: 'drop_down',
+    config: {
+      default: 0,
+      options: [
+        { id: 'x', name: 'A', orderindex: 0, color: '#fff' },
+        { id: 'y', name: 'B', orderindex: 1 },
+        { id: 'z', name: 'C', orderindex: 2 },
+      ],
+    },
+  }
+  const names = (d: { config: unknown }, values: number[]) =>
+    values.map((v) => dropDownSelection(d, v)?.name)
+  const build = (rows: ReturnType<typeof optionRows>, n = 'n') =>
+    ({ ...def, config: buildOptionsConfig(def, 'drop_down', rows, () => n) }) as typeof def
+
+  it('reads rows in array order', () => {
+    expect(optionRows(def).map((r) => r.label)).toEqual(['A', 'B', 'C'])
+  })
+  it('keeps every stored value on the same option after a reorder', () => {
+    const rows = optionRows(def)
+    const next = build([rows[2]!, rows[0]!, rows[1]!])
+    expect(optionRows(next).map((r) => r.label)).toEqual(['C', 'A', 'B'])
+    expect(names(next, [0, 1, 2])).toEqual(['A', 'B', 'C'])
+  })
+  it('keeps id, colour and orderindex through a rename', () => {
+    const rows = optionRows(def).map((r) => (r.id === 'x' ? { ...r, label: 'Alpha' } : r))
+    const o = dropDownOptions(build(rows))[0]!
+    expect(o).toMatchObject({ id: 'x', name: 'Alpha', orderindex: 0, color: '#fff' })
+  })
+  it('never reuses an orderindex after delete and add', () => {
+    const rows = optionRows(def).slice(0, 2)
+    const once = build(rows)
+    const again = buildOptionsConfig(
+      once,
+      'drop_down',
+      [...optionRows(once), { id: null, label: 'D', color: null }],
+      () => 'd',
+    )
+    const added = dropDownOptions({ config: again }).find((o) => o.id === 'd')
+    expect(added?.orderindex).toBe(3)
+  })
+  it('creates a config from nothing and keeps other keys', () => {
+    const cfg = buildOptionsConfig(
+      null,
+      'drop_down',
+      [{ id: null, label: 'A', color: null }],
+      () => 'a',
+    )
+    expect(dropDownOptions({ config: cfg })).toMatchObject([{ id: 'a', orderindex: 0 }])
+    const kept = buildOptionsConfig(def, 'drop_down', optionRows(def), () => 'q') as {
+      default: number
+    }
+    expect(kept.default).toBe(0)
+  })
+  it('builds labels without orderindex and drops stale defaults', () => {
+    const lab = { type: 'labels', config: { options: [{ id: 'p', label: 'P' }] } }
+    const cfg = buildOptionsConfig(
+      { ...lab, config: { ...lab.config, default_option_ids: ['p'] } },
+      'labels',
+      [{ id: null, label: 'Q', color: '#000' }],
+      () => 'q',
+    ) as { options: unknown[]; default_option_ids?: string[] }
+    expect(cfg.options).toEqual([{ id: 'q', label: 'Q', color: '#000' }])
+    expect(cfg.default_option_ids).toBeUndefined()
+  })
+  it('rejects empty and duplicate labels', () => {
+    const r = (label: string) => ({ id: null, label, color: null })
+    expect(validateRows([r('A'), r(' '), r('a')])).toEqual([null, 'empty', 'duplicate'])
+    expect(validateRows([r('A'), r('B')])).toEqual([null, null])
+  })
+  it('sorts rows A-Z and Z-A', () => {
+    const rows = ['b', 'C', 'a'].map((label) => ({ id: label, label, color: null }))
+    expect(sortRows(rows, 'az').map((r) => r.label)).toEqual(['a', 'b', 'C'])
+    expect(sortRows(rows, 'za').map((r) => r.label)).toEqual(['C', 'b', 'a'])
+  })
+  it('ignores the legacy default key and reads the new ones', () => {
+    expect(defaultValueOf(def)).toBeUndefined()
+    const d = { type: 'drop_down', config: { ...def.config, default_option_id: 'y' } }
+    expect(defaultValueOf(d)).toBe(1)
+    const gone = { type: 'drop_down', config: { ...def.config, default_option_id: 'zz' } }
+    expect(defaultValueOf(gone)).toBeUndefined()
+    const l = {
+      type: 'labels',
+      config: { options: [{ id: 'p', label: 'P' }], default_option_ids: ['p', 'zz'] },
+    }
+    expect(defaultValueOf(l)).toEqual(['p'])
+    expect(defaultValueOf({ type: 'labels', config: { options: [] } })).toBeUndefined()
+  })
+  it('counts values using an option and clears them', () => {
+    expect(optionUsage(def, [0, 0, 1, null, '2'], 'x')).toBe(2)
+    expect(optionUsage(def, [0, 1], 'z')).toBe(0)
+    expect(valueAfterRemoval(def, 1, ['y'])).toBeNull()
+    expect(valueAfterRemoval(def, 1, ['x'])).toBe(1)
+    const lab = { type: 'labels', config: { options: [{ id: 'p', label: 'P' }] } }
+    expect(optionUsage(lab, [['p', 'q'], ['q'], 'p'], 'p')).toBe(1)
+    expect(valueAfterRemoval(lab, ['p', 'q'], ['p'])).toEqual(['q'])
+    expect(valueAfterRemoval(lab, ['p'], ['p'])).toBeNull()
+  })
+})
+
+describe('planRemoval', () => {
+  const tree: Record<string, string[]> = { s: ['f', 'l2'], f: ['l1', 'l3'] }
+  const childrenOf = (id: string) => tree[id] ?? []
+  it('drops a location on the list itself', () => {
+    expect(planRemoval(['l1', 'x'], ['s', 'f', 'l1'], childrenOf)).toEqual({
+      drop: ['l1'],
+      add: [],
+    })
+  })
+  it('splits an ancestor location into the other branches', () => {
+    expect(planRemoval(['s'], ['s', 'f', 'l1'], childrenOf)).toEqual({
+      drop: ['s'],
+      add: ['l2', 'l3'],
+    })
+  })
+  it('leaves locations off the path alone', () => {
+    expect(planRemoval(['l2'], ['s', 'f', 'l1'], childrenOf)).toEqual({ drop: [], add: [] })
+  })
+})
+
+describe('fieldUsage', () => {
+  it('counts live non-empty values and the containers they sit in', () => {
+    const v = (item_id: string, value: unknown, deleted_at: number | null = null) => ({
+      item_id,
+      field_def_id: 'd',
+      value,
+      deleted_at,
+    })
+    const items = new Map([
+      ['i1', 'l1'],
+      ['i2', 'l2'],
+      ['i3', 'l2'],
+    ])
+    const u = fieldUsage([v('i1', 1), v('i2', 0), v('i3', null), v('i1', 2, 5), v('x', 1)], items)
+    expect(u.get('d')?.count).toBe(2)
+    expect([...u.get('d')!.containers].sort()).toEqual(['l1', 'l2'])
+  })
+})
+
+describe('number precision', () => {
+  const def = (config: unknown) => ({ type: 'number', config })
+  it('shows exactly the saved number of decimals', () => {
+    expect(numberText(2.5, def({ precision: 0 }))).toBe('3')
+    expect(numberText(2, def({ precision: 2 }))).toBe('2.00')
+    expect(numberText(1234.5678, def({ precision: 1 }))).toBe('1,234.6')
+    expect(numberPrecision(def({ precision: 3 }))).toBe(3)
+  })
+  it('keeps up to two decimals when no precision is saved (imported fields)', () => {
+    expect(numberText(2.456, def({}))).toBe('2.46')
+    expect(numberText(2, def(null))).toBe('2')
+    expect(numberPrecision(def({}))).toBeNull()
   })
 })

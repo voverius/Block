@@ -49,6 +49,21 @@ export function placePopover(anchor: Rect, box: Size, vp: Size, gap = 4): Placem
 }
 
 /**
+ * A picker opened from a control (design-r9): its top-left 4px under the control, same left
+ * edge, so the pointer is already on the first option. Without room below it moves up only as
+ * far as needed and still touches the control; it may cover what is under the control.
+ */
+export function placeUnder(anchor: Rect, box: Size, vp: Size, gap = 4): Placement {
+  const room = vp.height - 2 * MARGIN
+  const h = Math.min(box.height, room)
+  const natural = anchor.bottom + gap
+  const top = Math.max(MARGIN, Math.min(natural, vp.height - MARGIN - h))
+  const width = Math.max(box.width, anchor.width)
+  const left = Math.max(MARGIN, Math.min(anchor.left, vp.width - MARGIN - width))
+  return { left, top, side: 'below', maxHeight: vp.height - MARGIN - top }
+}
+
+/**
  * Beside the trigger: right of it, vertically centred on it and kept inside the viewport, so
  * the rows under a property stay readable while it is edited. Below it (placePopover) when the
  * right has no room.
@@ -74,4 +89,24 @@ export function placeSubmenu(parent: Rect, item: Rect, box: Size, vp: Size, gap 
   else left = rightRoom >= leftRoom ? vp.width - MARGIN - box.width : MARGIN
   const top = Math.max(MARGIN, Math.min(item.top - inset, vp.height - MARGIN - box.height))
   return { left: Math.max(MARGIN, left), top }
+}
+
+/**
+ * A menu opened by pointer (a stripe, a block, a right-click; design-r8 A): its top-left corner
+ * at the pointer with no gap. A side without room flips the box to the pointer's other side;
+ * when neither side fits it shifts just enough to keep the 8px margin.
+ */
+export function placeAtPoint(x: number, y: number, box: Size, vp: Size) {
+  const fitsRight = x + box.width <= vp.width - MARGIN
+  const left = fitsRight
+    ? x
+    : x - box.width >= MARGIN
+      ? x - box.width
+      : Math.max(MARGIN, vp.width - MARGIN - box.width)
+  const below = vp.height - MARGIN - y
+  const above = y - MARGIN
+  if (box.height <= below) return { left, top: y, maxHeight: below }
+  if (box.height <= above) return { left, top: y - box.height, maxHeight: above }
+  const top = Math.max(MARGIN, vp.height - MARGIN - box.height)
+  return { left, top, maxHeight: vp.height - MARGIN - top }
 }

@@ -1,13 +1,11 @@
-import { useEffect, useRef, useState, type ReactNode, type Ref } from 'react'
+import { dateHasClock } from '../lib/calendar'
+import { useState, type ReactNode } from 'react'
 import {
-  dayLabel,
-  describeNaturalDate,
   formatDateRange,
   hasTime,
   monthGrid,
   monthName,
   orderDates,
-  parseNaturalDate,
   quickPicks,
   startOfDay,
   withDay,
@@ -17,12 +15,31 @@ import { useSettings } from '../data/settings'
 import { parseClock, quickHint } from '../lib/picker'
 import { clockText, type TimeFormat } from '../lib/settings'
 import { Popover } from './Popover'
-import { isTouch } from '../lib/touch'
-import { ChevronDown, ChevronRight, ChevronUp, Plus, Repeat, X } from './icons'
+import { ChevronDown, ChevronRight, ChevronUp, Plus, Repeat } from './icons'
+import { Button, DateField, showToast } from './controls'
+import { dayOfMs, msOfDay } from './controls/dateText'
+import { weekdaysLabel } from '../lib/recurrenceInfer'
+import { primaryDate, summaryDate, timeOfDay, type RecurrenceRule } from '../lib/recurrence'
+import { tracking } from '../data/tracking'
+import { useSeriesSuggestions } from './SeriesSuggestion'
+import {
+  RecurForm,
+  RecurOverview,
+  newRule,
+  previews,
+  skipWithUndo,
+  stopWithUndo,
+  summaryOf,
+  useRecurState,
+} from './RecurrenceEditor'
 
 export interface Dates {
   start_at: number | null
   due_at: number | null
+  /** Whether each date has a clock time (see `dateHasClock`); written with every change. */
+  start_has_time?: 0 | 1 | null
+  due_has_time?: 0 | 1 | null
+  clickup_id?: string | null
 }
 
 interface Props {
@@ -31,13 +48,6 @@ interface Props {
   open: boolean
   onOpenChange: (open: boolean) => void
   now: number
-  /**
-   * "Set up repeating schedule" content (the recurrence editor); the row is hidden when absent. `done`
-   * closes the whole popover once the rule is saved, removed or cancelled.
-   */
-  recurrence?: (done: () => void) => ReactNode
-  /** Extra rows above the repeat row, e.g. a detected-series suggestion. */
-  extra?: ReactNode
   /** Which date the picker starts on; the start date when empty, else the due date. */
   initial?: Which
   /** Close after a day or quick pick (not after a change of time). */
@@ -58,13 +68,16 @@ function TimeField({
   value,
   format,
   onChange,
+  timed,
 }: {
   label: string
   value: number | null
   format: TimeFormat
   onChange: (minutes: number) => void
+  /** The date has a clock time (0:00 included); by default any time but midnight. */
+  timed?: boolean
 }) {
-  const shown = value === null || !hasTime(value) ? '' : clockText(value, format)
+  const shown = value === null || !(timed ?? hasTime(value)) ? '' : clockText(value, format)
   const [draft, setDraft] = useState<string | null>(null)
   const commit = () => {
     const min = draft === null ? null : parseClock(draft)
@@ -94,200 +107,44 @@ function TimeField({
   )
 }
 
-/**
- * The day of a Start or Due row as a text field (ClickUp): shows "Tomorrow", takes typed dates
- * such as "tomorrow 3pm", "in 3 days 5pm", "fri" or "25 dec" with the reading shown below;
- * Enter sets it, Escape restores the shown day.
- */
-function DayField({
-  label,
-  empty,
-  value,
-  now,
-  timeFormat,
-  active,
-  inputRef,
-  onFocus,
-  onPick,
-}: {
-  label: string
-  empty: string
-  value: number | null
-  now: number
-  timeFormat: TimeFormat
-  active: boolean
-  inputRef?: Ref<HTMLInputElement>
-  onFocus: () => void
-  onPick: (at: number, hasTime: boolean) => void
-}) {
-  const [draft, setDraft] = useState<string | null>(null)
-  const parsed = draft === null ? null : parseNaturalDate(draft, now)
-  const shown = value === null ? '' : dayLabel(value, now)
-  return (
-    <span className="date-in-wrap">
-      <input
-        ref={inputRef}
-        className={`date-chip-main date-in${draft && !parsed ? ' invalid' : ''}`}
-        aria-label={`${label} date`}
-        data-active={active || undefined}
-        placeholder={empty}
-        value={draft ?? shown}
-        onFocus={(e) => {
-          onFocus()
-          e.currentTarget.select()
-        }}
-        onChange={(e) => setDraft(e.target.value)}
-        onBlur={(e) => {
-          // Focus moving to the suggestion row (a tap) keeps the typed date for its click.
-          if (!e.currentTarget.parentElement?.contains(e.relatedTarget)) setDraft(null)
-        }}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter') {
-            e.preventDefault()
-            e.stopPropagation()
-            if (parsed) {
-              setDraft(null)
-              onPick(parsed.at, parsed.hasTime)
-            }
-          } else if (e.key === 'Escape' && draft !== null) {
-            e.stopPropagation()
-            setDraft(null)
-          }
-        }}
-      />
-      {draft && (
-        <span className="date-suggest" role="status">
-          {parsed ? (
-            <button
-              type="button"
-              className="date-suggest-btn"
-              // The field keeps focus on a press; the tap or click itself sets the date.
-              onMouseDown={(e) => e.preventDefault()}
-              onBlur={(e) => {
-                if (!e.currentTarget.closest('.date-in-wrap')?.contains(e.relatedTarget)) {
-                  setDraft(null)
-                }
-              }}
-              onClick={() => {
-                setDraft(null)
-                onPick(parsed.at, parsed.hasTime)
-              }}
-            >
-              {describeNaturalDate(parsed, now, timeFormat)}
-              <kbd>Enter</kbd>
-            </button>
-          ) : (
-            <span className="muted">Try “tomorrow 3pm”, “fri” or “25 dec”</span>
-          )}
-        </span>
-      )}
-    </span>
-  )
-}
-
 const WEEK = ['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su']
 const WEEK_SUN = ['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa']
 
+/** What the picker body needs; the trigger button is the caller's. */
+interface BodyProps {
+  value: Dates
+  onChange: (patch: Partial<Dates>) => void
+  now: number
+  initial?: Which
+  /** Called after a day or quick pick when the picker closes on picks. */
+  onPicked?: () => void
+  /** Closes the whole picker (the Recur panel's Save). */
+  onClose?: () => void
+  open?: boolean
+  timeFormat?: TimeFormat
+  weekStart?: 0 | 1
+  /**
+   * The task whose recurrence the picker shows (the task modal): `Set Recurring`, the summary
+   * sentence, hatched coming dates and the Recur task panel.
+   */
+  recurItemId?: string
+}
+
 export function DatePicker({
   value,
-  onChange: onChangeRaw,
+  onChange,
   open,
   onOpenChange,
   now,
-  recurrence,
-  extra,
   initial,
   closeOnPick,
-  timeFormat: timeFormatProp,
-  weekStart: weekStartProp,
+  timeFormat,
+  weekStart,
   label,
   buttonLabel = 'Dates',
 }: Props) {
   const cfg = useSettings()
-  const dueRef = useRef<HTMLInputElement>(null)
-  const startRef = useRef<HTMLInputElement>(null)
-  // Every change keeps Start before Due like ClickUp: a later start clears the due date.
-  const onChange = (patch: Partial<Dates>) => onChangeRaw(orderDates(value, patch))
-  const timeFormat = timeFormatProp ?? cfg.timeFormat
-  const weekStart = weekStartProp ?? cfg.weekStart
-  const [which, setWhich] = useState<Which>(
-    initial ?? (value.start_at === null ? 'start_at' : 'due_at'),
-  )
-  const [cursor, setCursor] = useState(() => {
-    const d = new Date(value.start_at ?? value.due_at ?? now)
-    return { y: d.getFullYear(), m: d.getMonth() }
-  })
-  const [showRecurring, setShowRecurring] = useState(false)
-  // The popover focuses its first field; the date being edited (Due when Start is set) wins.
-  const focusWhich = useRef(which)
-  focusWhich.current = which
-  useEffect(() => {
-    if (!open || isTouch()) return
-    const w = focusWhich.current
-    const t = setTimeout(() => (w === 'due_at' ? dueRef : startRef).current?.focus())
-    return () => clearTimeout(t)
-  }, [open])
-  const cur = value[which]
-
-  const set = (ms: number | null, pick = false) => {
-    onChange({ [which]: ms })
-    if (ms !== null && which === 'start_at' && value.due_at === null) setWhich('due_at')
-    if (pick && closeOnPick) onOpenChange(false)
-  }
-  const move = (delta: number) => {
-    const d = new Date(cursor.y, cursor.m + delta, 1)
-    setCursor({ y: d.getFullYear(), m: d.getMonth() })
-  }
-  const days = new Set([value.start_at, value.due_at].filter((x) => x !== null).map(startOfDay))
-  const today = startOfDay(now)
-  const lo = value.start_at !== null ? startOfDay(value.start_at) : null
-  const hi = value.due_at !== null ? startOfDay(value.due_at) : null
-
-  // One labelled row per date: the day (opens its month), the time, clear. Each value shows once.
-  const row = (w: Which, label: string, empty: string) => (
-    <div className={`date-row${which === w ? ' on' : ''}`}>
-      <span className="date-row-label">{label}</span>
-      <DayField
-        label={label}
-        empty={empty}
-        value={value[w]}
-        now={now}
-        timeFormat={timeFormat}
-        active={which === w}
-        inputRef={w === 'due_at' ? dueRef : startRef}
-        onFocus={() => setWhich(w)}
-        onPick={(at, timed) => {
-          onChange({ [w]: timed ? at : withDay(value[w], at) })
-          setCursor({ y: new Date(at).getFullYear(), m: new Date(at).getMonth() })
-          // Like ClickUp, a typed start moves on to the due date.
-          if (w === 'start_at') {
-            setWhich('due_at')
-            dueRef.current?.focus()
-          }
-        }}
-      />
-      <TimeField
-        label={`${label} time`}
-        value={value[w]}
-        format={timeFormat}
-        onChange={(min) => {
-          setWhich(w)
-          onChange({ [w]: withTime(value[w] ?? today, min) })
-        }}
-      />
-      {value[w] !== null && (
-        <button
-          type="button"
-          className="icon-btn"
-          aria-label={`Clear ${label.toLowerCase()} date`}
-          onClick={() => onChange({ [w]: null })}
-        >
-          <X size={12} />
-        </button>
-      )}
-    </div>
-  )
-  const range = formatDateRange(value.start_at, value.due_at, now, timeFormat)
+  const range = formatDateRange(value.start_at, value.due_at, now, timeFormat ?? cfg.timeFormat)
   const summary = range ? (
     <span className="date-sum" title={range}>
       {range}
@@ -311,18 +168,130 @@ export function DatePicker({
       </button>
       {open && (
         <Popover label="Choose dates" className="date-pop" onClose={() => onOpenChange(false)}>
-          <div className="date-rows">
-            {row('start_at', 'Start', 'Add start')}
-            {row('due_at', 'Due', 'Add due')}
-          </div>
-          <div className="date-body">
+          <DatesBody
+            value={value}
+            onChange={onChange}
+            now={now}
+            initial={initial}
+            open={open}
+            timeFormat={timeFormat}
+            weekStart={weekStart}
+            onPicked={closeOnPick ? () => onOpenChange(false) : undefined}
+            onClose={() => onOpenChange(false)}
+          />
+        </Popover>
+      )}
+    </span>
+  )
+}
+
+/**
+ * ClickUp's date picker (clickup-ref 1e): Start and Due fields, quick dates, a month calendar.
+ * For a task (`recurItemId`) it also holds the recurrence: `Set Recurring` (or the rule's
+ * summary sentence), the coming dates hatched in the calendar, and the Recur task panel in
+ * place of the quick dates.
+ */
+export function DatesBody({
+  value,
+  onChange: onChangeRaw,
+  now,
+  initial,
+  onPicked,
+  onClose,
+  timeFormat: timeFormatProp,
+  weekStart: weekStartProp,
+  recurItemId,
+}: BodyProps) {
+  const cfg = useSettings()
+  // Every change keeps Start before Due like ClickUp: a later start clears the due date.
+  const onChange = (patch: Partial<Dates>) => onChangeRaw(orderDates(value, patch))
+  const timeFormat = timeFormatProp ?? cfg.timeFormat
+  const weekStart = weekStartProp ?? cfg.weekStart
+  const [which, setWhich] = useState<Which>(
+    initial ?? (value.start_at === null ? 'start_at' : 'due_at'),
+  )
+  const [cursor, setCursor] = useState(() => {
+    const d = new Date(value.start_at ?? value.due_at ?? now)
+    return { y: d.getFullYear(), m: d.getMonth() }
+  })
+  const recur = useRecurPart(recurItemId, now, timeFormat, onClose)
+  const cur = value[which]
+
+  /** Each change says whether its date has a time: a typed or picked time does, a day does not. */
+  const flagOf = (w: Which) => (w === 'start_at' ? 'start_has_time' : 'due_has_time')
+  const set = (ms: number | null, pick = false, timed?: boolean) => {
+    // A day for an empty date has no time; a day for a set date keeps its clock and flag.
+    const flag = timed ? 1 : value[which] === null || ms === null ? 0 : undefined
+    onChange({ [which]: ms, ...(flag === undefined ? {} : { [flagOf(which)]: flag }) })
+    if (ms !== null && which === 'start_at' && value.due_at === null) setWhich('due_at')
+    if (pick) onPicked?.()
+  }
+  const move = (delta: number) => {
+    const d = new Date(cursor.y, cursor.m + delta, 1)
+    setCursor({ y: d.getFullYear(), m: d.getMonth() })
+  }
+  const days = new Set([value.start_at, value.due_at].filter((x) => x !== null).map(startOfDay))
+  const hatched = new Set(recur.previewDays)
+  const today = startOfDay(now)
+  const lo = value.start_at !== null ? startOfDay(value.start_at) : null
+  const hi = value.due_at !== null ? startOfDay(value.due_at) : null
+
+  // One labelled row per date: the day (opens its month), the time, clear. Each value shows once.
+  const row = (w: Which, label: string) => (
+    <div className={`date-row${which === w ? ' on' : ''}`}>
+      <span className="date-row-label">{label}</span>
+      <DateField
+        label={`${label} date`}
+        hideLabel
+        optional
+        className="date-in-field"
+        value={value[w] === null ? null : dayOfMs(value[w]!)}
+        onChange={(day) => {
+          const at = day === null ? null : msOfDay(day)
+          if (at === null) {
+            onChange({ [w]: null, [flagOf(w)]: 0 })
+            return
+          }
+          const flag = value[w] === null ? 0 : undefined
+          onChange({
+            [w]: withDay(value[w], at),
+            ...(flag === undefined ? {} : { [flagOf(w)]: flag }),
+          })
+          setCursor({ y: new Date(at).getFullYear(), m: new Date(at).getMonth() })
+          setWhich(w === 'start_at' && value.due_at === null ? 'due_at' : w)
+        }}
+        now={now}
+      />
+      <TimeField
+        label={`${label} time`}
+        value={value[w]}
+        format={timeFormat}
+        timed={dateHasClock(value, w === 'start_at' ? 'start' : 'due')}
+        onChange={(min) => {
+          setWhich(w)
+          onChange({ [w]: withTime(value[w] ?? today, min), [flagOf(w)]: 1 })
+        }}
+      />
+    </div>
+  )
+  return (
+    <div className={`date-panel${recur.panel ? ' recurring' : ''}`}>
+      <div className="date-rows">
+        {row('start_at', 'Start')}
+        {row('due_at', 'Due')}
+      </div>
+      <div className="date-body">
+        {recur.panel ?? (
+          <div className="quick-col">
             <ul className="quick" aria-label="Quick picks">
               {quickPicks(now).map((p) => (
                 <li key={p.key}>
                   <button
                     type="button"
                     className="pop-row"
-                    onClick={() => set(p.key === 'later' ? p.at : withDay(cur, p.at), true)}
+                    onClick={() =>
+                      set(p.key === 'later' ? p.at : withDay(cur, p.at), true, p.key === 'later')
+                    }
                   >
                     {p.label}
                     <span className="spacer" />
@@ -331,101 +300,223 @@ export function DatePicker({
                 </li>
               ))}
             </ul>
-            <div className="cal" role="grid" aria-label="Calendar">
-              <div className="cal-nav">
-                <strong>
-                  {monthName(cursor.m)} {cursor.y}
-                </strong>
-                <span className="spacer" />
-                <button
-                  type="button"
-                  className="link small"
-                  onClick={() => {
-                    const d = new Date(now)
-                    setCursor({ y: d.getFullYear(), m: d.getMonth() })
-                  }}
-                >
-                  Today
-                </button>
-                <button
-                  type="button"
-                  className="icon-btn"
-                  aria-label="Previous month"
-                  onClick={() => move(-1)}
-                >
-                  <ChevronUp size={14} />
-                </button>
-                <button
-                  type="button"
-                  className="icon-btn"
-                  aria-label="Next month"
-                  onClick={() => move(1)}
-                >
-                  <ChevronDown size={14} />
-                </button>
-              </div>
-              <div className="cal-grid">
-                {(weekStart === 0 ? WEEK_SUN : WEEK).map((w) => (
-                  <span key={w} className="cal-dow">
-                    {w}
-                  </span>
-                ))}
-                {monthGrid(cursor.y, cursor.m, weekStart).map((d) => {
-                  const inMonth = new Date(d).getMonth() === cursor.m
-                  const cls = [
-                    'cal-day',
-                    inMonth ? '' : 'out',
-                    days.has(d) ? 'sel' : '',
-                    d === today ? 'today' : '',
-                    lo !== null && hi !== null && d > lo && d < hi ? 'between' : '',
-                  ].join(' ')
-                  return (
-                    <button
-                      key={d}
-                      type="button"
-                      className={cls}
-                      aria-pressed={days.has(d)}
-                      aria-label={new Date(d).toDateString()}
-                      onClick={() => set(withDay(cur, d), true)}
-                    >
-                      {new Date(d).getDate()}
-                    </button>
-                  )
-                })}
-              </div>
-            </div>
+            {recur.entry}
           </div>
-          {(extra || recurrence) && (
-            <div className="date-foot">
-              {extra}
-              {recurrence && (
+        )}
+        <div className="cal" role="grid" aria-label="Calendar">
+          <div className="cal-nav">
+            <strong>
+              {monthName(cursor.m)} {cursor.y}
+            </strong>
+            <span className="spacer" />
+            <button
+              type="button"
+              className="link small"
+              onClick={() => {
+                const d = new Date(now)
+                setCursor({ y: d.getFullYear(), m: d.getMonth() })
+              }}
+            >
+              Today
+            </button>
+            <button
+              type="button"
+              className="icon-btn"
+              aria-label="Previous month"
+              onClick={() => move(-1)}
+            >
+              <ChevronUp size={14} />
+            </button>
+            <button
+              type="button"
+              className="icon-btn"
+              aria-label="Next month"
+              onClick={() => move(1)}
+            >
+              <ChevronDown size={14} />
+            </button>
+          </div>
+          <div className="cal-grid">
+            {(weekStart === 0 ? WEEK_SUN : WEEK).map((w) => (
+              <span key={w} className="cal-dow">
+                {w}
+              </span>
+            ))}
+            {monthGrid(cursor.y, cursor.m, weekStart).map((d) => {
+              const inMonth = new Date(d).getMonth() === cursor.m
+              const repeat = hatched.has(d) && !days.has(d)
+              const cls = [
+                'cal-day',
+                inMonth ? '' : 'out',
+                days.has(d) ? 'sel' : '',
+                repeat ? 'repeat' : '',
+                d === today ? 'today' : '',
+                lo !== null && hi !== null && d > lo && d < hi ? 'between' : '',
+              ].join(' ')
+              return (
                 <button
+                  key={d}
                   type="button"
-                  className="pop-row"
-                  aria-expanded={showRecurring}
-                  onClick={() => setShowRecurring(!showRecurring)}
+                  className={cls}
+                  aria-pressed={days.has(d)}
+                  aria-label={`${new Date(d).toDateString()}${repeat ? ', repeats' : ''}`}
+                  onClick={() => set(withDay(cur, d), true)}
                 >
-                  <Repeat size={14} className="muted" />
-                  Set up repeating schedule
-                  <span className="spacer" />
-                  <ChevronRight
-                    size={14}
-                    className={`muted date-caret${showRecurring ? ' open' : ''}`}
-                  />
+                  {new Date(d).getDate()}
                 </button>
-              )}
-            </div>
-          )}
-          {recurrence && showRecurring && (
-            <div className="recurring-slot">
-              {recurrence(() => {
-                setShowRecurring(false)
-                onOpenChange(false)
-              })}
-            </div>
-          )}
-        </Popover>
-      )}
-    </span>
+              )
+            })}
+          </div>
+        </div>
+      </div>
+      {recur.foot}
+    </div>
   )
+}
+
+/**
+ * The recurrence part of the picker for one task: the entry row or summary under the quick
+ * dates, the Recur task panel, its footer, and the days to hatch. Nothing without a task.
+ */
+function useRecurPart(
+  itemId: string | undefined,
+  now: number,
+  timeFormat: TimeFormat,
+  onClose: (() => void) | undefined,
+) {
+  const state = useRecurState(itemId ?? '')
+  const { list, accept, dismiss } = useSeriesSuggestions()
+  const [draft, setDraft] = useState<RecurrenceRule | null>(null)
+  const [overview, setOverview] = useState(false)
+  const none = { panel: null, entry: null, foot: null, previewDays: [] as number[] }
+  if (!itemId || !state.item) return none
+  const { item, row, rule } = state
+  const editing = draft ?? (overview ? rule : null)
+  const shown = editing ?? rule
+  const dates = shown ? previews(shown, item, row, now, draft !== null, overview ? 10 : 12) : []
+  const previewDays = dates.map(startOfDay)
+  const anchor = draft ? (primaryDate(item) ?? now) : row?.anchor_at
+  const sentence = shown ? summaryOf(shown, item, dates[0], anchor, timeFormat) : ''
+  const guess = rule ? undefined : list.find((s) => s.itemIds.includes(item.id))
+  const save = async () => {
+    if (!draft) return
+    const before = row
+    await tracking.setRecurrence(item.id, draft)
+    setDraft(null)
+    onClose?.()
+    showToast({
+      text: sentence.replace(/\.$/, ''),
+      action: {
+        label: 'Undo',
+        run: () =>
+          void (before ? tracking.restoreRecurrence(before) : tracking.clearRecurrence(item.id)),
+      },
+    })
+  }
+  const skip = () => void skipWithUndo(item.id)
+  const stop = () => {
+    setDraft(null)
+    setOverview(false)
+    void stopWithUndo(item.id)
+  }
+  const sync = () => {
+    setDraft(null)
+    void tracking.syncToDue(item.id)
+  }
+  const entry = rule ? null : guess ? (
+    <div className="rec-suggest" role="group" aria-label="Suggested repeat">
+      <span>
+        <Repeat size={14} className="muted" /> Repeat {weekdaysLabel(guess.weekdays)} at{' '}
+        {timeOfDay(guess.timeMin, timeFormat)}?
+      </span>
+      <span className="rec-suggest-actions">
+        <Button variant="primary" onClick={() => void accept(guess)}>
+          Apply
+        </Button>
+        <Button onClick={() => setDraft({ ...guess.rule, key: guess.key, members: guess.itemIds })}>
+          Edit
+        </Button>
+        <Button variant="ghost" onClick={() => dismiss(guess)}>
+          Dismiss
+        </Button>
+      </span>
+    </div>
+  ) : (
+    <button
+      type="button"
+      className="pop-row rec-entry"
+      onClick={() => setDraft(newRule(item, now))}
+    >
+      <Repeat size={14} className="muted" />
+      Set Recurring
+      <span className="spacer" />
+      <ChevronRight size={14} className="muted" />
+    </button>
+  )
+  if (!editing) {
+    return {
+      panel: null,
+      entry,
+      foot: rule ? (
+        <button
+          type="button"
+          className="rec-summary"
+          aria-label={`${sentence} Edit recurrence`}
+          onClick={() => setDraft(rule)}
+        >
+          <Repeat size={14} /> {sentence}
+        </button>
+      ) : null,
+      previewDays,
+    }
+  }
+  const panel = overview ? (
+    <RecurOverview dates={dates} item={item} onBack={() => setOverview(false)} />
+  ) : (
+    <RecurForm
+      rule={editing}
+      onRule={setDraft}
+      item={item}
+      now={now}
+      saved={!!rule}
+      onOverview={() => setOverview(true)}
+      onSkip={skip}
+      onStop={stop}
+      onSync={sync}
+    />
+  )
+  const foot = (
+    <div className="rec-foot">
+      <p className="rec-summary-text" aria-live="polite">
+        {sentence}
+      </p>
+      <div className="rec-actions">
+        {rule && (
+          <>
+            <Button variant="ghost" onClick={stop}>
+              Stop recurring
+            </Button>
+            {dates[0] !== undefined && (
+              <Button variant="ghost" onClick={skip}>
+                Skip {summaryDate(dates[0]).replace(/, \d{4}$/, '')}
+              </Button>
+            )}
+          </>
+        )}
+        <span className="spacer" />
+        <Button
+          onClick={() => {
+            setDraft(null)
+            setOverview(false)
+          }}
+        >
+          Cancel
+        </Button>
+        <Button variant="primary" disabled={!draft} onClick={() => void save()}>
+          Save
+        </Button>
+      </div>
+    </div>
+  )
+  return { panel, entry: null, foot, previewDays }
 }

@@ -86,6 +86,25 @@ pub fn cents(amount: f64) -> i64 {
 }
 
 pub async fn import(pool: &SqlitePool, now_ms: i64) -> anyhow::Result<Summary> {
+    run(pool, now_ms, None).await
+}
+
+/// Incremental sync: inserts the expenses and builds of the tasks in `new` (ClickUp ids) and
+/// nothing else. A row Block already has is never changed or revived, and no row is removed,
+/// so Block edits of amounts, dates, categories and deletions all stay.
+pub async fn import_new(
+    pool: &SqlitePool,
+    now_ms: i64,
+    new: &HashSet<String>,
+) -> anyhow::Result<Summary> {
+    run(pool, now_ms, Some(new)).await
+}
+
+async fn run(
+    pool: &SqlitePool,
+    now_ms: i64,
+    only: Option<&HashSet<String>>,
+) -> anyhow::Result<Summary> {
     let lists: Vec<String> = sqlx::query_scalar(
         "SELECT c.id FROM containers c WHERE c.source_kind = 'list' AND c.deleted_at IS NULL \
          AND (SELECT COUNT(DISTINCT d.name) FROM field_locations l JOIN field_defs d \
@@ -99,7 +118,12 @@ pub async fn import(pool: &SqlitePool, now_ms: i64) -> anyhow::Result<Summary> {
     let mut seen = Seen::default();
     let mut skipped = 0;
     for list in &lists {
-        skipped += import_list(pool, list, now_ms, &mut seen).await?;
+        skipped += import_list(pool, list, now_ms, &mut seen, only).await?;
+    }
+    if only.is_some() {
+        return Ok(Summary {
+            counts: BTreeMap::from([("skipped".to_string(), skipped)]),
+        });
     }
     // Rows whose ClickUp item vanished or lost its amount stop counting; user rows are untouched.
     let live: Vec<String> = sqlx::query_scalar(
@@ -162,7 +186,9 @@ async fn import_list(
     list: &str,
     now_ms: i64,
     seen: &mut Seen,
+    only: Option<&HashSet<String>>,
 ) -> anyhow::Result<i64> {
+    let insert_only = only.is_some();
     let defs = sqlx::query_as::<_, (String, String, String)>(
         "SELECT d.name, d.id, d.config FROM field_locations l JOIN field_defs d \
          ON d.id = l.field_def_id WHERE l.container_id = ? AND l.deleted_at IS NULL \
@@ -305,8 +331,20 @@ async fn import_list(
             skipped += 1;
             continue;
         };
+        if only.is_some_and(|new| !new.contains(&p.clickup_id)) {
+            // Not new: its row stays as Block has it; parts of a build still need its id.
+            if is_build
+                && let Some(id) = sqlx::query_scalar("SELECT id FROM builds WHERE clickup_id = ?")
+                    .bind(&p.clickup_id)
+                    .fetch_optional(pool)
+                    .await?
+            {
+                builds.insert(p.clickup_id.clone(), id);
+            }
+            continue;
+        }
         let build = if is_build {
-            let id = upsert_build(pool, p, &date, now_ms).await?;
+            let id = upsert_build(pool, p, &date, now_ms, insert_only).await?;
             builds.insert(p.clickup_id.clone(), id.clone());
             seen.builds.insert(p.clickup_id.clone());
             // A build has no amount; a cost on the ClickUp parent is kept as a part of it.
@@ -320,7 +358,7 @@ async fn import_list(
                 .and_then(|c| builds.get(c))
                 .cloned()
         };
-        upsert(pool, p, &date, build.as_deref(), now_ms).await?;
+        upsert(pool, p, &date, build.as_deref(), now_ms, insert_only).await?;
         seen.expenses.insert(p.clickup_id.clone());
     }
     Ok(skipped)
@@ -331,15 +369,20 @@ async fn upsert_build(
     p: &Parsed,
     date: &str,
     now_ms: i64,
+    insert_only: bool,
 ) -> anyhow::Result<String> {
-    sqlx::query(
-        "INSERT INTO builds (id, clickup_id, name, date, created_at, updated_at) \
-         VALUES (?, ?, ?, ?, ?, ?) \
-         ON CONFLICT (clickup_id) DO UPDATE SET \
+    let conflict = if insert_only {
+        "DO NOTHING"
+    } else {
+        "DO UPDATE SET \
          name = excluded.name, date = excluded.date, updated_at = excluded.updated_at, \
          deleted_at = NULL \
-         WHERE name IS NOT excluded.name OR date IS NOT excluded.date OR deleted_at IS NOT NULL",
-    )
+         WHERE name IS NOT excluded.name OR date IS NOT excluded.date OR deleted_at IS NOT NULL"
+    };
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+        "INSERT INTO builds (id, clickup_id, name, date, created_at, updated_at) \
+         VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (clickup_id) {conflict}"
+    )))
     .bind(new_id())
     .bind(&p.clickup_id)
     .bind(&p.name)
@@ -361,13 +404,12 @@ async fn upsert(
     date: &str,
     build: Option<&str>,
     now_ms: i64,
+    insert_only: bool,
 ) -> anyhow::Result<()> {
-    sqlx::query(
-        "INSERT INTO expenses \
-         (id, clickup_id, date, amount, currency, category, name, status, build_id, repeat, \
-          kind, hours, created_at, updated_at) \
-         VALUES (?, ?, ?, ?, 'EUR', ?, ?, ?, ?, ?, ?, ?, ?, ?) \
-         ON CONFLICT (clickup_id) DO UPDATE SET \
+    let conflict = if insert_only {
+        "DO NOTHING"
+    } else {
+        "DO UPDATE SET \
          date = excluded.date, amount = excluded.amount, category = excluded.category, \
          name = excluded.name, status = excluded.status, build_id = excluded.build_id, \
          parent_id = NULL, kind = excluded.kind, hours = excluded.hours, \
@@ -376,8 +418,14 @@ async fn upsert(
          OR category IS NOT excluded.category OR name IS NOT excluded.name \
          OR status IS NOT excluded.status OR build_id IS NOT excluded.build_id \
          OR parent_id IS NOT NULL OR kind IS NOT excluded.kind OR hours IS NOT excluded.hours \
-         OR deleted_at IS NOT NULL",
-    )
+         OR deleted_at IS NOT NULL"
+    };
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+        "INSERT INTO expenses \
+         (id, clickup_id, date, amount, currency, category, name, status, build_id, repeat, \
+          kind, hours, created_at, updated_at) \
+         VALUES (?, ?, ?, ?, 'EUR', ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (clickup_id) {conflict}"
+    )))
     .bind(new_id())
     .bind(&p.clickup_id)
     .bind(date)

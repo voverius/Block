@@ -20,6 +20,9 @@ export async function liveCards(db: BlockDB): Promise<ReportCard[]> {
     .sort((a, b) => a.position - b.position || a.id.localeCompare(b.id))
 }
 
+/** Every card, deleted ones included: a removed year is remembered by its deleted cards. */
+export const allCards = (db: BlockDB): Promise<ReportCard[]> => db.report_cards.toArray()
+
 /** Puts ClickUp's default card set in when the table has no row at all (deleted ones count). */
 export async function seedDefaultCards(store: Store, now = Date.now()): Promise<boolean> {
   if ((await store.db.report_cards.count()) > 0) return false
@@ -96,5 +99,14 @@ export function makeReportCards(store: Store, now: () => number = Date.now) {
     for (const c of await ofPeriod(key)) await remove(c.id)
   }
 
-  return { add, remove, addPeriod, changePeriod, removePeriod }
+  /** Removes a dashboard section: its stored periods, or a year that was never stored. */
+  async function removeSection(keys: string[], spec: DateSpec) {
+    if (keys.length === 0) {
+      await addPeriod(spec)
+      await removePeriod(periodKey(spec))
+    }
+    for (const k of keys) await removePeriod(k)
+  }
+
+  return { add, remove, addPeriod, changePeriod, removePeriod, removeSection }
 }

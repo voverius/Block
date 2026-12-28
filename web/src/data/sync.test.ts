@@ -1,5 +1,6 @@
 import 'fake-indexeddb/auto'
-import { beforeEach, describe, expect, it } from 'vitest'
+import { liveQuery } from 'dexie'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { BlockDB } from './db'
 import { makeStore, type Store } from './store'
 import { createSync, type Sync } from './sync'
@@ -290,6 +291,21 @@ describe('sync loop', () => {
     await sync.fullResync()
     expect((await db.containers.toArray())[0]?.name).toBe('Mine')
   })
+  it('keeps the old rows until the new ones are there, and edits made meanwhile', async () => {
+    const mine = await space('Mine')
+    await sync.sync()
+    const seen: number[] = []
+    const sub = liveQuery(() => db.containers.count()).subscribe((n) => void seen.push(n))
+    await vi.waitFor(() => expect(seen).toEqual([1]))
+    const run = sync.fullResync()
+    clock += 10
+    await store.put('containers', [{ ...mine, name: 'Renamed', updated_at: clock }])
+    await run
+    await new Promise((r) => setTimeout(r, 20))
+    sub.unsubscribe()
+    expect(seen).not.toContain(0)
+    expect((await db.containers.get(mine.id))?.name).toBe('Renamed')
+  })
   it('full resync aborts without touching local data when the push fails', async () => {
     await space('Mine')
     server.state.online = false
@@ -404,5 +420,45 @@ describe('closing the page', () => {
     sync.beacon()
     expect(inits).toHaveLength(1)
     expect(String(inits[0]?.body)).toContain(c.id)
+  })
+})
+
+describe('build id and the update-required refusal', () => {
+  const calls = () => {
+    const seen: { method: string; build: string | null }[] = []
+    const real = server.fetchFn
+    const fetchFn = async (url: string | URL | Request, init?: RequestInit) => {
+      const h = new Headers(init?.headers)
+      seen.push({ method: init?.method ?? 'GET', build: h.get('x-block-build') })
+      return real(url, init)
+    }
+    return { seen, fetchFn }
+  }
+  it('sends its build number with every request', async () => {
+    const { seen, fetchFn } = calls()
+    const s = createSync({ db, fetch: fetchFn as typeof fetch, now: () => clock, build: 1234 })
+    await space()
+    await s.sync()
+    expect(seen.length).toBeGreaterThan(1)
+    expect(seen.every((c) => c.build === '1234')).toBe(true)
+  })
+  it('on 426 keeps every queued edit, reports it once per run and asks for an update', async () => {
+    const stale: string[] = []
+    const refuse = async (_u: string | URL | Request, init?: RequestInit) =>
+      init?.method === 'POST'
+        ? new Response(JSON.stringify({ error: 'update required' }), { status: 426 })
+        : server.fetchFn(_u, init)
+    const s = createSync({
+      db,
+      fetch: refuse as typeof fetch,
+      now: () => clock,
+      onStale: () => stale.push('stale'),
+    })
+    const c = await space()
+    const out = await s.sync()
+    expect(stale).toEqual(['stale'])
+    expect(out).toMatchObject({ state: 'error', error: 'HTTP 426', pending: 1 })
+    expect((await db.outbox.toArray()).map((o) => o.k)).toEqual([`containers|${c.id}`])
+    expect(server.state.rows.size).toBe(0)
   })
 })

@@ -57,3 +57,32 @@ describe('builds', () => {
     expect(await store.db.expenses.count()).toBe(2)
   })
 })
+
+describe('cancelling a repeating expense', () => {
+  const sub = (date: string, status: 'paid' | 'planned') => ({
+    name: 'Cursor',
+    date,
+    amount: 20000,
+    category: 'Software',
+    status,
+    repeat: 'yearly' as const,
+  })
+  it('stops repeating, removes future planned payments, keeps past ones, and undoes', async () => {
+    const a = await budget.add(sub('2025-01-01', 'paid'))
+    const b = await budget.add(sub('2026-01-01', 'paid'))
+    const f = await budget.add(sub('2027-01-01', 'planned'))
+    const undo = await budget.cancelRepeat({
+      name: 'Cursor',
+      nextDue: '2027-01-01',
+      stop: [a, b, f],
+      drop: [f],
+    })
+    expect((await store.db.expenses.get(a.id))!.repeat).toBe('none')
+    expect(await store.db.expenses.get(b.id)).toMatchObject({ repeat: 'none', deleted_at: null })
+    expect((await store.db.expenses.get(f.id))!.deleted_at).not.toBeNull()
+    await undo()
+    expect((await store.db.expenses.get(a.id))!.repeat).toBe('yearly')
+    expect((await store.db.expenses.get(b.id))!.repeat).toBe('yearly')
+    expect(await store.db.expenses.get(f.id)).toMatchObject({ repeat: 'yearly', deleted_at: null })
+  })
+})

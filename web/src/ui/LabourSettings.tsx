@@ -1,8 +1,7 @@
+import { useTable } from '../lib/sharedLive'
 import { useMemo, useState } from 'react'
-import { useLiveQuery } from 'dexie-react-hooks'
 import { useContainers } from '../app'
 import { budget } from '../data/budget'
-import { db } from '../data/db'
 import {
   RATE_KEY,
   SCOPE_KEY,
@@ -37,7 +36,7 @@ export function LabourSettings() {
 }
 
 function RateHistory() {
-  const settings = useLiveQuery(() => db.budget_settings.toArray(), [], [])
+  const settings = useTable('budget_settings')
   const rates = useMemo(() => parseRates(settings.find((s) => s.id === RATE_KEY)), [settings])
   const newest = [...rates].reverse()
   const { dateFormat } = useSettings()
@@ -145,7 +144,7 @@ function AddRate({ rates, onDone }: { rates: Rate[]; onDone: () => void }) {
 
 function ScopePicker() {
   const containers = useContainers()
-  const settings = useLiveQuery(() => db.budget_settings.toArray(), [], [])
+  const settings = useTable('budget_settings')
   const chosen = useMemo(() => parseScope(settings.find((s) => s.id === SCOPE_KEY)), [settings])
   const scope = useMemo(() => scopeContainers(containers, chosen), [containers, chosen])
   const tree = useMemo(() => scopeTree(containers), [containers])

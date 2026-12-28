@@ -8,33 +8,148 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 ### Added
-- `web` - Frame (round 5): rail Calendar, Today, Folders, Budget, Reports with Settings at the
-  bottom; a 48px page header on every page whose timer control sits just left of Search and
-  whose middle holds the page's own toolbar (Calendar, Today, Budget, Reports); the sync chip
-  appears only when offline, pending or failing; phone bottom bar with a centre Timer item.
-- `web` - Timer: no floating button; a header pill with list dot, task and ticking time, its
-  stop button and a popover (Switch task, Add time, today's entries); starting another task
-  switches at the same instant with an Undo toast; a timer sheet on phones.
+- `deploy` - Install anywhere: `cp .env.example .env` and `docker compose up -d --build` in a fresh
+  clone give a working app on port 8080. Every setting is optional, and an `init` service hands the
+  data and backup folders to `PUID`/`PGID`, so folders Docker created as root work.
+- `deploy` - Overlays chosen with `COMPOSE_FILE`: `docker-compose.tailscale.yml`,
+  `docker-compose.cloud.yml` (with Tailscale, no published port) and `docker-compose.tunnel.yml`
+  (Cloudflare tunnel without Tailscale).
+- `cli` - `block health` asks the running server whether it is well; the image's health check uses
+  it. `block backup --keep-days` (`BLOCK_BACKUP_KEEP_DAYS`, default 30) sets the retention.
+- `ci` - GitHub Actions on every pull request: secrets and file hygiene, web, Rust, dependency
+  audit, Compose files, and a clean install with a smoke test and browser tests. The `ci` job sums
+  them up.
+- `dev` - `scripts/smoke.sh` installs a clean copy and checks sync, restarts, backup and restore;
+  `--e2e` adds the Playwright tests of `web/e2e` on a desktop and a phone screen.
+- `web` - Overview replaces Today as the landing page and first item of the rail: the Calendar's
+  timeline for the chosen day (moved with the time navigation), a Now card, Overdue and due
+  today, Routines and Tracked this week; space chips filter them when more than one space is
+  in use. The address stays `#/today`, and an unknown address lands here.
+- `web` - Phone Overview shows only the cards that have something in them, as compact cards
+  (running timer or next block, overdue and due today, routines) and says "Nothing planned or
+  due today" when all are empty; the Calendar and Reports are a tap away.
+- `web` - Phone bottom bar reads Folders, Calendar, Overview (the logo, centred), Timer and
+  Budget; Folders opens the full-page tree and Timer opens the Track time page, with a dot
+  while a timer runs.
+- `web` - Phone header: a Menu button with Reports and Routines, the search field centred and
+  Settings at the right. The header slides away when scrolling down, returns when scrolling up,
+  is always there at the top and stays on a page that hardly scrolls.
+- `server` - `POST /api/clickup/sync`, a temporary "sync latest from ClickUp" that runs inside
+  the request using `CLICKUP_TOKEN` kept on the server. It answers 503 without a token, 409 while
+  another sync runs and a short 502 on a ClickUp failure that never shows the token or the URL.
+- `web` - A Sync button in the desktop header calls it, then pulls, and a toast says what
+  arrived ("Synced 3 tasks, 2 time entries", "Already up to date").
+- `server` - The ClickUp sync is newest-wins per task and per time entry: a new one is inserted,
+  an existing one (with its checklists, fields, comments and attachments) is updated only when
+  ClickUp changed it after both the last import and the last edit made in Block.
+- `server` - The ClickUp sync keeps what Block owns: a task deleted in Block stays deleted, a
+  running ClickUp timer never becomes a second running entry, an archived list stays archived,
+  and a second sync writes nothing. A task deleted in ClickUp is not detected.
+- `server` - Merged repeats: when ClickUp and Block each made the same next occurrence of a
+  repeating task, the two become one task (ClickUp id and newer content on Block's copy, time
+  entries moved over) and the series moves on to its next open task.
+- `server` - Stale-build write lock: sync pushes must carry the web build in `X-Block-Build`; an
+  older, missing or unreadable build gets 426 before the body is read. The minimum is
+  `BLOCK_MIN_BUILD`, else the id in the served bundle's `build.json`; reads are never refused,
+  and `/api/health` reports `min_build`.
+- `web` - A build knows its own number and sends it with every request. On 426 it keeps every
+  queued edit, says once per run that it is out of date and asks to close and reopen Block.
+- `web` - An open app keeps up with deploys: it checks for a new version on load, when the
+  window gets focus and every minute, reloads once when idle, and with text being typed offers a
+  "Reload" toast instead. A reload right after a reload is never repeated.
+- `schema` - Routines (migration 0017, synced): `routines` (id is its recurrence series id, start
+  day, pauses as JSON, archived), `routine_targets` (one weekly goal per effective Monday) and
+  `routine_checkins` (one outcome per routine and day; undoing one soft-deletes it).
+- `web` - Routines: a card on the Overview (and Routines in the phone Menu) with week dots, a
+  summary of the week and one button: Done today completes the real task, or Record check-in
+  keeps history only when no occurrence is due. Dot shapes differ as well as colour: done,
+  skipped, cancelled, missed, pending, not expected.
+- `web` - Routine goals: scheduled days (follow the task's repeat) or N days a week; a change
+  takes effect next Monday and earlier weeks keep their goal. Details show this week,
+  consistency (the last four completed weeks) and streaks, without a red zero.
+- `web` - Routine history and care: skip or cancel today, record a past day (never a future
+  one), pause and resume (past check-ins stay), archive and unarchive, and one undo that puts
+  the task, its dates and the check-in back together.
+- `web` - "Track as routine" on a recurring task's details, and Add routine on the Overview: use
+  a recurring task or create the task and the routine together; one routine per series.
+- `schema` - Status sets per list (migration 0016): `statuses.local_edit` marks a status you
+  edited so a ClickUp re-import leaves it alone; lists used for time blocking drop the unused
+  In progress status and gain a red Cancelled one, and statuses take ClickUp's own colours.
+- `web` - Statuses editor ("Statuses…" in a space, folder or list menu): add, rename, reorder,
+  recolour and remove, each with what it means (not started, active, done, closed). Exactly one
+  not-started and one done status are required; saving an inherited set gives that list its own,
+  tasks follow a renamed, re-typed or removed status, and the whole save is one undo.
+- `web` - Calendar and Overview blocks open a status menu from the stripe at the pointer, listing
+  the list's own statuses; active ones show only while the task is in one. Cancelled stays red.
+- `schema` - Subscription series (migration 0015): an expense can carry `series_id`, `period`
+  (its billing month, with a derived id so two devices write the same row), `state` (skipped,
+  superseded), `paid_on` and `provenance`; a series itself is a synced `sub:` setting.
+- `web` - Budget subscriptions: a series is one ledger group (`name  price/month  12 payments
+  total`) that expands into its months with Paid, Planned, Overdue or Skipped, due and paid
+  dates. Months after the covered year are projected; edit, pay, skip, delete or add an extra
+  charge for one month; a price change applies from its month on.
+- `web` - Budget: "Split into months" turns a yearly total into twelve monthly payments that add
+  up exactly, honour a due day, inherit paid, and cannot run twice; it undoes cleanly. Expenses
+  that already repeat monthly can be turned into one series.
+- `web` - Budget: "Cancel subscription" names what will be removed, stops the series, drops
+  planned payments after today, keeps past and paid ones and says the next due date; "+ Expense"
+  offers Expense or Hardware build, and upcoming payments say how many days late they are.
+- `web` - Reports: drag a period by its title and a card by its header; cards trade places or a
+  period lands beside or above another. From 1800px wide periods can be resized in twelfths and
+  their cards given a height; the arrangement is a synced setting.
+- `web` - Reports sections: the current year first, then earlier years back to 2026, rolling
+  over on 1 January in the Settings time zone; a year can be removed and no year shows twice.
+- `web` - Tables share sortable headers (numbers and dates descending first, text ascending,
+  second click reverses, empty values and the total row last) and remember the sort per table.
+- `web` - Year view for lists: a "By year" tab with Month, Year and All time, totals of
+  completed and cancelled sessions, workout metrics and tracked time (an entry crossing New Year
+  is split). It is saved per list and device and has no rename, copy or delete.
+- `web` - "Organise sessions by year": a quiet prompt while a yearly parent task exists; it shows
+  the exact counts, archives the parent and makes its subtasks standalone. It is blocked while
+  the parent holds time entries, runs once, needs the write lock on and a current build, and
+  Undo restores the relations and keeps later edits.
+- `web` - Repeat repair: once synced, the copies an earlier engine made for past days are
+  removed, keeping the open task and merging its description; copies with data are listed
+  instead. A stale client bringing them back is cleaned once, with an Undo toast.
+- `web` - Public holidays appear as chips in the All day band of Day and Week; a click opens
+  the jurisdiction and a link to the official source. A weekday holiday reddens its date, moved
+  holidays say where they moved from, and years without verified data are flagged.
+- `web` - Timer: a popover on desktop and the Track time page on phones. Search or pick a recent
+  task, type a duration (a bare number is minutes) or a range, pick a date, Save. History lists
+  days newest first with totals that match Reports; a row repeats its task, the pencil edits it.
+- `web` - Time entry form like ClickUp: one field for a duration, a range or "start timer", with
+  the date range and zone shown under it; a new entry ends now, an edited one keeps its start,
+  a future end is refused, and a clock time skipped by daylight saving is refused.
+- `web` - One time navigation on every view: `‹ | Today | ›` and a date button with a mini
+  calendar, tinted at the current period; on phones `‹ date ›`, with Today only away from now.
+  Time grids get a `− Fit +` zoom (Fit, 48, 64, 96).
+- `web` - Calendar fold pill: "↓ 1 task below" or "↑ 3 tasks above" counts blocks outside the
+  visible hours in their colour (dots when mixed) and scrolls to the nearest; shorter in narrow
+  columns.
+- `web` - A task with one timed date shows as a marker at that time (due or start) that drags
+  and resizes on its own date; a date imported without a time stays all day.
+- `web` - Fields: option ids and colours survive renames and reordering, deleting an option
+  counts its users first, and a drop down can have a default for new tasks. A numeric drop down
+  named Week can auto-fill the ISO week from the start (else due) date, add missing weeks up to
+  53, and keeps a hand-picked week until "Use automatic week".
+- `web` - Settings > Appearance: six accent colours (Blue, Violet, Teal, Rose, Orange, Graphite),
+  applied at once and before the first paint.
+- `server` - `BLOCK_BACKUP_KEEP_DAYS` sets how many days keep their newest backup (default 30);
+  the first backup of every month is always kept.
 - `web` - Settings: Time zone (default Europe/Madrid) used for every day boundary, working
-  hours, recurrence and Today; a fourth date format `yyyy/mm/dd`; times read `7:00`, not
+  hours, recurrence and the Overview; times read `7:00`, not
   `07:00`; calendar view options moved to the Calendar's Customize popover.
 - `web` - Calendar: opaque blocks in every state (past blocks a dark tint with light text),
   18px minimum height, content by height, status stripe menu, hour scale that fits working
   hours ± 1h at 40–64px an hour, labelled working boundaries, all-day row only when needed,
   `Today` scrolls to now (opening never does), phone chooser sheet for short or overlapping
   blocks.
-- `web` - Recurrence: confident patterns (Gym) repeat on their own with one Undo toast; series
-  members are linked tasks, never same-named ones; ghosts can be moved or skipped for this
-  occurrence or this and future ones (synced, kept across reload and re-import); `Stop
-  repeating` is permanent; ghosts appear only on Calendar and Today.
 - `web` - Calendar: completed blocks carry a check; narrow blocks keep their name and drop the
   end time rather than cutting it; overnight blocks read `14:45 → next day 9:00`; labels stay
   in view when a block starts above the visible hours; a fixed 64px gutter; the year shows
   outside the current year; a ghost opens a menu naming its occurrence; skipping one has Undo.
 - `web` - Settings: a new device waits for its first sync before saving a setting, so its
   defaults never overwrite the synced values.
-- `web` - Today: timeline (7 of 12 columns) on the calendar scale, with tracked time in a lane
-  beside the planned blocks, next to Now, Overdue and due today, Routines and Tracked this week.
 - `web` - Lists (round 5): the Group chip opens a field menu and its arrow reverses the group
   order at once; Fields panel (search, shown fields reordered by drag, switches, Manage custom
   fields); Filter builder with operators per type, And/Or, one nested group and relative dates;
@@ -87,8 +202,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `server` - Builds are their own records (`builds`, migration 0013, synced): name, date and
   notes with no amount; parts point at them and a build's total is the sum of its parts. Existing
   build parents are converted and the ClickUp budget import writes builds.
-- `web` - Reports: Overall and By Project cards are paired per period in a fixed order, two pairs
-  per row in equal 300px cards; Add period, Change period and Remove period act on the pair.
 - `web` - Lists: view tabs with "+ View" and a tab menu to rename, duplicate or delete; views
   made in Block sync like imported ones.
 - `web` - Lists: row checkboxes (hover, shift-click ranges, select a whole group; Select in the
@@ -123,12 +236,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `web` - Search (Ctrl K): results are grouped as Lists, Folders, Spaces and Tasks with an icon and
   the location path; tasks of one name in one list (a recurring series) are a single result with
   the next date and a count; arrows, Enter and Escape work and the selection scrolls into view.
-- `web` - Phone: the timer is a centre button in the bottom nav (elapsed time and stop while it
-  runs); the floating button stays on desktop. Phone lists show the list name and an always-visible
-  "+ Task"; Today's timeline no longer scrolls inside the page and Start is the primary action.
+- `web` - Phone lists show the list name and an always-visible "+ Task".
 - `web` - Calendar: the first scroll puts the working start 30 minutes below the top, or follows
   now when it is later; blocks use deeper fills of each list colour with readable dark text, and
-  non-working hours are a flat darker tint. Today's timeline uses the same colours.
+  non-working hours are a flat darker tint. The Overview's timeline uses the same colours.
 - `web` - List rows drag from anywhere with a mouse (phones keep long-press); Name shrinks to 200px
   and columns compact before the table scrolls sideways. Board cards show the parent task name.
 - `web` - Undo toasts name the task and the change; recurrence ghosts open the series' task panel
@@ -140,23 +251,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `#/budget`, `#/reports`, `#/settings`, `/task/<id>` for the open task): reload keeps the place,
   Back closes the task panel first and then steps back through the app instead of leaving it.
 - `web` - Phone: the calendar opens on Day unless another view was chosen on that device; one
-  "Calendar options" control replaces the duplicate gear. The timer button tucks away while
-  scrolling down and returns on scroll up or rest; scroll areas leave room below. Today runs Now,
-  Overdue, a compact timeline, Routines, Tracked this week; the timeline shows "N earlier/later"
-  and the planned total names its block count.
+  "Calendar options" control replaces the duplicate gear.
 - `web` - Calendar: the first scroll leaves room above the working start so its label is whole,
   titles stay visible on blocks that cross the top edge, and 15-minute blocks are one legible
   line. The series suggestion floats over the grid and no longer shifts it after sync.
 - `web` - Settings: working hours follow the 12/24-hour setting and the rate "effective from"
   date is typed and shown in the chosen Date format (with a picker).
-- `web` - Timer: the floating chip drops the "left" text; stopping under a minute discards the
-  entry ("Under a minute, not saved", Undo); a typed duration such as 1h 30m ends now.
-- `web` - Navigation: the rail reads Calendar, Today, Folders, Budget, Reports with Settings
-  pinned at the bottom, and Calendar is the landing page (names match everywhere: Calendar,
-  Today, Folders). The healthy-state sync icon is gone; a small labelled state ("Offline",
-  "3 pending", "Sync failed") appears only when there is something to act on and opens Settings.
-  On the phone a bottom bar carries the five destinations; Search and Settings stay in the header
-  and the timer button sits above the bar and the safe area.
+- `web` - Timer: a typed duration such as 1h 30m ends now.
 - `web` - Settings page redesigned as one column (max 720px) with Calendar and time, Labour and
   Sync sections. New synced app settings (key `app` in `budget_settings`, no migration): week
   start, 12/24-hour time, date format, working days and hours, show weekends and week numbers,
@@ -172,10 +273,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   ("Gym repeats Mon-Sat 07:00-07:15, Set up", dismissible) on the calendar and through
   `SeriesSuggestionRow` for the task's date editor; Set up creates a local rule so the next
   occurrences appear as ghosts.
-- `web` - Today: a proportional timeline card (48px hour gutter, half-hour lines, working-hour
-  shading, blocks sized by duration, overlaps side by side, a now line on the same scale) windowed
-  to working hours with a Full day switch, a Now button and the planned/tracked totals underneath;
-  the other cards size to their content and the timeline comes first on the phone.
 - `web` - Budget redesign: content up to 1120px with KPI cards (total, Labour teal, Software
   purple, Hardware blue) and a stacked category bar; compact aligned tables (renewals, labour by
   month, expenses grouped by category with colour dots and a subtotal, year comparison); amounts
@@ -197,25 +294,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `[] ` into a checkbox, renders ordered lists, quotes, code blocks and rules, and `@@` links a
   task. Ctrl/Cmd+Enter creates the task; pasting several lines into an add line makes one entry
   per line
-- `web`, `schema` - Budget page (wallet icon in the rail, phone drawer and header): year selector
-  and category filter (All, Hardware, Software, Labour), KPI cards, labour by month (hours, rate,
-  cost, source recorded/auto/adjusted, adjust action with note), an expenses ledger with
-  add/edit/delete and undo, builds as expandable groups with subtotals, subscriptions with a repeat
-  icon, "Next renewals" and one-tap "Mark paid / Add year", year-over-year totals by category, CSV
-  export, and settings for the hourly rate (with valid-from, starts at 50 EUR) and the labour scope
-  (default: the Sabbath space and everything below). Labour cost is tracked time in the scope (Europe/Madrid
+- `web`, `schema` - Budget page (wallet icon in the rail): year selector and category filter (All,
+  Hardware, Software, Labour), KPI cards, labour by month (hours, rate, cost, source
+  recorded/auto/adjusted, adjust action with note), an expenses ledger with add/edit/delete and
+  undo, builds as expandable groups with subtotals, subscriptions with a repeat icon, "Next
+  renewals" and one-tap "Mark paid / Add year", year-over-year totals by category, CSV export, and
+  settings for the hourly rate (with valid-from, starts at 50 EUR) and the labour scope (default:
+  the Sabbath space and everything below). Labour cost is tracked time in the scope (Europe/Madrid
   months) times the rate in force unless ClickUp recorded an amount; an adjustment overrides both.
   New synced tables `expenses` and `budget_settings` (migration 0010)
 - `importer` - the ClickUp import fills `expenses` from the Budget list (idempotent, soft-deletes
   vanished rows); `import clickup --budget-only` rebuilds it offline from the stored list
-- `web` - Home is the landing page (rail Home button, phone drawer Home entry and header icon): a
-  cockpit with a Now card (running timer with location, elapsed time and Stop, or a task picker to
-  start one, plus the next block today), Today's timed blocks tinted by space with planned and
-  tracked time and a current time marker, a "planned · tracked" day summary, Overdue and due today
-  (complete, move to today, "Reschedule all to today" with undo, collapse remembered), Routines
-  (this week's done/total per recurring series), tracked hours this week by space (Monday first).
-  Space chips (All, Work,
-  Sabbath, Personal; remembered) filter every section. Two columns on desktop, one on phones
 - `web` - the Reports page is a ClickUp-style Time Reporting dashboard of cards ("This Month -
   Overall" by space and "- By Project" by list, then This Week, Last Month, Last Week and the
   years 2026 to 2021), tracked time as H:MM:SS with a totals row and "No Results" when empty. Each
@@ -229,7 +318,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   with rev triggers; the client seeds the default card set once with stable ids
 - `web` - a left-rail Spaces button opens the explorer (spaces, folders, lists); a list opens its
   view, a folder or space opens its view or expands. The panel shows in the explorer only and
-  remembers open or closed (Ctrl \ toggles; on phones it is the drawer). Every page header has a
+  remembers open or closed (Ctrl \ toggles). Every page header has a
   Search pill (Ctrl K hint) that opens the palette, and each breadcrumb is a button to that space,
   folder or list
 - `web` - list view: a Sort control (name, dates, time tracked, custom fields; ascending,
@@ -280,7 +369,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   CSV) above a single "Rate / Settings" line; renewals are compact rows with a menu. Renewal
   actions read "Mark paid" and "Plan next", with tooltips (and menu captions) that say what each
   does.
-- `web` - Every status change (calendar stripe, Today, list, board, task view, bulk) shows a
+- `web` - Every status change (calendar stripe, Overview, list, board, task view, bulk) shows a
   "Status changed" toast with Undo and goes on the Ctrl+Z stack; undo toasts show a "Ctrl Z" hint
   on desktop.
 - `web` - Task view: Repeat has "Edit series" for every series (days, start, duration and when it
@@ -291,13 +380,43 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   button, and the row menu names "Open in new tab".
 
 ### Changed
+- `deploy` - Tailscale moved from `docker-compose.yml` to an overlay: an existing install sets
+  `COMPOSE_FILE` (see the README) before its next `up`, and `TZ`, which is now UTC by default, to
+  keep its backup time.
+- `deploy` - The image compiles dependencies in their own layer, so a source change builds faster.
+- `dev` - Pre-commit uses gitleaks 8.30.1 and accepts Compose's own YAML tags.
+- `web` - Overview is the landing page; the rail reads Overview, Calendar, Folders, Budget,
+  Reports with Settings at the bottom. `#/timer` is the phone's Track time page.
+- `web` - Recurrence follows ClickUp: finishing a task reopens that same task on its next date
+  with time, span and data kept, never one task per missed day; the next date is the first after
+  now, weekly days and end counts or dates apply, and "skip to next date" has Undo.
+- `web` - A rule that fires "when complete" waits in a Done-type status and moves on when the
+  task enters Closed; cancelled counts as done; an on-schedule series moves on at completion.
+- `web` - Stopping a timer under a minute keeps the entry (shown as "<1m") instead of discarding
+  it, and a bare number typed as a duration is minutes, not hours.
+- `web` - Dates read day first everywhere ("Sun 27 Dec 2026", "21 – 27 Dec 2026"); the American
+  mm/dd/yyyy format is gone and a stored one reads as dd/mm/yyyy.
+- `web` - Overdue: a date-only task is late from the next midnight, a timed one after its time;
+  a start date alone never lists a task; cancelled blocks stay on the timeline, not in Now.
+- `web` - Popovers and menus: a menu opened at the pointer puts its corner there and flips only
+  when it must; selects open 4px under their control at least as wide. A wheel over a fixed
+  layer closes it only when nothing inside can scroll.
+- `web` - Toasts stack (at most three, each with its own timer and Undo, paused on hover), and
+  Undo can take back one chosen entry.
+- `web` - Tooltips stay quiet on a block that already shows its whole name and times, and while
+  pressing, dragging, scrolling or typing; after a drag they wait for a real move.
+- `web` - Startup shows the app, not a loading screen: pages keep their last data between
+  visits, and only a new device's very first open waits for its data, then offers Retry if the
+  server cannot be reached. A full resync keeps the old rows on screen until the new ones arrive.
+- `web` - The list picker shows one flat, ranked list of matching lists with their path and the
+  three most recent lists.
 - `web` - Budget renewals: Record payment books the payment on the day it is made and keeps the
   renewal day (the next due date is the paid due date plus one cycle, migration 0014).
 - `web` - Budget: labour hours are rounded up per rate segment and costed at that segment's rate;
   money reads in whole euros everywhere, CSV included (negative as `−€120`); there is no Other
   category; renewal due dates read `2027-01-01 · in 13 days`, warn-coloured within 14 days.
 - `web` - Reports: durations read `25h 30m`; periods follow the Settings time zone and week
-  start; cards can no longer be renamed, resized, duplicated or regrouped one by one.
+  start; cards can no longer be renamed, duplicated or regrouped one by one.
 - `web` - task modal redesigned: a 760px modal (full-screen sheet on phones) with a header of
   breadcrumb, Move, "..." and close; the title; then actions (status and one primary Start,
   Stop or Switch timer naming the task it stops), properties (Dates on its own one-line row, then
@@ -327,14 +446,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the active view tab scrolls into view
 - `web` - Folders explorer: clicking a space, folder or list name opens it (its imported view,
   else a list of its tasks) and expands it; the chevron only folds, and on touch it is a visible
-  target left of the icon, so a list inside a folder can be reached in the phone drawer
+  target left of the icon
 - `web` - list layout: the Name column takes the free width (at least 260px) and other columns
   widen to fit their header and footer calculation, so labels such as "Time tracked", "Sum" and
   "Earliest" show in full; on the phone subtasks indent 12px per level, capped at four levels
-- `web` - Home: the Today card matches the height of the right column and the timeline fills it;
-  Overdue and due today has one header (sub-labels only when both groups have tasks), overdue rows
-  show how many days late, due-today rows no date; "This week" is "Tracked this week"; the active
-  rail button is a tinted tile with a visible icon
 - `web` - calendar: 30 minute slots with 15 minute snapping, and week numbers follow one rule:
   week 1 is the Monday-start week containing 1 January (so 28 Dec 2026 starts week 1 of 2027)
 - `web` - the task panel shows each date on one line ("Tue 15 Dec 14:45"), and no longer shows
@@ -347,6 +462,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   calendar and reports open from the rail, or from the header icons on phones
 - `web` - list and board are touch-friendly: sticky Name column, 40px hit areas, scrollable tabs
 ### Removed
+- `web` - Today page and its Full day switch; the Overview replaces it.
+- `web` - Phone folder drawer, its scrim and the "Open sidebar" button: Folders is a bottom bar
+  page.
+- `web` - Background mover for on-schedule series: a series moves on only when its task is
+  finished.
 - `web` - Board views: no Board tab, no board creation, imported boards are not listed. View
   tabs show only when a location has more than one view; "+ View" adds a list view.
 - `web` - task modal: prev/next chevrons, the Fields heading and "No fields on this list.", the
@@ -359,6 +479,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `web` - task view: the Task type chip, the "3m left" label, the comment composer, the
   activity side column, the maximize button and the second Start button under time entries
 ### Fixed
+- `web` - Completing a recurring task never brings back a day that the repair removed.
+- `web` - A cached older build that advanced past routine rows pulls them again after the
+  upgrade (the next pull starts from 0).
+- `web` - A single date at 0:00 that has a time belongs to its own day, not the day before.
+- `web` - A repeating task's copy created on another device is not created twice.
 - `web` - phone sheets: every search field is full width and 44px high with 16px text; a menu
   row's check mark sits at the row's end
 - `web` - task modal: Tracked opens a breakdown first (total, this task, subtasks, entries) with
@@ -381,7 +506,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `web` - Budget: a renewal's next due date follows its cycle from the due date, not the day it
   was paid; Mark paid on a subscription records the next occurrence on its due date.
 - `web` - Settings: Last sync follows the date and time format settings.
-- `web` - Today: completed occurrences count as done in Routines (also after-completion series);
+- `web` - Overview: completed occurrences count as done in Routines (also after-completion series);
   Tracked this week total is the sum of the rows shown.
 - `web` - Series: next occurrences use the series duration like the ghosts do, and the series
   summary shows that same duration.
@@ -399,9 +524,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   repeat section opens, and keeps Save and Cancel in view.
 - `web` - Calendar on a phone: a 44px zone at a block's left edge opens the status menu, and the
   "..." button is a 44px column at its right edge.
-- `web` - "On schedule" recurrence works like ClickUp: completing a task no longer creates or
-  reopens the next occurrence at once; the series moves on a minute after the completion, or when
-  the next occurrence's day arrives, completed or not (a ghost until then).
 - `web` - Browser Back from a subtask returns to its parent task; Close still leaves both.
 - `web` - Toolbar, header and menu popovers swallow the click that closes them everywhere (it
   could still start a row's timer).
@@ -417,8 +539,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `web` - Dates: a start after the due date clears the due date (and a due before the start clears
   the start) like ClickUp, instead of saving them inverted.
 - `web` - Time entries: deleting one asks nothing and offers Undo; a new duration on an existing
-  entry keeps its end and moves the start; a bare number is hours ("45" is 45h, as in ClickUp);
-  list cell timers also discard stops under a minute.
+  entry keeps its start and moves the end.
 - `web` - Sync: a request that never answers times out after 20 s and retries, a run keeps going
   until edits made meanwhile are sent, and queued changes read "Waiting to sync" rather than "Up
   to date" with a pending count.
@@ -447,11 +568,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `web` - list status: a task whose ClickUp status no longer matches its status (completed in
   Block) is grouped, sorted and filtered by its current status; tasks added in a status group
   keep that group's ClickUp status
-- `web` - phones: a search button in the header and the drawer, Planner, Time Reporting and
-  Settings in the drawer, calendar opens on a day and long-press takes 350 ms, no week numbers in
-  the month view, 40 px touch targets, the drawer and scrim sit above the timer button, bottom
-  padding keeps content clear of it, no keyboard hints or auto-focused pickers on touch, task
-  picker shows location and day, Force full resync sits apart, apple-touch-icon added
+- `web` - phones: a search button in the header, calendar opens on a day and long-press takes 350
+  ms, no week numbers in the month view, 40 px touch targets, no keyboard hints or auto-focused
+  pickers on touch, task picker shows location and day, Force full resync sits apart,
+  apple-touch-icon added
 - `serve` - `index.html`, the service worker and other unhashed files are served with
   `Cache-Control: no-cache` (hashed `/assets/` files are immutable for a year), so a deploy shows
   on the next load instead of an old bundle
@@ -543,7 +663,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `backup` - `block backup --dir`: `VACUUM INTO` snapshots, newest 30 days plus the first of each
   month kept
 - `deploy` - `Dockerfile`, `docker-compose.yml` with Tailscale serve, the app and a nightly backup
-  at 02:30 Europe/Madrid, bind mounts under `/srv/docker/block/` and the prebuilt `block:beta` image
+  at 02:30 Europe/Madrid, bind mounts under `/srv/docker/block/` and the prebuilt `block:beta`
+  image
 - `schema` - SQLite data model as an embedded sqlx migration: containers, items, time entries,
   tags, checklists, custom fields, comments, attachments and the `clickup_raw` layer
 - `import` - `block import clickup`, a re-runnable ClickUp importer: hierarchy including archived

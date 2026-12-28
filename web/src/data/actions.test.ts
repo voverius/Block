@@ -14,7 +14,6 @@ let undo: ReturnType<typeof createUndo>
 let act: ReturnType<typeof makeActions>
 let clock = 1000
 /** How long an on-schedule completion settles before its series moves on (ClickUp: ~1 min). */
-const SETTLE = 61_000
 
 beforeEach(async () => {
   n += 1
@@ -45,8 +44,42 @@ describe('item actions', () => {
     const i = await store.createItem({ container_id: s.id, name: 'A', start_at: 100, due_at: 200 })
     await act.setDates(i.id, { start_at: 500, due_at: 800 }, 'Moved A')
     expect(await item(i.id)).toMatchObject({ start_at: 500, due_at: 800 })
-    expect(await undo.undo()).toBe('Moved A')
+    expect((await undo.undo())?.label).toBe('Moved A')
     expect(await item(i.id)).toMatchObject({ start_at: 100, due_at: 200 })
+  })
+  it('a new clock time marks an imported date-only date as timed; undo puts the flag back', async () => {
+    const s = await store.createContainer({ name: 'W', parent_id: null })
+    const four = new Date(2026, 11, 23, 4).getTime()
+    const i = await store.createItem({ container_id: s.id, name: 'A', due_at: four })
+    await store.db.items.update(i.id, { start_has_time: 0, due_has_time: 0 })
+    await act.setDates(i.id, { start_at: null, due_at: four + 86_400_000 }, 'Moved A')
+    expect((await item(i.id))?.due_has_time).toBe(0)
+    await act.setDates(i.id, { start_at: null, due_at: four + 11 * 3_600_000 }, 'Moved A')
+    expect((await item(i.id))?.due_has_time).toBe(1)
+    await undo.undo()
+    expect(await item(i.id)).toMatchObject({ due_at: four + 86_400_000, due_has_time: 0 })
+  })
+  it('undo of a move puts back the repeat "at" the move cleared', async () => {
+    const s = await store.createContainer({ name: 'W', parent_id: null })
+    const h = (hh: number, mm = 0) => new Date(2026, 11, 23, hh, mm).getTime()
+    clock = h(6)
+    const i = await store.createItem({
+      container_id: s.id,
+      name: 'Gym',
+      start_at: h(7),
+      due_at: h(7, 15),
+    })
+    const tr = makeTracking(store, () => `r${++n}`)
+    tr.register()
+    await tr.setRecurrence(i.id, { ...DEFAULT_RULE, timeMin: 8 * 60 })
+    await act.setDates(i.id, { start_at: h(9), due_at: h(9, 15) }, 'Moved task')
+    expect(tr.readRule((await tr.recurrenceOf(i.id))!).timeMin).toBeNull()
+    expect((await undo.undo())?.label).toBe('Moved task')
+    expect(await item(i.id)).toMatchObject({ start_at: h(7), due_at: h(7, 15) })
+    expect(tr.readRule((await tr.recurrenceOf(i.id))!).timeMin).toBe(8 * 60)
+    // A move by whole days keeps the "at".
+    await act.setDates(i.id, { start_at: h(7) + 86_400_000, due_at: h(7, 15) + 86_400_000 })
+    expect(tr.readRule((await tr.recurrenceOf(i.id))!).timeMin).toBe(8 * 60)
   })
   it('unschedules, archives, deletes and undoes each', async () => {
     const s = await store.createContainer({ name: 'W', parent_id: null })
@@ -61,7 +94,7 @@ describe('item actions', () => {
     expect((await item(i.id))?.archived).toBe(0)
     await act.deleteItem(i.id)
     expect((await item(i.id))?.deleted_at).not.toBeNull()
-    expect(await undo.undo()).toBe('Deleted “A”')
+    expect((await undo.undo())?.label).toBe('Deleted “A”')
     expect((await item(i.id))?.deleted_at).toBeNull()
   })
   it('duplicates an item with its schedule and removes the copy on undo', async () => {
@@ -121,7 +154,7 @@ describe('item actions', () => {
     expect((await item(k.id))?.parent_item_id).toBe(o.id)
     expect(await act.setParent(k.id, null)).toBe(true)
     expect((await item(k.id))?.parent_item_id).toBeNull()
-    expect(await undo.undo()).toBe('Made “k” a top-level task')
+    expect((await undo.undo())?.label).toBe('Made “k” a top-level task')
     expect((await item(k.id))?.parent_item_id).toBe(o.id)
   })
 })
@@ -207,7 +240,7 @@ describe('container actions', () => {
         (i) => i.deleted_at !== null,
       ),
     ).toBe(true)
-    expect(await undo.undo()).toBe('Deleted “Releases”')
+    expect((await undo.undo())?.label).toBe('Deleted “Releases”')
     const after = await snap()
     const strip = <T extends { id: string; updated_at: number }>(rows: T[]) =>
       rows.map((r) => ({ ...r, updated_at: 0 })).sort((a, b) => (a.id < b.id ? -1 : 1))
@@ -258,7 +291,7 @@ describe('move to today', () => {
     expect(await item(b.id)).toMatchObject({ start_at: day(19, 9), due_at: day(19, 10) })
     expect(await item(c.id)).toMatchObject({ due_at: day(19) })
     expect(undo.size()).toBe(1)
-    expect(await undo.undo()).toBe('Moved 2 tasks to today')
+    expect((await undo.undo())?.label).toBe('Moved 2 tasks to today')
     expect(await item(a.id)).toMatchObject({ due_at: day(15) })
     expect(await item(b.id)).toMatchObject({ start_at: day(17, 9), due_at: day(17, 10) })
   })
@@ -290,6 +323,19 @@ describe('slash commands', () => {
     await undo.undo()
     expect((await item(i.id))?.deleted_at).not.toBeNull()
   })
+  it('saves under a caller-chosen id so a view can show the task before the save ends', async () => {
+    const s = await store.createContainer({ name: 'W', parent_id: null })
+    const i = await act.createTaskWith(
+      s.id,
+      'Early',
+      {},
+      { start_at: 1, due_at: 2 },
+      true,
+      'task-1',
+    )
+    expect(i.id).toBe('task-1')
+    expect(await item('task-1')).toMatchObject({ name: 'Early', start_at: 1, due_at: 2 })
+  })
   it('keeps the base dates and closes a task created as closed', async () => {
     const s = await store.createContainer({ name: 'W', parent_id: null })
     const i = await act.createTaskWith(
@@ -307,11 +353,11 @@ describe('slash commands', () => {
     const b = await store.createItem({ container_id: s.id, name: 'Release' })
     const to = { parent_item_id: null, container_id: s.id, position: 1 }
     await act.dropTask(a.id, to, null)
-    expect(await undo.undo()).toBe('Reordered “Replica”')
+    expect((await undo.undo())?.label).toBe('Reordered “Replica”')
     await act.dropTask(a.id, { ...to, parent_item_id: b.id }, null)
-    expect(await undo.undo()).toBe('Made “Replica” a subtask of “Release”')
+    expect((await undo.undo())?.label).toBe('Made “Replica” a subtask of “Release”')
     await act.dropTask(a.id, to, dropStatus('COMPLETE', []))
-    expect(await undo.undo()).toBe('Status changed')
+    expect((await undo.undo())?.label).toBe('Status changed')
   })
   it('applies move, status and dates to an existing task, each undoable', async () => {
     const s = await store.createContainer({ name: 'W', parent_id: null })
@@ -366,8 +412,6 @@ describe('status changes', () => {
     await tr.setRecurrence(i.id, { ...weekly, action: 'create' })
     const series = (await tr.recurrenceOf(i.id))!
     await act.applySlash(i.id, { kind: 'status', status: 'complete' })
-    clock += SETTLE
-    await tr.advanceSchedules()
     const next = (await store.db.items.toArray()).find((x) => x.id !== i.id)!
     expect(next.deleted_at).toBeNull()
     await undo.undo()
@@ -378,8 +422,6 @@ describe('status changes', () => {
       generated: 0,
     })
     await act.setStatus(i.id, 'complete')
-    clock += SETTLE
-    await tr.advanceSchedules()
     expect((await item(next.id))?.deleted_at).toBeNull()
     expect((await store.db.recurrences.get(series.id))?.item_id).toBe(next.id)
   })
@@ -391,8 +433,6 @@ describe('status changes', () => {
     tr.register()
     await tr.setRecurrence(i.id, { ...weekly, action: 'create' })
     await act.setStatus(i.id, 'complete')
-    clock += SETTLE
-    await tr.advanceSchedules()
     const live = async () => (await store.db.items.toArray()).filter((x) => x.deleted_at === null)
     expect((await live()).map((x) => x.name).sort()).toEqual(['Pay', 'Pay', 'Step', 'Step'])
     await undo.undo()
@@ -405,10 +445,7 @@ describe('status changes', () => {
     tr.register()
     await tr.setRecurrence(i.id, { ...weekly, action: 'reopen' })
     await act.setStatus(i.id, 'complete')
-    expect(await item(i.id)).toMatchObject({ status: 'complete', start_at: 10 * day })
-    clock += SETTLE
-    await tr.advanceSchedules()
-    expect((await item(i.id))?.start_at).toBe(17 * day)
+    expect(await item(i.id)).toMatchObject({ status: 'todo', start_at: 17 * day })
     await undo.undo()
     expect(await item(i.id)).toMatchObject({ status: 'todo', start_at: 10 * day })
     expect((await tr.recurrenceOf(i.id))?.generated).toBe(0)
@@ -424,7 +461,7 @@ describe('status change toasts', () => {
     const i = await store.createItem({ container_id: s.id, name: 'Write' })
     await act.setNamedStatus([i.id], { status: 'in_progress', source_status: 'IN PROGRESS' })
     expect(undo.size()).toBe(1)
-    expect(await undo.undo()).toBe('Status changed')
+    expect((await undo.undo())?.label).toBe('Status changed')
     expect((await item(i.id))?.status).toBe('todo')
   })
   it('says when a reopening series comes back', async () => {
@@ -437,7 +474,7 @@ describe('status change toasts', () => {
     clock = start
     await act.setNamedStatus([i.id], { status: 'complete', source_status: 'COMPLETE' })
     expect((await item(i.id))?.start_at).toBe(start + 7 * day)
-    expect(await undo.undo()).toBe('Status changed, next on Sun 27 Dec')
+    expect((await undo.undo())?.label).toBe('Status changed, next on Sun 27 Dec')
     expect((await item(i.id))?.start_at).toBe(start)
   })
   it('says when a series creates its next task', async () => {
@@ -449,18 +486,100 @@ describe('status change toasts', () => {
     await tr.setRecurrence(i.id, { ...afterDone, action: 'create' })
     clock = start
     await act.setNamedStatus([i.id], { status: 'complete', source_status: 'COMPLETE' })
-    expect(await undo.undo()).toBe('Status changed, next task created for Sun 27 Dec')
+    expect((await undo.undo())?.label).toBe('Status changed, next task created for Sun 27 Dec')
   })
-  it('completes an on-schedule series without creating anything yet', async () => {
+  it('moves an on-schedule series on at completion, never ahead of it', async () => {
     const s = await store.createContainer({ name: 'W', parent_id: null })
     const start = new Date(2026, 11, 20, 9).getTime()
     const i = await store.createItem({ container_id: s.id, name: 'Pay', start_at: start })
     const tr = makeTracking(store, () => `r${++n}`)
     tr.register()
-    await tr.setRecurrence(i.id, { ...weekly, action: 'create' })
-    await act.setNamedStatus([i.id], { status: 'complete', source_status: 'COMPLETE' })
+    await tr.setRecurrence(i.id, { ...weekly, trigger: 'schedule', action: 'create' })
+    clock = start - 7 * day
     expect(await store.db.items.count()).toBe(1)
-    expect(await undo.undo()).toBe('Status changed')
+    await act.setNamedStatus([i.id], { status: 'complete', source_status: 'COMPLETE' })
+    expect(await store.db.items.count()).toBe(2)
+    expect((await undo.undo())?.label).toBe('Status changed, next task created for Sun 27 Dec')
+    expect((await store.db.items.toArray()).filter((x) => x.deleted_at === null)).toHaveLength(1)
+  })
+  describe('from a Done-type status into Closed', () => {
+    const row = (container: string, name: string, type: string, position: number) => ({
+      id: `st-${name}`,
+      container_id: container,
+      name,
+      color: null,
+      type,
+      position,
+      created_at: 1,
+      updated_at: 1,
+      deleted_at: null,
+    })
+    const setup = async (trigger: 'complete' | 'done' | 'schedule') => {
+      const s = await store.createContainer({ name: 'W', parent_id: null })
+      await store.put('statuses', [
+        row(s.id, 'to do', 'open', 0),
+        row(s.id, 'migrated', 'done', 1),
+        row(s.id, 'complete', 'closed', 2),
+      ])
+      const start = new Date(2026, 11, 13, 9).getTime()
+      const i = await store.createItem({ container_id: s.id, name: 'Gym', start_at: start })
+      const tr = makeTracking(store, () => `r${++n}`)
+      tr.register()
+      await tr.setRecurrence(i.id, { ...weekly, trigger, action: 'reopen' })
+      return { s, i, start }
+    }
+    const migrated = { status: 'complete' as const, source_status: 'migrated' }
+    const closed = { status: 'complete' as const, source_status: 'complete' }
+
+    it('a "when complete" rule waits in Done and moves on when the task enters Closed', async () => {
+      const { i, start } = await setup('complete')
+      clock = start
+      await act.setNamedStatus([i.id], migrated)
+      expect(await item(i.id)).toMatchObject({ status: 'complete', start_at: start })
+      // Three days later the task is closed: the next date is after that moment (rules 2-3).
+      clock = new Date(2026, 11, 23, 12).getTime()
+      await act.setNamedStatus([i.id], closed)
+      expect(await item(i.id)).toMatchObject({
+        status: 'todo',
+        start_at: new Date(2026, 11, 27, 9).getTime(),
+      })
+      expect((await undo.undo())?.label).toBe('Status changed, next on Sun 27 Dec')
+      expect(await item(i.id)).toMatchObject({
+        status: 'complete',
+        source_status: 'migrated',
+        start_at: start,
+      })
+      expect((await store.db.recurrences.toArray())[0]).toMatchObject({ generated: 0 })
+    })
+    it('the list drop into the Closed group moves it on too', async () => {
+      const { s, i, start } = await setup('complete')
+      clock = start
+      await act.setNamedStatus([i.id], migrated)
+      clock = new Date(2026, 11, 23, 12).getTime()
+      const to = { parent_item_id: null, container_id: s.id, position: 1 }
+      await act.dropTask(i.id, to, closed)
+      expect(await item(i.id)).toMatchObject({
+        status: 'todo',
+        start_at: new Date(2026, 11, 27, 9).getTime(),
+      })
+    })
+    it('a task without a rule keeps its completion dates moving from Done to Closed', async () => {
+      const { s } = await setup('complete')
+      const plain = await store.createItem({ container_id: s.id, name: 'Plain' })
+      await act.setNamedStatus([plain.id], migrated)
+      const done = (await item(plain.id))!.closed_at
+      clock += 5_000
+      await act.setNamedStatus([plain.id], closed)
+      expect(await item(plain.id)).toMatchObject({ source_status: 'complete', closed_at: done })
+    })
+    it('a rule that already fired in Done does not fire again entering Closed', async () => {
+      const { i, start } = await setup('done')
+      clock = start
+      // Added while it sat in Done: the rule could have fired, so Closed changes nothing.
+      await store.update('items', i.id, { status: 'complete', source_status: 'migrated' })
+      await act.setNamedStatus([i.id], closed)
+      expect(await item(i.id)).toMatchObject({ status: 'complete', start_at: start })
+    })
   })
   it('puts a bulk change on the undo stack as one step', async () => {
     const s = await store.createContainer({ name: 'W', parent_id: null })
@@ -468,7 +587,7 @@ describe('status change toasts', () => {
     const b = await store.createItem({ container_id: s.id, name: 'B' })
     await act.setNamedStatus([a.id, b.id], { status: 'complete', source_status: null })
     expect(undo.size()).toBe(1)
-    expect(await undo.undo()).toBe('Status changed on 2 tasks')
+    expect((await undo.undo())?.label).toBe('Status changed on 2 tasks')
     expect((await item(a.id))?.status).toBe('todo')
     expect((await item(b.id))?.status).toBe('todo')
   })
@@ -491,7 +610,7 @@ describe('status change toasts', () => {
     await act.setStatus(i.id, 'complete')
     expect(await item(i.id)).toMatchObject({ status: 'complete', source_status: 'shipped' })
     expect(undo.size()).toBe(1)
-    expect(await undo.undo()).toBe('Status changed')
+    expect((await undo.undo())?.label).toBe('Status changed')
     expect(await item(i.id)).toMatchObject({ status: 'todo', source_status: null })
   })
 })
@@ -508,7 +627,7 @@ describe('fields', () => {
     await act.renameField(def.id, '  Stage ')
     expect((await store.db.field_defs.get(def.id))?.name).toBe('Stage')
     await act.renameField(def.id, '   ')
-    expect(await undo.undo()).toBe('Renamed field')
+    expect((await undo.undo())?.label).toBe('Renamed field')
     expect((await store.db.field_defs.get(def.id))?.name).toBe('Band')
   })
 })
@@ -545,5 +664,87 @@ describe('list drops', () => {
     expect(await item(i.id)).toMatchObject({ status: 'todo', closed_at: null, done_at: null })
     await undo.undo()
     expect(await item(i.id)).toMatchObject({ status: 'complete', closed_at: 7, done_at: 7 })
+  })
+})
+
+describe('saving a status set', () => {
+  const draft = (id: string, name: string, type: string) => ({ id, name, color: '#6E6E6E', type })
+  it('writes an explicit set for the list, moves tasks and undoes all of it', async () => {
+    const space = await store.createContainer({ name: 'S', parent_id: null })
+    const a = await store.createContainer({ name: 'A', parent_id: space.id })
+    const b = await store.createContainer({ name: 'B', parent_id: space.id })
+    await store.seedStatuses(space.id)
+    const inherited = await store.db.statuses.toArray()
+    const doing = await store.createItem({ container_id: a.id, name: 'x' })
+    await store.update('items', doing.id, { status: 'in_progress', source_status: 'IN PROGRESS' })
+    const sibling = await store.createItem({ container_id: b.id, name: 'y' })
+    await store.update('items', sibling.id, { status: 'in_progress', source_status: 'IN PROGRESS' })
+    const id = (n: string) => inherited.find((r) => r.name === n)!.id
+    await act.saveStatusSet(
+      a.id,
+      [
+        draft(id('TO DO'), 'TO DO', 'open'),
+        draft(id('CANCELLED'), 'CANCELLED', 'done'),
+        draft(id('COMPLETE'), 'COMPLETE', 'closed'),
+      ],
+      { [id('IN PROGRESS')]: id('TO DO') },
+    )
+    const own = (await store.db.statuses.toArray())
+      .filter((r) => r.container_id === a.id && r.deleted_at === null)
+      .sort((x, y) => x.position - y.position)
+    expect(own.map((r) => r.name)).toEqual(['TO DO', 'CANCELLED', 'COMPLETE'])
+    expect(own.every((r) => r.local_edit === 1)).toBe(true)
+    expect(await item(doing.id)).toMatchObject({ status: 'todo', source_status: 'TO DO' })
+    expect(await item(sibling.id)).toMatchObject({ status: 'in_progress' })
+    expect((await store.db.statuses.toArray()).filter((r) => r.container_id === space.id)).toEqual(
+      inherited,
+    )
+    await undo.undo()
+    expect(await item(doing.id)).toMatchObject({
+      status: 'in_progress',
+      source_status: 'IN PROGRESS',
+    })
+    expect(
+      (await store.db.statuses.toArray()).filter(
+        (r) => r.container_id === a.id && r.deleted_at === null,
+      ),
+    ).toEqual([])
+  })
+  it('keeps names unique per list when two statuses swap names', async () => {
+    const s = await store.createContainer({ name: 'S', parent_id: null })
+    await store.seedStatuses(s.id)
+    const rows = (await store.db.statuses.toArray()).filter((r) => r.container_id === s.id)
+    const a = rows.find((r) => r.name === 'TO DO')!
+    const b = rows.find((r) => r.name === 'COMPLETE')!
+    const set = rows
+      .filter((r) => r.deleted_at === null)
+      .map((r) =>
+        draft(r.id, r.id === a.id ? 'COMPLETE' : r.id === b.id ? 'TO DO' : r.name, r.type!),
+      )
+    await act.saveStatusSet(s.id, set, {})
+    const live = (await store.db.statuses.toArray()).filter(
+      (r) => r.container_id === s.id && r.deleted_at === null,
+    )
+    const names = live.map((r) => r.name)
+    expect(new Set(names).size).toBe(names.length)
+    // Rows follow their names, so a name never lands on another row mid-way.
+    expect(live.find((r) => r.name === 'COMPLETE')!.id).toBe(b.id)
+  })
+  it('revives a removed status when its name is added again', async () => {
+    const s = await store.createContainer({ name: 'S', parent_id: null })
+    await store.seedStatuses(s.id)
+    const rows = await store.db.statuses.toArray()
+    const keep = rows.filter((r) => r.name !== 'IN PROGRESS')
+    const set = keep.map((r) => draft(r.id, r.name, r.type!))
+    await act.saveStatusSet(s.id, set, {})
+    const gone = (await store.db.statuses.toArray()).find((r) => r.name === 'IN PROGRESS')!
+    expect(gone.deleted_at).not.toBeNull()
+    await act.saveStatusSet(s.id, [...set, draft('new', 'in progress', 'custom')], {})
+    const all = (await store.db.statuses.toArray()).filter((r) => r.container_id === s.id)
+    expect(all).toHaveLength(4)
+    expect(all.find((r) => r.id === gone.id)).toMatchObject({
+      deleted_at: null,
+      name: 'in progress',
+    })
   })
 })

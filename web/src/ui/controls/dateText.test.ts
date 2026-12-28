@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import {
+  afterMax,
   datePattern,
   dayOfMs,
+  fieldDateText,
   moveDay,
   msOfDay,
   parseDateInput,
@@ -17,42 +19,40 @@ describe('datePattern', () => {
   it('names the expected typing pattern of each Settings format', () => {
     expect(datePattern('iso')).toBe('yyyy-mm-dd')
     expect(datePattern('dmy')).toBe('dd/mm/yyyy')
-    expect(datePattern('mdy')).toBe('mm/dd/yyyy')
   })
 })
 
 describe('parseDateInput', () => {
   it('reads the Settings format', () => {
-    expect(parseDateInput('19/12/2026', 'dmy', now)).toBe('2026-12-19')
-    expect(parseDateInput('12/19/2026', 'mdy', now)).toBe('2026-12-19')
+    expect(parseDateInput('19/12/2026', now)).toBe('2026-12-19')
   })
 
   it('always reads ISO, with dashes or slashes', () => {
-    expect(parseDateInput('2026-12-19', 'dmy', now)).toBe('2026-12-19')
-    expect(parseDateInput('2026/12/19', 'mdy', now)).toBe('2026-12-19')
+    expect(parseDateInput('2026-12-19', now)).toBe('2026-12-19')
+    expect(parseDateInput('2026/12/19', now)).toBe('2026-12-19')
   })
 
   it('reads today, tomorrow and yesterday', () => {
-    expect(parseDateInput('today', 'iso', now)).toBe('2026-12-19')
-    expect(parseDateInput(' Tomorrow ', 'iso', now)).toBe('2026-12-20')
-    expect(parseDateInput('yesterday', 'iso', now)).toBe('2026-12-18')
+    expect(parseDateInput('today', now)).toBe('2026-12-19')
+    expect(parseDateInput(' Tomorrow ', now)).toBe('2026-12-20')
+    expect(parseDateInput('yesterday', now)).toBe('2026-12-18')
   })
 
   it('reads natural dates through lib/dates', () => {
-    expect(parseDateInput('25 dec', 'iso', now)).toBe('2026-12-25')
-    expect(parseDateInput('mon', 'iso', now)).toBe('2026-12-21')
-    expect(parseDateInput('in 3 days', 'iso', now)).toBe('2026-12-22')
+    expect(parseDateInput('25 dec', now)).toBe('2026-12-25')
+    expect(parseDateInput('mon', now)).toBe('2026-12-21')
+    expect(parseDateInput('in 3 days', now)).toBe('2026-12-22')
   })
 
   it('reads a short day and month in the Settings order', () => {
-    expect(parseDateInput('3/1', 'dmy', now)).toBe('2027-01-03')
-    expect(parseDateInput('1/3', 'mdy', now)).toBe('2027-01-03')
+    expect(parseDateInput('3/1', now)).toBe('2027-01-03')
+    expect(parseDateInput('1/3', now)).toBe('2027-03-01')
   })
 
   it('rejects text that is not a date', () => {
-    expect(parseDateInput('31/02/2026', 'dmy', now)).toBeNull()
-    expect(parseDateInput('soon', 'iso', now)).toBeNull()
-    expect(parseDateInput('', 'iso', now)).toBeNull()
+    expect(parseDateInput('31/02/2026', now)).toBeNull()
+    expect(parseDateInput('soon', now)).toBeNull()
+    expect(parseDateInput('', now)).toBeNull()
   })
 })
 
@@ -139,5 +139,27 @@ describe('timeText', () => {
     expect(timeText(420, '12h')).toBe('7:00 am')
     expect(timeText(870, '12h')).toBe('2:30 pm')
     expect(timeText(0, '12h')).toBe('12:00 am')
+  })
+})
+
+describe('fieldDateText', () => {
+  it('reads a day the way the date field shows it at rest', () => {
+    expect(fieldDateText('2026-12-27')).toBe('Sun 27 Dec 2026')
+    expect(fieldDateText('2027-01-01')).toBe('Fri 1 Jan 2027')
+  })
+
+  it('is read back by parseDateInput', () => {
+    expect(parseDateInput('Sun, 27 Dec 2026', now)).toBe('2026-12-27')
+    expect(parseDateInput('Sun 27 Dec 2026', now)).toBe('2026-12-27')
+    expect(parseDateInput('27 Dec 2026', now)).toBe('2026-12-27')
+  })
+})
+
+describe('afterMax', () => {
+  it('refuses days after the latest allowed one and allows that day itself', () => {
+    expect(afterMax('2026-12-28', '2026-12-27')).toBe(true)
+    expect(afterMax('2026-12-27', '2026-12-27')).toBe(false)
+    expect(afterMax('2026-12-26', '2026-12-27')).toBe(false)
+    expect(afterMax('2030-01-01', undefined)).toBe(false)
   })
 })

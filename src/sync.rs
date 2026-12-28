@@ -23,7 +23,7 @@ const fn table(
 }
 
 /// Synced tables in foreign-key order. `clickup_raw` is deliberately absent.
-pub const TABLES: [Table; 22] = [
+pub const TABLES: [Table; 25] = [
     table("containers", &["id"], &[]),
     table("items", &["id"], &[]),
     table("time_entries", &["id"], &[]),
@@ -46,6 +46,9 @@ pub const TABLES: [Table; 22] = [
     table("builds", &["id"], &[]),
     table("expenses", &["id"], &[]),
     table("budget_settings", &["id"], &["value"]),
+    table("routines", &["id"], &["pauses"]),
+    table("routine_targets", &["routine_id", "effective_from"], &[]),
+    table("routine_checkins", &["routine_id", "date"], &[]),
 ];
 
 /// Columns a client never writes: ClickUp identity and the server-assigned revision.

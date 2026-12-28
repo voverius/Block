@@ -1,6 +1,6 @@
 import { entryTrackedMs, NO_TASK_ID, type Range } from './report'
 import { formatDuration } from './format'
-import { LAST_30, PRESETS, type DateSpec, type Preset, type Unit } from './reportRange'
+import { LAST_30, PRESETS, dayKey, type DateSpec, type Preset, type Unit } from './reportRange'
 import { dayText, type DateFormat } from './settings'
 import { uuidv5 } from './uuid5'
 import type { Container, Item, ReportCard, TimeEntry } from './types'
@@ -161,6 +161,94 @@ export function pairsOf(cards: ReportCard[], format: DateFormat = 'iso'): Pair[]
     .sort((a, b) => byRank(a.spec, b.spec))
 }
 
+/** The first year the dashboard lists on its own, even before any card of it is stored. */
+export const FIRST_YEAR = 2026
+
+/** One dashboard section: a period with its Overall and By Project cards. */
+export interface Section extends Pair {
+  /** The calendar year of `now`: always present, never stored, never removable. */
+  current: boolean
+  /** The whole year it stands for; null for presets and custom ranges. */
+  year: number | null
+  /** The stored periods merged into it (their `periodKey`s); empty if no card is stored. */
+  keys: string[]
+}
+
+/** The calendar year of `now` in the Settings time zone. */
+export const currentYear = (now: number, tz: string): number => Number(dayKey(now, tz).slice(0, 4))
+
+/** The year a period stands for, given the current one: This Year and Last Year included. */
+function yearOfSpec(spec: DateSpec, cy: number): number | null {
+  if (spec.kind === 'preset') {
+    return spec.preset === 'year' ? cy : spec.preset === 'lastYear' ? cy - 1 : null
+  }
+  return wholeYear(spec)
+}
+
+const TOP: Preset[] = ['month', 'week', 'lastMonth', 'lastWeek']
+
+/**
+ * The dashboard: one section per period. This Month, This Week, Last Month and Last Week, then
+ * the current year (computed from `now`, so it rolls over by itself), earlier years newest first
+ * and the remaining periods. Years merge (This Year, Last Year, a stored range); a year from
+ * 2026 on appears without stored cards unless the owner removed it (its cards are all deleted).
+ * `all` holds deleted cards too, which is how a removal is remembered.
+ */
+export function sectionsOf(
+  all: ReportCard[],
+  now: number,
+  tz: string,
+  format: DateFormat = 'iso',
+): Section[] {
+  const cy = currentYear(now, tz)
+  const pairs = pairsOf(
+    all.filter((c) => c.deleted_at === null),
+    format,
+  )
+  const kindOf = (c: ReportCard) => cardKind(cardConfigOf(c))
+  const removed = new Set<number>()
+  for (const c of all) {
+    const y = c.deleted_at === null ? null : wholeYear(cardConfigOf(c).date)
+    if (y !== null) removed.add(y)
+  }
+  const byYear = new Map<number, Pair[]>()
+  const rest: Pair[] = []
+  for (const p of pairs) {
+    const y = yearOfSpec(p.spec, cy)
+    if (y === null) rest.push(p)
+    else if (y <= cy) byYear.set(y, [...(byYear.get(y) ?? []), p])
+  }
+  for (let y = FIRST_YEAR; y <= cy; y++) if (!byYear.has(y) && !removed.has(y)) byYear.set(y, [])
+  if (!byYear.has(cy)) byYear.set(cy, [])
+
+  const years: Section[] = [...byYear.entries()]
+    .filter(([y, ps]) => y === cy || ps.length > 0 || !removed.has(y))
+    .sort((a, b) => b[0] - a[0])
+    .map(([y, ps]) => {
+      const cards: ReportCard[] = []
+      for (const c of ps.flatMap((p) => p.cards)) {
+        if (!cards.some((x) => kindOf(x) === kindOf(c))) cards.push(c)
+      }
+      cards.sort((a, b) => (kindOf(a) === 'overall' ? 0 : 1) - (kindOf(b) === 'overall' ? 0 : 1))
+      const spec = yearSpec(y)
+      return {
+        key: periodKey(spec),
+        spec,
+        title: String(y),
+        cards,
+        current: y === cy,
+        year: y,
+        keys: ps.map((p) => p.key),
+      }
+    })
+  const plain = (p: Pair): Section => ({ ...p, current: false, year: null, keys: [p.key] })
+  const top = TOP.flatMap((t) =>
+    rest.filter((p) => p.spec.kind === 'preset' && p.spec.preset === t),
+  )
+  const later = rest.filter((p) => !top.includes(p))
+  return [...top.map(plain), ...years, ...later.map(plain)]
+}
+
 const CARD_NAMESPACE = 'b10c4e00-5e71-5000-8000-0000000000c9'
 
 /** Stable id of a period's card, so two devices adding the same period offline converge. */
@@ -226,6 +314,8 @@ interface Data {
   containers: Container[]
   items: Item[]
   entries: TimeEntry[]
+  /** The labour scope (Sabbath space): By Project cards list only its lists; null lists all. */
+  scope?: Set<string> | null
 }
 
 interface Place {
@@ -297,6 +387,13 @@ export function cardData(data: Data, range: Range, kind: CardKind, now: number):
     color: null,
     spaceId: null,
   }
+  const scopeSpaces = new Set<string>()
+  if (data.scope)
+    for (const id of data.scope) {
+      const top = containers.get(id)
+      if (top) scopeSpaces.add(placeOf(top, containers).space?.id ?? top.id)
+    }
+  const oneSpace = scopeSpaces.size === 1
   for (const e of data.entries) {
     const ms = entryTrackedMs(e, range, now)
     if (ms <= 0) continue
@@ -306,6 +403,8 @@ export function cardData(data: Data, range: Range, kind: CardKind, now: number):
       add([noTask], ms)
       continue
     }
+    const scoped = kind === 'project' && data.scope && data.scope.size > 0
+    if (scoped && !data.scope!.has(list.id)) continue
     const place = placeOf(list, containers)
     const task: Node = {
       id: `t:${item.id}`,
@@ -316,7 +415,9 @@ export function cardData(data: Data, range: Range, kind: CardKind, now: number):
       spaceId: null,
     }
     if (kind === 'project') {
-      const path = [place.space?.name, place.folder?.name].filter(Boolean).join(' / ')
+      // Inside a scope of one space the space name is redundant.
+      const space = scoped && oneSpace ? null : place.space
+      const path = [space?.name, place.folder?.name].filter(Boolean).join(' / ')
       add([node(list, 'list', { path }), task], ms)
     } else {
       const space = place.space ?? place.list

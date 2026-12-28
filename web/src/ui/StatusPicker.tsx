@@ -81,7 +81,7 @@ export function StatusPicker({
         <button
           key={r.name}
           type="button"
-          className="pop-row"
+          className={`pop-row${same(r.name, name) ? ' cur' : ''}`}
           role="option"
           aria-selected={same(r.name, name)}
           onClick={() => {
@@ -91,7 +91,6 @@ export function StatusPicker({
         >
           <span className="dot" style={{ background: rowColor(r) }} />
           {r.name.toUpperCase()}
-          {same(r.name, name) && <Check size={14} className="spacer check" />}
         </button>
       ))}
     </div>

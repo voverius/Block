@@ -1,8 +1,10 @@
+import { dayWords } from './dayFormat'
 import type { Container, Item, TimeEntry } from './types'
 import { formatDuration } from './format'
 import { wall, zoneAddDays, zoneDayKey, zoneDayStart } from './zone'
 import { parseDuration, parseTimeRange, rangeToTimes } from './duration'
 import { isClosed } from './status'
+import { spaceOf } from './tree'
 
 export function runningEntries(entries: TimeEntry[]): TimeEntry[] {
   return entries.filter((e) => e.end_at === null && e.deleted_at === null)
@@ -128,8 +130,8 @@ export function applyEntryText(
 ): EntryTimes | null {
   const range = parseTimeRange(text)
   if (range) return rangeToTimes(range, dayStartMs)
-  // A bare number is hours, as in ClickUp's "Enter time" ("45" is 45h).
-  const ms = parseDuration(text, dayMs, 'hours')
+  // A bare number is minutes: unlike ClickUp, which reads "45" as 45h.
+  const ms = parseDuration(text, dayMs)
   if (ms === null) return null
   // `endAt` (a new entry): the duration ends there, like ClickUp's "1h 30m" ending now.
   return endAt === undefined
@@ -189,17 +191,9 @@ export function trackedWithSubtasks(
   }
 }
 
-/** The colour a timer's dot takes: its list's, else the nearest coloured parent (the space). */
+/** The colour of a timer's or task's dot: its space's. */
 export function timerColor(containers: Container[], containerId: string): string | null {
-  const byId = new Map(containers.map((c) => [c.id, c]))
-  const seen = new Set<string>()
-  let cur = byId.get(containerId)
-  while (cur && !seen.has(cur.id)) {
-    if (cur.color) return cur.color
-    seen.add(cur.id)
-    cur = cur.parent_id ? byId.get(cur.parent_id) : undefined
-  }
-  return null
+  return spaceOf(containers, containerId)?.color ?? null
 }
 
 /** Live entries that started on the Settings-zone day of `now`, newest first. */
@@ -221,9 +215,6 @@ export function trackedOnDay(entries: TimeEntry[], now: number): number {
   )
 }
 
-const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
-const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
-
 /** Design-system 5: a relative word within a day, else `Tue 15 Dec`, the year outside this one. */
 export function entryDayLabel(ms: number, now: number): string {
   const today = zoneDayStart(now)
@@ -231,7 +222,5 @@ export function entryDayLabel(ms: number, now: number): string {
   if (day === today) return 'Today'
   if (day === zoneAddDays(today, -1)) return 'Yesterday'
   if (day === zoneAddDays(today, 1)) return 'Tomorrow'
-  const w = wall(ms)
-  const year = w.y === wall(now).y ? '' : ` ${w.y}`
-  return `${WEEKDAYS[w.wd]} ${w.d} ${MONTHS[w.m]}${year}`
+  return dayWords(wall(ms), { year: wall(now).y })
 }

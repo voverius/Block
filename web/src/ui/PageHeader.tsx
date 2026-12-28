@@ -2,24 +2,61 @@ import { createContext, useContext, useEffect, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 
 /**
- * The page header belongs to the app frame (title left; timer control and search right). A page
- * adds its own controls between the two with `<PageHeader>`: they render into the frame's slot,
- * so every page keeps one 48px header row and the timer sits at the same place on each.
+ * The page frame's slots (design-r8 B). The view title sits in the app header; under it one
+ * 48px toolbar (52px on phones) has time navigation and filters on the left and view mode,
+ * display options and actions on the right; an optional second row holds a list's filters;
+ * a time grid puts its `ZoomBar` in the toolbar's right side. A row without content is not shown.
  */
-export interface HeaderSlot {
-  el: HTMLElement | null
+export interface PageSlots {
+  time: HTMLElement | null
+  filters: HTMLElement | null
+  actions: HTMLElement | null
+  sub: HTMLElement | null
   setTitle: (title: string | null) => void
 }
 
-export const HeaderSlotContext = createContext<HeaderSlot>({ el: null, setTitle: () => {} })
+export const PageSlotsContext = createContext<PageSlots>({
+  time: null,
+  filters: null,
+  actions: null,
+  sub: null,
+  setTitle: () => {},
+})
 
-/** Page controls in the frame header; `title` replaces the page title while mounted. */
-export function PageHeader({ title, children }: { title?: string; children?: ReactNode }) {
-  const { el, setTitle } = useContext(HeaderSlotContext)
+export interface PageHeaderProps {
+  /** Replaces the view's title in the app header while mounted. */
+  title?: string
+  /** Toolbar left, first: the shared `TimeNav`. */
+  time?: ReactNode
+  /** Toolbar left, after the time: chips, view tabs, report filters. */
+  filters?: ReactNode
+  /** Toolbar right: view mode, display options, secondary actions, then one primary action. */
+  actions?: ReactNode
+  /** A second 48px toolbar row, e.g. a list's Group, Filter and Sort. */
+  sub?: ReactNode
+}
+
+const put = (node: ReactNode, el: HTMLElement | null) =>
+  node && el ? createPortal(node, el) : null
+
+/**
+ * A view's part of the page frame. Several may be mounted at once (Folders: the location adds
+ * its view tabs, the list its actions); each slot shows them in mount order.
+ */
+export function PageHeader({ title, time, filters, actions, sub }: PageHeaderProps) {
+  const slots = useContext(PageSlotsContext)
+  const { setTitle } = slots
   useEffect(() => {
     if (title === undefined) return
     setTitle(title)
     return () => setTitle(null)
   }, [title, setTitle])
-  return el && children ? createPortal(children, el) : null
+  return (
+    <>
+      {put(time, slots.time)}
+      {put(filters, slots.filters)}
+      {put(actions, slots.actions)}
+      {put(sub, slots.sub)}
+    </>
+  )
 }

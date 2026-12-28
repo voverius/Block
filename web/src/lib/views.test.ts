@@ -57,8 +57,8 @@ const row = (name: string, type: string, position: number): StatusRow => ({
 const statusRows = [
   row('to do', 'open', 0),
   row('in progress', 'custom', 1),
-  row('complete', 'done', 2),
-  row('cancelled', 'closed', 3),
+  row('complete', 'closed', 2),
+  row('cancelled', 'done', 3),
 ]
 
 const settings = (over: Record<string, unknown> = {}, opts: Record<string, unknown> = {}) => ({

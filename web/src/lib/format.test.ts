@@ -21,7 +21,7 @@ import { formatDayHeader, formatTimeOfDay, fromDateInput, slotTimes, toDateInput
 describe('day and time formats', () => {
   const t = new Date(2026, 11, 9, 16, 58).getTime()
   it('formats the history day header and clock time', () => {
-    expect(formatDayHeader(t)).toBe('Wed, Dec 9')
+    expect(formatDayHeader(t)).toBe('Wed 9 Dec')
     expect(formatTimeOfDay(t)).toBe('16:58')
   })
   it('round-trips a date input', () => {

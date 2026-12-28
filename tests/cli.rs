@@ -1,8 +1,10 @@
 mod common;
 
-use block::cli::{Cli, Command, Source, import};
+use block::cli::{Cli, Command, Source, health, import};
 use clap::Parser;
 use serde_json::json;
+use wiremock::matchers::{method, path};
+use wiremock::{Mock, MockServer, ResponseTemplate};
 
 fn parse(extra: &[&str]) -> block::cli::ClickupArgs {
     let mut args = vec!["block", "import", "clickup"];
@@ -73,4 +75,65 @@ fn backup_requires_a_dir() {
     assert!(Cli::try_parse_from(["block", "backup"]).is_err());
     let cli = Cli::try_parse_from(["block", "backup", "--dir", "/b"]).unwrap();
     assert!(matches!(cli.command, Command::Backup(_)));
+}
+
+#[test]
+fn backup_keeps_30_days_unless_told_otherwise() {
+    let keep = |extra: &[&str]| {
+        let args = ["block", "backup", "--dir", "/b"].iter().chain(extra);
+        let Command::Backup(args) = Cli::try_parse_from(args).unwrap().command else {
+            panic!("not backup");
+        };
+        args.keep_days
+    };
+    assert_eq!(keep(&[]), 30);
+    assert_eq!(keep(&["--keep-days", "7"]), 7);
+    let zero = ["block", "backup", "--dir", "/b", "--keep-days", "0"];
+    assert!(Cli::try_parse_from(zero).is_err());
+}
+
+async fn health_of(response: ResponseTemplate) -> anyhow::Result<()> {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/api/health"))
+        .respond_with(response)
+        .mount(&server)
+        .await;
+    let url = format!("{}/api/health", server.uri());
+    let Command::Health(args) = Cli::try_parse_from(["block", "health", "--url", &url])?.command
+    else {
+        panic!("not health");
+    };
+    health(args).await
+}
+
+#[test]
+fn health_asks_the_local_server_by_default() {
+    let Command::Health(args) = Cli::try_parse_from(["block", "health"]).unwrap().command else {
+        panic!("not health");
+    };
+    assert_eq!(args.url, "http://127.0.0.1:8080/api/health");
+}
+
+#[tokio::test]
+async fn health_passes_only_on_an_ok_answer() {
+    let ok = ResponseTemplate::new(200).set_body_json(json!({"ok": true, "min_build": 0}));
+    health_of(ok).await.unwrap();
+    let failing = ResponseTemplate::new(500).set_body_json(json!({"ok": true}));
+    assert!(health_of(failing).await.is_err());
+    // Another app answering on the port is not Block.
+    let other = ResponseTemplate::new(200).set_body_string("<html></html>");
+    assert!(health_of(other).await.is_err());
+}
+
+#[tokio::test]
+async fn health_fails_when_nothing_listens() {
+    let url = "http://127.0.0.1:1/api/health";
+    let Command::Health(args) = Cli::try_parse_from(["block", "health", "--url", url])
+        .unwrap()
+        .command
+    else {
+        panic!("not health");
+    };
+    assert!(health(args).await.is_err());
 }

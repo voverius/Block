@@ -88,3 +88,44 @@ export function blockColors(spaceColor: string | null): BlockColors {
 }
 
 export const statusColor = (status: Status): string => statusPillColor(status)
+
+/** Block hue by family (design A): one hue per family; CSS derives every state from it. */
+const HUES: [maxHue: number, hue: string][] = [
+  [15, '#f0788a'],
+  [35, '#f0935a'],
+  [70, '#f0b040'],
+  [190, '#45c49a'],
+  [235, '#6ea2f5'],
+  [300, '#9d86f5'],
+  [340, '#e07fc0'],
+  [360, '#f0788a'],
+]
+const GREY_HUE = '#9aa3af'
+
+/** The block hue `--h` of a space or list colour: its family's hue, grey for greys. */
+export function blockHue(color: string | null): string {
+  const rgb = color ? parseHex(color) : null
+  const [hue, sat] = rgb ? hueSat(rgb) : [0, 0]
+  return sat < 0.25 ? GREY_HUE : HUES.find(([max]) => hue < max)![1]
+}
+
+export type BlockLook =
+  'pending' | 'completed' | 'running' | 'now' | 'past' | 'recurring' | 'future'
+
+/** A block's look, by priority: pending > completed > running > now > past. */
+export function blockState(b: {
+  pending: boolean
+  ghost: boolean
+  status: Status
+  running: boolean
+  now: boolean
+  past: boolean
+}): BlockLook {
+  if (b.pending) return 'pending'
+  if (b.status === 'complete') return 'completed'
+  const cancelled = b.status === 'cancelled'
+  if (b.running && !cancelled) return 'running'
+  if (b.now && !cancelled) return 'now'
+  if (b.past) return 'past'
+  return b.ghost ? 'recurring' : 'future'
+}

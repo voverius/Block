@@ -2,10 +2,11 @@ import { useEffect, useMemo, useState } from 'react'
 import { tracking } from '../data/tracking'
 import { useContainers, useEntries, useItems } from '../app'
 import { taskContext } from '../lib/taskContext'
-import { applyEntryText, timerColor } from '../lib/timer'
+import { timerColor, type EntryTimes } from '../lib/timer'
+import { endDayLabel, rangeOnDay, rangeWithEnd, rangeWithStart, typeDraft } from '../lib/trackTime'
 import { isClosed } from '../lib/status'
 import { formatDuration } from '../lib/format'
-import { wallToMs, wall, zoneDayKey, zoneMinuteOfDay, zoneMsOfDay } from '../lib/zone'
+import { zoneDayKey, zoneMinuteOfDay, zoneMsOfDay } from '../lib/zone'
 import { Button, DateInput, Field, Select, TimeInput, type SelectOption } from './controls'
 import { StatusIcon, Play, X } from './icons'
 import type { TimeEntry } from '../lib/types'
@@ -132,7 +133,6 @@ interface Props {
   fixedItemId?: string
   /** Adds a "Start timer" action next to Save (the task's Track time popover). */
   allowTimer?: boolean
-  dayMs: number
   onDone: () => void
   /** Save is the only primary action unless the area has another (the timer popover). */
   saveVariant?: 'primary' | 'secondary'
@@ -148,16 +148,17 @@ export function EntryForm({
   entry,
   fixedItemId,
   allowTimer,
-  dayMs,
   onDone,
   saveVariant = 'primary',
 }: Props) {
   const [nowMs] = useState(() => Date.now())
   const first = entry?.start_at ?? nowMs
   const [itemId, setItemId] = useState<string | null>(entry ? entry.item_id : (fixedItemId ?? null))
-  const [day, setDay] = useState(zoneDayKey(first))
-  const [startMin, setStartMin] = useState<number | null>(zoneMinuteOfDay(first))
-  const [endMin, setEndMin] = useState<number | null>(zoneMinuteOfDay(entry?.end_at ?? nowMs))
+  // Absolute times, so an entry of a day or more keeps its days; the chips show its ends.
+  const [range, setRange] = useState<EntryTimes>({ start: first, end: entry?.end_at ?? nowMs })
+  const [blank, setBlank] = useState<'start' | 'end' | null>(null)
+  /** A new entry's typed duration ends now until a date or time chip is edited. */
+  const [endsNow, setEndsNow] = useState(!entry)
   const [draft, setDraft] = useState<string | null>(null)
   const [notes, setNotes] = useState(entry?.description ?? '')
   const [tags, setTags] = useState('')
@@ -172,30 +173,25 @@ export function EntryForm({
     if (entryId) void tracking.entryTags(entryId).then((t) => setTags(t.join(', ')))
   }, [entryId])
 
-  const atMinute = (min: number): number => {
-    const w = wall(zoneMsOfDay(day) ?? dayMs)
-    return wallToMs(w.y, w.m, w.d, 0, min)
+  /** The times the fields hold; null while a time chip is cleared. */
+  const resolve = (): EntryTimes | null => (blank ? null : range)
+  const show = (t: EntryTimes, cleared: 'start' | 'end' | null = null) => {
+    setRange(t)
+    setBlank(cleared)
   }
-  /** The times the fields hold; an end before the start ends on the next day. */
-  const resolve = (): { start: number; end: number } | null => {
-    if (startMin === null || endMin === null) return null
-    const start = atMinute(startMin)
-    const end = atMinute(endMin)
-    return { start, end: end < start ? atMinute(endMin + 24 * 60) : end }
-  }
-  const show = (t: { start: number; end: number }) => {
-    setDay(zoneDayKey(t.start))
-    setStartMin(zoneMinuteOfDay(t.start))
-    setEndMin(zoneMinuteOfDay(t.end))
+  /** A date or time chip edit: the entry no longer ends now. */
+  const chip = (t: EntryTimes, cleared: 'start' | 'end' | null = null) => {
+    setEndsNow(false)
+    show(t, cleared)
   }
 
-  /** Applies a typed duration or range: the entry keeps its end and moves its start. */
+  /** A typed duration or range: a new entry ends now, an edited one keeps its start. */
   const commitDuration = (): { start: number; end: number } | null => {
     const cur = resolve()
     const text = draft
     setDraft(null)
     if (text === null || !text.trim() || !cur) return cur
-    const next = applyEntryText(text, cur, atMinute(0), undefined, cur.end)
+    const next = typeDraft({ times: cur, endsNow }, text, Date.now())?.times ?? null
     if (!next) {
       setError('Enter a duration like 1h 30m or a range like 3:30pm-5pm')
       return null
@@ -270,9 +266,27 @@ export function EntryForm({
         />
       )}
       <div className="ef-times">
-        <DateInput label="Date" value={day} onChange={(d) => d && setDay(d)} />
-        <TimeInput label="Start" value={startMin} onChange={setStartMin} />
-        <TimeInput label="End" value={endMin} onChange={setEndMin} />
+        <DateInput
+          label="Date"
+          value={zoneDayKey(range.start)}
+          onChange={(d) => {
+            const ms = d ? zoneMsOfDay(d) : null
+            if (ms !== null) chip(rangeOnDay(range, ms), blank)
+          }}
+        />
+        <TimeInput
+          label="Start"
+          value={blank === 'start' ? null : zoneMinuteOfDay(range.start)}
+          onChange={(m) => (m === null ? chip(range, 'start') : chip(rangeWithStart(range, m)))}
+        />
+        <TimeInput
+          label="End"
+          value={blank === 'end' ? null : zoneMinuteOfDay(range.end)}
+          onChange={(m) => (m === null ? chip(range, 'end') : chip(rangeWithEnd(range, m)))}
+        />
+        {times && endDayLabel(times, nowMs) && (
+          <span className="tt2-next ef-next">{endDayLabel(times, nowMs)}</span>
+        )}
         <Field label="Duration" error={error}>
           {({ id, errorId }) => (
             <input

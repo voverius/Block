@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { rankMatches } from '../../lib/match'
-import { Check, ChevronDown } from '../icons'
+import { ChevronDown } from '../icons'
 import { Field } from './Field'
 import { moveIndex } from './keys'
 import { Popover } from './Popover'
@@ -184,7 +184,7 @@ export function OptionList<T extends string>({
             role="option"
             aria-selected={o.value === value}
             aria-disabled={o.disabled || undefined}
-            className={`cm-item${i === at ? ' on' : ''}`}
+            className={`cm-item${i === at ? ' on' : ''}${o.value === value ? ' cur' : ''}`}
             onMouseEnter={() => setActive(i)}
             onMouseDown={(e) => e.preventDefault()}
             onClick={() => !o.disabled && onPick(o.value)}
@@ -193,7 +193,6 @@ export function OptionList<T extends string>({
             {o.dot && <span className="cm-dot" style={{ background: o.dot }} />}
             <span className="cm-label">{o.label}</span>
             {o.hint && <span className="cm-hint">{o.hint}</span>}
-            {o.value === value && <Check size={14} className="cm-check" />}
           </div>
         ))}
         {!shown.length && <p className="ui-empty-line">No matches</p>}

@@ -1,3 +1,4 @@
+import { dayWords, partsOfDate } from './dayFormat'
 import { containerPath } from './tree'
 import type { Container, Item } from './types'
 
@@ -10,12 +11,6 @@ export function taskContext(item: Item, containers: Container[]): string {
     .filter((n): n is string => !!n)
     .join(' / ')
   const when =
-    item.start_at === null
-      ? ''
-      : new Date(item.start_at).toLocaleDateString('en-GB', {
-          weekday: 'short',
-          day: 'numeric',
-          month: 'short',
-        })
+    item.start_at === null ? '' : dayWords(partsOfDate(new Date(item.start_at)), { year: false })
   return [place, when].filter(Boolean).join(' · ')
 }

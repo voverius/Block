@@ -5,11 +5,33 @@ describe('createToaster', () => {
   beforeEach(() => vi.useFakeTimers())
   afterEach(() => vi.useRealTimers())
 
-  it('shows one toast at a time: the newest replaces the old', () => {
+  it('stacks toasts: a second one keeps the first one and its Undo', async () => {
     const t = createToaster()
-    t.show({ text: 'one' })
+    const run = vi.fn()
+    const first = t.show({ text: 'one', action: { label: 'Undo', run } })
     t.show({ text: 'two' })
+    expect(t.list().map((x) => x.text)).toEqual(['one', 'two'])
     expect(t.current()?.text).toBe('two')
+    await t.act('action', first)
+    expect(run).toHaveBeenCalledTimes(1)
+    expect(t.list().map((x) => x.text)).toEqual(['two'])
+  })
+
+  it('keeps at most three and drops the oldest', () => {
+    const t = createToaster()
+    for (const x of ['a', 'b', 'c', 'd']) t.show({ text: x })
+    expect(t.list().map((x) => x.text)).toEqual(['b', 'c', 'd'])
+  })
+
+  it('gives each toast its own timer', () => {
+    const t = createToaster()
+    t.show({ text: 'undoable', action: { label: 'Undo', run: () => undefined } })
+    vi.advanceTimersByTime(4000)
+    t.show({ text: 'plain' })
+    vi.advanceTimersByTime(4001)
+    expect(t.list().map((x) => x.text)).toEqual(['plain'])
+    vi.advanceTimersByTime(1000)
+    expect(t.list()).toEqual([])
   })
 
   it('leaves after 5 s, or 8 s with an action', () => {
@@ -66,7 +88,7 @@ describe('createToaster', () => {
     const first = t.show({ text: 'a' })
     t.show({ text: 'b' })
     t.dismiss(first)
-    expect(t.current()?.text).toBe('b')
+    expect(t.list().map((x) => x.text)).toEqual(['b'])
   })
 
   it('runs the secondary action when chosen, once', async () => {

@@ -1,21 +1,27 @@
 import { store as defaultStore, type Store } from './store'
 import {
   DEFAULT_COPY,
-  DEFAULT_RULE,
-  futureOccurrences,
+  datesAt,
+  fires,
   nextOccurrence,
-  occurrenceId,
-  occurrenceKey,
+  normalizeRule,
   planCompletion,
+  primaryDate,
+  taskMinute,
+  upcoming,
   type CopyOptions,
+  type FinishKind,
   type RecurrenceRule,
+  type RepairLog,
 } from '../lib/recurrence'
+import { planRepair, type RepairPlan } from '../lib/recurrenceRepair'
 import { uuidv5 } from '../lib/uuid5'
-import { addDays, dayStart } from '../lib/calendar'
-import { isSeriesMember, seriesKey, type SeriesSuggestion } from '../lib/recurrenceInfer'
-import { getZone, wall } from '../lib/zone'
+import { seriesKey } from '../lib/recurrenceInfer'
+import { containerPath } from '../lib/tree'
+import { makeFieldAuto } from './fieldAuto'
+import { getZone, wall, wallToMs } from '../lib/zone'
 import { dueReminders, type Reminder, type ReminderSpec } from '../lib/reminders'
-import { statusStamps } from '../lib/status'
+import { isClosed, rowsForPath, statusStamps } from '../lib/status'
 import {
   planResume,
   planStart,
@@ -27,20 +33,12 @@ import {
 } from '../lib/timer'
 import type { Item, Recurrence, TimeEntry } from '../lib/types'
 import { uuidv7 } from '../lib/uuid'
+import { formatTracked } from '../lib/format'
 import { undoStack } from '../lib/undo'
 import { showToast, type ToastInput } from '../ui/controls/toastStore'
 
-/**
- * How long an on-schedule series waits after its task is completed before it moves on. ClickUp
- * applies it about a minute later, not at the click, so an Undo in that time leaves nothing.
- */
-export const SCHEDULE_SETTLE_MS = 60_000
-
 /** Namespace of the ids of rows a recurrence copies into its next task. */
 const COPY_NAMESPACE = 'b10c4e00-c0b1-5000-8000-0000000000c1'
-
-/** A timer shorter than this is not worth an entry. */
-export const MIN_ENTRY_MS = 60_000
 
 export interface EntryInput {
   item_id: string | null
@@ -65,35 +63,20 @@ export interface Ghost {
   start_at: number | null
   due_at: number | null
   name: string
+  /** The task's "has a time" flags, so a date without a time previews as one. */
+  start_has_time?: Item['start_has_time']
+  due_has_time?: Item['due_has_time']
+  clickup_id?: Item['clickup_id']
 }
 
 export function makeTracking(
   store: Store,
   newId: () => string = uuidv7,
-  undo: { push(label: string, run: () => Promise<void>): void } = undoStack,
+  undo: { push(label: string, run: () => Promise<void>, loud?: boolean): void } = undoStack,
   notify: (t: ToastInput) => void = showToast,
 ) {
   const { db, now, put } = store
-
-  /** Stopped entries to write: one under a minute is discarded instead of saved as 0m. */
-  const settle = (stopped: TimeEntry[]): TimeEntry[] =>
-    stopped.map((e) =>
-      (e.duration_ms ?? 0) < MIN_ENTRY_MS ? { ...e, deleted_at: e.end_at ?? now() } : e,
-    )
-
-  /** An Undo for entries `settle` discarded (a plain stop only; a switch has its own toast). */
-  async function announceDiscard(stopped: TimeEntry[]) {
-    const short = stopped.filter((e) => (e.duration_ms ?? 0) < MIN_ENTRY_MS)
-    if (!short.length) return
-    const first = short[0]!.item_id ? await db.items.get(short[0]!.item_id) : undefined
-    const on = first ? ` on “${first.name}”` : ''
-    undo.push(`Timer${on} under a minute — not saved`, async () => {
-      await put(
-        'time_entries',
-        short.map((e) => ({ ...e, deleted_at: null, updated_at: now() })),
-      )
-    })
-  }
+  const fields = makeFieldAuto(store, newId)
 
   /** The last failed timer write: the control shows it and the toast offers Retry. */
   let failed: TimerFailure | null = null
@@ -119,11 +102,8 @@ export function makeTracking(
   async function announceSwitch(before: TimeEntry[], plan: StartPlan) {
     const fresh = plan.start!
     const from = await nameOf(before[0])
-    // An entry under a minute is not saved: the one toast says so, and its Undo brings it back.
-    const short = plan.stop.some((e) => (e.duration_ms ?? 0) < MIN_ENTRY_MS)
-    const text = `Switched from ${from} to ${await nameOf(fresh)}${
-      short ? ` · ${from} under a minute, not saved` : ''
-    }`
+    // An entry under a minute is kept and reads "<1m", as in ClickUp.
+    const text = `Switched from ${from} to ${await nameOf(fresh)}`
     notify({
       text,
       action: {
@@ -154,7 +134,7 @@ export function makeTracking(
   async function apply(plan: StartPlan, retry: () => Promise<unknown>): Promise<string | null> {
     const before = runningEntries(await allEntries())
     try {
-      const rows = [...settle(plan.stop), ...(plan.start ? [plan.start] : [])]
+      const rows = [...plan.stop, ...(plan.start ? [plan.start] : [])]
       if (rows.length) await put('time_entries', rows)
     } catch (err) {
       const reason = err instanceof Error ? err.message : String(err)
@@ -168,7 +148,6 @@ export function makeTracking(
     }
     if (failed) setFailed(null)
     if (plan.start && plan.stop.length) await announceSwitch(before, plan)
-    else if (!plan.start) await announceDiscard(plan.stop)
     return plan.start?.id ?? null
   }
 
@@ -260,6 +239,17 @@ export function makeTracking(
     return e
   }
 
+  /** The Timer panel's Add time: one entry, then "Added 1h 30m to Gym" with its own Undo. */
+  async function addQuickEntry(p: { item_id: string; start: number; end: number }) {
+    const e = await addEntry({ item_id: p.item_id, start: p.start, end: p.end })
+    const name = (await db.items.get(p.item_id))?.name ?? 'task'
+    notify({
+      text: `Added ${formatTracked(e.duration_ms ?? 0)} to ${name}`,
+      action: { label: 'Undo', run: () => store.remove('time_entries', e.id) },
+    })
+    return e
+  }
+
   async function editEntry(id: string, p: Partial<EntryInput>) {
     const cur = await db.time_entries.get(id)
     if (!cur) return
@@ -279,9 +269,13 @@ export function makeTracking(
   /** Deletes at once, like ClickUp: no confirm, an Undo toast instead. */
   async function deleteEntry(id: string) {
     await store.remove('time_entries', id)
-    undo.push('Time entry deleted', async () => {
-      await store.update('time_entries', id, { deleted_at: null })
-    })
+    undo.push(
+      'Time entry deleted',
+      async () => {
+        await store.update('time_entries', id, { deleted_at: null })
+      },
+      true,
+    )
   }
 
   /** Changes when the running timer started; never into the future. */
@@ -300,9 +294,9 @@ export function makeTracking(
       .filter((n): n is string => !!n)
   }
 
-  // Recurrence
+  // Recurrence (clickup-behaviour rules 1-11): ONE task per series, moved on when finished.
 
-  const readRule = (r: Recurrence): RecurrenceRule => ({ ...DEFAULT_RULE, ...(r.rule as object) })
+  const readRule = (r: Pick<Recurrence, 'rule'>): RecurrenceRule => normalizeRule(r.rule)
 
   async function recurrenceOf(itemId: string): Promise<Recurrence | undefined> {
     return (await db.recurrences.where('item_id').equals(itemId).toArray()).find(
@@ -310,28 +304,45 @@ export function makeTracking(
     )
   }
 
-  /** The series' head task carries the rule; a task inside a series is never its own series. */
+  /**
+   * Saves a task's rule (the Recur panel's Save). The calendar starts from the task's date as it
+   * is now, so the next occurrence follows the rule from there. A task without dates gets its
+   * first occurrence from today as its due date.
+   */
   async function setRecurrence(itemId: string, rule: RecurrenceRule) {
     const item = await db.items.get(itemId)
     if (!item) return
     const t = now()
     const cur = await recurrenceOf(itemId)
-    const anchor = item.start_at ?? item.due_at ?? t
-    // The series' links, skips and key stay; an owner's edit makes it no longer `inferred`.
     const old = cur ? readRule(cur) : undefined
-    const meta = {
-      zone: old?.zone ?? getZone(),
-      key: old?.key,
-      members: old?.members,
-      skips: old?.skips,
+    const clean: RecurrenceRule = {
+      ...rule,
+      v: 2,
+      zone: old?.zone ?? rule.zone ?? getZone(),
+      key: old?.key ?? rule.key,
+      members: old?.members ?? rule.members,
+      dismissed: false,
+    }
+    if (clean.repair === undefined) delete clean.repair
+    let anchor = primaryDate(item)
+    if (anchor === null) {
+      const w = wall(t, clean.zone)
+      const first = nextOccurrence(
+        { ...clean, timeMin: clean.timeMin ?? 0 },
+        wallToMs(w.y, w.m, w.d, 0, 0, 0, 0, clean.zone),
+        t - 1,
+      )
+      anchor = first ?? t
+      await store.update('items', itemId, { due_at: anchor })
     }
     await put('recurrences', [
       {
         id: cur?.id ?? newId(),
         item_id: itemId,
-        rule: { ...meta, ...rule, inferred: false },
-        anchor_at: cur ? cur.anchor_at : anchor,
-        generated: cur?.generated ?? 0,
+        rule: clean,
+        anchor_at: anchor,
+        // "After N more times" counts from this Save (ClickUp), not from the series' start.
+        generated: 0,
         created_at: cur?.created_at ?? t,
         updated_at: t,
         deleted_at: null,
@@ -339,19 +350,12 @@ export function makeTracking(
     ])
   }
 
-  /** Stop repeating: no more occurrences, and the pattern is never inferred again. */
-  async function clearRecurrence(itemId: string, opts: { keepPattern?: boolean } = {}) {
+  /**
+   * Stop repeating: the rule goes, the task and its history stay as they are, and a detected
+   * pattern is never suggested again.
+   */
+  async function clearRecurrence(itemId: string) {
     const cur = await recurrenceOf(itemId)
-    if (!cur) return
-    // Undoing a series just made removes it without ruling its pattern out.
-    if (opts.keepPattern)
-      await put('recurrences', [{ ...cur, deleted_at: now(), updated_at: now() }])
-    else await dismissSeries(cur.id)
-  }
-
-  /** Ends a series for good (Undo of an inferred series, `Stop repeating`); synced. */
-  async function dismissSeries(seriesId: string) {
-    const cur = await db.recurrences.get(seriesId)
     if (!cur) return
     const rule = readRule(cur)
     const head = await db.items.get(cur.item_id)
@@ -360,280 +364,173 @@ export function makeTracking(
     await put('recurrences', [
       { ...cur, rule: { ...rule, key, dismissed: true }, deleted_at: t, updated_at: t },
     ])
-    // Its exceptions go with it: future occurrences it created (moved ones included) that
-    // nobody has worked on are removed; the head and anything done or tracked stay.
-    const tracked = new Set((await db.time_entries.toArray()).map((e) => e.item_id))
-    for (const i of await db.items.toArray()) {
-      const at = i.start_at ?? i.due_at
-      if (i.deleted_at !== null || i.id === cur.item_id || at === null || at <= t) continue
-      const made =
-        occurrenceId(cur.id, at) === i.id ||
-        (i.created_at > cur.created_at && rule.members?.includes(i.id))
-      if (!made || i.status !== 'todo' || tracked.has(i.id)) continue
-      await store.remove('items', i.id)
-    }
   }
 
-  /**
-   * Applies a confident inferred series (screens §1): the rule starts after its latest task, the
-   * tasks that formed it are linked, and the id comes from the list and name, so two devices make
-   * the same series. Nothing happens for a pattern that is already a series or was dismissed.
-   */
-  async function applyInferred(s: SeriesSuggestion): Promise<string | null> {
-    const id = uuidv5(`inferred|${s.key}`, COPY_NAMESPACE)
-    if (await db.recurrences.get(id)) return null
-    const head = await db.items.get(s.headId)
-    if (!head) return null
-    const t = now()
-    await put('recurrences', [
-      {
-        id,
-        item_id: head.id,
-        rule: { ...s.rule, inferred: true, key: s.key, members: s.itemIds, zone: getZone() },
-        anchor_at: head.start_at ?? head.due_at ?? t,
-        generated: 0,
-        created_at: t,
-        updated_at: t,
-        deleted_at: null,
-      },
-    ])
-    return id
+  /** Puts a stopped or changed rule back exactly (Undo). */
+  async function restoreRecurrence(row: Recurrence) {
+    await put('recurrences', [{ ...row, updated_at: now() }])
   }
 
-  /** The live series a task belongs to (head, linked or created from it). */
-  async function seriesOfItem(itemId: string): Promise<Recurrence | undefined> {
-    const item = await db.items.get(itemId)
-    if (!item) return undefined
-    const live = (await db.recurrences.toArray()).filter(
-      (r) => r.deleted_at === null && !readRule(r).dismissed,
+  /** The status group a task's status belongs to: Closed (complete), Done, or open. */
+  async function finishKind(item: Item): Promise<FinishKind | null> {
+    if (!isClosed(item.status)) return null
+    if (item.status === 'cancelled') return 'done'
+    const rows = rowsForPath(
+      (await db.statuses.toArray()).filter((r) => r.deleted_at === null),
+      containerPath(await db.containers.toArray(), item.container_id),
     )
-    return live.find((r) => isSeriesMember(r, item))
-  }
-
-  async function patchRule(cur: Recurrence, patch: Partial<RecurrenceRule>) {
-    const fresh = (await db.recurrences.get(cur.id)) ?? cur
-    await put('recurrences', [
-      { ...fresh, rule: { ...readRule(fresh), ...patch }, updated_at: now() },
-    ])
+    const name = (item.source_status ?? '').trim().toLowerCase()
+    const row = rows.find((r) => r.name.trim().toLowerCase() === name)
+    return row?.type === 'done' ? 'done' : 'closed'
   }
 
   /**
-   * `Skip this occurrence`: a ghost (by its time) or a series task (deleted) on that day.
-   * Resolves to an undo that brings the occurrence back.
+   * The store hook for a task's new dates: an ordinary edit of its clock time clears the rule's
+   * explicit "at", so the repeats follow the task; a move by whole days keeps it.
    */
-  async function skipOccurrence(
-    target: { ghost: Ghost } | { itemId: string },
-  ): Promise<(() => Promise<void>) | null> {
-    const seriesId =
-      'ghost' in target ? target.ghost.seriesId : (await seriesOfItem(target.itemId))?.id
-    const before = seriesId ? await db.recurrences.get(seriesId) : undefined
-    const removedId = 'ghost' in target ? null : target.itemId
-    await skipOne(target)
-    if (!before) return null
-    const after = await db.recurrences.get(before.id)
-    return async () => {
-      const t = now()
-      // A head that moved on left a next task behind: it goes again.
-      if (after && after.item_id !== before.item_id) {
-        await store.remove('items', after.item_id)
-      }
-      await put('recurrences', [{ ...before, updated_at: t }])
-      if (removedId) await store.update('items', removedId, { deleted_at: null })
-    }
-  }
-
-  async function skipOne(target: { ghost: Ghost } | { itemId: string }) {
-    let cur: Recurrence | undefined
-    let day: string
-    if ('ghost' in target) {
-      cur = await db.recurrences.get(target.ghost.seriesId)
-      day = occurrenceKey(target.ghost.at)
-    } else {
-      const item = await db.items.get(target.itemId)
-      cur = await seriesOfItem(target.itemId)
-      const at = item?.start_at ?? item?.due_at
-      if (!item || !cur || at == null) return
-      day = occurrenceKey(at)
-      if (cur.item_id === item.id) {
-        // The head carries the series: it moves on to the next occurrence instead.
-        await patchRule(cur, { skips: [...(readRule(cur).skips ?? []), day] })
-        await moveOn((await db.recurrences.get(cur.id))!, item)
-        await store.remove('items', item.id)
-        return
-      }
-      await store.remove('items', item.id)
-    }
+  async function onDates(before: Item, after: Item) {
+    const cur = await recurrenceOf(after.id)
     if (!cur) return
-    const skips = readRule(cur).skips ?? []
-    if (!skips.includes(day)) await patchRule(cur, { skips: [...skips, day] })
+    const rule = readRule(cur)
+    if (rule.v !== 2 || rule.timeMin === null) return
+    const was = taskMinute(rule, before)
+    const is = taskMinute(rule, after)
+    if (was === null || is === null || was === is) return
+    await put('recurrences', [{ ...cur, rule: { ...rule, timeMin: null }, updated_at: now() }])
   }
 
   /**
-   * Edits one occurrence of a series. `This occurrence` changes that task alone (a ghost becomes
-   * a real task linked to its day); `This and future occurrences` also changes the rule from that
-   * day on (a ghost splits the series there, so earlier occurrences keep their time).
+   * Once the task has moved to an explicit "at", the task's own time is that time: the rule
+   * drops it, so a later move of the task is what the repeats follow. Older rules stay as stored.
    */
-  async function editOccurrence(
-    target: { ghost: Ghost } | { itemId: string },
-    change: { start_at: number | null; due_at: number | null; name?: string },
-    scope: 'one' | 'future',
-  ): Promise<Item | undefined> {
-    const t = now()
-    const cur =
-      'ghost' in target
-        ? await db.recurrences.get(target.ghost.seriesId)
-        : await seriesOfItem(target.itemId)
-    let item: Item | undefined
-    if ('ghost' in target) {
-      item = await materialise(target.ghost)
-      if (!item) return undefined
-    } else item = await db.items.get(target.itemId)
-    if (!item) return undefined
-    const oldStart = item.start_at
-    const named = change.name !== undefined && change.name.trim() !== item.name
-    await store.update('items', item.id, {
-      start_at: change.start_at,
-      due_at: change.due_at,
-      ...(named ? { name: change.name!.trim() } : {}),
-    })
-    if (!cur) return db.items.get(item.id)
-    const rule = readRule(cur)
-    // A moved occurrence keeps its link to the series day it came from.
-    const members = new Set(rule.members ?? [])
-    if (!isSeriesMember(cur, { ...item, start_at: change.start_at, due_at: change.due_at })) {
-      members.add(item.id)
-    }
-    if (scope === 'one') {
-      if (members.size !== (rule.members ?? []).length)
-        await patchRule(cur, { members: [...members] })
-      return db.items.get(item.id)
-    }
-    const start = change.start_at ?? change.due_at
-    const shift =
-      oldStart !== null && start !== null
-        ? Math.round((dayStart(start) - dayStart(oldStart)) / 86_400_000)
-        : 0
-    const w = start === null ? null : wall(start, rule.zone ?? getZone())
-    const timeMin = w === null ? rule.timeMin : w.h * 60 + w.min
-    const durationMin =
-      change.start_at !== null && change.due_at !== null
-        ? Math.max(1, Math.round((change.due_at - change.start_at) / 60_000))
-        : rule.durationMin
-    const weekdays = rule.weekdays.map((d) => (((d + shift) % 7) + 7) % 7)
-    const next: RecurrenceRule = { ...rule, timeMin, durationMin, weekdays }
-    const head = await db.items.get(cur.item_id)
-    const headAt = head?.start_at ?? head?.due_at ?? null
-    if ('ghost' in target || (headAt !== null && oldStart !== null && oldStart > headAt)) {
-      // Split: the old series ends the day before, a new one starts at this occurrence.
-      const before = dayStart('ghost' in target ? target.ghost.at : (oldStart ?? t)) - 1
-      await patchRule(cur, { end: { kind: 'date', at: before } })
-      await put('recurrences', [
-        {
-          id: newId(),
-          item_id: item.id,
-          rule: { ...next, members: [item.id], skips: [], end: rule.end },
-          anchor_at: start ?? t,
-          generated: 0,
-          created_at: t,
-          updated_at: t,
-          deleted_at: null,
-        },
-      ])
-      return db.items.get(item.id)
-    }
-    // A task at or before the head: later series tasks and the rule follow.
-    const later = (await db.items.toArray()).filter(
-      (i) =>
-        i.id !== item!.id &&
-        i.deleted_at === null &&
-        i.start_at !== null &&
-        oldStart !== null &&
-        i.start_at > oldStart &&
-        isSeriesMember(cur, i),
-    )
-    for (const i of later) {
-      const s0 = addDays(dayStart(i.start_at!), shift) + (timeMin ?? 0) * 60_000
-      await store.update('items', i.id, {
-        start_at: timeMin === null ? i.start_at : s0,
-        due_at: durationMin ? s0 + durationMin * 60_000 : i.due_at,
-        ...(named ? { name: change.name!.trim() } : {}),
-      })
-    }
-    await patchRule(cur, { ...next, members: [...members] })
-    return db.items.get(item.id)
-  }
+  const settled = (rule: RecurrenceRule): Partial<Recurrence> =>
+    rule.v === 2 && rule.timeMin !== null ? { rule: { ...rule, timeMin: null } } : {}
 
-  /** A series moves on from its head task: reopens it with the next dates or creates the next. */
-  async function moveOn(cur: Recurrence, item: Item): Promise<boolean> {
+  /**
+   * A series moves on from its task (finished, or skipped): reopens it with the next dates, or
+   * leaves it and creates the next task. The step to the last occurrence removes the rule, so
+   * that occurrence is a plain task. Returns false when the rule had already ended.
+   */
+  async function moveOn(cur: Recurrence, item: Item, at: number, skip = false): Promise<boolean> {
     const t = now()
+    const rule = readRule(cur)
     const plan = planCompletion({
-      rule: readRule(cur),
+      rule,
       generated: cur.generated,
       anchorAt: cur.anchor_at,
       item,
-      completedAt: item.done_at ?? t,
+      completedAt: at,
       seriesId: cur.id,
     })
-    if (plan.kind === 'end') return false
-    if (plan.kind === 'reopen') {
+    if (plan.kind === 'end') {
+      await put('recurrences', [{ ...cur, deleted_at: t, updated_at: t }])
+      return false
+    }
+    const ended = plan.last ? { deleted_at: t } : {}
+    if (plan.kind === 'reopen' || skip) {
       await store.update('items', item.id, {
-        status: plan.status,
-        ...statusStamps(plan.status, t),
+        ...(skip ? {} : { status: plan.status, ...statusStamps(plan.status, t) }),
         start_at: plan.start_at,
         due_at: plan.due_at,
       })
-      await put('recurrences', [{ ...cur, generated: plan.generated, updated_at: t }])
+      await put('recurrences', [
+        { ...cur, ...settled(rule), generated: plan.generated, updated_at: t, ...ended },
+      ])
       return true
     }
-    const id = plan.id!
-    const known = await db.items.get(id)
-    // A deleted occurrence (e.g. an undone completion) comes back rather than ending the series.
-    if (!known || known.deleted_at !== null) {
-      await cloneItem(item, id, plan.start_at, plan.due_at, readRule(cur).copy)
+    // A day the repair removed stays removed: the series goes on to the next one after it, so a
+    // stale or repeated completion cannot bring a copy back.
+    const gone = new Set(rule.repair?.removed ?? [])
+    let next = plan
+    for (let i = 0; i < 400 && next.kind === 'create' && gone.has(next.id!); i++) {
+      const after = planCompletion({
+        rule,
+        generated: next.generated,
+        anchorAt: cur.anchor_at,
+        item: { start_at: next.start_at, due_at: next.due_at },
+        completedAt: Math.max(at, next.due_at ?? next.start_at ?? at),
+        seriesId: cur.id,
+      })
+      if (after.kind !== 'create') break
+      next = after
     }
-    await put('recurrences', [{ ...cur, item_id: id, generated: plan.generated, updated_at: t }])
+    const id = next.id!
+    const known = await db.items.get(id)
+    // Another device made it already; a deleted one (an undone completion) comes back.
+    if (!known || (known.deleted_at !== null && !gone.has(id))) {
+      await cloneItem(item, id, next.start_at, next.due_at, rule.copy)
+    }
+    await put('recurrences', [
+      {
+        ...cur,
+        ...settled(rule),
+        item_id: id,
+        generated: next.generated,
+        updated_at: t,
+        ...(next.last ? { deleted_at: t } : {}),
+      },
+    ])
     return true
   }
 
-  /** "When complete" series move on at the completion; on-schedule ones wait for the scheduler. */
-  async function onComplete(item: Item) {
+  /**
+   * The store hook for a finished task: the rule moves on if its "When" says so. A task moved on
+   * from another finished status (`from`, e.g. Done to Closed) moves on only when that status
+   * could not have fired the rule.
+   */
+  async function onComplete(item: Item, from?: Item) {
     const cur = await recurrenceOf(item.id)
-    if (cur && readRule(cur).trigger !== 'schedule') await moveOn(cur, item)
+    if (!cur) return
+    const rule = readRule(cur)
+    if (from && fires(rule, await finishKind(from))) return
+    if (fires(rule, await finishKind(item))) await moveOn(cur, item, item.closed_at ?? now())
   }
 
   /**
-   * Moves on-schedule series along, like ClickUp: a completed task once the completion has
-   * settled, and any task, completed or not, once the day of its next occurrence has come (until
-   * then that occurrence is a ghost). Returns how many steps were taken.
+   * Skip to next date: the task moves to its next occurrence without being finished. Resolves
+   * to an undo that puts the dates and the rule back; null when there is nothing to skip to.
    */
-  async function advanceSchedules(): Promise<number> {
-    const t = now()
-    const midnight = dayStart
-    let steps = 0
-    for (const first of (await db.recurrences.toArray()).filter((r) => r.deleted_at === null)) {
-      let cur: Recurrence | undefined = first
-      for (let guard = 0; cur && cur.deleted_at === null && guard < 400; guard++) {
-        const rule = readRule(cur)
-        const head = await db.items.get(cur.item_id)
-        if (rule.trigger !== 'schedule' || !head || head.deleted_at !== null) break
-        const settled = head.status === 'complete' && (head.done_at ?? t) <= t - SCHEDULE_SETTLE_MS
-        const headAt = head.start_at ?? head.due_at
-        const next =
-          headAt === null ? null : nextOccurrence(rule, cur.anchor_at, headAt, cur.generated)
-        const arrived = next !== null && midnight(next) <= t
-        if (!(settled || arrived) || !(await moveOn(cur, head))) break
-        steps++
-        cur = await db.recurrences.get(cur.id)
-      }
+  async function skipToNext(itemId: string): Promise<(() => Promise<void>) | null> {
+    const cur = await recurrenceOf(itemId)
+    const item = await db.items.get(itemId)
+    if (!cur || !item) return null
+    if (!(await moveOn(cur, item, now(), true))) {
+      await restoreRecurrence(cur)
+      return null
     }
-    return steps
+    return async () => {
+      await store.update('items', itemId, { start_at: item.start_at, due_at: item.due_at })
+      await restoreRecurrence(cur)
+    }
+  }
+
+  /**
+   * Sync recurrence to due date: the rule's calendar restarts from the task's date as it is
+   * now: its weekday (a one-day weekly rule), its day of the month and its time.
+   */
+  async function syncToDue(itemId: string) {
+    const cur = await recurrenceOf(itemId)
+    const item = await db.items.get(itemId)
+    const p = item ? primaryDate(item) : null
+    if (!cur || !item || p === null) return
+    const rule = readRule(cur)
+    const wd = wall(p, rule.zone ?? getZone()).wd
+    const weekdays = rule.unit === 'week' && rule.weekdays.length <= 1 ? [wd] : rule.weekdays
+    await put('recurrences', [
+      {
+        ...cur,
+        anchor_at: p,
+        rule: { ...rule, v: 2, weekdays, timeMin: null },
+        updated_at: now(),
+      },
+    ])
   }
 
   /**
    * Copies a task for its next occurrence under `id`, with what the rule's include options say:
    * description, subtasks (dates shifted along), checklists (unticked unless kept), field values,
-   * relationships and attachments. Copies get ids derived from `id`, so another device makes
-   * the same rows.
+   * relationships, attachments and tags; never time entries. Copies get ids derived from `id`,
+   * so another device makes the same rows. An auto-filled Week follows the new dates.
    */
   async function cloneItem(
     from: Item,
@@ -662,6 +559,7 @@ export function makeTracking(
       due_at: d,
       closed_at: null,
       done_at: null,
+      clickup_id: null,
       created_at: t,
       updated_at: t,
       deleted_at: null,
@@ -739,6 +637,16 @@ export function makeTracking(
           )
         }
       }
+      if (copy.tags) {
+        const tags = (await db.item_tags.where('item_id').equals(oldId).toArray()).filter(
+          (l) => l.deleted_at === null,
+        )
+        if (tags.length)
+          await put(
+            'item_tags',
+            tags.map((l) => ({ ...l, item_id: newId, ...stamp })),
+          )
+      }
     }
     if (copy.relationships) {
       const links = [
@@ -757,68 +665,155 @@ export function makeTracking(
         )
       }
     }
-    const links = (await db.item_tags.where('item_id').equals(from.id).toArray()).filter(
-      (l) => l.deleted_at === null,
-    )
-    if (links.length) {
-      await put(
-        'item_tags',
-        links.map((l) => ({
-          ...l,
-          item_id: id,
-          created_at: t,
-          updated_at: t,
-        })),
-      )
-    }
+    // The copied Week value is the old task's: auto-fill recalculates it from the new dates.
+    await fields.applyAutoWeek([...ids.values()])
     return copyItem
   }
 
-  /** Future occurrences in [from, to] that no task exists for yet (nor a deleted one). */
+  /**
+   * Previews of a series' coming occurrences in [from, to]: the dates its task will take if it
+   * is finished on time, after both its own date and now. Read-only; never stored.
+   */
   async function ghosts(from: number, to: number): Promise<Ghost[]> {
     const out: Ghost[] = []
-    const series = (await db.recurrences.toArray()).filter(
-      (r) => r.deleted_at === null && !readRule(r).dismissed,
-    )
+    const t = now()
+    const series = (await db.recurrences.toArray()).filter((r) => r.deleted_at === null)
     for (const s of series) {
+      const rule = readRule(s)
+      if (rule.unit === 'days_after' || rule.dismissed) continue
       const head = await db.items.get(s.item_id)
-      if (!head || head.deleted_at !== null) continue
-      const headAt = head.start_at ?? head.due_at
-      if (headAt === null) continue
-      const times = futureOccurrences({
-        rule: readRule(s),
+      if (!head || head.deleted_at !== null || primaryDate(head) === null) continue
+      const times = upcoming({
+        rule,
         anchorAt: s.anchor_at,
-        headAt,
+        item: head,
+        now: t,
         generated: s.generated,
-        from,
-        to,
+        until: to,
+        count: 400,
       })
       for (const at of times) {
-        if (await db.items.get(occurrenceId(s.id, at))) continue
-        const delta = at - headAt
+        const d = datesAt(head, at)
+        const startAt = d.start_at ?? at
+        if ((d.due_at ?? startAt) < from) continue
         out.push({
           key: `${s.id}|${at}`,
           seriesId: s.id,
           headId: head.id,
-          at,
+          at: startAt,
           name: head.name,
-          start_at: head.start_at === null ? null : head.start_at + delta,
-          due_at: head.due_at === null ? null : head.due_at + delta,
+          start_at: d.start_at,
+          due_at: d.due_at,
+          // Previews read their clock like the task: its flags and where it came from.
+          start_has_time: head.start_has_time,
+          due_has_time: head.due_has_time,
+          clickup_id: head.clickup_id,
         })
       }
     }
     return out
   }
 
-  /** Turns a ghost into a real task so that single occurrence can be edited or completed. */
-  async function materialise(g: Ghost): Promise<Item | undefined> {
-    const head = await db.items.get(g.headId)
-    if (!head) return undefined
-    const id = occurrenceId(g.seriesId, g.at)
-    const s = (await db.recurrences.get(g.seriesId)) ?? undefined
-    return (
-      (await db.items.get(id)) ?? cloneItem(head, id, g.start_at, g.due_at, s && readRule(s).copy)
-    )
+  /**
+   * The one-time repair of the copies the earlier engine made (see `planRepair`). Idempotent;
+   * each series it changes keeps a log on its rule, which `undoRepair` reverses.
+   */
+  async function repairSeries(): Promise<{ plan: RepairPlan; name: string; announce: boolean }[]> {
+    const done: { plan: RepairPlan; name: string; announce: boolean }[] = []
+    const series = (await db.recurrences.toArray()).filter((r) => r.deleted_at === null)
+    if (!series.length) return done
+    const items = await db.items.toArray()
+    const entries = new Map<string, string[]>()
+    for (const e of await db.time_entries.toArray()) {
+      if (e.deleted_at !== null || e.item_id === null) continue
+      entries.set(e.item_id, [...(entries.get(e.item_id) ?? []), e.id])
+    }
+    const withData = new Set<string>()
+    const tables = [
+      db.comments,
+      db.attachments,
+      db.checklists,
+      db.field_values,
+      db.item_tags,
+      db.item_links,
+    ] as unknown as {
+      toArray(): Promise<{ item_id: string | null; deleted_at: number | null }[]>
+    }[]
+    for (const tbl of tables) {
+      for (const r of await tbl.toArray())
+        if (r.deleted_at === null && r.item_id) withData.add(r.item_id)
+    }
+    for (const l of await db.item_links.toArray())
+      if (l.deleted_at === null) withData.add(l.other_item_id)
+    for (const s of series) {
+      const plan = planRepair({ series: s, items, entries, withData })
+      if (!plan) continue
+      const t = now()
+      const keep = items.find((i) => i.id === plan.keepId)!
+      for (const id of plan.remove) await store.remove('items', id)
+      for (const m of plan.moveEntries)
+        await store.update('time_entries', m.id, { item_id: plan.keepId })
+      if (plan.description) {
+        await store.update('items', plan.keepId, { description_md: plan.description.text })
+      }
+      const fresh = (await db.recurrences.get(s.id)) ?? s
+      const before = readRule(fresh).repair
+      const mine: RepairLog = {
+        at: t,
+        keptId: plan.keepId,
+        previousHeadId: plan.previousHeadId,
+        removed: plan.remove,
+        movedEntries: plan.moveEntries,
+        description: plan.description
+          ? {
+              from: plan.description.from,
+              before: keep.description,
+              beforeMd: keep.description_md,
+              onId: plan.keepId,
+            }
+          : null,
+      }
+      // A later run (a stale client brought copies back) joins the earlier log, so one Undo
+      // reverses everything the repair removed; the owner is told once.
+      const log: RepairLog = before
+        ? {
+            ...mine,
+            removed: [...new Set([...before.removed, ...plan.remove])],
+            movedEntries: [...before.movedEntries, ...plan.moveEntries],
+            description: mine.description ?? before.description,
+            notified: true,
+          }
+        : { ...mine, notified: true }
+      await put('recurrences', [
+        {
+          ...fresh,
+          item_id: plan.keepId,
+          rule: { ...readRule(fresh), repair: log },
+          updated_at: t,
+        },
+      ])
+      done.push({ plan, name: keep.name, announce: !before?.notified })
+    }
+    return done
+  }
+
+  /** Reverses `repairSeries` for one series from the log on its rule. */
+  async function undoRepair(seriesId: string) {
+    const s = await db.recurrences.get(seriesId)
+    const log = s ? readRule(s).repair : undefined
+    if (!s || !log) return
+    for (const id of log.removed) await store.update('items', id, { deleted_at: null })
+    for (const m of log.movedEntries) await store.update('time_entries', m.id, { item_id: m.from })
+    if (log.description) {
+      await store.update('items', log.description.onId ?? log.keptId, {
+        description: log.description.before,
+        description_md: log.description.beforeMd,
+      })
+    }
+    const rule = readRule(s)
+    delete rule.repair
+    rule.repairUndone = now()
+    await put('recurrences', [{ ...s, item_id: log.previousHeadId, rule, updated_at: now() }])
   }
 
   // Reminders
@@ -865,6 +860,7 @@ export function makeTracking(
     if (registered) return
     registered = true
     store.hooks.complete.push(onComplete)
+    store.hooks.dates.push(onDates)
     store.hooks.timer = { start: (id) => startTimer(id), stop: stopTimer }
   }
 
@@ -877,26 +873,25 @@ export function makeTracking(
     resumeLast,
     resumeEntry,
     addEntry,
+    addQuickEntry,
     editEntry,
     deleteEntry,
     setRunningStart,
     entryTags,
     setRecurrence,
     clearRecurrence,
+    restoreRecurrence,
     recurrenceOf,
     readRule,
-    dismissSeries,
-    applyInferred,
-    seriesOfItem,
-    skipOccurrence,
-    editOccurrence,
+    skipToNext,
+    syncToDue,
     ghosts,
-    materialise,
+    repairSeries,
+    undoRepair,
     createReminder,
     deleteReminder,
     takeDueReminders,
     onComplete,
-    advanceSchedules,
     register,
   }
 }

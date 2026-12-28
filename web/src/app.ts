@@ -1,24 +1,62 @@
+import { BUILD_ID } from './lib/build'
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react'
+import { useTable, warmTables } from './lib/sharedLive'
+import { warmSettings } from './data/settings'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db } from './data/db'
 import { store } from './data/store'
 import { createSync, type SyncStatus } from './data/sync'
 import { readStored, writeStored } from './lib/persist'
 import { PENDING_QUIET_MS, shownState } from './lib/syncAlert'
+import { dataState, type DataState } from './lib/dataLoad'
 import { makeStatusColors } from './lib/statusColors'
 
 let status: SyncStatus = { state: 'idle', pending: 0, lastSync: null }
 const listeners = new Set<() => void>()
 
+let onStale: (() => void) | undefined
+/** What to do when the server refuses this build (set once by main.tsx). */
+export const setOnStale = (fn: () => void) => (onStale = fn)
+
 export const syncer = createSync({
   db,
+  onStale: () => onStale?.(),
   onStatus: (s) => {
     status = s
     listeners.forEach((l) => l())
   },
 })
 
-export const startSync = () => syncer.start(store.subscribe)
+/** Temporary (until ClickUp is retired): the server takes in what is new there, then we pull it. */
+export async function syncClickUp(): Promise<string> {
+  const res = await fetch('/api/clickup/sync', {
+    method: 'POST',
+    headers: { 'X-Block-Build': String(BUILD_ID) },
+  }).catch(() => null)
+  if (!res) throw new Error('Block is offline')
+  if (res.status === 409) throw new Error('A sync is already running')
+  if (res.status === 503) throw new Error('No ClickUp key on the server')
+  if (!res.ok) throw new Error('ClickUp sync failed')
+  const n = (await res.json()) as {
+    tasks_added: number
+    tasks_updated: number
+    entries_added: number
+    entries_updated: number
+  }
+  await syncer.sync()
+  const tasks = n.tasks_added + n.tasks_updated
+  const entries = n.entries_added + n.entries_updated
+  if (!tasks && !entries) return 'Already up to date'
+  const count = (k: number, one: string, many: string) =>
+    k ? [`${k} ${k === 1 ? one : many}`] : []
+  return `Synced ${[...count(tasks, 'task', 'tasks'), ...count(entries, 'time entry', 'time entries')].join(', ')}`
+}
+
+export const startSync = () => {
+  warmTables()
+  warmSettings()
+  return syncer.start(store.subscribe)
+}
 
 export function useSyncStatus(): SyncStatus {
   const s = useSyncExternalStore(
@@ -45,6 +83,28 @@ export function useSyncStatus(): SyncStatus {
     pending,
     state: !online ? 'offline' : (shownState(s.state, pending) as SyncStatus['state']),
   }
+}
+
+const READY_KEY = 'block.dataReady'
+
+/**
+ * Whether this device holds the server's data yet. A fresh device is empty until its first sync
+ * finishes (about 10 s), so pages show a loading state instead of zeros and empty texts. A flag
+ * kept in localStorage answers at once on later visits, until the database itself is read.
+ */
+export function useDataState(): DataState {
+  const { state } = useSyncStatus()
+  const last = useLiveQuery(
+    async () => (await db.getMeta<number>('lastSync')) ?? null,
+    [],
+    undefined,
+  )
+  const known = last !== undefined
+  useEffect(() => {
+    if (known) writeStored(READY_KEY, !!last)
+  }, [known, last])
+  const lastSync = known ? last : readStored(READY_KEY, false) ? 1 : null
+  return dataState(lastSync, state)
 }
 
 /**
@@ -100,6 +160,12 @@ export function usePersisted<T>(key: string, initial: T): [T, (v: T) => void] {
     cur = { key, v: readStored(key, initial) }
     setS(cur)
   }
+  // A view shown again takes what another view stored meanwhile (its effects run anew).
+  useEffect(() => {
+    const v = readStored(key, initial)
+    setS((old) => (JSON.stringify(old.v) === JSON.stringify(v) ? old : { key, v }))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key])
   return [
     cur.v,
     (next: T) => {
@@ -109,13 +175,13 @@ export function usePersisted<T>(key: string, initial: T): [T, (v: T) => void] {
   ]
 }
 
-export const useContainers = () => useLiveQuery(() => db.containers.toArray(), [], [])
-export const useItems = () => useLiveQuery(() => db.items.toArray(), [], [])
-export const useEntries = () => useLiveQuery(() => db.time_entries.toArray(), [], [])
+export const useContainers = () => useTable('containers')
+export const useItems = () => useTable('items')
+export const useEntries = () => useTable('time_entries')
 
 /** Status colours of the synced `statuses` table: `colorOf(item)` and `paletteOf(containerId)`. */
 export function useStatusColors() {
-  const rows = useLiveQuery(() => db.statuses.toArray(), [], [])
+  const rows = useTable('statuses')
   const containers = useContainers()
   return useMemo(() => makeStatusColors(rows, containers), [rows, containers])
 }

@@ -6,8 +6,11 @@ import {
   nextOccurrence,
   occurrenceId,
   occurrenceKey,
-  afterCompletionText,
+  normalizeRule,
   planCompletion,
+  upcoming,
+  fires,
+  ruleTime,
   type RecurrenceRule,
 } from './recurrence'
 
@@ -110,10 +113,10 @@ describe('monthly options and weekends (ClickUp)', () => {
   })
   it('describes the monthly options', () => {
     expect(describeRule(rule({ unit: 'month', monthDay: 'last' }))).toMatch(
-      /^Repeats every month on the last day/,
+      /^Repeats on the last day of every month/,
     )
-    expect(describeRule(rule({ unit: 'month', monthDay: 'weekday' }), sat)).toMatch(
-      /^Repeats every month on the third Saturday/,
+    expect(describeRule(rule({ unit: 'month', monthDay: 'weekday' }), { anchorAt: sat })).toMatch(
+      /^Repeats on the third Saturday of every month/,
     )
     expect(describeRule(rule({ unit: 'month', weekend: 'monday' }))).toMatch(
       /or the Monday after if it's a weekend/,
@@ -121,128 +124,207 @@ describe('monthly options and weekends (ClickUp)', () => {
   })
 })
 
-describe('after completion', () => {
-  const r = rule({ unit: 'week', weekdays: [6], trigger: 'complete', timeMin: null })
-  it('summarises without a time', () => {
-    expect(afterCompletionText(r)).toBe('Repeats every week after completion')
-    expect(afterCompletionText({ ...r, every: 2, unit: 'day' })).toBe(
-      'Repeats every 2 days after completion',
-    )
-    expect(afterCompletionText({ ...r, unit: 'month' })).toBe(
-      'Repeats every month after completion',
-    )
+// The cases ClickUp was observed doing (clickup-behaviour.md rules 1-11), Wed 23 Dec 2026.
+const DEC23 = at(2026, 12, 23, 10)
+const plan = (
+  r: RecurrenceRule,
+  item: { start_at: number | null; due_at: number | null },
+  done = DEC23,
+  generated = 0,
+) =>
+  planCompletion({
+    rule: r,
+    generated,
+    anchorAt: item.due_at ?? item.start_at!,
+    item,
+    completedAt: done,
+    seriesId: 's1',
   })
-  it('keeps the task own time of day', () => {
-    const plan = planCompletion({
-      rule: r,
-      generated: 0,
-      anchorAt: at(2026, 12, 11, 9, 30),
-      item: { start_at: at(2026, 12, 11, 9, 30), due_at: at(2026, 12, 11, 10, 30) },
-      completedAt: at(2026, 12, 18, 19),
+
+describe('planCompletion (ClickUp rules)', () => {
+  const daily = rule({})
+  const gym = { start_at: at(2026, 12, 23, 7), due_at: at(2026, 12, 23, 7, 15) }
+
+  it('rule 1: reopens the same task as to do, next day, time and span kept', () => {
+    expect(plan(daily, gym)).toEqual({
+      kind: 'reopen',
+      start_at: at(2026, 12, 24, 7),
+      due_at: at(2026, 12, 24, 7, 15),
+      generated: 1,
+      status: 'todo',
+      last: false,
     })
-    expect(plan).toMatchObject({
-      start_at: at(2026, 12, 19, 9, 30),
-      due_at: at(2026, 12, 19, 10, 30),
+  })
+
+  it('rule 2: three days late, the next date is the first after now, not the missed days', () => {
+    const late = { start_at: at(2026, 12, 20, 7), due_at: at(2026, 12, 20, 7, 15) }
+    expect(plan(daily, late)).toMatchObject({
+      start_at: at(2026, 12, 24, 7),
+      due_at: at(2026, 12, 24, 7, 15),
+    })
+    // Same for the other triggers.
+    expect(plan({ ...daily, trigger: 'schedule' }, late)).toMatchObject({
+      due_at: at(2026, 12, 24, 7, 15),
+    })
+    // Finished before today's time: today's occurrence is still ahead.
+    expect(plan(daily, late, at(2026, 12, 23, 6))).toMatchObject({
+      due_at: at(2026, 12, 23, 7, 15),
+    })
+  })
+
+  it('rule 2: with a future due date, the next is due + interval', () => {
+    const ahead = { start_at: null, due_at: at(2026, 12, 26, 9) }
+    expect(plan(daily, ahead)).toMatchObject({ due_at: at(2026, 12, 27, 9) })
+  })
+
+  it('rule 3: weekly Mon/Wed/Fri due Wed 30 Dec, finished on the 23rd, next is Fri 1 Jan', () => {
+    const r = rule({ unit: 'week', weekdays: [1, 3, 5] })
+    expect(plan(r, { start_at: null, due_at: at(2026, 12, 30, 9) })).toMatchObject({
+      due_at: at(2027, 1, 1, 9),
+    })
+  })
+
+  it('rule 4: every 2 days on schedule due 20 Dec, next on the grid (24 Dec)', () => {
+    const r = rule({ every: 2, trigger: 'schedule' })
+    expect(plan(r, { start_at: null, due_at: at(2026, 12, 20, 9) })).toMatchObject({
+      due_at: at(2026, 12, 24, 9),
+    })
+  })
+
+  it('rule 6: monthly on the 21st at the due time', () => {
+    const r = rule({ unit: 'month' })
+    expect(plan(r, { start_at: null, due_at: at(2026, 12, 21, 7, 15) })).toMatchObject({
+      due_at: at(2027, 1, 21, 7, 15),
+    })
+  })
+
+  it('rule 8: create leaves the task and makes one with a deterministic id', () => {
+    const r = rule({ action: 'create', reopenStatus: 'in_progress' })
+    const a = plan(r, gym)
+    expect(a).toMatchObject({ kind: 'create', status: 'todo', start_at: at(2026, 12, 24, 7) })
+    expect(a.kind === 'create' && a.id).toBe(occurrenceId('s1', at(2026, 12, 24, 7, 15)))
+    expect(plan(r, gym)).toEqual(a)
+    expect(plan({ ...r, action: 'reopen' }, gym)).toMatchObject({ status: 'in_progress' })
+  })
+
+  it('rule 9: after 1 more time, the next occurrence is the last (a plain task)', () => {
+    const r = rule({ end: { kind: 'count', n: 1 } })
+    expect(plan(r, gym)).toMatchObject({ kind: 'reopen', last: true, generated: 1 })
+    expect(plan(r, gym, DEC23, 1)).toEqual({ kind: 'end' })
+    expect(plan(rule({ end: { kind: 'count', n: 3 } }), gym)).toMatchObject({ last: false })
+  })
+
+  it('rule 9: ends on a date; the occurrence on the end date is the last', () => {
+    const r = rule({ end: { kind: 'date', at: at(2026, 12, 25, 23, 59) } })
+    expect(plan(r, gym)).toMatchObject({ due_at: at(2026, 12, 24, 7, 15), last: false })
+    const day24 = { start_at: at(2026, 12, 24, 7), due_at: at(2026, 12, 24, 7, 15) }
+    expect(plan(r, day24, at(2026, 12, 24, 10))).toMatchObject({ last: true })
+    const day25 = { start_at: at(2026, 12, 25, 7), due_at: at(2026, 12, 25, 7, 15) }
+    expect(plan(r, day25, at(2026, 12, 25, 10))).toEqual({ kind: 'end' })
+  })
+
+  it('rule 10: due only moves the due; start only moves the start to the "at" time', () => {
+    expect(plan(daily, { start_at: null, due_at: at(2026, 12, 23, 9) })).toMatchObject({
+      start_at: null,
+      due_at: at(2026, 12, 24, 9),
+    })
+    expect(
+      plan(rule({ timeMin: 18 * 60 }), { start_at: at(2026, 12, 23, 9), due_at: null }),
+    ).toMatchObject({
+      start_at: at(2026, 12, 24, 18),
+      due_at: null,
+    })
+  })
+
+  it('rule 10: the "at" time is the due time; the start keeps its distance', () => {
+    // Night shift: Thu 22:00 -> Fri 6:00, every Friday at 6:00.
+    const r = rule({ unit: 'week', weekdays: [5], timeMin: 6 * 60 })
+    const night = { start_at: at(2026, 12, 24, 22), due_at: at(2026, 12, 25, 6) }
+    expect(plan(r, night)).toMatchObject({
+      start_at: at(2026, 12, 31, 22),
+      due_at: at(2027, 1, 1, 6),
+    })
+  })
+
+  it('days after counts from the finishing day at the task time', () => {
+    const r = rule({ unit: 'days_after', every: 2 })
+    expect(plan(r, { start_at: null, due_at: at(2026, 12, 10, 9) })).toMatchObject({
+      due_at: at(2026, 12, 25, 9),
     })
   })
 })
 
-describe('planCompletion', () => {
-  const gym = rule({
-    unit: 'week',
-    weekdays: [5],
-    timeMin: 18 * 60,
-    trigger: 'complete',
-    action: 'reopen',
+describe('triggers', () => {
+  it('Task is complete fires on a Closed status only; done and schedule on Done too', () => {
+    expect(fires(rule({ trigger: 'complete' }), 'closed')).toBe(true)
+    expect(fires(rule({ trigger: 'complete' }), 'done')).toBe(false)
+    expect(fires(rule({ trigger: 'done' }), 'done')).toBe(true)
+    expect(fires(rule({ trigger: 'schedule' }), 'done')).toBe(true)
+    expect(fires(rule({}), null)).toBe(false)
   })
-  const base = { rule: gym, generated: 0, anchorAt: at(2026, 12, 11, 18) }
+})
 
-  it('reopens the Friday 18:00 task on the next Friday after completion', () => {
-    const plan = planCompletion({
-      ...base,
-      item: { start_at: at(2026, 12, 11, 18), due_at: at(2026, 12, 11, 18, 15) },
-      completedAt: at(2026, 12, 18, 19),
-    })
-    expect(plan).toEqual({
-      kind: 'reopen',
-      start_at: at(2026, 12, 25, 18),
-      due_at: at(2026, 12, 25, 18, 15),
-      generated: 1,
-      status: 'todo',
-    })
-  })
-
-  it('gives the next occurrence the rule duration, like the ghosts', () => {
-    const plan = planCompletion({
-      ...base,
-      rule: { ...gym, durationMin: 15 },
-      item: { start_at: at(2026, 12, 11, 18), due_at: at(2026, 12, 11, 18, 30) },
-      completedAt: at(2026, 12, 18, 19),
-    })
-    expect(plan).toMatchObject({ start_at: at(2026, 12, 25, 18), due_at: at(2026, 12, 25, 18, 15) })
-  })
-
-  it('moves to the following week when completed on the Friday itself, earlier in the day', () => {
-    const plan = planCompletion({
-      ...base,
-      item: { start_at: null, due_at: at(2026, 12, 18, 18) },
-      completedAt: at(2026, 12, 18, 10),
-    })
-    expect(plan).toMatchObject({ start_at: null, due_at: at(2026, 12, 25, 18) })
-  })
-
-  it('follows the schedule rather than the completion time', () => {
-    const r = rule({ unit: 'week', trigger: 'schedule' })
-    const plan = planCompletion({
-      rule: r,
-      generated: 0,
-      anchorAt: at(2026, 12, 1),
-      item: { start_at: at(2026, 12, 8), due_at: null },
-      completedAt: at(2026, 12, 30),
-    })
-    expect(plan).toMatchObject({ start_at: at(2026, 12, 15) })
-  })
-
-  it('creates a task with a deterministic id and the chosen reopen status', () => {
-    const r = rule({ action: 'create', reopenStatus: 'in_progress' })
-    const args = {
-      rule: r,
-      generated: 0,
-      anchorAt: at(2026, 12, 18),
-      seriesId: 's1',
-      item: { start_at: at(2026, 12, 18), due_at: null },
-      completedAt: at(2026, 12, 18, 12),
-    }
-    const a = planCompletion(args)
-    expect(a).toMatchObject({ kind: 'create', start_at: at(2026, 12, 19), status: 'todo' })
-    expect(a.kind === 'create' && a.id).toBe(occurrenceId('s1', at(2026, 12, 19)))
-    expect(planCompletion(args)).toEqual(a)
-    expect(planCompletion({ ...args, rule: { ...r, action: 'reopen' } })).toMatchObject({
-      kind: 'reopen',
-      status: 'in_progress',
-    })
-  })
-
-  it('ends when the rule is exhausted', () => {
-    const r = rule({ end: { kind: 'count', n: 1 } })
+describe('upcoming (previews, same calculation as saving)', () => {
+  it('lists the dates the task will take after now, never past days', () => {
+    const late = { start_at: at(2026, 12, 19, 7), due_at: at(2026, 12, 19, 7, 30) }
     expect(
-      planCompletion({
-        rule: r,
-        generated: 1,
-        anchorAt: at(2026, 12, 18),
-        item: { start_at: at(2026, 12, 18), due_at: null },
-        completedAt: at(2026, 12, 18),
+      upcoming({
+        rule: rule({}),
+        anchorAt: late.due_at,
+        item: late,
+        now: DEC23,
+        generated: 0,
+        count: 3,
       }),
-    ).toEqual({ kind: 'end' })
+    ).toEqual([at(2026, 12, 24, 7, 30), at(2026, 12, 25, 7, 30), at(2026, 12, 26, 7, 30)])
+  })
+  it('stops at the repeat count and the end date', () => {
+    const item = { start_at: null, due_at: at(2026, 12, 23, 9) }
+    const base = { anchorAt: item.due_at, item, now: DEC23, generated: 0 }
+    expect(upcoming({ ...base, rule: rule({ end: { kind: 'count', n: 2 } }) })).toHaveLength(2)
+    expect(
+      upcoming({ ...base, rule: rule({ end: { kind: 'date', at: at(2026, 12, 26, 23) } }) }),
+    ).toHaveLength(3)
+  })
+  it('the first preview is what finishing now gives', () => {
+    const r = rule({ unit: 'week', weekdays: [1, 3, 5] })
+    const item = { start_at: null, due_at: at(2026, 12, 30, 9) }
+    const [first] = upcoming({ rule: r, anchorAt: item.due_at, item, now: DEC23, generated: 0 })
+    expect(first).toBe(at(2027, 1, 1, 9))
+  })
+})
+
+describe('normalizeRule', () => {
+  it('reads an older rule: its time follows the task, days after becomes a unit', () => {
+    const old = normalizeRule(
+      JSON.stringify({
+        every: 1,
+        unit: 'day',
+        timeMin: 420,
+        trigger: 'schedule',
+        action: 'create',
+        inferred: true,
+        durationMin: 15,
+      }),
+    )
+    expect(old).toMatchObject({ timeMin: null, unit: 'day', trigger: 'schedule', action: 'create' })
+    expect(old).not.toHaveProperty('inferred')
+    expect(old).not.toHaveProperty('durationMin')
+    expect(normalizeRule({ unit: 'day', trigger: 'complete' })).toMatchObject({
+      unit: 'days_after',
+    })
+    expect(normalizeRule({ v: 2, unit: 'day', trigger: 'complete', timeMin: 60 })).toMatchObject({
+      unit: 'day',
+      timeMin: 60,
+    })
   })
 })
 
 describe('futureOccurrences', () => {
-  it('lists scheduled dates after the head task inside the window', () => {
-    const r = rule({ unit: 'week' })
+  it('lists calendar dates after the head inside the window', () => {
     expect(
       futureOccurrences({
-        rule: r,
+        rule: rule({ unit: 'week' }),
         anchorAt: at(2026, 12, 1),
         headAt: at(2026, 12, 8),
         generated: 0,
@@ -250,30 +332,6 @@ describe('futureOccurrences', () => {
         to: at(2027, 1, 5),
       }),
     ).toEqual([at(2026, 12, 15), at(2026, 12, 22), at(2026, 12, 29), at(2027, 1, 5)])
-  })
-  it('offers none for after-completion rules, whose dates are not known yet', () => {
-    expect(
-      futureOccurrences({
-        rule: rule({ trigger: 'complete' }),
-        anchorAt: at(2026, 12, 1),
-        headAt: at(2026, 12, 8),
-        generated: 0,
-        from: at(2026, 12, 1),
-        to: at(2027, 1, 5),
-      }),
-    ).toEqual([])
-  })
-  it('honours the repeat count', () => {
-    expect(
-      futureOccurrences({
-        rule: rule({ end: { kind: 'count', n: 2 } }),
-        anchorAt: at(2026, 12, 1),
-        headAt: at(2026, 12, 1),
-        generated: 0,
-        from: at(2026, 12, 1),
-        to: at(2027, 1, 5),
-      }),
-    ).toHaveLength(2)
   })
 })
 
@@ -287,26 +345,35 @@ describe('ids and keys', () => {
 
 describe('describeRule', () => {
   it('reads like ClickUp', () => {
+    expect(describeRule(rule({ unit: 'week', weekdays: [5] }), { timeMin: 6 * 60 })).toBe(
+      'Repeats every Friday at 6:00 after this task is completed, reopening as "to do".',
+    )
+    expect(
+      describeRule(rule({ unit: 'month', trigger: 'done', action: 'create' }), {
+        anchorAt: at(2027, 1, 1, 7),
+        timeMin: 7 * 60,
+        next: at(2027, 2, 1, 7),
+      }),
+    ).toBe(
+      'Repeats on the 1st of every month at 7:00 after this task is done, creating a new task due Mon 1 Feb 2027.',
+    )
     expect(
       describeRule(
-        rule({
-          unit: 'week',
-          weekdays: [5],
-          timeMin: 18 * 60,
-          trigger: 'complete',
-          action: 'reopen',
-        }),
+        rule({ every: 2, unit: 'month', trigger: 'schedule', end: { kind: 'count', n: 3 } }),
       ),
-    ).toBe('Repeats every Friday at 18:00 after this task is completed, reopening as "to do".')
-    expect(
-      describeRule(
-        rule({
-          every: 2,
-          unit: 'month',
-          action: 'create',
-          end: { kind: 'count', n: 3 },
-        }),
-      ),
-    ).toBe('Repeats every 2 months on schedule, creating a new task, 3 times.')
+    ).toBe(
+      'Repeats on the same date of every 2 months on schedule, reopening as "to do", 3 more times.',
+    )
+    expect(describeRule(rule({ unit: 'days_after', every: 2 }), { timeMin: 9 * 60 })).toBe(
+      'Repeats 2 days after this task is completed at 9:00, reopening as "to do".',
+    )
+  })
+})
+
+describe('ruleTime', () => {
+  const task = (h: number, m = 0) => ({ start_at: null, due_at: at(2026, 12, 23, h, m) })
+  it('is the task time without an "at", else the "at"', () => {
+    expect(ruleTime(rule({}), task(9, 30))).toBe(9 * 60 + 30)
+    expect(ruleTime(rule({ timeMin: 18 * 60 }), task(9))).toBe(18 * 60)
   })
 })

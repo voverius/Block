@@ -2,11 +2,11 @@
  * Hash routes: every destination, location and open task has an address, so a reload keeps the
  * place, links work and the browser or Android Back button steps back through the app.
  *
- *   #/calendar  #/today  #/budget  #/reports  #/settings[/calendar|labour|sync]
+ *   #/calendar  #/today  #/timer (phones)  #/budget  #/reports  #/settings[/calendar|labour|sync]
  *   #/folders[/<kind>/<containerId>[/view/<viewId>]]
  *   any of them followed by /task/<itemId> for the task panel opened over it
  */
-export type Dest = 'calendar' | 'today' | 'folders' | 'budget' | 'reports' | 'settings'
+export type Dest = 'calendar' | 'today' | 'timer' | 'folders' | 'budget' | 'reports' | 'settings'
 export type SettingsAt = 'calendar' | 'labour' | 'sync'
 
 export interface Route {
@@ -20,12 +20,12 @@ export interface Route {
   taskId: string | null
 }
 
-const DESTS: Dest[] = ['calendar', 'today', 'folders', 'budget', 'reports', 'settings']
+const DESTS: Dest[] = ['calendar', 'today', 'timer', 'folders', 'budget', 'reports', 'settings']
 const SECTIONS: SettingsAt[] = ['calendar', 'labour', 'sync']
 const KINDS = ['space', 'folder', 'list']
 
 export const ROOT: Route = {
-  dest: 'calendar',
+  dest: 'today',
   locationId: null,
   kind: 'list',
   viewId: null,
@@ -41,7 +41,7 @@ const dec = (s: string) => {
   }
 }
 
-/** The route of a location hash; anything unknown lands on the Calendar. */
+/** The route of a location hash; anything unknown lands on Home. */
 export function parseRoute(hash: string): Route {
   const parts = hash.replace(/^#\/?/, '').split('?')[0]!.split('/').filter(Boolean).map(dec)
   const r: Route = { ...ROOT }

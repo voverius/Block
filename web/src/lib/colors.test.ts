@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { blockColors, mix, statusColor } from './colors'
+import { blockColors, blockHue, blockState, mix, statusColor } from './colors'
 
 const lum = (hex: string) => {
   const c = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255)
@@ -60,5 +60,55 @@ describe('colors', () => {
     expect(
       new Set([statusColor('todo'), statusColor('in_progress'), statusColor('complete')]).size,
     ).toBe(3)
+  })
+})
+
+describe('blockHue', () => {
+  it('maps a space colour to one hue per family (design A)', () => {
+    expect(blockHue('#e5484d')).toBe('#f0788a')
+    expect(blockHue('#f76808')).toBe('#f0935a')
+    expect(blockHue('#FCB410')).toBe('#f0b040')
+    expect(blockHue('#12a594')).toBe('#45c49a')
+    expect(blockHue('#0091ff')).toBe('#6ea2f5')
+    expect(blockHue('#7b68ee')).toBe('#9d86f5')
+    expect(blockHue('#d6409f')).toBe('#e07fc0')
+  })
+  it('gives grey to greys, missing and broken colours', () => {
+    expect(blockHue('#6b7280')).toBe('#9aa3af')
+    expect(blockHue(null)).toBe('#9aa3af')
+    expect(blockHue('nope')).toBe('#9aa3af')
+  })
+})
+
+describe('blockState', () => {
+  const base = {
+    pending: false,
+    ghost: false,
+    status: 'todo' as const,
+    running: false,
+    now: false,
+    past: false,
+  }
+  it('is future by default and recurring for an occurrence not yet created', () => {
+    expect(blockState(base)).toBe('future')
+    expect(blockState({ ...base, ghost: true })).toBe('recurring')
+  })
+  it('shows cancelled with the normal past or future fill, never as running or now', () => {
+    const all = { ...base, running: true, now: true }
+    expect(blockState({ ...all, status: 'cancelled' })).toBe('future')
+    expect(blockState({ ...all, past: true, status: 'cancelled' })).toBe('past')
+    expect(blockState({ ...all, ghost: true, status: 'cancelled' })).toBe('recurring')
+  })
+  it('ranks pending > completed > running > now > past > future', () => {
+    const all = { ...base, running: true, now: true, past: true }
+    expect(blockState({ ...all, pending: true, status: 'cancelled' })).toBe('pending')
+    expect(blockState({ ...all, status: 'complete' })).toBe('completed')
+    expect(blockState(all)).toBe('running')
+    expect(blockState({ ...all, running: false })).toBe('now')
+    expect(blockState({ ...base, past: true })).toBe('past')
+    expect(blockState({ ...base, ghost: true, past: true })).toBe('past')
+  })
+  it('shows in progress like to do: status is a glyph, not a state', () => {
+    expect(blockState({ ...base, status: 'in_progress' })).toBe('future')
   })
 })

@@ -1,19 +1,20 @@
 use std::collections::{BTreeMap, HashMap};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use axum::body::Bytes;
 use axum::extract::{DefaultBodyLimit, Query, Request, State};
-use axum::http::{HeaderValue, StatusCode, header};
+use axum::http::{HeaderValue, Method, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{any, get};
-use axum::{Json, Router};
+use axum::routing::{any, get, post};
+use axum::{Extension, Json, Router};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sqlx::SqlitePool;
 use tower_http::compression::CompressionLayer;
 use tower_http::services::{ServeDir, ServeFile};
 
+use crate::clickup_sync::{self, ClickupSync};
 use crate::push;
 use crate::sync::{self, SyncError};
 
@@ -40,14 +41,69 @@ impl From<SyncError> for ApiError {
     }
 }
 
+/// Header the web client sends with its build number (a unix timestamp from the web build).
+pub const BUILD_HEADER: &str = "x-block-build";
+
+/// The oldest web build allowed to write: `BLOCK_MIN_BUILD` when set, else the id in the
+/// `build.json` of the bundle being served (so a deploy locks out every older client), else 0
+/// (nothing is refused). Reads are never refused, so an old client can still fetch its update.
+pub fn min_build(static_dir: Option<&Path>, env: Option<&str>) -> u64 {
+    if let Some(value) = env {
+        return value.trim().parse().unwrap_or(0);
+    }
+    static_dir
+        .and_then(|dir| std::fs::read_to_string(dir.join("build.json")).ok())
+        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+        .and_then(|json| json["id"].as_u64())
+        .unwrap_or(0)
+}
+
 /// The JSON API, plus the single-page app from `static_dir` when that directory exists.
 pub fn router(pool: SqlitePool, static_dir: Option<PathBuf>) -> Router {
+    router_with_clickup(pool, static_dir, None)
+}
+
+/// `router` with the ClickUp sync endpoint configured (without it the endpoint answers 503).
+pub fn router_with_clickup(
+    pool: SqlitePool,
+    static_dir: Option<PathBuf>,
+    clickup: Option<ClickupSync>,
+) -> Router {
+    let min = min_build(
+        static_dir.as_deref(),
+        std::env::var("BLOCK_MIN_BUILD").ok().as_deref(),
+    );
+    router_full(pool, static_dir, min, clickup)
+}
+
+/// `router` with an explicit minimum web build for writes.
+pub fn router_with(pool: SqlitePool, static_dir: Option<PathBuf>, min_build: u64) -> Router {
+    router_full(pool, static_dir, min_build, None)
+}
+
+/// Everything explicit: the minimum web build for writes and the ClickUp sync configuration.
+pub fn router_full(
+    pool: SqlitePool,
+    static_dir: Option<PathBuf>,
+    min_build: u64,
+    clickup: Option<ClickupSync>,
+) -> Router {
+    let clickup =
+        clickup.unwrap_or_else(|| ClickupSync::new(None, clickup_sync::DEFAULT_BASE_URL, None));
     let api = Router::new()
-        .route("/api/health", get(health))
+        .route(
+            "/api/health",
+            get(move || async move { Json(json!({"ok": true, "min_build": min_build})) }),
+        )
         .route("/api/sync", get(pull).post(push))
+        .route(
+            "/api/clickup/sync",
+            post(clickup_sync::handler).layer(Extension(clickup)),
+        )
         .merge(push::routes())
         .route("/api/{*rest}", any(not_found))
         .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
+        .layer(middleware::from_fn_with_state(min_build, require_build))
         .with_state(pool);
     let app = match static_dir.filter(|dir| dir.is_dir()) {
         Some(dir) => {
@@ -58,6 +114,27 @@ pub fn router(pool: SqlitePool, static_dir: Option<PathBuf>) -> Router {
         None => api.fallback(not_found),
     };
     app.layer(CompressionLayer::new().gzip(true).br(true))
+}
+
+/// Refuses sync pushes from a client whose build is missing, unreadable or older than the
+/// minimum (426), before the body is read, so a stale client can never overwrite newer data.
+async fn require_build(State(min): State<u64>, request: Request, next: Next) -> Response {
+    let path = request.uri().path();
+    let write =
+        request.method() == Method::POST && (path == "/api/sync" || path == "/api/clickup/sync");
+    let build = request
+        .headers()
+        .get(BUILD_HEADER)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|text| text.trim().parse::<u64>().ok());
+    if write && min > 0 && build.is_none_or(|build| build < min) {
+        return (
+            StatusCode::UPGRADE_REQUIRED,
+            Json(json!({"error": "update required: reload Block", "min_build": min})),
+        )
+            .into_response();
+    }
+    next.run(request).await
 }
 
 /// Hashed bundles are immutable; everything else (the shell, the service worker, the manifest)
@@ -77,10 +154,6 @@ async fn cache_headers(request: Request, next: Next) -> Response {
             .insert(header::CACHE_CONTROL, HeaderValue::from_static(value));
     }
     response
-}
-
-async fn health() -> Json<Value> {
-    Json(json!({"ok": true}))
 }
 
 async fn not_found() -> ApiError {

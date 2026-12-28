@@ -4,13 +4,46 @@ import { containerPath, descendantIds, planMove, type DropPlace } from '../lib/t
 import { dateToToday } from '../lib/home'
 import { dayName, monthName } from '../lib/dates'
 import { wouldCycle } from '../lib/subtasks'
-import { closingStatusName, mapStatus, rowsForPath, statusLabel } from '../lib/status'
+import {
+  closingStatusName,
+  isClosed,
+  mapStatus,
+  rowsForPath,
+  statusLabel,
+  statusStamps,
+} from '../lib/status'
 import { dropStatus } from '../lib/listDnd'
+import { itemsInSet, planItems, type Draft } from '../lib/statusEdit'
 import type { Applied, Pending } from '../lib/slash'
-import type { Container, Item, Status, View } from '../lib/types'
+import type { Container, Item, Status, StatusDef, View } from '../lib/types'
 import { uuidv7 } from '../lib/uuid'
+import { zoneDayKey } from '../lib/zone'
 
 type Undo = ReturnType<typeof createUndo>
+
+/**
+ * A finished task moved to another finished named status (Done to Closed): both map to the same
+ * status, but entering the new one may be what the recurrence's "When" waits for.
+ */
+function refinishes(old: Item, to: { status: Status; source_status: string | null }): boolean {
+  const key = (s: string | null) => (s ?? '').trim().toLowerCase()
+  return (
+    isClosed(to.status) &&
+    old.status === to.status &&
+    key(old.source_status) !== key(to.source_status)
+  )
+}
+
+/** A task's dates as an undo puts them back, with an imported task's "has a time" flags. */
+function datesOf(i: Item): Pick<Item, 'start_at' | 'due_at' | 'start_has_time' | 'due_has_time'> {
+  const { start_at, due_at, start_has_time, due_has_time } = i
+  return {
+    start_at,
+    due_at,
+    ...(start_has_time !== undefined ? { start_has_time } : {}),
+    ...(due_has_time !== undefined ? { due_has_time } : {}),
+  }
+}
 
 /** Ids of every subtask below `id`, at any depth. */
 function subtree(all: Item[], id: string): Set<string> {
@@ -36,26 +69,46 @@ export function makeActions(store: Store, undo: Undo = undoStack) {
   const { db } = store
   const live = async () => (await db.containers.toArray()).filter((c) => c.deleted_at === null)
 
-  async function createTask(containerId: string, name: string, dates?: Dates) {
-    const item = await store.createItem({ container_id: containerId, name, ...dates })
+  async function createTask(containerId: string, name: string, dates?: Dates, id?: string) {
+    const item = await store.createItem({ id, container_id: containerId, name, ...dates })
     undo.push('Created task', async () => {
       await store.remove('items', item.id)
     })
     return item
   }
 
+  /**
+   * The live rules of these tasks as they are now: a date change may clear a rule's "at", and
+   * its undo puts the rule back exactly (after the dates).
+   */
+  async function rulesOf(ids: string[]): Promise<() => Promise<void>> {
+    const rows = (await db.recurrences.toArray()).filter(
+      (r) => r.deleted_at === null && ids.includes(r.item_id),
+    )
+    return async () => {
+      if (rows.length)
+        await store.put(
+          'recurrences',
+          rows.map((r) => ({ ...r, updated_at: store.now() })),
+        )
+    }
+  }
+
   async function setDates(id: string, to: Dates, label = 'Rescheduled') {
     const old = await db.items.get(id)
     if (!old) return
+    const rules = await rulesOf([id])
     await store.update('items', id, to)
     undo.push(label, async () => {
-      await store.update('items', id, { start_at: old.start_at, due_at: old.due_at })
+      await store.update('items', id, datesOf(old))
+      await rules()
     })
   }
 
   /** Moves overdue tasks so they end today (one undo entry); returns how many moved. */
   async function moveToToday(ids: string[], now = store.now()): Promise<number> {
     const moved: Item[] = []
+    const rules = await rulesOf(ids)
     for (const id of ids) {
       const old = await db.items.get(id)
       const to = old && old.deleted_at === null ? dateToToday(old, now) : null
@@ -67,9 +120,10 @@ export function makeActions(store: Store, undo: Undo = undoStack) {
     undo.push(
       moved.length === 1 ? 'Moved task to today' : `Moved ${moved.length} tasks to today`,
       async () => {
-        for (const o of moved)
-          await store.update('items', o.id, { start_at: o.start_at, due_at: o.due_at })
+        for (const o of moved) await store.update('items', o.id, datesOf(o))
+        await rules()
       },
+      moved.length > 1,
     )
     return moved.length
   }
@@ -89,17 +143,25 @@ export function makeActions(store: Store, undo: Undo = undoStack) {
 
   async function archiveItem(id: string) {
     await store.update('items', id, { archived: 1 })
-    undo.push('Archived task', async () => {
-      await store.update('items', id, { archived: 0 })
-    })
+    undo.push(
+      'Archived task',
+      async () => {
+        await store.update('items', id, { archived: 0 })
+      },
+      true,
+    )
   }
 
   async function deleteItem(id: string) {
     const name = (await db.items.get(id))?.name
     await store.remove('items', id)
-    undo.push(name ? `Deleted “${name}”` : 'Deleted task', async () => {
-      await store.update('items', id, { deleted_at: null })
-    })
+    undo.push(
+      name ? `Deleted “${name}”` : 'Deleted task',
+      async () => {
+        await store.update('items', id, { deleted_at: null })
+      },
+      true,
+    )
   }
 
   /**
@@ -135,8 +197,30 @@ export function makeActions(store: Store, undo: Undo = undoStack) {
       (r) => r.deleted_at === null,
     )
     const since = store.now()
+    const day = zoneDayKey(since)
+    const checkins = await Promise.all(
+      series.map(async (r) => [r.id, await db.routine_checkins.get([r.id, day])] as const),
+    )
     return async () => {
       if (!old) return
+      // A routine's task-sourced check-in for this task goes back as it was (or away).
+      for (const [rid, before] of checkins) {
+        const cur = await db.routine_checkins.get([rid, day])
+        if (!cur || cur.deleted_at !== null || cur.source !== 'task' || cur.item_id !== id) continue
+        const t = store.now()
+        await store.put('routine_checkins', [
+          before ? { ...before, updated_at: t } : { ...cur, deleted_at: t, updated_at: t },
+        ])
+      }
+      // The task first, so its dates going back cannot clear the rule restored after it.
+      const { status, source_status, closed_at, done_at } = old
+      await store.update('items', id, {
+        status,
+        source_status,
+        closed_at,
+        done_at,
+        ...datesOf(old),
+      })
       for (const s of series) {
         const cur = await db.recurrences.get(s.id)
         const made = cur && cur.item_id !== id ? await db.items.get(cur.item_id) : undefined
@@ -151,15 +235,6 @@ export function makeActions(store: Store, undo: Undo = undoStack) {
         }
         await store.put('recurrences', [{ ...s, updated_at: store.now() }])
       }
-      const { status, source_status, closed_at, done_at, start_at, due_at } = old
-      await store.update('items', id, {
-        status,
-        source_status,
-        closed_at,
-        done_at,
-        start_at,
-        due_at,
-      })
     }
   }
 
@@ -190,8 +265,17 @@ export function makeActions(store: Store, undo: Undo = undoStack) {
    * with the same toast and undo step as the list's status picker.
    */
   async function setStatus(id: string, status: Status) {
+    const to = await statusTarget(id, status)
+    if (to) await setNamedStatus([id], to)
+  }
+
+  /** The named status a built-in one means in the task's own list (its ClickUp name). */
+  async function statusTarget(
+    id: string,
+    status: Status,
+  ): Promise<{ status: Status; source_status: string | null } | null> {
     const it = await db.items.get(id)
-    if (!it) return
+    if (!it) return null
     const rows = rowsForPath(
       (await db.statuses.toArray()).filter((r) => r.deleted_at === null),
       containerPath(await db.containers.toArray(), it.container_id),
@@ -200,7 +284,100 @@ export function makeActions(store: Store, undo: Undo = undoStack) {
       status === 'complete'
         ? closingStatusName(rows)
         : (rows.find((r) => mapStatus(r.name, r.type) === status)?.name ?? statusLabel(status))
-    await setNamedStatus([id], dropStatus(name, rows))
+    return dropStatus(name, rows)
+  }
+
+  /**
+   * Saves a list's status set from the Statuses editor, in one undo step. `drafts` is the final
+   * set in order (ids of the set the editor opened, new ones any id); `replacements` maps a
+   * removed status id to the draft id its tasks move to. Editing an inherited set writes an
+   * explicit one for this list only; a removed or renamed name revives its row (names are
+   * unique per list). Tasks outside this list's own set are never rewritten.
+   */
+  async function saveStatusSet(
+    containerId: string,
+    drafts: Draft[],
+    replacements: Record<string, string>,
+  ) {
+    const containers = await db.containers.toArray()
+    const all = await db.statuses.toArray()
+    const t = store.now()
+    const shown = rowsForPath(
+      all.filter((r) => r.deleted_at === null),
+      containerPath(containers, containerId),
+    ) as unknown as (StatusDef & { id: string })[]
+    const own = all.filter((r) => r.container_id === containerId)
+    const norm = (s: string) => s.trim().toLowerCase()
+    const used = new Set<string>()
+    const rows: StatusDef[] = drafts.map((d, position) => {
+      const same =
+        own.find((r) => r.name === d.name.trim() && !used.has(r.id)) ??
+        own.find((r) => norm(r.name) === norm(d.name) && !used.has(r.id))
+      if (same) used.add(same.id)
+      return {
+        ...(same ?? { id: uuidv7(), container_id: containerId, created_at: t }),
+        container_id: containerId,
+        name: d.name.trim(),
+        color: d.color,
+        type: d.type,
+        position,
+        updated_at: t,
+        deleted_at: null,
+        local_edit: 1,
+      } as StatusDef
+    })
+    const dropped = own
+      .filter((r) => !used.has(r.id) && r.deleted_at === null)
+      .map((r) => ({ ...r, updated_at: t, deleted_at: t, local_edit: 1 }))
+    // Tasks that sit in this list's set: its own and those of lists inheriting from it.
+    const items = itemsInSet(containers, all, containerId, await db.items.toArray())
+    const moves = planItems(shown, drafts, replacements, items)
+    const restores: (() => Promise<void>)[] = []
+    // A move into a closed status runs the recurrence hook one task at a time; every other
+    // move is written in one batch, so a set with hundreds of tasks saves at once.
+    const byId = new Map(items.map((i) => [i.id, i]))
+    const slow = moves.filter((m) => byId.get(m.id)!.status !== m.status && isClosed(m.status))
+    const slowIds = new Set(slow.map((m) => m.id))
+    for (const m of slow) restores.push(await statusSnapshot(m.id))
+    const batch = moves.filter((m) => !slowIds.has(m.id))
+    const olds = batch.map((m) => byId.get(m.id)!)
+    await store.put('statuses', [...rows, ...dropped])
+    const u0 = store.now()
+    await store.put(
+      'items',
+      batch.map((m, n) => {
+        const old = olds[n]!
+        const stamps = old.status === m.status ? {} : statusStamps(m.status, u0)
+        return {
+          ...old,
+          source_status: m.source_status,
+          status: m.status,
+          ...stamps,
+          updated_at: u0,
+        }
+      }),
+    )
+    restores.push(async () => {
+      const u = store.now()
+      await store.put(
+        'items',
+        olds.map((o) => ({ ...o, updated_at: u })),
+      )
+    })
+    for (const m of slow) {
+      await store.update('items', m.id, { source_status: m.source_status })
+      await store.setStatus(m.id, m.status)
+    }
+    const before = own
+    undo.push('Statuses changed', async () => {
+      for (const r of restores) await r()
+      const made = rows.filter((r) => !before.some((b) => b.id === r.id))
+      const u = store.now()
+      await store.put('statuses', [
+        ...before.map((b) => ({ ...b, updated_at: u })),
+        ...made.map((r) => ({ ...r, updated_at: u, deleted_at: u })),
+      ])
+    })
   }
 
   /**
@@ -223,6 +400,8 @@ export function makeActions(store: Store, undo: Undo = undoStack) {
     if (to) {
       await store.update('items', id, { source_status: to.source_status })
       if (old.status !== to.status) await store.setStatus(id, to.status)
+      else if (refinishes(old, to) && (await seriesOf(id)))
+        await store.setStatus(id, to.status, old)
     }
     const parent = patch.parent_item_id ? await db.items.get(patch.parent_item_id) : undefined
     const label =
@@ -256,10 +435,13 @@ export function makeActions(store: Store, undo: Undo = undoStack) {
     for (const id of ids) {
       const old = await db.items.get(id)
       if (!old || old.deleted_at !== null) continue
-      series = old.status === 'complete' ? undefined : (await seriesOf(id))?.id
+      // Only a repeating task needs the move: others keep their completion dates.
+      const again = refinishes(old, to) && !!(await seriesOf(id))
+      series = old.status === 'complete' && !again ? undefined : (await seriesOf(id))?.id
       restores.push(await statusSnapshot(id))
       await store.update('items', id, { source_status: to.source_status })
       if (old.status !== to.status) await store.setStatus(id, to.status)
+      else if (again) await store.setStatus(id, to.status, old)
     }
     if (!restores.length) return
     const repeat =
@@ -273,6 +455,7 @@ export function makeActions(store: Store, undo: Undo = undoStack) {
       async () => {
         for (const r of restores) await r()
       },
+      repeat !== null || restores.length > 1,
     )
   }
 
@@ -288,6 +471,7 @@ export function makeActions(store: Store, undo: Undo = undoStack) {
     const olds: Item[] = []
     const all = change.kind === 'move' ? await db.items.toArray() : []
     const carried: Item[] = []
+    const rules = change.kind === 'dates' ? await rulesOf(ids) : async () => {}
     for (const id of ids) {
       const old = await db.items.get(id)
       if (!old || old.deleted_at !== null) continue
@@ -319,20 +503,24 @@ export function makeActions(store: Store, undo: Undo = undoStack) {
           : change.kind === 'dates'
             ? `Changed dates of ${what}`
             : `Moved ${what}`
-    undo.push(label, async () => {
-      for (const o of olds) {
-        const { archived, deleted_at, start_at, due_at, container_id, parent_item_id } = o
-        await store.update('items', o.id, {
-          archived,
-          deleted_at,
-          start_at,
-          due_at,
-          container_id,
-          parent_item_id,
-        })
-      }
-      for (const k of carried) await store.update('items', k.id, { container_id: k.container_id })
-    })
+    undo.push(
+      label,
+      async () => {
+        for (const o of olds) {
+          const { archived, deleted_at, container_id, parent_item_id } = o
+          await store.update('items', o.id, {
+            archived,
+            deleted_at,
+            ...datesOf(o),
+            container_id,
+            parent_item_id,
+          })
+        }
+        for (const k of carried) await store.update('items', k.id, { container_id: k.container_id })
+        await rules()
+      },
+      n > 1 || change.kind === 'archive' || change.kind === 'delete',
+    )
     return n
   }
 
@@ -412,9 +600,13 @@ export function makeActions(store: Store, undo: Undo = undoStack) {
     const old = await db.views.get(id)
     if (!old) return
     await store.remove('views', id)
-    undo.push(`Deleted view “${old.name}”`, async () => {
-      await store.update('views', id, { deleted_at: null })
-    })
+    undo.push(
+      `Deleted view “${old.name}”`,
+      async () => {
+        await store.update('views', id, { deleted_at: null })
+      },
+      true,
+    )
   }
 
   /** Makes a view the one its location opens first. */
@@ -529,9 +721,13 @@ export function makeActions(store: Store, undo: Undo = undoStack) {
 
   async function setArchived(id: string, archived: boolean) {
     await store.update('containers', id, { archived: archived ? 1 : 0 })
-    undo.push(archived ? 'Archived' : 'Unarchived', async () => {
-      await store.update('containers', id, { archived: archived ? 0 : 1 })
-    })
+    undo.push(
+      archived ? 'Archived' : 'Unarchived',
+      async () => {
+        await store.update('containers', id, { archived: archived ? 0 : 1 })
+      },
+      true,
+    )
   }
 
   async function moveContainer(id: string, targetId: string, place: DropPlace): Promise<boolean> {
@@ -572,13 +768,17 @@ export function makeActions(store: Store, undo: Undo = undoStack) {
       items: items.map((i) => ({ ...i, ...gone })),
     })
     const name = all.find((c) => c.id === id)?.name
-    undo.push(name ? `Deleted “${name}”` : 'Deleted', async () => {
-      const back = store.now()
-      await store.putAll({
-        containers: containers.map((c) => ({ ...c, updated_at: back })),
-        items: items.map((i) => ({ ...i, updated_at: back })),
-      })
-    })
+    undo.push(
+      name ? `Deleted “${name}”` : 'Deleted',
+      async () => {
+        const back = store.now()
+        await store.putAll({
+          containers: containers.map((c) => ({ ...c, updated_at: back })),
+          items: items.map((i) => ({ ...i, updated_at: back })),
+        })
+      },
+      true,
+    )
   }
 
   async function duplicateContainer(id: string): Promise<Container | undefined> {
@@ -628,6 +828,7 @@ export function makeActions(store: Store, undo: Undo = undoStack) {
     pending: Pending = {},
     base?: Dates,
     undoable = true,
+    id?: string,
   ) {
     const dates = {
       start_at: pending.start_at !== undefined ? pending.start_at : (base?.start_at ?? null),
@@ -635,8 +836,8 @@ export function makeActions(store: Store, undo: Undo = undoStack) {
     }
     const where = pending.containerId ?? containerId
     const item = undoable
-      ? await createTask(where, name, dates)
-      : await store.createItem({ container_id: where, name, ...dates })
+      ? await createTask(where, name, dates, id)
+      : await store.createItem({ id, container_id: where, name, ...dates })
     if (pending.status && pending.status !== 'todo') await store.setStatus(item.id, pending.status)
     return (await db.items.get(item.id)) ?? item
   }
@@ -682,8 +883,11 @@ export function makeActions(store: Store, undo: Undo = undoStack) {
     deleteItem,
     moveItem,
     setStatus,
+    statusTarget,
+    statusSnapshot,
     dropTask,
     setNamedStatus,
+    saveStatusSet,
     bulk,
     addTime,
     setField,

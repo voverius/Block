@@ -3,28 +3,11 @@ import { store } from '../data/store'
 import { makeActions } from '../data/actions'
 import type { Item } from '../lib/types'
 import { openReminders } from './ReminderDialog'
-import { copyText } from '../lib/copy'
 import { ContextMenu, TextPopover, type MenuItem } from './ContextMenu'
 import { ListPick } from './SlashPickers'
-import {
-  Archive,
-  Bell,
-  CalendarX,
-  Copy,
-  ExternalLink,
-  FolderInput,
-  Hash,
-  Link,
-  Pencil,
-  Trash2,
-} from 'lucide-react'
+import { Archive, Bell, CalendarX, Copy, FolderInput, Pencil, Trash2 } from 'lucide-react'
 
 const actions = makeActions(store)
-
-/** Shows a short line in the app's notice area (App listens). */
-export const NOTICE_EVENT = 'block:notice'
-
-export const itemLink = (id: string) => `${window.location.origin}/?task=${id}`
 
 type Mode = {
   kind: 'menu' | 'rename' | 'move'
@@ -33,17 +16,6 @@ type Mode = {
   item: Item
   /** Entries a view adds at the top (the list's Add subtask and Change parent). */
   extra?: MenuItem[]
-}
-
-/** Copies and says so in the app's notice line. */
-const copy = (text: string, what: string) => {
-  void copyText(text).then((ok) =>
-    window.dispatchEvent(
-      new CustomEvent(NOTICE_EVENT, {
-        detail: ok ? `${what} copied` : `Couldn't copy the ${what}`,
-      }),
-    ),
-  )
 }
 
 /** Right-click and "..." menu for a task, shared by the calendar, panel and list. */
@@ -88,19 +60,6 @@ export function useItemMenu(): {
               onClick: () => void actions.unschedule(item.id),
             },
           ]),
-      // Link actions are ordinary one-line entries (no tile strip above the menu).
-      {
-        label: 'Copy link',
-        icon: <Link size={14} />,
-        sep: true,
-        onClick: () => copy(itemLink(item.id), 'Link'),
-      },
-      { label: 'Copy ID', icon: <Hash size={14} />, onClick: () => copy(item.id, 'ID') },
-      {
-        label: 'Open in new tab',
-        icon: <ExternalLink size={14} />,
-        onClick: () => window.open(itemLink(item.id), '_blank', 'noopener'),
-      },
       {
         label: 'Archive',
         icon: <Archive size={14} />,

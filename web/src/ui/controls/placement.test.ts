@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest'
-import { placeBeside, placePopover, placeSubmenu, pointRect, type Rect } from './placement'
+import {
+  placeAtPoint,
+  placeBeside,
+  placePopover,
+  placeSubmenu,
+  placeUnder,
+  pointRect,
+  type Rect,
+} from './placement'
 
 const rect = (left: number, top: number, width: number, height: number): Rect => ({
   left,
@@ -92,5 +100,54 @@ describe('placeBeside', () => {
   it('falls back to below when the right has no room', () => {
     const p = placeBeside(rect(1200, 256, 127, 28), { width: 495, height: 42 }, vp)
     expect(p).toMatchObject({ top: 288, side: 'below' })
+  })
+})
+
+describe('placeAtPoint', () => {
+  const box = { width: 200, height: 300 }
+  it('puts the top-left corner at the pointer, with no gap', () => {
+    expect(placeAtPoint(500, 200, box, vp)).toMatchObject({ left: 500, top: 200 })
+  })
+
+  it('opens left of the pointer when the right side has no room, 8px inside', () => {
+    expect(placeAtPoint(1300, 200, box, vp).left).toBe(1100)
+  })
+
+  it('opens above the pointer when the bottom has no room', () => {
+    const p = placeAtPoint(500, 800, box, vp)
+    expect(p.top).toBe(500)
+    expect(p.top + Math.min(box.height, p.maxHeight)).toBeLessThanOrEqual(800)
+  })
+
+  it('does not flip a menu that fits below, however close to the 240px line', () => {
+    expect(placeAtPoint(500, 560, box, vp).top).toBe(560)
+  })
+
+  it('shifts just enough to keep 8px when neither side fits', () => {
+    const tall = { width: 200, height: 880 }
+    const p = placeAtPoint(500, 450, tall, vp)
+    expect(p.top).toBe(12)
+    expect(p.top + p.maxHeight).toBe(892)
+    const taller = placeAtPoint(500, 450, { width: 200, height: 2000 }, vp)
+    expect([taller.top, taller.maxHeight]).toEqual([8, 884])
+  })
+})
+
+describe('placeUnder', () => {
+  it('opens 4px under the control with its left edge', () => {
+    const p = placeUnder(rect(300, 500, 336, 36), { width: 320, height: 280 }, vp)
+    expect(p).toMatchObject({ left: 300, top: 540, side: 'below' })
+  })
+
+  it('moves up only as far as needed and still touches the control', () => {
+    const c = rect(300, 800, 336, 36)
+    const p = placeUnder(c, { width: 320, height: 400 }, vp)
+    expect(p.top).toBe(900 - 8 - 400)
+    expect(p.top).toBeLessThanOrEqual(c.bottom)
+  })
+
+  it('caps a box taller than the window', () => {
+    const p = placeUnder(rect(300, 800, 336, 36), { width: 320, height: 2000 }, vp)
+    expect([p.top, p.maxHeight]).toEqual([8, 884])
   })
 })

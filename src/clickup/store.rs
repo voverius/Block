@@ -9,6 +9,14 @@ pub fn new_id() -> String {
     Uuid::now_v7().to_string()
 }
 
+/// Outcome of the incremental sync's newest-wins check for one ClickUp object.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Gate {
+    Insert,
+    Update,
+    Skip,
+}
+
 pub struct ViewRow<'a> {
     pub clickup_id: &'a str,
     pub location_kind: &'a str,
@@ -23,6 +31,9 @@ pub struct ViewRow<'a> {
 pub struct Store {
     pub pool: SqlitePool,
     pub now_ms: i64,
+    /// Incremental sync: containers, statuses and tags are only inserted when missing; an
+    /// existing row is never modified, un-archived or un-deleted.
+    pub insert_only: bool,
 }
 
 pub struct ContainerRow<'a> {
@@ -129,12 +140,10 @@ impl Store {
     }
 
     pub async fn container(&self, row: &ContainerRow<'_>) -> sqlx::Result<String> {
-        sqlx::query(
-            "INSERT INTO containers \
-             (id, name, color, position, archived, source_kind, description, hidden, clickup_id, \
-              created_at, updated_at) \
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) \
-             ON CONFLICT (clickup_id) DO UPDATE SET \
+        let conflict = if self.insert_only {
+            "DO NOTHING"
+        } else {
+            "DO UPDATE SET \
              name = excluded.name, color = excluded.color, position = excluded.position, \
              archived = excluded.archived, source_kind = excluded.source_kind, \
              description = excluded.description, hidden = excluded.hidden, \
@@ -143,8 +152,14 @@ impl Store {
              OR position IS NOT excluded.position OR archived IS NOT excluded.archived \
              OR source_kind IS NOT excluded.source_kind \
              OR description IS NOT excluded.description OR hidden IS NOT excluded.hidden \
-             OR deleted_at IS NOT NULL",
-        )
+             OR deleted_at IS NOT NULL"
+        };
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            "INSERT INTO containers \
+             (id, name, color, position, archived, source_kind, description, hidden, clickup_id, \
+              created_at, updated_at) \
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (clickup_id) {conflict}"
+        )))
         .bind(new_id())
         .bind(row.name)
         .bind(row.color)
@@ -276,17 +291,21 @@ impl Store {
         fg: Option<&str>,
         bg: Option<&str>,
     ) -> sqlx::Result<String> {
-        sqlx::query(
-            "INSERT INTO tags (id, name, color_fg, color_bg, created_at, updated_at) \
-             VALUES (?, ?, ?, ?, ?, ?) \
-             ON CONFLICT (name) DO UPDATE SET \
+        let conflict = if self.insert_only {
+            "DO NOTHING"
+        } else {
+            "DO UPDATE SET \
              color_fg = COALESCE(excluded.color_fg, color_fg), \
              color_bg = COALESCE(excluded.color_bg, color_bg), \
              updated_at = excluded.updated_at, deleted_at = NULL \
              WHERE color_fg IS NOT COALESCE(excluded.color_fg, color_fg) \
              OR color_bg IS NOT COALESCE(excluded.color_bg, color_bg) \
-             OR deleted_at IS NOT NULL",
-        )
+             OR deleted_at IS NOT NULL"
+        };
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            "INSERT INTO tags (id, name, color_fg, color_bg, created_at, updated_at) \
+             VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (name) {conflict}"
+        )))
         .bind(new_id())
         .bind(name)
         .bind(fg)
@@ -439,13 +458,13 @@ impl Store {
 
     /// Upserts a status definition of a container, keyed by (container, name).
     pub async fn status(&self, row: &StatusRow<'_>) -> sqlx::Result<()> {
-        let conflict = if row.declared {
+        let conflict = if row.declared && !self.insert_only {
             "DO UPDATE SET color = excluded.color, type = excluded.type, \
              position = excluded.position, clickup_id = excluded.clickup_id, \
              updated_at = excluded.updated_at, deleted_at = NULL \
-             WHERE color IS NOT excluded.color OR type IS NOT excluded.type \
+             WHERE local_edit = 0 AND (color IS NOT excluded.color OR type IS NOT excluded.type \
              OR position IS NOT excluded.position OR clickup_id IS NOT excluded.clickup_id \
-             OR deleted_at IS NOT NULL"
+             OR deleted_at IS NOT NULL)"
         } else {
             "DO NOTHING"
         };
@@ -757,6 +776,176 @@ impl Store {
         .execute(&self.pool)
         .await?;
         self.id_of("comments", row.clickup_id).await
+    }
+
+    /// Whether an item with this ClickUp id exists, deleted or not.
+    pub async fn item_exists(&self, clickup_id: &str) -> sqlx::Result<bool> {
+        let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM items WHERE clickup_id = ?")
+            .bind(clickup_id)
+            .fetch_one(&self.pool)
+            .await?;
+        Ok(count > 0)
+    }
+
+    /// Incremental sync: what to do with a ClickUp task given what Block holds. Newest wins:
+    /// only a `date_updated` later than both the last import and the last Block edit counts.
+    pub async fn task_gate(
+        &self,
+        clickup_id: &str,
+        date_updated: Option<i64>,
+    ) -> sqlx::Result<Gate> {
+        let row: Option<(Option<i64>, i64, Option<i64>)> = sqlx::query_as(
+            "SELECT deleted_at, updated_at, source_updated_at FROM items WHERE clickup_id = ?",
+        )
+        .bind(clickup_id)
+        .fetch_optional(&self.pool)
+        .await?;
+        Ok(match (row, date_updated) {
+            (None, _) => Gate::Insert,
+            (Some((Some(_), _, _)), _) | (Some(_), None) => Gate::Skip,
+            (Some((None, updated, source)), Some(date)) => {
+                if date > updated && date > source.unwrap_or(0) {
+                    Gate::Update
+                } else {
+                    Gate::Skip
+                }
+            }
+        })
+    }
+
+    /// Incremental sync: the same for a time entry, comparing ClickUp's `at` with `updated_at`.
+    /// A running entry is skipped when another live entry is already running in Block.
+    pub async fn entry_gate(
+        &self,
+        clickup_id: &str,
+        changed_at: Option<i64>,
+        running: bool,
+    ) -> sqlx::Result<Gate> {
+        let row: Option<(Option<i64>, i64)> =
+            sqlx::query_as("SELECT deleted_at, updated_at FROM time_entries WHERE clickup_id = ?")
+                .bind(clickup_id)
+                .fetch_optional(&self.pool)
+                .await?;
+        let gate = match (row, changed_at) {
+            (None, _) => Gate::Insert,
+            (Some((Some(_), _)), _) | (Some(_), None) => Gate::Skip,
+            (Some((None, updated)), Some(at)) if at > updated => Gate::Update,
+            _ => Gate::Skip,
+        };
+        if gate != Gate::Skip && running {
+            let others: i64 = sqlx::query_scalar(
+                "SELECT COUNT(*) FROM time_entries WHERE end_at IS NULL AND deleted_at IS NULL \
+                 AND (clickup_id IS NULL OR clickup_id != ?)",
+            )
+            .bind(clickup_id)
+            .fetch_one(&self.pool)
+            .await?;
+            if others > 0 {
+                return Ok(Gate::Skip);
+            }
+        }
+        Ok(gate)
+    }
+
+    /// Incremental sync: ClickUp and Block each make the next task of a repeating one, so the
+    /// same occurrence can arrive twice. Block's copy (its id is derived from the series, a
+    /// version 5 UUID) takes over the ClickUp id, and ClickUp's content if that is newer; the
+    /// other row goes. A series whose task ClickUp finished moves on to its next open task.
+    pub async fn unite_repeats(&self) -> sqlx::Result<()> {
+        let mut tx = self.pool.begin().await?;
+        let pairs: Vec<(String, String, String)> = sqlx::query_as(
+            "SELECT s.id, c.id, c.clickup_id FROM items s JOIN items c \
+             ON c.container_id = s.container_id AND c.name = s.name \
+             AND c.parent_item_id IS s.parent_item_id \
+             WHERE s.clickup_id IS NULL AND substr(s.id, 15, 1) = '5' AND s.deleted_at IS NULL \
+             AND c.clickup_id IS NOT NULL AND c.deleted_at IS NULL \
+             AND abs(coalesce(s.start_at, s.due_at) - coalesce(c.start_at, c.due_at)) < 43200000 \
+             ORDER BY abs(coalesce(s.start_at, s.due_at) - coalesce(c.start_at, c.due_at))",
+        )
+        .fetch_all(&mut *tx)
+        .await?;
+        let mut used = std::collections::HashSet::new();
+        for (kept, extra, clickup_id) in pairs {
+            if used.contains(&kept) || used.contains(&extra) {
+                continue;
+            }
+            sqlx::query(
+                "UPDATE items SET (status, source_status, start_at, due_at, start_has_time, \
+                 due_has_time, closed_at, done_at, updated_at) = \
+                 (SELECT status, source_status, start_at, due_at, start_has_time, due_has_time, \
+                  closed_at, done_at, ?3 FROM items WHERE id = ?2) \
+                 WHERE id = ?1 \
+                 AND updated_at < (SELECT source_updated_at FROM items WHERE id = ?2)",
+            )
+            .bind(&kept)
+            .bind(&extra)
+            .bind(self.now_ms)
+            .execute(&mut *tx)
+            .await?;
+            for table in ["time_entries", "comments", "attachments", "checklists"] {
+                sqlx::query(sqlx::AssertSqlSafe(format!(
+                    "UPDATE {table} SET item_id = ?1, updated_at = ?3 WHERE item_id = ?2"
+                )))
+                .bind(&kept)
+                .bind(&extra)
+                .bind(self.now_ms)
+                .execute(&mut *tx)
+                .await?;
+            }
+            sqlx::query(
+                "UPDATE items SET clickup_id = NULL, deleted_at = ?2, updated_at = ?2 WHERE id = ?1",
+            )
+            .bind(&extra)
+            .bind(self.now_ms)
+            .execute(&mut *tx)
+            .await?;
+            sqlx::query("UPDATE items SET clickup_id = ?2 WHERE id = ?1")
+                .bind(&kept)
+                .bind(&clickup_id)
+                .execute(&mut *tx)
+                .await?;
+            used.insert(kept);
+            used.insert(extra);
+        }
+        sqlx::query(
+            "UPDATE recurrences SET updated_at = ?1, item_id = \
+             (SELECT n.id FROM items n JOIN items h ON h.id = recurrences.item_id \
+              WHERE n.container_id = h.container_id AND n.name = h.name \
+              AND n.parent_item_id IS h.parent_item_id AND n.deleted_at IS NULL \
+              AND n.clickup_id IS NOT NULL AND n.status NOT IN ('complete', 'cancelled') \
+              AND coalesce(n.start_at, n.due_at) > coalesce(h.start_at, h.due_at) \
+              ORDER BY coalesce(n.start_at, n.due_at) LIMIT 1) \
+             WHERE deleted_at IS NULL AND EXISTS \
+             (SELECT 1 FROM items n JOIN items h ON h.id = recurrences.item_id \
+              WHERE h.status IN ('complete', 'cancelled') AND n.container_id = h.container_id \
+              AND n.name = h.name AND n.parent_item_id IS h.parent_item_id \
+              AND n.deleted_at IS NULL AND n.clickup_id IS NOT NULL \
+              AND n.status NOT IN ('complete', 'cancelled') \
+              AND coalesce(n.start_at, n.due_at) > coalesce(h.start_at, h.due_at))",
+        )
+        .bind(self.now_ms)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await
+    }
+
+    /// Adds a field location if missing; an existing or removed one is left as it is.
+    pub async fn add_field_location(
+        &self,
+        field_clickup_id: &str,
+        container_clickup_id: &str,
+    ) -> sqlx::Result<()> {
+        sqlx::query(
+            "INSERT INTO field_locations (field_def_id, container_id, created_at, updated_at) \
+             SELECT f.id, c.id, ?3, ?3 FROM field_defs f, containers c \
+             WHERE f.clickup_id = ?1 AND c.clickup_id = ?2 ON CONFLICT DO NOTHING",
+        )
+        .bind(field_clickup_id)
+        .bind(container_clickup_id)
+        .bind(self.now_ms)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
     }
 
     pub async fn time_entry(&self, row: &EntryRow<'_>) -> sqlx::Result<String> {

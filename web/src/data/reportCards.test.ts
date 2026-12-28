@@ -2,8 +2,16 @@ import 'fake-indexeddb/auto'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { BlockDB } from './db'
 import { makeStore, type Store } from './store'
-import { liveCards, makeReportCards, seedDefaultCards } from './reportCards'
-import { cardKind, pairCardId, pairsOf, parseConfig, periodKey, yearSpec } from '../lib/reportCards'
+import { allCards, liveCards, makeReportCards, seedDefaultCards } from './reportCards'
+import {
+  cardKind,
+  pairCardId,
+  pairsOf,
+  parseConfig,
+  periodKey,
+  sectionsOf,
+  yearSpec,
+} from '../lib/reportCards'
 
 let store: Store
 let cards: ReturnType<typeof makeReportCards>
@@ -70,5 +78,25 @@ describe('report card persistence', () => {
     const pair = pairsOf(await liveCards(store.db))[0]!
     expect(pair.title).toBe('2017')
     expect(pair.cards).toHaveLength(2)
+  })
+  it('removes a year that has no stored cards by remembering the removal', async () => {
+    const now = Date.parse('2028-06-01T00:00:00Z')
+    const titles = async () =>
+      sectionsOf(await allCards(store.db), now, 'Europe/Madrid').map((s) => s.title)
+    expect(await titles()).toEqual(['2028', '2027', '2026'])
+    await cards.removeSection([], yearSpec(2027))
+    expect(await titles()).toEqual(['2028', '2026'])
+    await cards.addPeriod(yearSpec(2027))
+    expect(await titles()).toEqual(['2028', '2027', '2026'])
+  })
+  it('removes a stored year the same way', async () => {
+    await seedDefaultCards(store)
+    const now = Date.parse('2027-02-01T00:00:00Z')
+    const s = sectionsOf(await allCards(store.db), now, 'Europe/Madrid')
+    const y26 = s.find((x) => x.title === '2026')!
+    await cards.removeSection(y26.keys, y26.spec)
+    const after = sectionsOf(await allCards(store.db), now, 'Europe/Madrid').map((x) => x.title)
+    expect(after).not.toContain('2026')
+    expect(after).toContain('2027')
   })
 })

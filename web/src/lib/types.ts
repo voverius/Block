@@ -42,6 +42,11 @@ export interface Item extends Stamped {
   done_at: number | null
   /** 1 urgent, 2 high, 3 normal, 4 low (migration 0006); absent on older servers. */
   priority?: number | null
+  /** ClickUp's "has a time" of each date (imported rows); 0 is a date without a time. */
+  start_has_time?: Flag | null
+  due_has_time?: Flag | null
+  /** The ClickUp task id of an imported task; null for one made in Block. */
+  clickup_id?: string | null
 }
 
 export interface TimeEntry extends Stamped {
@@ -140,7 +145,7 @@ export interface Reminder extends Stamped {
   fired_at: number | null
 }
 
-/** Status definition of a space, folder or list (migration 0006); read-only here. */
+/** Status definition of a space, folder or list (migrations 0006, 0016). */
 export interface StatusDef extends Stamped {
   id: string
   container_id: string
@@ -148,6 +153,8 @@ export interface StatusDef extends Stamped {
   color: string | null
   type: string | null
   position: number
+  /** 1 once the owner edited it: a ClickUp re-import then leaves it alone. */
+  local_edit?: number
 }
 
 /** Task dependency or link (migration 0006); read-only here. */
@@ -184,6 +191,7 @@ export interface ReportCard extends Stamped {
 }
 
 export type ExpenseStatus = 'planned' | 'paid'
+export type ExpenseState = 'skipped' | 'superseded'
 export type ExpenseRepeat = 'none' | 'monthly' | 'yearly'
 /** `labour_recorded` is an imported labour month, `labour_adjust` a user override of one. */
 export type ExpenseKind = 'expense' | 'labour_recorded' | 'labour_adjust'
@@ -207,6 +215,16 @@ export interface Expense extends Stamped {
   build_id?: string | null
   /** The due date a subscription payment paid (migration 0014); null = its own date. */
   due?: string | null
+  /** The monthly subscription series this payment belongs to (migration 0015). */
+  series_id?: string | null
+  /** Billing month YYYY-MM of a series payment (migration 0015). */
+  period?: string | null
+  /** 'skipped' counts zero, 'superseded' (an annual total replaced by months) never counts. */
+  state?: ExpenseState | null
+  /** The day a series payment was made; null when unknown (date stays the due date). */
+  paid_on?: string | null
+  /** 'annual_split' (reconstructed from an annual total) or 'extra' (a one-off charge). */
+  provenance?: string | null
 }
 
 /** A hardware build (migration 0013): no amount of its own, its total is its parts' sum. */
@@ -222,6 +240,39 @@ export interface Build extends Stamped {
 export interface BudgetSetting extends Stamped {
   id: string
   value: unknown
+}
+
+/** A tracked routine (migration 0017); its id is the id of its recurrence series. */
+export interface Routine extends Stamped {
+  id: string
+  /** Stable user order. */
+  position: number
+  /** First tracked day, YYYY-MM-DD; the week it falls in is the incomplete first week. */
+  started_on: string
+  /** Explicit pauses, `from`/`to` inclusive and `to` null while paused. */
+  pauses: { from: string; to: string | null }[]
+  archived: Flag
+}
+
+/** One version of a routine's weekly goal, in force from `effective_from` (a Monday). */
+export interface RoutineTarget extends Stamped {
+  routine_id: string
+  effective_from: string
+  mode: 'scheduled' | 'weekly'
+  per_week: number | null
+  /** Required days of `scheduled` mode, bit 0 Monday ... bit 6 Sunday. */
+  weekdays: number
+}
+
+/** The outcome of a routine on one day; unique per routine and date. */
+export interface RoutineCheckIn extends Stamped {
+  routine_id: string
+  date: string
+  state: 'done' | 'skipped' | 'cancelled'
+  /** The occurrence task it was recorded from; null for a history-only check-in. */
+  item_id: string | null
+  /** `task` (the linked task finished/skipped/cancelled), `manual` (history), `import`. */
+  source: 'task' | 'manual' | 'import'
 }
 
 export interface TableMap {
@@ -247,6 +298,9 @@ export interface TableMap {
   builds: Build
   expenses: Expense
   budget_settings: BudgetSetting
+  routines: Routine
+  routine_targets: RoutineTarget
+  routine_checkins: RoutineCheckIn
 }
 export type TableName = keyof TableMap
 
@@ -273,6 +327,9 @@ export const TABLES: TableName[] = [
   'builds',
   'expenses',
   'budget_settings',
+  'routines',
+  'routine_targets',
+  'routine_checkins',
 ]
 
 // Primary key columns per table; junction tables use a composite key.
@@ -299,6 +356,9 @@ export const KEY_COLUMNS: Record<TableName, string[]> = {
   builds: ['id'],
   expenses: ['id'],
   budget_settings: ['id'],
+  routines: ['id'],
+  routine_targets: ['routine_id', 'effective_from'],
+  routine_checkins: ['routine_id', 'date'],
 }
 
 export type AnyRow = Stamped & Record<string, unknown>

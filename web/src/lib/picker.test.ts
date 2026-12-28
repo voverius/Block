@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import {
   bestTarget,
+  listMatches,
+  wrapIndex,
+  recentLists,
   locationRows,
   openFor,
   parseClock,
@@ -195,5 +198,53 @@ describe('parseClock', () => {
     expect(parseClock('7:61')).toBeNull()
     expect(parseClock('13 pm')).toBeNull()
     expect(parseClock('abc')).toBeNull()
+  })
+})
+
+describe('listMatches', () => {
+  const live = pickableContainers(tree)
+  const more = [
+    ...live,
+    ct('w-tt', 'Time tracking', 'w', 'list', { position: 5 }),
+    ct('s-tm', 'Timers', 's', 'list', { position: 5 }),
+    ct('w-wk', 'Weekly', 'w', 'list', { position: 6 }),
+  ]
+  const ids = (q: string, recents: string[] = [], from = more) =>
+    listMatches(from, q, recents).map((r) => r.container.id)
+
+  it('is one flat list of matching lists only, never spaces or folders', () => {
+    expect(ids('time')).toEqual(['s-tm', 'w-tb', 'w-tt'])
+    expect(ids('next')).toEqual(['s-ft', 's-fn'])
+    expect(ids('zzz')).toEqual([])
+  })
+  it('has no duplicates', () => {
+    const r = ids('time', ['w-tb', 'w-tb', 's-tm'])
+    expect(new Set(r).size).toBe(r.length)
+  })
+  it('ranks by name match, then recent use, then path', () => {
+    expect(ids('time', ['s-tm'])).toEqual(['s-tm', 'w-tb', 'w-tt'])
+    expect(ids('t', [])).toEqual(['s-tm', 'w-tb', 'w-tt'])
+  })
+  it('puts lists matched only by their space or folder name last', () => {
+    const r = ids('work')
+    expect(r).toEqual(['w-rec', 'w-tb', 'w-tt', 'w-wk'])
+    const mixed = [...more, ct('x', 'Work plan', 's', 'list', { position: 9 })]
+    expect(ids('work', [], mixed)[0]).toBe('x')
+  })
+  it('gives each row the path of its space and folder', () => {
+    expect(listMatches(more, 'func', []).map((r) => r.path)).toEqual(['Sabbath / Next'])
+  })
+})
+
+describe('wrapIndex and recentLists', () => {
+  it('wraps arrows at both ends', () => {
+    expect(wrapIndex(2, 1, 3)).toBe(0)
+    expect(wrapIndex(0, -1, 3)).toBe(2)
+    expect(wrapIndex(0, 1, 0)).toBe(-1)
+  })
+  it('offers at most three recent lists that still exist', () => {
+    const live = pickableContainers(tree)
+    const r = recentLists(live, ['gone', 'w-tb', 's-fn', 'w-rec', 's-ft', 's'], 3)
+    expect(r.map((c) => c.id)).toEqual(['w-tb', 's-fn', 'w-rec'])
   })
 })

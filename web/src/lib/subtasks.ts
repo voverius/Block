@@ -83,7 +83,9 @@ export function subtaskProgress<T extends Task>(
   const kids = new Map<string, T[]>()
   for (const i of items) {
     if (!shown(i) || i.parent_item_id === null) continue
-    kids.set(i.parent_item_id, [...(kids.get(i.parent_item_id) ?? []), i])
+    const list = kids.get(i.parent_item_id)
+    if (list) list.push(i)
+    else kids.set(i.parent_item_id, [i])
   }
   let done = 0
   let total = 0

@@ -1,4 +1,5 @@
-import { useState, useEffect, type ReactNode } from 'react'
+import { useState, useEffect, type CSSProperties, type ReactNode } from 'react'
+import { ACCENTS, applyAccent } from '../lib/accent'
 import { syncer, useSyncStatus } from '../app'
 import { saveSettings, useSettings } from '../data/settings'
 import {
@@ -26,6 +27,7 @@ export function Settings({ focus }: { focus?: SettingsSection }) {
   }, [focus])
   return (
     <div className="settings">
+      <AppearanceSection />
       <CalendarSection />
       <Section id="labour" title="Labour" hint="What your time is worth and which lists count.">
         <LabourSettings />
@@ -78,6 +80,35 @@ function Row({
       </div>
       <div className="st-ctl">{children}</div>
     </div>
+  )
+}
+
+/** Appearance › Accent (design-r8 C4): six labelled swatches; a change applies at once. */
+function AppearanceSection() {
+  const s = useSettings()
+  return (
+    <Section id="appearance" title="Appearance" hint="The colour of current and selected things.">
+      <Row label="Accent" stack>
+        <div className="st-accents" role="group" aria-label="Accent">
+          {ACCENTS.map((a) => (
+            <button
+              key={a.id}
+              type="button"
+              aria-pressed={s.accent === a.id}
+              className="st-accent"
+              style={{ '--sw': a.swatch } as CSSProperties}
+              onClick={() => {
+                applyAccent(a.id)
+                void saveSettings({ accent: a.id })
+              }}
+            >
+              <i aria-hidden />
+              {a.label}
+            </button>
+          ))}
+        </div>
+      </Row>
+    </Section>
   )
 }
 

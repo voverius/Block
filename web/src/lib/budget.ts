@@ -1,5 +1,7 @@
+import { SHORT_MONTHS } from './dayFormat'
 import { formatMoney } from './format'
 import { descendantIds, unpickableIds } from './tree'
+import type { Series } from './budgetSeries'
 import type { Build, BudgetSetting, Container, Expense, Item, TimeEntry } from './types'
 
 export const CATEGORIES = ['Hardware', 'Software', 'Labour'] as const
@@ -138,8 +140,22 @@ export function parseMoney(text: string): number | null {
 
 // --- settings -------------------------------------------------------------------------------
 
-const live = <T extends { deleted_at: number | null }>(rows: T[]) =>
-  rows.filter((r) => r.deleted_at === null)
+/** Rows that exist: not deleted and not an annual total that months replaced (`superseded`). */
+const live = <T extends { deleted_at: number | null; state?: string | null }>(rows: T[]) =>
+  rows.filter((r) => r.deleted_at === null && r.state !== 'superseded')
+
+/** What an expense counts for: a skipped payment keeps its amount but counts zero. */
+export const counted = (e: Expense) => (e.state === 'skipped' ? 0 : e.amount)
+
+/** The category of the newest live expense: what "Add expense" preselects. */
+export function lastUsedCategory(expenses: Expense[]): string | undefined {
+  let best: Expense | undefined
+  for (const e of live(expenses)) {
+    if (e.kind !== 'expense') continue
+    if (!best || e.created_at > best.created_at) best = e
+  }
+  return best?.category
+}
 
 export const isDay = (v: unknown): v is string => {
   if (typeof v !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(v)) return false
@@ -431,11 +447,18 @@ export function labourMonths(year: number, input: LabourInput): LabourMonth[] {
 export type Totals = Record<string, number>
 
 /** Cents per category of a year, euros only; labour comes from the labour months. */
-export function yearTotals(year: number, expenses: Expense[], labour: LabourMonth[]): Totals {
+export function yearTotals(
+  year: number,
+  expenses: Expense[],
+  labour: LabourMonth[],
+  /** 'paid' leaves out what is only planned (the cost recorded so far). */
+  basis: 'all' | 'paid' = 'all',
+): Totals {
   const out: Totals = {}
   for (const e of live(expenses)) {
     if (e.kind !== 'expense' || yearOf(e.date) !== year || e.currency !== 'EUR') continue
-    out[e.category] = (out[e.category] ?? 0) + e.amount
+    if (basis === 'paid' && e.status !== 'paid') continue
+    out[e.category] = (out[e.category] ?? 0) + counted(e)
   }
   const labourSum = labour.reduce((s, m) => s + m.amount, 0)
   if (labourSum) out.Labour = (out.Labour ?? 0) + labourSum
@@ -447,7 +470,7 @@ export function otherCurrencies(year: number, expenses: Expense[]): Record<strin
   const out: Record<string, number> = {}
   for (const e of live(expenses)) {
     if (e.kind !== 'expense' || yearOf(e.date) !== year || e.currency === 'EUR') continue
-    out[e.currency] = (out[e.currency] ?? 0) + e.amount
+    out[e.currency] = (out[e.currency] ?? 0) + counted(e)
   }
   return out
 }
@@ -473,8 +496,27 @@ export function yearsWithData(
 /** A ledger line: a build with its parts, or one expense on its own (`build` null). */
 export interface LedgerGroup {
   build: Build | null
+  /** A monthly subscription with its payments of the year (none: a build or a single row). */
+  series?: Series | null
   rows: Expense[]
   subtotal: number
+}
+
+/** The value a ledger header sorts a group by: name, date, status (paid first) or amount. */
+export function ledgerSortValue(g: LedgerGroup, key: string): string | number | null {
+  const first = g.rows[0]
+  switch (key) {
+    case 'name':
+      return g.build?.name ?? g.series?.name ?? first?.name ?? ''
+    case 'date':
+      return g.build?.date ?? g.rows.reduce((d, e) => (e.date > d ? e.date : d), '') ?? null
+    case 'status':
+      return g.build ? null : g.rows.every((e) => e.status === 'paid') ? 'Paid' : 'Planned'
+    case 'amount':
+      return g.subtotal
+    default:
+      return null
+  }
 }
 
 /** Builds hold hardware parts only; a part of another category is listed on its own. */
@@ -491,19 +533,39 @@ export function ledger(
   builds: Build[],
   year: number,
   category: string,
+  series: Series[] = [],
 ): LedgerGroup[] {
   const all = live(expenses).filter((e) => e.kind === 'expense')
+  const seriesById = new Map(series.map((s) => [s.id, s]))
   const byId = new Map(live(builds).map((b) => [b.id, b]))
   const keep = (e: Expense) =>
     yearOf(e.date) === year && (category === 'All' || e.category === category)
   const buildOf = (e: Expense) =>
     e.build_id && e.category === BUILD_CATEGORY ? byId.get(e.build_id) : undefined
   const parts = new Map<string, Expense[]>()
+  const monthly = new Map<string, Expense[]>()
   const groups: LedgerGroup[] = []
   for (const e of all) {
     const b = buildOf(e)
     if (b) parts.set(b.id, [...(parts.get(b.id) ?? []), e])
-    else if (keep(e)) groups.push({ build: null, rows: [e], subtotal: e.amount })
+    else if (e.series_id && seriesById.has(e.series_id)) {
+      if (keep(e)) monthly.set(e.series_id, [...(monthly.get(e.series_id) ?? []), e])
+    } else if (keep(e)) groups.push({ build: null, rows: [e], subtotal: counted(e) })
+  }
+  for (const [id, rows] of monthly) {
+    rows.sort((a, b) => a.date.localeCompare(b.date) || a.created_at - b.created_at)
+    const subtotal = rows.filter((r) => r.currency === 'EUR').reduce((s, r) => s + counted(r), 0)
+    groups.push({ build: null, series: seriesById.get(id)!, rows, subtotal })
+  }
+  // A subscription stays in its years while it runs, even after its last payment of one was
+  // deleted: the group keeps the Add payment action.
+  for (const s of series) {
+    if (monthly.has(s.id)) continue
+    const first = yearOf(s.anchor)
+    const last = s.stopped ? yearOf(s.stopped) : Infinity
+    if (year < first || year > last) continue
+    if (category !== 'All' && s.category !== category) continue
+    groups.push({ build: null, series: s, rows: [], subtotal: 0 })
   }
   const byDate = (a: Expense, b: Expense) =>
     b.date.localeCompare(a.date) || a.name.localeCompare(b.name)
@@ -511,11 +573,14 @@ export function ledger(
   for (const b of byId.values()) {
     const mine = parts.get(b.id) ?? []
     const rows = mine.filter(keep).sort(byDate)
-    if (!showsBuilds || !rows.length) continue
-    const subtotal = rows.filter((r) => r.currency === 'EUR').reduce((s, r) => s + r.amount, 0)
+    // a build without any part yet shows in the year it is dated, ready for Add part
+    const bare = mine.length === 0 && yearOf(b.date) === year
+    if (!showsBuilds || (!rows.length && !bare)) continue
+    const subtotal = rows.filter((r) => r.currency === 'EUR').reduce((s, r) => s + counted(r), 0)
     groups.push({ build: b, rows, subtotal })
   }
-  const date = (g: LedgerGroup) => g.build?.date ?? g.rows[0]!.date
+  const date = (g: LedgerGroup) =>
+    g.build?.date ?? g.rows.at(-1)?.date ?? `${year}-${g.series!.anchor.slice(5)}`
   return groups.sort((a, b) => date(b).localeCompare(date(a)) || b.subtotal - a.subtotal)
 }
 
@@ -622,16 +687,134 @@ export function relativeDue(due: string, today: string): string {
   return n > 1 ? `in ${n} days` : `${-n} days ago`
 }
 
+/** The Upcoming payments When column: "in 3 days", or "9 days overdue" (flagged for red). */
+export function whenLabel(due: string, today: string): { text: string; overdue: boolean } {
+  const n = daysBetween(today, due)
+  if (n >= 0) return { text: relativeDue(due, today), overdue: false }
+  return { text: `${-n} ${n === -1 ? 'day' : 'days'} overdue`, overdue: true }
+}
+
+/** "1 Jan": the compact due date of a phone row. */
+export const shortDay = (day: string) =>
+  `${Number(day.slice(8, 10))} ${monthLabel(day.slice(0, 7)).slice(0, 3)}`
+
+/**
+ * The repeating occurrences that stopping `e`'s subscription switches off: every live one of
+ * its name and category. The latest decides the Renewals card, the others the repeat icons.
+ */
+export function seriesToStop(expenses: Expense[], e: Expense): Expense[] {
+  const key = `${e.category}|${e.name.toLowerCase()}`
+  return live(expenses).filter(
+    (x) =>
+      x.kind === 'expense' &&
+      `${x.category}|${x.name.toLowerCase()}` === key &&
+      x.repeat !== 'none',
+  )
+}
+
+/** What cancelling a repeating expense does: nothing is written until the plan is applied. */
+export interface CancelPlan {
+  name: string
+  /** The payment that disappears: the next renewal, or null when nothing was due. */
+  nextDue: string | null
+  /** Occurrences that stop repeating. */
+  stop: Expense[]
+  /** Planned payments dated after today: removed. Past and paid ones always stay. */
+  drop: Expense[]
+}
+
+export function cancelPlan(expenses: Expense[], e: Expense, today: string): CancelPlan {
+  const stop = seriesToStop(expenses, e)
+  const key = `${e.category}|${e.name.toLowerCase()}`
+  const drop = stop.filter((x) => x.status === 'planned' && x.date > today)
+  const next = renewals(expenses, today).find(
+    (r) => `${r.category}|${r.name.toLowerCase()}` === key,
+  )
+  return { name: e.name, nextDue: next?.due ?? null, stop, drop }
+}
+
+/** Every live payment of a name in a category, across all years, newest first. */
+export function pastPayments(expenses: Expense[], e: Expense): Expense[] {
+  const key = `${e.category}|${e.name.toLowerCase()}`
+  return live(expenses)
+    .filter((x) => x.kind === 'expense' && `${x.category}|${x.name.toLowerCase()}` === key)
+    .sort((a, b) => b.date.localeCompare(a.date) || b.created_at - a.created_at)
+}
+
+/** The Cancel subscription dialog text: what stops, which payments go, that the past stays. */
+export function cancelText(name: string, dates: string[]): string {
+  const head = `${name} will not renew.`
+  const tail = 'Past payments stay.'
+  if (dates.length === 0) return `${head} ${tail}`
+  if (dates.length > 1) return `${head} ${dates.length} future payments are removed. ${tail}`
+  const [y, m, d] = dates[0]!.split('-').map(Number)
+  return `${head} The ${d} ${SHORT_MONTHS[m! - 1]} ${y} payment is removed. ${tail}`
+}
+
+/** The delete-build confirmation: what goes (the grouping) and what stays (every part). */
+export function deleteBuildText(parts: number): string {
+  if (parts === 0) return 'The build has no parts, so nothing else changes.'
+  const its = parts === 1 ? 'Its 1 part stays' : `Its ${parts} parts stay`
+  return `Only the build is deleted. ${its} in Hardware as separate expenses.`
+}
+
+/** The build row's label: `Build · 6 parts`. */
+export const buildLabel = (parts: number) => `Build · ${parts} ${parts === 1 ? 'part' : 'parts'}`
+
+export interface YearRow {
+  key: string
+  year: number | null
+  label: string
+  hardware: number
+  software: number
+  labour: number
+  total: number
+}
+
+/** The year comparison rows plus an `All years` row that sums them (always last). */
+export function yearRows(rows: { year: number; totals: Record<string, number> }[]): YearRow[] {
+  const out: YearRow[] = rows.map((r) => {
+    const hardware = r.totals.Hardware ?? 0
+    const software = r.totals.Software ?? 0
+    const labour = r.totals.Labour ?? 0
+    return {
+      key: String(r.year),
+      year: r.year,
+      label: String(r.year),
+      hardware,
+      software,
+      labour,
+      total: hardware + software + labour,
+    }
+  })
+  const sum = (f: (r: YearRow) => number) => out.reduce((s, r) => s + f(r), 0)
+  out.push({
+    key: 'all',
+    year: null,
+    label: 'All years',
+    hardware: sum((r) => r.hardware),
+    software: sum((r) => r.software),
+    labour: sum((r) => r.labour),
+    total: sum((r) => r.total),
+  })
+  return out
+}
+
 /**
  * Subscriptions with their next renewal, soonest first. A subscription is a name that has a
  * repeating occurrence; it stops when its latest occurrence no longer repeats.
  */
-export function renewals(expenses: Expense[], today: string): Renewal[] {
+export function renewals(
+  expenses: Expense[],
+  today: string,
+  skip: Set<string> = new Set(),
+): Renewal[] {
   const latest = new Map<string, Expense>()
   const repeating = new Set<string>()
   for (const e of live(expenses)) {
-    if (e.kind !== 'expense') continue
+    if (e.kind !== 'expense' || e.series_id) continue
     const key = `${e.category}|${e.name.toLowerCase()}`
+    if (skip.has(key)) continue
     if (e.repeat !== 'none') repeating.add(key)
     const cur = latest.get(key)
     if (!cur || e.date > cur.date || (e.date === cur.date && e.updated_at > cur.updated_at)) {
@@ -645,7 +828,8 @@ export function renewals(expenses: Expense[], today: string): Renewal[] {
     const unpaid = last.status === 'planned'
     // A payment made early or late notes the due date it paid: the schedule keeps its day.
     const due = unpaid ? last.date : addPeriod(last.due ?? last.date, repeat)
-    if (addDays(due, GRACE_DAYS[repeat]) < today) continue
+    // A payment still planned stays until it is paid; a paid one lapses after its grace days.
+    if (!unpaid && addDays(due, GRACE_DAYS[repeat]) < today) continue
     out.push({
       name: last.name,
       category: last.category,
@@ -678,9 +862,9 @@ export function budgetCsv(
         e.date,
         e.name,
         e.category,
-        formatMoney(e.amount, e.currency),
+        formatMoney(counted(e), e.currency),
         e.currency,
-        e.status,
+        e.state === 'skipped' ? 'skipped' : e.status,
         g.build?.name ?? '',
         e.repeat,
         e.notes ?? '',

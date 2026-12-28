@@ -1,4 +1,4 @@
-//! Nightly SQLite backups with simple retention: the newest backup of each of the latest 30 days,
+//! Nightly SQLite backups with simple retention: the newest backup of each of the latest days,
 //! plus the first backup of every month forever. Only files named by `file_name` are touched.
 
 use std::collections::BTreeSet;
@@ -8,7 +8,6 @@ use anyhow::Context;
 use sqlx::SqlitePool;
 use time::OffsetDateTime;
 
-const DAILY_KEPT: usize = 30;
 const PREFIX: &str = "block-";
 const SUFFIX: &str = ".db";
 
@@ -40,8 +39,8 @@ fn stamp(name: &str) -> Option<&str> {
     (digits(day, 8) && digits(clock, 6)).then_some(stamp)
 }
 
-/// Names (among Block's own) that retention would delete. Other names are ignored.
-pub fn retention_deletions(names: &[String]) -> Vec<String> {
+/// Names (among Block's own) that keeping `keep_days` days would delete. Other names are ignored.
+pub fn retention_deletions(names: &[String], keep_days: u32) -> Vec<String> {
     let mut own: Vec<(&str, &String)> = names
         .iter()
         .filter_map(|name| stamp(name).map(|stamp| (stamp, name)))
@@ -56,7 +55,7 @@ pub fn retention_deletions(names: &[String]) -> Vec<String> {
     }
     let mut days = BTreeSet::new();
     for (stamp, name) in own.iter().rev() {
-        if days.len() < DAILY_KEPT && days.insert(&stamp[..8]) {
+        if days.len() < keep_days as usize && days.insert(&stamp[..8]) {
             keep.insert(name);
         }
     }
@@ -67,7 +66,12 @@ pub fn retention_deletions(names: &[String]) -> Vec<String> {
 }
 
 /// Writes a `VACUUM INTO` copy named for `now_ms`, then prunes old backups in `dir`.
-pub async fn run(pool: &SqlitePool, dir: &Path, now_ms: i64) -> anyhow::Result<Outcome> {
+pub async fn run(
+    pool: &SqlitePool,
+    dir: &Path,
+    now_ms: i64,
+    keep_days: u32,
+) -> anyhow::Result<Outcome> {
     std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
     let path = dir.join(file_name(now_ms));
     sqlx::query("VACUUM INTO ?")
@@ -79,7 +83,7 @@ pub async fn run(pool: &SqlitePool, dir: &Path, now_ms: i64) -> anyhow::Result<O
         .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
         .collect();
     let mut removed = Vec::new();
-    for name in retention_deletions(&names) {
+    for name in retention_deletions(&names, keep_days) {
         let old = dir.join(name);
         std::fs::remove_file(&old).with_context(|| format!("removing {}", old.display()))?;
         removed.push(old);

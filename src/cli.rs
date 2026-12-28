@@ -8,6 +8,7 @@ use clap::{Args, Parser, Subcommand};
 use crate::clickup::client::{Client, ClientConfig};
 use crate::clickup::import::{self, ImportOptions, Summary};
 use crate::clickup::parse::parse_date;
+use crate::clickup_sync::ClickupSync;
 use crate::{backup, db, push, server};
 
 #[derive(Debug, Parser)]
@@ -32,6 +33,8 @@ pub enum Command {
     Serve(ServeArgs),
     /// Write a database backup and prune old ones
     Backup(BackupArgs),
+    /// Exit 0 when the server answers, for the container health check
+    Health(HealthArgs),
 }
 
 #[derive(Debug, Args)]
@@ -55,6 +58,15 @@ pub struct ServeArgs {
     /// Seconds between checks for due reminders to push
     #[arg(long, env = "BLOCK_PUSH_INTERVAL", default_value_t = 30)]
     pub push_interval: u64,
+    /// ClickUp personal API token for `POST /api/clickup/sync`; the endpoint answers 503 without
+    #[arg(long, env = "CLICKUP_TOKEN", hide_env_values = true)]
+    pub clickup_token: Option<String>,
+    /// ClickUp API base URL for `POST /api/clickup/sync`
+    #[arg(long, default_value = "https://api.clickup.com/api")]
+    pub clickup_base_url: String,
+    /// Workspace id for `POST /api/clickup/sync`, required when the token sees several
+    #[arg(long, env = "CLICKUP_TEAM")]
+    pub clickup_team: Option<String>,
 }
 
 #[derive(Debug, Args)]
@@ -65,6 +77,17 @@ pub struct BackupArgs {
     /// Directory that receives the timestamped backups
     #[arg(long)]
     pub dir: PathBuf,
+    /// Days that keep their newest backup; the first backup of every month always stays
+    #[arg(long, env = "BLOCK_BACKUP_KEEP_DAYS", default_value_t = 30,
+        value_parser = clap::value_parser!(u32).range(1..))]
+    pub keep_days: u32,
+}
+
+#[derive(Debug, Args)]
+pub struct HealthArgs {
+    /// Health address of the server to ask
+    #[arg(long, default_value = "http://127.0.0.1:8080/api/health")]
+    pub url: String,
 }
 
 #[derive(Debug, Subcommand)]
@@ -126,20 +149,26 @@ pub async fn run(cli: Cli) -> anyhow::Result<()> {
             let sender = push::WebPushSender::new(key, args.push_subject);
             let every = std::time::Duration::from_secs(args.push_interval.max(1));
             tokio::spawn(push::run(pool.clone(), sender, every));
-            let app = server::router(pool, Some(args.static_dir));
+            let clickup = ClickupSync::new(
+                args.clickup_token,
+                &args.clickup_base_url,
+                args.clickup_team.filter(|team| !team.is_empty()),
+            );
+            let app = server::router_with_clickup(pool, Some(args.static_dir), Some(clickup));
             let listener = tokio::net::TcpListener::bind(args.addr).await?;
             tracing::info!("listening on {}", listener.local_addr()?);
             axum::serve(listener, app).await?;
         }
         Command::Backup(args) => {
             let pool = db::open(&args.db).await?;
-            let outcome = backup::run(&pool, &args.dir, now_ms()?).await?;
+            let outcome = backup::run(&pool, &args.dir, now_ms()?, args.keep_days).await?;
             println!(
                 "Backed up to {}, removed {} old",
                 outcome.path.display(),
                 outcome.removed.len()
             );
         }
+        Command::Health(args) => health(args).await?,
     }
     Ok(())
 }
@@ -163,4 +192,18 @@ pub async fn import(args: ClickupArgs) -> anyhow::Result<Summary> {
         now_ms: now_ms()?,
     };
     import::run(&client, &pool, &options).await
+}
+
+/// Asks a running server for its health; anything but Block's own `{"ok": true}` is an error.
+pub async fn health(args: HealthArgs) -> anyhow::Result<()> {
+    let client = reqwest::Client::builder()
+        .no_proxy()
+        .timeout(std::time::Duration::from_secs(4))
+        .build()?;
+    let response = client.get(&args.url).send().await?.error_for_status()?;
+    let body: serde_json::Value = response.json().await?;
+    if body["ok"] != true {
+        bail!("{} did not answer ok", args.url);
+    }
+    Ok(())
 }

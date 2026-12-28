@@ -69,7 +69,6 @@ describe('formatting', () => {
   it('formats dates', () => {
     expect(dateText(t, 'iso')).toBe('2026-12-09')
     expect(dateText(t, 'dmy')).toBe('09/12/2026')
-    expect(dateText(t, 'mdy')).toBe('12/09/2026')
   })
   it('formats date and time together', () => {
     expect(dateTimeText(t, { dateFormat: 'iso', timeFormat: '24h' })).toBe('2026-12-09 15:05')
@@ -85,7 +84,6 @@ describe('dayText', () => {
   it('formats stored days by the date setting and keeps ISO as is', () => {
     expect(dayText('2026-12-19', 'iso')).toBe('2026-12-19')
     expect(dayText('2026-12-19', 'dmy')).toBe('19/12/2026')
-    expect(dayText('2026-12-19', 'mdy')).toBe('12/19/2026')
     expect(dayText('soon', 'dmy')).toBe('soon')
   })
 })
@@ -119,10 +117,20 @@ describe('typed settings values', () => {
     expect(parseClockText('soon')).toBeNull()
   })
   it('parses a day typed in the Date format setting', () => {
-    expect(parseDayText('19/12/2026', 'dmy')).toBe('2026-12-19')
-    expect(parseDayText('12/19/2026', 'mdy')).toBe('2026-12-19')
-    expect(parseDayText('2026-12-19', 'dmy')).toBe('2026-12-19')
-    expect(parseDayText('31/02/2026', 'dmy')).toBeNull()
-    expect(parseDayText('tomorrow', 'iso')).toBeNull()
+    expect(parseDayText('19/12/2026')).toBe('2026-12-19')
+    expect(parseDayText('19/12/2026')).toBe('2026-12-19')
+    expect(parseDayText('2026-12-19')).toBe('2026-12-19')
+    expect(parseDayText('31/02/2026')).toBeNull()
+    expect(parseDayText('tomorrow')).toBeNull()
+  })
+})
+
+describe('accent', () => {
+  it('defaults to blue, keeps a known accent and repairs an unknown one', () => {
+    expect(DEFAULT_SETTINGS.accent).toBe('blue')
+    expect(normalizeSettings({ accent: 'violet' }).accent).toBe('violet')
+    expect(normalizeSettings({ accent: 'graphite' }).accent).toBe('graphite')
+    expect(normalizeSettings({ accent: 'green' }).accent).toBe('blue')
+    expect(normalizeSettings({ accent: 3 }).accent).toBe('blue')
   })
 })

@@ -19,7 +19,11 @@ export function parseDuration(
   dayMs = DEFAULT_DAY,
   bare: 'minutes' | 'hours' = 'minutes',
 ): number | null {
-  const t = text.trim().toLowerCase()
+  // "1,5h" is 1.5h; a comma after a unit ("2h, 10m") is a separator and stays one.
+  const t = text
+    .trim()
+    .toLowerCase()
+    .replace(/(\d),(\d)/g, '$1.$2')
   if (!t) return null
   const clock = /^(\d+):(\d{1,2})(?::(\d{1,2}))?$/.exec(t)
   if (clock) {
@@ -32,13 +36,22 @@ export function parseDuration(
   const token = /(\d+(?:\.\d+)?)\s*([a-z]+)\s*,?\s*/y
   let total = 0
   let pos = 0
+  let tokens = 0
+  let last: number | 'day' = 0
   while (pos < t.length) {
     token.lastIndex = pos
     const m = token.exec(t)
-    if (!m) return null
+    if (!m) {
+      // "1h30" is 1h 30m and "2m30" is 2m 30s: one unit, then a bare whole number.
+      const tail = /^\d+$/.exec(t.slice(pos))
+      if (!tail || tokens !== 1 || (last !== HOUR && last !== MIN)) return null
+      return Math.round(total + Number(tail[0]) * (last === HOUR ? MIN : 1000))
+    }
     const unit = UNITS.find(([re]) => re.test(m[2]!))
     if (!unit) return null
     total += Number(m[1]) * (unit[1] === 'day' ? dayMs : unit[1])
+    last = unit[1]
+    tokens++
     pos = token.lastIndex
   }
   return Math.round(total)

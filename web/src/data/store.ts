@@ -2,7 +2,8 @@ import type { Table } from 'dexie'
 import { BlockDB, db as defaultDb } from './db'
 import { planStart, runningEntries, stopEntry } from '../lib/timer'
 import { rowKey } from '../lib/merge'
-import { STATUSES, statusStamps } from '../lib/status'
+import { STATUSES, isClosed, statusStamps } from '../lib/status'
+import { timeFlags } from '../lib/calendar'
 import { uuidv7 } from '../lib/uuid'
 import {
   KEY_COLUMNS,
@@ -71,14 +72,23 @@ export function makeStore(
     id: string,
     patch: Partial<TableMap[T]>,
   ): Promise<TableMap[T] | undefined> {
-    return tx(async () => {
+    let before: Item | undefined
+    const out = await tx(async () => {
       const t = db.tbl(table) as unknown as Table<{ id: string; updated_at: number }, string>
       const cur = await t.get(id)
       if (!cur) return undefined
-      const next = { ...cur, ...patch, updated_at: now() } as unknown as TableMap[T]
+      before = cur as unknown as Item
+      // New clock times on an imported task's dates keep its "has a time" flags true.
+      const flags = table === 'items' ? timeFlags(cur as never, patch as never) : {}
+      const next = { ...cur, ...patch, ...flags, updated_at: now() } as unknown as TableMap[T]
       await writeRows(table, [next])
       return next
     })
+    // A task's dates changed here (not by a sync): owners such as recurrence react.
+    const p = patch as Partial<Item>
+    if (table === 'items' && out && before && ('start_at' in p || 'due_at' in p))
+      for (const h of hooks.dates) await h(before, out as unknown as Item)
+    return out
   }
 
   async function remove(table: IdTable, id: string) {
@@ -130,9 +140,9 @@ export function makeStore(
             position === 0
               ? 'open'
               : x.key === 'complete'
-                ? 'done'
+                ? 'closed'
                 : x.closed
-                  ? 'closed'
+                  ? 'done'
                   : 'custom',
           position,
         }))
@@ -153,6 +163,8 @@ export function makeStore(
   }
 
   async function createItem(p: {
+    /** A caller-chosen id, so the UI can name the task before the save finishes. */
+    id?: string
     container_id: string
     name: string
     parent_item_id?: string | null
@@ -162,7 +174,7 @@ export function makeStore(
     return tx(async () => {
       const t = now()
       const item: Item = {
-        id: newId(),
+        id: p.id ?? newId(),
         container_id: p.container_id,
         parent_item_id: p.parent_item_id ?? null,
         name: p.name,
@@ -186,19 +198,26 @@ export function makeStore(
     })
   }
 
-  async function setStatus(id: string, status: Status) {
+  /**
+   * Sets a status and stamps it; a finished status runs the completion hooks. `from` is the task
+   * before a move between two finished statuses (Done to Closed): the hooks then see where it was.
+   */
+  async function setStatus(id: string, status: Status, from?: Item) {
     const t = now()
     const next = await update('items', id, {
       status,
       ...statusStamps(status, t),
     })
-    if (next && status === 'complete') for (const h of hooks.complete) await h(next)
+    // Any finished status (Closed or Done): the recurrence decides by its "When".
+    if (next && isClosed(status)) for (const h of hooks.complete) await h(next, from)
     return next
   }
 
   /** Extension points owned by other modules, e.g. recurrence applies on completion. */
   const hooks = {
-    complete: [] as ((item: Item) => Promise<void>)[],
+    complete: [] as ((item: Item, from?: Item) => Promise<void>)[],
+    /** A task's dates were written locally: the task before and after. */
+    dates: [] as ((before: Item, after: Item) => Promise<void>)[],
     /** The timer rules (a stop under a minute is discarded) once tracking registers them. */
     timer: null as { start(itemId: string): Promise<unknown>; stop(): Promise<void> } | null,
   }

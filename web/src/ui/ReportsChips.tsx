@@ -3,7 +3,6 @@ import { useSettings } from '../data/settings'
 import { periodKey, wholeYear, yearSpec } from '../lib/reportCards'
 import { dayKey, type DateSpec, type Preset } from '../lib/reportRange'
 import { Button, DateInput, Select } from './controls'
-import { Check } from './icons'
 
 const CHOICES: { preset: Preset; label: string }[] = [
   { preset: 'week', label: 'This week' },
@@ -69,7 +68,7 @@ export function PeriodPicker({
               onClick={() => onPick(spec)}
             >
               <span>{c.label}</span>
-              {(on || blocked(spec)) && <Check size={14} aria-hidden />}
+              {blocked(spec) && <span className="rp-choice-note">On the dashboard</span>}
             </button>
           )
         })}

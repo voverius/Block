@@ -6,7 +6,22 @@ export { Popover, anchorRect, type Anchor, type PopoverProps } from './Popover'
 export { Sheet } from './Sheet'
 export { Menu, type MenuItem, type MenuProps } from './Menu'
 export { Select, OptionList, type SelectOption, type SelectProps } from './Select'
-export { DateInput, DatePanel, type DateInputProps } from './DateInput'
+export {
+  DateField,
+  DateInput,
+  DatePanel,
+  type DateFieldProps,
+  type DateInputProps,
+} from './DateInput'
+export { TimeNav, type TimeNavProps } from './TimeNav'
+export { ZoomBar, type ZoomBarProps } from './ZoomBar'
+export {
+  DataTable,
+  SortHeader,
+  useTableSort,
+  type DataColumn,
+  type DataTableProps,
+} from './DataTable'
 export { TimeInput, type TimeInputProps } from './TimeInput'
 export { DateTimeRange, type DateTimeRangeValue } from './DateTimeRange'
 export { Dialog, ConfirmDialog, type DialogAction, type DialogProps } from './Dialog'
@@ -18,6 +33,7 @@ export { contrastRatio, pillColors, statusPillColors } from './contrast'
 export {
   datePattern,
   dayOfMs,
+  fieldDateText,
   msOfDay,
   parseDateInput,
   parseTimeInput,

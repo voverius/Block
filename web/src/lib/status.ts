@@ -47,11 +47,15 @@ export interface StatusRow {
   deleted_at: number | null
 }
 
+/** Done-type names that mean the work was dropped (the importer's list). */
+const ABANDONED = /^(migrated|rejected|skipped|declined|abandoned|won'?t do)$/
+
 /** Block's status for a ClickUp status name and type; the importer applies the same rules. */
 export function mapStatus(name: string, type: string | null): Status {
   const n = name.trim().toLowerCase()
   if (n === 'cancelled' || n === 'canceled') return 'cancelled'
-  if (type === 'done' || type === 'closed') return 'complete'
+  if (type === 'done') return ABANDONED.test(n) ? 'cancelled' : 'complete'
+  if (type === 'closed') return 'complete'
   if (type === 'custom' || n === 'in progress') return 'in_progress'
   return 'todo'
 }
@@ -80,7 +84,40 @@ export function statusColorIn(
   const matching = rows.filter((r) => r.color && mapStatus(r.name, r.type) === status)
   const own = sourceStatus ? matching.find((r) => sameName(r.name, sourceStatus)) : undefined
   const named = matching.find((r) => sameName(r.name, info(status).label))
-  return (own ?? named ?? matching[0])?.color ?? statusPillColor(status)
+  const row = own ?? named ?? matching[0]
+  return row ? rowColor(row) : statusPillColor(status)
+}
+
+/** A status row's colour: the Cancelled status is always red, the rest keep their own. */
+export function rowColor(row: Pick<StatusRow, 'name' | 'color'>): string {
+  const n = row.name.trim().toLowerCase()
+  if (n === 'cancelled' || n === 'canceled') return '#D21E24'
+  return row.color ?? '#87909e'
+}
+
+/** The row a task sits in: its own source status while it still maps to the status. */
+export function currentRowOf(
+  rows: StatusRow[],
+  status: Status,
+  sourceStatus: string | null,
+): StatusRow | undefined {
+  const all = sequence(rows)
+  const matching = all.filter((r) => mapStatus(r.name, r.type) === status)
+  const own = sourceStatus ? matching.find((r) => sameName(r.name, sourceStatus)) : undefined
+  return own ?? matching[0]
+}
+
+/**
+ * The calendar's quick status menu: the list's own statuses in order, without active ones
+ * (In progress and the like) unless the task is in one.
+ */
+export function calendarStatusChoices(
+  rows: StatusRow[],
+  status: Status,
+  sourceStatus: string | null,
+): StatusRow[] {
+  const current = currentRowOf(rows, status, sourceStatus)
+  return sequence(rows).filter((r) => r.type !== 'custom' || r === current)
 }
 
 export type StatusPalette = Record<Status, string>
@@ -95,7 +132,7 @@ export function statusPalette(rows: StatusRow[]): StatusPalette {
 }
 
 /** A location's statuses in sequence, or the built-in ones when it has none. */
-function sequence(rows: StatusRow[]): StatusRow[] {
+export function sequence(rows: StatusRow[]): StatusRow[] {
   const live = rows.filter((r) => r.deleted_at === null)
   if (live.length) return [...live].sort((a, b) => a.position - b.position)
   return STATUSES.map((x, position) => ({

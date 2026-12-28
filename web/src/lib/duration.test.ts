@@ -19,6 +19,13 @@ describe('parseDuration', () => {
     ['  1H 5M ', H + 5 * M],
     ['1hr 5min', H + 5 * M],
     ['0:00:45', 45 * S],
+    ['1h30', 90 * M],
+    ['1h 30', 90 * M],
+    ['2h05', 2 * H + 5 * M],
+    ['3m20', 3 * M + 20 * S],
+    ['1,5h', 90 * M],
+    ['0,5h', 30 * M],
+    ['30s', 30 * S],
   ])('parses %s', (text, ms) => expect(parseDuration(text)).toBe(ms))
 
   it('counts a day as 8h by default and as configured otherwise', () => {
@@ -26,10 +33,22 @@ describe('parseDuration', () => {
     expect(parseDuration('1d', 24 * H)).toBe(24 * H)
   })
 
-  it.each(['', '   ', 'abc', 'h', '3x', '1h abc', '1:2:3:4', '-5m', '3:30pm-5pm', '1:75'])(
-    'rejects %j',
-    (text) => expect(parseDuration(text)).toBeNull(),
-  )
+  it.each([
+    '',
+    '   ',
+    'abc',
+    'h',
+    '3x',
+    '1h abc',
+    '1:2:3:4',
+    '-5m',
+    '3:30pm-5pm',
+    '1:75',
+    '1h30x',
+    '1h30m5',
+    '30s5',
+    '1,5,5h',
+  ])('rejects %j', (text) => expect(parseDuration(text)).toBeNull())
 })
 
 describe('parseTimeRange', () => {

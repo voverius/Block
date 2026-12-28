@@ -1,19 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import {
-  editedRule,
   existingSeries,
   seriesKey,
   suggestSeries,
   suggestionText,
   weekdaysLabel,
 } from './recurrenceInfer'
-import {
-  applyGhostDurations,
-  futureOccurrences,
-  occurrenceId,
-  DEFAULT_RULE,
-  type RecurrenceRule,
-} from './recurrence'
+import { futureOccurrences, occurrenceId } from './recurrence'
 import type { Item } from './types'
 
 const at = (m: number, d: number, h = 7, min = 0) => new Date(2026, m - 1, d, h, min).getTime()
@@ -53,7 +46,7 @@ describe('suggestSeries', () => {
       timeMin: 420,
       durationMin: 15,
     })
-    expect(s!.rule).toMatchObject({ unit: 'week', weekdays: [1, 2, 3, 4, 5, 6], timeMin: 420 })
+    expect(s!.rule).toMatchObject({ unit: 'week', weekdays: [1, 2, 3, 4, 5, 6], timeMin: null })
     expect(s!.headId).toBe(gym.at(-1)!.id)
     expect(suggestionText(s!)).toBe('Gym repeats Mon–Sat 7:00–7:15')
   })
@@ -178,16 +171,7 @@ describe('accepted suggestion keeps its inferred duration', () => {
   it('stores the usual duration in the rule', () => {
     const [s] = suggestSeries(gym(), [], NOW)
     expect(s!.durationMin).toBe(15)
-    expect(s!.rule.durationMin).toBe(15)
-  })
-  it('gives ghosts the rule duration, not the head task one', () => {
-    const [s] = suggestSeries(gym(), [], NOW)
-    const start = at(12, 21, 7)
-    const ghost = { seriesId: 'r1', start_at: start, due_at: start + 30 * 60_000 }
-    const [out] = applyGhostDurations([ghost], new Map([['r1', s!.rule as RecurrenceRule]]))
-    expect(out!.due_at).toBe(start + 15 * 60_000)
-    const [same] = applyGhostDurations([ghost], new Map())
-    expect(same!.due_at).toBe(start + 30 * 60_000)
+    expect(s!.rule).toMatchObject({ timeMin: null, trigger: 'done', action: 'create' })
   })
 })
 
@@ -254,7 +238,8 @@ describe('series identity', () => {
   it('applies on its own only when the pattern is confident', () => {
     const [s] = suggestSeries(gym(), [], NOW)
     expect(s!.confident).toBe(true)
-    expect(s!.rule).toMatchObject({ inferred: true, key: 'L|gym' })
+    expect(s!.rule).toMatchObject({ key: 'L|gym' })
+    expect(s!.rule).not.toHaveProperty('inferred')
     const few = days('Read', new Date(2026, 11, 9), new Date(2026, 11, 18), [1, 3, 5], 9)
     expect(suggestSeries(few, [], NOW)[0]?.confident).toBe(false)
     // Start times that wander keep it a suggestion.
@@ -263,29 +248,5 @@ describe('series identity', () => {
     )
     const [l] = suggestSeries(loose, [], NOW)
     expect(l?.confident ?? false).toBe(false)
-  })
-})
-
-describe('editing a series', () => {
-  const weekly: RecurrenceRule = { ...DEFAULT_RULE, unit: 'week', weekdays: [1], timeMin: 420 }
-  it('sets days, start, length and when it recurs', () => {
-    expect(editedRule(weekly, [1, 3], 480, 30, 'complete')).toMatchObject({
-      unit: 'week',
-      weekdays: [1, 3],
-      timeMin: 480,
-      durationMin: 30,
-      trigger: 'complete',
-    })
-    expect(editedRule(weekly, [0, 1, 2, 3, 4, 5, 6], 480, 30).unit).toBe('day')
-  })
-  it('keeps a monthly rule monthly when there are no days to pick', () => {
-    const monthly: RecurrenceRule = { ...DEFAULT_RULE, unit: 'month', monthDay: 'last' }
-    expect(editedRule(monthly, null, 540, 45, 'schedule')).toMatchObject({
-      unit: 'month',
-      monthDay: 'last',
-      timeMin: 540,
-      durationMin: 45,
-      trigger: 'schedule',
-    })
   })
 })

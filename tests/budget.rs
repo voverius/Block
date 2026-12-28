@@ -441,3 +441,40 @@ async fn a_payment_keeps_the_due_date_it_paid_and_a_rerun_leaves_it() {
         .await;
     assert!(bad.is_err());
 }
+
+#[tokio::test]
+async fn import_new_inserts_only_new_items_and_keeps_every_block_edit() {
+    let (_dir, pool) = fixture().await;
+    let fields = |cost| [Some("2"), Some("4"), Some("0"), Some(cost), None];
+    item(&pool, "a", "Disk", "paid", None, fields("270")).await;
+    item(&pool, "b", "Cable", "paid", None, fields("10")).await;
+    budget::import(&pool, NOW).await.unwrap();
+    // The owner edits one expense and deletes the other in Block.
+    exec(
+        &pool,
+        "UPDATE expenses SET amount = 5, category = 'Mine' WHERE name = 'Disk'",
+        &[],
+    )
+    .await;
+    exec(
+        &pool,
+        "UPDATE expenses SET deleted_at = 9 WHERE name = 'Cable'",
+        &[],
+    )
+    .await;
+    item(&pool, "c", "Fan", "paid", None, fields("20")).await;
+    let new =
+        std::collections::HashSet::from(["c-a".to_string(), "c-b".to_string(), "c-c".to_string()]);
+    budget::import_new(&pool, NOW + 1, &new).await.unwrap();
+    let got = rows(&pool).await;
+    let names: Vec<&str> = got.iter().map(|row| row.3.as_str()).collect();
+    assert_eq!(names, ["Disk", "Fan"]);
+    assert_eq!((got[0].1, got[0].2.as_str()), (5, "Mine"));
+    assert_eq!(got[1].1, 2_000);
+    // An item that ClickUp no longer reports is not removed either.
+    exec(&pool, "DELETE FROM field_values WHERE item_id = 'c'", &[]).await;
+    budget::import_new(&pool, NOW + 2, &std::collections::HashSet::new())
+        .await
+        .unwrap();
+    assert_eq!(rows(&pool).await.len(), 2);
+}

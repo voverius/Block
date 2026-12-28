@@ -1,5 +1,5 @@
+import { useLiveCached, useTable } from '../lib/sharedLive'
 import { useMemo, useState } from 'react'
-import { useLiveQuery } from 'dexie-react-hooks'
 import { db } from '../data/db'
 import { store } from '../data/store'
 import { usePersisted } from '../app'
@@ -39,14 +39,14 @@ export function useViewSettings(
   scopeIds: string[],
   materialize?: (settings: Raw) => Promise<void>,
 ) {
-  const defRows = useLiveQuery(() => db.field_defs.toArray(), [], [])
-  const locations = useLiveQuery(() => db.field_locations.toArray(), [], [])
+  const defRows = useTable('field_defs')
+  const locations = useTable('field_locations')
   const isDefault = view.id.startsWith('default.')
   const id = view.id
-  const stored = useLiveQuery(
-    () => (isDefault ? undefined : db.views.get(id)),
-    [id, isDefault],
-    undefined,
+  const viewRows = useTable('views')
+  const stored = useMemo(
+    () => (isDefault ? undefined : viewRows.find((v) => v.id === id)),
+    [viewRows, id, isDefault],
   )
   const [localRaw, setLocalRaw] = usePersisted<Raw | null>(localViewKey(id), null)
   // The settings just saved, until the views table reflects them: quick edits in a row build on
@@ -92,7 +92,8 @@ export function useViewSettings(
     return m
   }, [entries, now])
 
-  const values = useLiveQuery(
+  const values = useLiveCached(
+    `fv:${id}`,
     async () => {
       const ids = rows.map((r) => r.id)
       return ids.length ? db.field_values.where('item_id').anyOf(ids).toArray() : []

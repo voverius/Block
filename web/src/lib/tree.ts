@@ -8,6 +8,12 @@ export function containerKind(c: Container, hasKids: boolean): ContainerKind {
   return c.parent_id === null ? 'space' : (c.source_kind ?? (hasKids ? 'folder' : 'list'))
 }
 
+/** A list's colour: its own, else its space's; null for an unknown id (design-r8 C12). */
+export function listColor(containers: Container[], id: string): string | null {
+  const own = containers.find((c) => c.id === id)
+  return own ? (own.color ?? spaceOf(containers, id)?.color ?? null) : null
+}
+
 /** Spaces hold folders and lists, folders hold lists, lists hold only tasks. */
 export function canCreate(parent: ContainerKind, child: 'folder' | 'list'): boolean {
   return parent === 'space' || (parent === 'folder' && child === 'list')

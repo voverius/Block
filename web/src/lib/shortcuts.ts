@@ -13,6 +13,8 @@ export type Action =
   | 'cal-next'
   | 'cal-prev'
   | 'cal-today'
+  | 'cal-zoom-in'
+  | 'cal-zoom-out'
 
 export interface KeyInfo {
   key: string
@@ -35,6 +37,9 @@ const PLAIN: Record<string, Action> = {
   arrowleft: 'cal-prev',
   k: 'cal-prev',
   '.': 'cal-today',
+  '+': 'cal-zoom-in',
+  '=': 'cal-zoom-in',
+  '-': 'cal-zoom-out',
   c: 'go-calendar',
   l: 'go-list',
   '?': 'help',
@@ -106,6 +111,7 @@ export const SHORTCUT_HELP: [string, string][] = [
   ['J / Right', 'Next period'],
   ['K / Left', 'Previous period'],
   ['.', 'Jump to today'],
+  ['+ / -', 'Calendar: zoom in or out'],
   ['C', 'Calendar view'],
   ['L', 'List view'],
   ['Ctrl Z', 'Undo move, resize, delete'],

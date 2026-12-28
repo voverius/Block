@@ -105,6 +105,64 @@ export function bestTarget(rows: LocationRow[]): LocationRow | undefined {
   return best
 }
 
+/** A list that matches the typed text, with the "Space / Folder" it sits in. */
+export interface ListMatch {
+  container: Container
+  path: string
+}
+
+/**
+ * The picker's search: one flat list of the lists matching `q`, never spaces or folders.
+ * Lists whose own name matches come first (best match, then most recently used, then path);
+ * lists matched only through their space or folder name follow in the same order.
+ */
+export function listMatches(live: Container[], q: string, recents: string[]): ListMatch[] {
+  const byId = new Map(live.map((c) => [c.id, c]))
+  const parents = new Set(live.map((c) => c.parent_id))
+  const seen = new Set<string>()
+  const rows: { m: ListMatch; tier: number; score: number; recent: number }[] = []
+  for (const c of live) {
+    if (seen.has(c.id) || containerKind(c, parents.has(c.id)) !== 'list') continue
+    seen.add(c.id)
+    const path = containerPath(live, c.id)
+      .slice(0, -1)
+      .map((id) => byId.get(id)?.name ?? '')
+      .join(' / ')
+    const own = matchScore(q, c.name)
+    const tier = own !== null ? 0 : matchScore(q, `${path} ${c.name}`) !== null ? 1 : -1
+    if (tier < 0) continue
+    const r = recents.indexOf(c.id)
+    rows.push({ m: { container: c, path }, tier, score: own ?? 0, recent: r < 0 ? 99 : r })
+  }
+  return rows
+    .sort(
+      (a, b) =>
+        a.tier - b.tier ||
+        a.score - b.score ||
+        a.recent - b.recent ||
+        a.m.path.localeCompare(b.m.path) ||
+        a.m.container.name.localeCompare(b.m.container.name),
+    )
+    .map((r) => r.m)
+}
+
+/** The lists of `recents` that still exist and are lists, most recent first, at most `max`. */
+export function recentLists(live: Container[], recents: string[], max = 3): Container[] {
+  const byId = new Map(live.map((c) => [c.id, c]))
+  const parents = new Set(live.map((c) => c.parent_id))
+  const out: Container[] = []
+  for (const id of recents) {
+    const c = byId.get(id)
+    if (c && containerKind(c, parents.has(c.id)) === 'list' && !out.includes(c)) out.push(c)
+  }
+  return out.slice(0, max)
+}
+
+/** The option an arrow key moves to; it wraps around, and is -1 without options. */
+export function wrapIndex(at: number, step: 1 | -1, count: number): number {
+  return count === 0 ? -1 : (((at + step) % count) + count) % count
+}
+
 /** Most recent first, without duplicates, at most `max`. */
 export function pushRecent(recents: string[], id: string, max = 5): string[] {
   return [id, ...recents.filter((r) => r !== id)].slice(0, max)

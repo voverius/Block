@@ -161,7 +161,9 @@ export function useDismissOnScroll(
       if (
         el &&
         el.contains(e.target as Node) &&
-        wheelOverFixedLayerCloses(el.scrollHeight, el.clientHeight)
+        wheelOverFixedLayerCloses(el, e.target as Element as HTMLElement, (b) =>
+          /auto|scroll/.test(getComputedStyle(b as HTMLElement).overflowY),
+        )
       ) {
         onClose()
       }

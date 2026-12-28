@@ -404,6 +404,9 @@ async fn new_tables_are_synced() {
         "expenses",
         "budget_settings",
         "builds",
+        "routines",
+        "routine_targets",
+        "routine_checkins",
     ] {
         assert!(
             block::sync::TABLES.iter().any(|known| known.name == table),

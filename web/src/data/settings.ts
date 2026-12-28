@@ -1,7 +1,8 @@
-import { useLiveQuery } from 'dexie-react-hooks'
+import { sharedLive, useShared } from '../lib/sharedLive'
 import { store as defaultStore, type Store } from './store'
 import { readStored, writeStored } from '../lib/persist'
 import { SETTINGS_KEY, normalizeSettings, type Settings } from '../lib/settings'
+import { applyAccent } from '../lib/accent'
 import { setZone } from '../lib/zone'
 
 const CACHE = 'block.settings'
@@ -67,10 +68,21 @@ let first: Settings | undefined
 const initial = () => {
   first ??= normalizeSettings(readStored<unknown>(CACHE, undefined))
   setZone(first.timeZone)
+  applyAccent(first.accent)
   return first
 }
-// The cached zone applies before the first render, so nothing paints in the browser's zone.
+// The cached zone and accent apply before the first render, so nothing paints in the browser's
+// zone or the default accent.
 if (typeof localStorage !== 'undefined') initial()
+
+async function loadSettings(): Promise<Settings> {
+  const s = await settingsStore.load()
+  first = s
+  setZone(s.timeZone)
+  applyAccent(s.accent)
+  writeStored(CACHE, s)
+  return s
+}
 
 /**
  * The app settings (week start, time and date format, working days and hours, calendar
@@ -78,15 +90,8 @@ if (typeof localStorage !== 'undefined') initial()
  * after a reload already uses it.
  */
 export function useSettings(): Settings {
-  return useLiveQuery(
-    async () => {
-      const s = await settingsStore.load()
-      first = s
-      setZone(s.timeZone)
-      writeStored(CACHE, s)
-      return s
-    },
-    [],
-    initial(),
-  )
+  return useShared('settings', loadSettings, initial())
 }
+
+/** Starts the settings subscription at app boot. */
+export const warmSettings = () => sharedLive('settings', loadSettings, initial())

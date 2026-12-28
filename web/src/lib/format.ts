@@ -1,3 +1,5 @@
+import { dayWords, partsOfDate, SHORT_MONTHS } from './dayFormat'
+
 /** "1h 5m"; whole minutes are cut off, or rounded to the nearest one with `round`. */
 export function formatDuration(ms: number, round = false): string {
   const min = Math.max(0, ms) / 60_000
@@ -6,6 +8,11 @@ export function formatDuration(ms: number, round = false): string {
   const m = totalMin % 60
   if (h === 0) return `${m}m`
   return m === 0 ? `${h}h` : `${h}h ${m}m`
+}
+
+/** Tracked time: like formatDuration, but more than nothing and under a minute reads "<1m". */
+export function formatTracked(ms: number): string {
+  return ms > 0 && ms < 60_000 ? '<1m' : formatDuration(ms)
 }
 
 export function formatClock(ms: number): string {
@@ -34,26 +41,9 @@ export function fromLocalInput(v: string): number | null {
   return Number.isNaN(t) ? null : t
 }
 
-const DAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
-const MONTH_NAMES = [
-  'Jan',
-  'Feb',
-  'Mar',
-  'Apr',
-  'May',
-  'Jun',
-  'Jul',
-  'Aug',
-  'Sep',
-  'Oct',
-  'Nov',
-  'Dec',
-]
-
-/** "Wed, Dec 9" in local time. */
+/** "Wed 9 Dec" in local time. */
 export function formatDayHeader(ms: number): string {
-  const d = new Date(ms)
-  return `${DAY_NAMES[d.getDay()]}, ${MONTH_NAMES[d.getMonth()]} ${d.getDate()}`
+  return dayWords(partsOfDate(new Date(ms)), { year: false })
 }
 
 /** "16:58" in local time. */
@@ -82,12 +72,12 @@ export function slotTimes(): string[] {
   return Array.from({ length: 96 }, (_, i) => `${pad2(Math.floor(i / 4))}:${pad2((i % 4) * 15)}`)
 }
 
-/** "2026-12-09", "Wed, Dec 9", "Dec 9" or "Dec 9 2026" as a YYYY-MM-DD value, else null. */
+/** "2026-12-09", "Wed 9 Dec", "9 Dec" or "9 Dec 2026" as a YYYY-MM-DD value, else null. */
 export function parseDayText(text: string, refMs: number): string | null {
   const t = text.trim().toLowerCase()
   if (fromDateInput(t) !== null) return t
   const m = /^(?:[a-z]{3},?\s+)?([a-z]{3})[a-z]*\s+(\d{1,2})(?:,?\s+(\d{4}))?$/.exec(t)
-  const month = m ? MONTH_NAMES.findIndex((n) => n.toLowerCase() === m[1]) : -1
+  const month = m ? SHORT_MONTHS.findIndex((n) => n.toLowerCase() === m[1]) : -1
   if (!m || month < 0) return null
   const year = m[3] ? Number(m[3]) : new Date(refMs).getFullYear()
   const d = new Date(year, month, Number(m[2]))
