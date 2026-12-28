@@ -12,109 +12,160 @@ server and the offline-first web app in `web/` (React, FullCalendar, Dexie, inst
 
 [//]: # (---)
 
-## Setup
-Rust is not installed on the host. Every cargo command runs in Docker through the `dev` service
-of `docker-compose.dev.yml` (image `rust:1-bookworm`, repo mounted at `/app`).
-
-Create the environment file and add your ClickUp personal token:
+## Install
+Any machine with git, Docker and the Compose plugin 2.24 or newer. The first build takes a few
+minutes:
 ```bash
+git clone https://github.com/voverius/Block.git && cd Block
 cp .env.example .env
+docker compose up -d --build
+```
+The app is then at `http://<machine>:8080`. Nothing in `.env` is required; the file describes
+every option (port, time zone, folders, file owner, backups, overlays).
+
+**There is no login**: whoever reaches the port can read and change everything. Keep it on a
+trusted network or use one of the overlays under [Remote access](#remote-access). Installing the
+app on a phone and offline use need HTTPS, which the overlays provide.
+
+- `docker compose ps` shows `block` as healthy once it answers
+- `data/block.db` is the database, `backups/` its nightly copies
+- Update: `git pull && docker compose up -d --build`. Database changes apply by themselves, and
+  open browsers move to the new version
+
+[//]: # (---)
+
+## Remote access
+Both ways need `COMPOSE_FILE` in `.env`, which adds an overlay to every `docker compose` command.
+
+### Tailscale
+```bash
+COMPOSE_FILE=docker-compose.yml:docker-compose.tailscale.yml
+```
+- Enable HTTPS certificates for the tailnet (admin console, DNS), create an auth key, set it as
+  `TS_AUTHKEY` and start the stack: the app is at `https://block.<tailnet>.ts.net`
+- The key is read once and `tailscale/` keeps the identity: remove it from `.env` afterwards, and
+  disable key expiry for `block` in the admin console
+- The LAN port stays published. On a public server add `:docker-compose.cloud.yml`, which closes it
+
+**Installed before the overlays existed?** Tailscale used to be part of `docker-compose.yml`. Copy
+the overlay next to it and set, before the next `up`:
+```bash
+COMPOSE_FILE=docker-compose.yml:docker-compose.tailscale.yml
+TZ=Europe/Berlin
+```
+Use the name your base file has there (such as `compose.yaml`) and your own zone: backups run at
+02:30 in `TZ`, now UTC by default. `data/`, `backups/` and `tailscale/` stay as they are.
+
+### Cloudflare tunnel
+Create a tunnel, protect the hostname on your domain with Cloudflare Access **first**, and set the
+tunnel's token as `TUNNEL_TOKEN`. No port is published.
+
+Without Tailscale, point the tunnel at `http://block:8080`, set this and run
+`docker compose up -d`:
+```bash
+COMPOSE_FILE=docker-compose.yml:docker-compose.tunnel.yml
+```
+Next to Tailscale, point it at `http://tailscale:8080`, set this and run
+`docker compose --profile tunnel up -d`:
+```bash
+COMPOSE_FILE=docker-compose.yml:docker-compose.tailscale.yml:docker-compose.cloud.yml
 ```
 
-Run the checks:
+[//]: # (---)
+
+## Backups
+Every night the `backup` service writes `backups/block-YYYYMMDD-HHMMSS.db` (UTC). It keeps the
+newest one of each of the last 30 days and the first of every month. Make one now:
+```bash
+docker compose exec backup block backup --dir /backups
+```
+
+### Restore
+This replaces the current database, so make a backup first. Put the chosen name in the second line:
+```bash
+docker compose down
+docker compose run --rm --no-deps --entrypoint sh init -ec \
+  'rm -f /data/block.db*; cp /backups/block-YYYYMMDD-HHMMSS.db /data/block.db'
+docker compose up -d
+```
+
+### Copies on another machine
+`deploy/pull-backup.sh` runs on the machine that keeps the copies and fetches them over SSH, so the
+server holds no key to it. It checks the newest copy, fails when that is over 36 hours old, and
+prunes on its own, so an emptied server cannot empty the copies.
+```bash
+deploy/pull-backup.sh server:/path/to/block/backups /path/to/backups
+```
+To run it every night, fill in `deploy/block-pull.service` and install it with
+`deploy/block-pull.timer`.
+
+### Move to another server
+Never run both copies at once: they would take different changes and share one Tailscale identity.
+1. On the old server make a backup, then run `docker compose down`.
+2. Copy the whole folder, including `.env`, keeping the owners:
+   ```bash
+   ssh old-server 'sudo tar -C /path/to -cf - block' | ssh server 'sudo tar -C /path/to -xpf -'
+   ```
+3. On the new server run `docker compose up -d --build` and open the app.
+
+[//]: # (---)
+
+## Import from ClickUp
+Set `CLICKUP_TOKEN` in `.env`, run `docker compose up -d`, then:
+```bash
+docker compose exec block block import clickup
+```
+It is safe to repeat: rows are matched by ClickUp id. With the token set, the Sync button in the
+app takes in what is new. Options: `--team` when the token sees several workspaces, `--since
+YYYY-MM-DD` for the first time entries, `--rate-limit` (requests per minute, default 100),
+`--views-only` (only the views of already imported spaces, folders and lists) and `--budget-only`
+(rebuild the expenses from the budget list already stored; no token and no API calls).
+
+A full import also fills Budget from the ClickUp list that has the Cost and Expense Type fields. It
+keeps your edits to notes and repeat, and never touches rows added in the app. Labour is the time
+tracked in the space chosen in the Budget settings times the hourly rate, unless ClickUp recorded
+an amount for the month.
+
+[//]: # (---)
+
+## Development
+Rust is not needed on the host: cargo runs in the `dev` service of `docker-compose.dev.yml`.
 ```bash
 docker compose -f docker-compose.dev.yml run --rm dev cargo test
 docker compose -f docker-compose.dev.yml run --rm dev cargo fmt --check
 docker compose -f docker-compose.dev.yml run --rm dev cargo clippy --all-targets -- -D warnings
+docker compose -f docker-compose.dev.yml run --rm -p 127.0.0.1:8080:8080 dev \
+  cargo run -- serve --addr 0.0.0.0:8080
 ```
 
-Import from ClickUp (safe to repeat, it upserts by ClickUp id):
+The web app needs Node 22. In development it proxies `/api` to `http://localhost:8080`:
 ```bash
-docker compose -f docker-compose.dev.yml run --rm dev cargo run --release -- import clickup
-```
-
-Options: `--db` (or `BLOCK_DB`), `--team` when the token sees several workspaces, `--since
-YYYY-MM-DD` for the first time entries, `--rate-limit` (requests per minute, default 100),
-`--base-url`, `--views-only` (refresh only the views of already imported spaces, folders
-and lists), `--budget-only` (rebuild only the Budget expenses from the ClickUp budget list
-already stored in the database; no token and no API calls).
-
-Budget: a full import also fills `expenses` from the ClickUp Budget list (a list with the Cost
-and Expense Type fields; raw payload stays in `clickup_raw`). To add the budget to an existing
-database, run the import offline. It is safe to repeat; it keeps your edits to notes and repeat,
-and never touches rows you added in the app:
-```bash
-docker compose -f docker-compose.dev.yml run --rm dev cargo run --release -- import clickup --budget-only --db /path/to/block.db
-```
-The Budget page (wallet icon) computes labour from time tracked in the Sabbath space (settable
-under Budget > Settings) times the hourly rate, unless ClickUp recorded an amount for the month.
-
-[//]: # (---)
-
-## Serve and sync
-```bash
-docker compose -f docker-compose.dev.yml run --rm dev cargo run -- serve --addr 127.0.0.1:8080
-```
-- `GET /api/health` returns `{"ok":true}`
-- `GET /api/sync?since=<rev>` returns `{"rev", "changes": {table: [rows]}}` for rows with a higher
-  `rev`, soft-deleted rows included, `clickup_raw` excluded
-- `POST /api/sync` takes `{"changes": {table: [rows]}}`; per row the newer `updated_at` wins (a tie
-  is accepted), deletes are soft through `deleted_at`, `clickup_id` and `rev` are ignored, and the
-  whole push is one transaction. Errors are `{"error": "..."}` with a 4xx status
-- Every other path serves the web app from `--static-dir` (default `web/dist`) with an
-  `index.html` fallback, when the directory exists
-
-There is no authentication: reach it only through Tailscale.
-
-### Web app
-Node 22 and npm run on the host. In development the app proxies `/api` to
-`http://localhost:8080`:
-```bash
-cd web && npm install
+cd web && npm ci
 npm run dev        # http://localhost:5173
-npm run test       # vitest
-npm run lint       # eslint
-npm run typecheck  # tsc --noEmit
-npm run format:check  # prettier, 100 columns (npm run format fixes)
-npm run check      # lint, typecheck and format:check
+npm run check      # lint, typecheck and Prettier (npm run format fixes)
+npm test           # unit tests
 npm run build      # production bundle and service worker in web/dist
 ```
 
-`block backup --dir <path>` writes a timestamped `VACUUM INTO` copy and prunes Block's own
-`block-YYYYMMDD-HHMMSS.db` files: the newest backup of each of the last 30 days is kept, plus the
-first backup of every month.
-
-[//]: # (---)
-
-## Deploy
-`docker-compose.yml` runs three services: `tailscale` (hostname `block`, HTTPS 443 proxied to the
-app through `deploy/tailscale-serve.json`), `block` (shares the Tailscale network) and `backup`
-(runs `block backup` once a night at 02:30 Europe/Madrid, before the 03:00 restic run).
-
-The beta runs on the `media` VM in `/srv/docker/block/`, which the nightly restic job already
-covers. The image is built on the dev machine and loaded over SSH, so media never builds.
+`scripts/smoke.sh` installs a clean copy of the tree the way a new user would, on port 8097, and
+checks sync, restarts, backup and restore; it needs `curl` and `jq` and removes everything it
+made. With `--e2e` it also runs the browser tests of `web/e2e`:
 ```bash
-docker build -t block:beta .
-docker save block:beta | ssh media docker load
-ssh media mkdir -p /srv/docker/block/{data,tailscale,backups,deploy}
-scp docker-compose.yml media:/srv/docker/block/compose.yaml
-scp deploy/tailscale-serve.json media:/srv/docker/block/deploy/
-scp .env media:/srv/docker/block/.env    # then chmod 600; set BLOCK_DB=/data/block.db
-ssh media 'cd /srv/docker/block && docker compose up -d'
+(cd web && npx playwright install chromium)
+scripts/smoke.sh --e2e
 ```
-- First boot: `TS_AUTHKEY` in `.env` joins the tailnet as `block`. The identity is kept in
-  `tailscale/`, so the key is only read once; remove it from `.env` afterwards. Then disable key
-  expiry for `block` in the Tailscale admin console.
-- HTTPS certificates must be enabled for the tailnet (admin console, DNS, HTTPS Certificates),
-  otherwise `tailscale serve` cannot publish `https://block.<tailnet>.ts.net`.
-- Update: rebuild, `docker save | ssh media docker load`, then `docker compose up -d` on media
-  (recreates only changed containers). Compose file changes are copied the same way.
-- Data: `/srv/docker/block/data/block.db`. To use an existing database, stop the stack and copy it
-  there, owned by uid 1000. Backups: `/srv/docker/block/backups/` (`BLOCK_BACKUP_DIR`). Run one by
-  hand with `docker compose exec backup block backup --dir /backups`.
-- LAN: the app is also published on media's port `BLOCK_LAN_PORT` (default 8080), plain HTTP.
-  Installing the PWA and offline use need the HTTPS tailnet address.
-- Check: `curl https://block.<tailnet>.ts.net/api/health` returns `{"ok":true}`.
+CI runs all of this on every pull request. Its last job, `ci`, passes only when all others did.
+
+### API
+- `GET /api/health` returns `{"ok":true}` and the oldest web build allowed to write (`min_build`)
+- `GET /api/sync?since=<rev>` returns `{"rev", "changes": {table: [rows]}}` for rows with a higher
+  `rev`, soft-deleted rows included, `clickup_raw` excluded
+- `POST /api/sync` takes `{"changes": {table: [rows]}}` with the build in `X-Block-Build` (426 when
+  it is too old); per row the newer `updated_at` wins (a tie is accepted), deletes are soft through
+  `deleted_at`, `clickup_id` and `rev` are ignored, and the whole push is one transaction. Errors
+  are `{"error": "..."}` with a 4xx status
+- Every other path serves the web app from `--static-dir` (default `web/dist`) with an
+  `index.html` fallback, when the directory exists
 
 [//]: # (---)
 

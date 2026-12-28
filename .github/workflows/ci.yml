@@ -1,0 +1,166 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [develop, master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A new push to a pull request stops the run before it. Runs of a branch always finish.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  hygiene:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Secrets in the whole history
+        run: >-
+          docker run --rm -v "$PWD:/repo:ro"
+          -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0=/repo
+          ghcr.io/gitleaks/gitleaks:v8.30.1 git /repo --redact --no-banner
+      - uses: actions/cache@v6
+        with:
+          path: ~/.cache/pre-commit
+          key: pre-commit-${{ runner.os }}-${{ hashFiles('.pre-commit-config.yaml') }}
+      - name: Whitespace, YAML, JSON, TOML and detect-secrets
+        run: pipx run pre-commit==4.6.0 run --all-files --show-diff-on-failure
+        env:
+          SKIP: gitleaks # Only looks at staged changes; the step above scans everything.
+
+  web:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      - run: npm run check
+      - run: npm test
+      - run: npm run build
+
+  rust:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo fmt --check
+      - run: cargo clippy --all-targets --locked -- -D warnings
+      - run: cargo test --locked
+
+  # Known vulnerabilities in what is shipped. Fails without a code change when one is published.
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-audit@0.23.0
+      - name: Rust dependencies
+        run: |
+          for try in 1 2 3; do cargo audit && exit; echo "Try $try failed"; sleep 10; done
+          exit 1
+      - name: Web dependencies
+        working-directory: web
+        run: |
+          for try in 1 2 3; do
+            npm audit --package-lock-only --omit=dev --audit-level=high && exit
+            echo "Try $try failed"; sleep 10
+          done
+          exit 1
+
+  compose:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      TUNNEL_TOKEN: not-a-token
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Every supported combination is valid
+        run: |
+          base=docker-compose.yml
+          tailscale=$base:docker-compose.tailscale.yml
+          for files in "$base" "$tailscale" "$tailscale:docker-compose.cloud.yml" \
+            "$base:docker-compose.tunnel.yml" docker-compose.dev.yml; do
+            echo "$files"
+            COMPOSE_FILE=$files docker compose --profile '*' config -q
+          done
+      - name: The overlays for a public server publish no port
+        run: |
+          base=docker-compose.yml
+          for files in "$base:docker-compose.tailscale.yml:docker-compose.cloud.yml" \
+            "$base:docker-compose.tunnel.yml"; do
+            echo "$files"
+            COMPOSE_FILE=$files docker compose --profile '*' config --format json |
+              jq -e '[.services[].ports // [] | .[]] == []'
+          done
+
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Install the browser tests
+        working-directory: web
+        run: |
+          npm ci --no-audit --no-fund
+          npx playwright install --with-deps --only-shell chromium
+      - name: Install Block like a new user, smoke test it, run the browser tests
+        run: scripts/smoke.sh --e2e
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: playwright
+          path: |
+            web/playwright-report
+            web/test-results
+          if-no-files-found: ignore
+          retention-days: 7
+
+  # The one check to require in the branch rules.
+  ci:
+    if: always()
+    needs: [hygiene, web, rust, audit, compose, e2e]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Every job passed
+        run: jq -e 'all(.[]; .result == "success")' <<<"$NEEDS"
+        env:
+          NEEDS: ${{ toJSON(needs) }}

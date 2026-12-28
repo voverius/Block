@@ -2,3 +2,6 @@ target
 .env
 *.db
 *.db-*
+/data
+/backups
+/tailscale

@@ -22,9 +22,13 @@ project knowledge outside this repository.
   thin binary.
 - `src/server.rs` is the Axum router (health, sync, static files), `src/sync.rs` the pull and push
   logic over the `TABLES` whitelist, `src/backup.rs` the `VACUUM INTO` backup and its retention.
-- `Dockerfile`, `docker-compose.yml` and `deploy/` hold the production deployment. Migration 0002
-  gives every synced table a `rev`; a new synced table needs the same column, triggers and an entry
-  in `sync::TABLES`.
+- `Dockerfile`, `docker-compose.yml` and `deploy/` hold the production deployment. The base file
+  must work alone from a fresh clone with an unchanged `.env.example`; Tailscale, public servers
+  and tunnels are overlays (`docker-compose.<name>.yml`) selected with `COMPOSE_FILE`.
+- `scripts/smoke.sh` checks that install end to end, `web/e2e/` holds the Playwright tests it runs
+  with `--e2e` (synthetic data only), `.github/workflows/ci.yml` runs every gate.
+- Migration 0002 gives every synced table a `rev`; a new synced table needs the same column,
+  triggers and an entry in `sync::TABLES`.
 - `src/db.rs` opens the SQLite file and runs the migrations in `migrations/`.
 - `src/clickup/` holds `client` (HTTP, throttle, retries), `parse` (tolerant ClickUp values and
   status mapping), `store` (upserts) and `import` (the orchestration).
@@ -37,7 +41,8 @@ project knowledge outside this repository.
 - The client takes an injected sleeper and clock, and the importer an injected `now_ms`, so tests
   never sleep for real. Set the throttle to 0 in tests.
 - Gates: `cargo test`, `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`; in `web/`
-  `npm run test`, `npm run check` (lint, typecheck, Prettier) and `npm run build`.
+  `npm run test`, `npm run check` (lint, typecheck, Prettier) and `npm run build`. For a change to
+  the deployment or to a main flow of the app also `scripts/smoke.sh --e2e`.
 
 ## Security
 - The ClickUp token comes from `CLICKUP_TOKEN` in a gitignored `.env`. Never commit it, never log

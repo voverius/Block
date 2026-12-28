@@ -7,10 +7,11 @@
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "test": "vitest run",
+    "test:e2e": "playwright test",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
-    "format": "prettier --write 'src/**/*.{ts,tsx}'",
-    "format:check": "prettier --check 'src/**/*.{ts,tsx}'",
+    "format": "prettier --write '{src,e2e}/**/*.{ts,tsx}' playwright.config.ts",
+    "format:check": "prettier --check '{src,e2e}/**/*.{ts,tsx}' playwright.config.ts",
     "check": "npm run lint && npm run typecheck && npm run format:check"
   },
   "type": "module",
@@ -28,6 +29,8 @@
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
+    "@playwright/test": "^1.66.1",
+    "@types/node": "^22.20.8",
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.1",

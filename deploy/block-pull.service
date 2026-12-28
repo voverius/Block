@@ -1,0 +1,10 @@
+# Replace User, the source and the two folders with your own before installing.
+[Unit]
+Description=Fetch Block backups from the server
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=CHANGE_ME
+ExecStart=/path/to/block/deploy/pull-backup.sh server:/path/to/block/backups /path/to/backups
