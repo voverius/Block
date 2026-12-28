@@ -1,3 +1,5 @@
+import { wall, wallToMs } from './zone'
+
 const MIN = 60_000
 const HOUR = 3_600_000
 const DEFAULT_DAY = 8 * HOUR
@@ -119,9 +121,9 @@ export function parseTimeRange(text: string): TimeRange | null {
   return { startMin, endMin }
 }
 
-/** Anchors a range to the local day starting at `dayStartMs` (DST-safe via Date arithmetic). */
+/** Anchors a range to the day starting at `dayStartMs`, in the Settings time zone (DST-safe). */
 export function rangeToTimes(r: TimeRange, dayStartMs: number): { start: number; end: number } {
-  const d = new Date(dayStartMs)
-  const at = (min: number) => new Date(d.getFullYear(), d.getMonth(), d.getDate(), 0, min).getTime()
+  const { y, m, d } = wall(dayStartMs)
+  const at = (min: number) => wallToMs(y, m, d, 0, min)
   return { start: at(r.startMin), end: at(r.endMin) }
 }

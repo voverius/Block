@@ -204,6 +204,10 @@ describe('overdue and due today', () => {
     expect(lateText(item('e', 'wl', { due_at: at(15) }), NOW, '24h')).toBe('4 days overdue')
     expect(lateText(item('f', 'wl', { due_at: at(19, 15) }), NOW, '24h')).toBeNull()
   })
+  it('leaves the word out in a list already headed Overdue', () => {
+    expect(lateText(item('t', 'wl', { due_at: at(19, 7, 15) }), NOW, '24h', true)).toBe('7:15')
+    expect(lateText(item('d', 'wl', { due_at: at(18) }), NOW, '24h', true)).toBe('1 day')
+  })
   it('keeps only the picked space', () => {
     const r = overdueAndToday(items, makeScope(containers, 's'), NOW)
     expect(r.overdue.map((i) => i.id)).toEqual(['older'])

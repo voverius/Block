@@ -1,11 +1,11 @@
-import { beforeAll, describe, expect, it } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import { editRange, historyDays, searchTasks, visibleDays } from './timerHistory'
 import { trackedMs } from './timer'
 import { entryTrackedMs } from './report'
 import { setZone, wallToMs, zoneAddDays, zoneDayStart } from './zone'
 import type { Container, Item, TimeEntry } from './types'
 
-beforeAll(() => setZone('Europe/Madrid'))
+setZone('Europe/Madrid')
 
 const M = 60_000
 const at = (d: number, h: number, m = 0) => wallToMs(2026, 11, d, h, m)

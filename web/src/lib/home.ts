@@ -152,16 +152,21 @@ export function overdueAndToday(
 
 /**
  * How late an open task is: `Overdue · 7:15` for a time earlier today, `2 days overdue` from
- * an earlier day; null when it is not late.
+ * an earlier day; null when it is not late. `short` leaves the word out, for a list that is
+ * already headed Overdue: `7:15`, `2 days`.
  */
-export function lateText(i: Dated, now: number, fmt: Settings['timeFormat']): string | null {
+export function lateText(
+  i: Dated,
+  now: number,
+  fmt: Settings['timeFormat'],
+  short = false,
+): string | null {
   const late = deadlineOf(i)
   if (late === null || late > now) return null
   const days = daysOverdue(i, now)
-  if (days > 0) return `${days} ${days === 1 ? 'day' : 'days'} overdue`
-  return i.due_at !== null && dateHasClock(i, 'due')
-    ? `Overdue · ${clockText(i.due_at, fmt)}`
-    : 'Overdue'
+  if (days > 0) return `${days} ${days === 1 ? 'day' : 'days'}${short ? '' : ' overdue'}`
+  if (i.due_at === null || !dateHasClock(i, 'due')) return 'Overdue'
+  return `${short ? '' : 'Overdue · '}${clockText(i.due_at, fmt)}`
 }
 
 /** Amber date: an open task whose due date or time has passed. Lists and Home share it. */

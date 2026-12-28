@@ -479,6 +479,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `web` - task view: the Task type chip, the "3m left" label, the comment composer, the
   activity side column, the maximize button and the second Start button under time entries
 ### Fixed
+- `timer` - A typed range such as `3pm-5pm` lands on the right day and hour on a device whose clock
+  is in another time zone than Settings
 - `web` - Completing a recurring task never brings back a day that the repair removed.
 - `web` - A cached older build that advanced past routine rows pulls them again after the
   upgrade (the next pull starts from 0).

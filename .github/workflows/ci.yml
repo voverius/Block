@@ -55,6 +55,10 @@ jobs:
       - run: npm ci --no-audit --no-fund
       - run: npm run check
       - run: npm test
+      - name: Unit tests on a device outside the Settings time zone
+        run: npm test
+        env:
+          TZ: America/New_York
       - run: npm run build
 
   rust:

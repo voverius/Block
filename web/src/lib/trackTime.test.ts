@@ -1,4 +1,4 @@
-import { beforeAll, describe, expect, it } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import { setZone, wallToMs } from './zone'
 import {
   crossesMidnight,
@@ -14,7 +14,7 @@ import {
   chipDate,
 } from './trackTime'
 
-beforeAll(() => setZone('Europe/Madrid'))
+setZone('Europe/Madrid')
 
 const at = (d: number, h: number, m = 0) => wallToMs(2026, 11, d, h, m)
 

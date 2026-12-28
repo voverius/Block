@@ -363,7 +363,7 @@ function DueSection({
   const fmt = settings.timeFormat
   const row = (i: Item, late: boolean) => {
     const day = dueDay(i)
-    const text = late ? lateText(i, now, fmt) : null
+    const text = late ? lateText(i, now, fmt, compact) : null
     const at = deadlineOf(i)
     // Amber is for a deadline that is close (within the hour), not for lateness.
     const soon = !late && i.due_at !== null && at !== null && at - now <= 3_600_000

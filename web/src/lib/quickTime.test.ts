@@ -1,4 +1,4 @@
-import { beforeAll, describe, expect, it } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import { setZone, wallToMs } from './zone'
 import {
   describeDuration,
@@ -11,7 +11,7 @@ import {
 } from './quickTime'
 import type { Container, Item, TimeEntry } from './types'
 
-beforeAll(() => setZone('Europe/Madrid'))
+setZone('Europe/Madrid')
 
 const M = 60_000
 const at = (d: number, h: number, m = 0) => wallToMs(2026, 11, d, h, m)
