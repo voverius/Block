@@ -55,14 +55,6 @@ export type NameStyle = 'short' | 'long'
 const monthName = (m: number, style: NameStyle) =>
   (style === 'long' ? LONG_MONTHS : SHORT_MONTHS)[m]!
 
-/** The day of a Date in its own (local) zone. */
-export const partsOfDate = (d: Date): DayParts => ({
-  y: d.getFullYear(),
-  m: d.getMonth(),
-  d: d.getDate(),
-  wd: d.getDay(),
-})
-
 /**
  * "Sun 27 Dec 2026". `year`: a number = the current year, left out when it is the day's; `true`
  * always; `false` never. `weekday` false leaves the weekday out.

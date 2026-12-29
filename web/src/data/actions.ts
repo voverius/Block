@@ -2,7 +2,7 @@ import type { Store } from './store'
 import { undoStack, type createUndo } from '../lib/undo'
 import { containerPath, descendantIds, planMove, type DropPlace } from '../lib/tree'
 import { dateToToday } from '../lib/home'
-import { dayName, monthName } from '../lib/dates'
+import { formatDayHeader } from '../lib/format'
 import { wouldCycle } from '../lib/subtasks'
 import {
   closingStatusName,
@@ -248,11 +248,7 @@ export function makeActions(store: Store, undo: Undo = undoStack) {
     const it = await db.items.get(id)
     const series = await db.recurrences.get(seriesId)
     if (!it || !series) return null
-    const day = (ms: number | null) => {
-      if (ms === null) return ''
-      const d = new Date(ms)
-      return ` ${dayName(ms)} ${d.getDate()} ${monthName(d.getMonth())}`
-    }
+    const day = (ms: number | null) => (ms === null ? '' : ` ${formatDayHeader(ms)}`)
     if (series.item_id === id) {
       return it.status === 'complete' ? null : `next on${day(it.start_at ?? it.due_at)}`
     }

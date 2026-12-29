@@ -1,4 +1,5 @@
-import { dayWords, partsOfDate, SHORT_MONTHS } from './dayFormat'
+import { dayWords, SHORT_MONTHS } from './dayFormat'
+import { wall, wallToMs, zoneDayKey } from './zone'
 
 /** "1h 5m"; whole minutes are cut off, or rounded to the nearest one with `round`. */
 export function formatDuration(ms: number, round = false): string {
@@ -25,46 +26,40 @@ export function pad2(n: number): string {
   return String(n).padStart(2, '0')
 }
 
-/** Value for <input type="datetime-local"> in local time. */
+/** Value for <input type="datetime-local">, on the Settings zone's clock. */
 export function toLocalInput(ms: number | null): string {
-  if (ms === null) return ''
-  const d = new Date(ms)
-  return (
-    `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}` +
-    `T${pad2(d.getHours())}:${pad2(d.getMinutes())}`
-  )
+  return ms === null ? '' : `${zoneDayKey(ms)}T${formatTimeOfDay(ms)}`
 }
 
 export function fromLocalInput(v: string): number | null {
-  if (!v) return null
-  const t = new Date(v).getTime()
-  return Number.isNaN(t) ? null : t
+  const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/.exec(v)
+  if (!m) return null
+  return wallToMs(Number(m[1]), Number(m[2]) - 1, Number(m[3]), Number(m[4]), Number(m[5]))
 }
 
-/** "Wed 9 Dec" in local time. */
+/** "Wed 9 Dec" in the Settings zone. */
 export function formatDayHeader(ms: number): string {
-  return dayWords(partsOfDate(new Date(ms)), { year: false })
+  return dayWords(wall(ms), { year: false })
 }
 
-/** "16:58" in local time. */
+/** "16:58" in the Settings zone. */
 export function formatTimeOfDay(ms: number): string {
-  const d = new Date(ms)
-  return `${pad2(d.getHours())}:${pad2(d.getMinutes())}`
+  const w = wall(ms)
+  return `${pad2(w.h)}:${pad2(w.min)}`
 }
 
-/** Value for <input type="date"> in local time. */
+/** Value for <input type="date">: the day in the Settings zone. */
 export function toDateInput(ms: number): string {
-  const d = new Date(ms)
-  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`
+  return zoneDayKey(ms)
 }
 
 /** "2025-12-04": the ISO day of list and board date cells, like ClickUp's. */
 export const isoDate = toDateInput
 
-/** Local midnight of an <input type="date"> value. */
+/** Midnight (Settings zone) of an <input type="date"> value. */
 export function fromDateInput(v: string): number | null {
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(v)
-  return m ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])).getTime() : null
+  return m ? wallToMs(Number(m[1]), Number(m[2]) - 1, Number(m[3])) : null
 }
 
 /** "00:00" ... "23:45" for time pickers. */
@@ -79,10 +74,10 @@ export function parseDayText(text: string, refMs: number): string | null {
   const m = /^(?:[a-z]{3},?\s+)?([a-z]{3})[a-z]*\s+(\d{1,2})(?:,?\s+(\d{4}))?$/.exec(t)
   const month = m ? SHORT_MONTHS.findIndex((n) => n.toLowerCase() === m[1]) : -1
   if (!m || month < 0) return null
-  const year = m[3] ? Number(m[3]) : new Date(refMs).getFullYear()
-  const d = new Date(year, month, Number(m[2]))
-  if (d.getMonth() !== month) return null
-  return toDateInput(d.getTime())
+  const year = m[3] ? Number(m[3]) : wall(refMs).y
+  const day = wallToMs(year, month, Number(m[2]))
+  if (wall(day).m !== month) return null
+  return toDateInput(day)
 }
 
 // --- money and labour hours (Budget) -------------------------------------------------------

@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import {
   dueReminders,
   parseReminderWhen,
@@ -6,10 +6,13 @@ import {
   type Reminder,
   type ReminderItem,
 } from './reminders'
+import { setZone } from './zone'
 
 // Node re-reads TZ when it is assigned, so the tests run in Madrid wherever they start.
-;(globalThis as unknown as { process: { env: Record<string, string> } }).process.env.TZ =
-  'Europe/Madrid'
+const env = (globalThis as unknown as { process: { env: Record<string, string | undefined> } })
+  .process.env
+const startTz = env.TZ
+env.TZ = 'Europe/Madrid'
 
 const at = (y: number, m: number, d: number, h = 0, min = 0) =>
   new Date(y, m - 1, d, h, min).getTime()
@@ -90,5 +93,35 @@ describe('dueReminders', () => {
       rem({ id: 'b', item_id: 'del', kind: 'before_start' }),
     ]
     expect(dueReminders(list, items, NOW + 1)).toEqual([])
+  })
+})
+
+describe('reminder times in the Settings time zone', () => {
+  // Madrid is already on Tue 29 at LATE (New York is not); at EVENING Kolkata is, not Madrid.
+  const LATE = Date.UTC(2026, 11, 28, 23, 30)
+  const EVENING = Date.UTC(2026, 11, 28, 20, 0)
+  // Back in the zone the run started in, so that the device differs from Settings.
+  beforeEach(() => {
+    if (startTz === undefined) delete env.TZ
+    else env.TZ = startTz
+    setZone('Europe/Madrid')
+  })
+  afterEach(() => {
+    env.TZ = 'Europe/Madrid'
+    setZone(null)
+  })
+
+  it('counts today and the next clock time from the zone day', () => {
+    expect(parseReminderWhen('today 18:00', LATE)).toBe(Date.UTC(2026, 11, 29, 17))
+    expect(parseReminderWhen('today 18:00', EVENING)).toBe(Date.UTC(2026, 11, 28, 17))
+    expect(parseReminderWhen('tomorrow', LATE)).toBe(Date.UTC(2026, 11, 30, 8))
+    expect(parseReminderWhen('9am', LATE)).toBe(Date.UTC(2026, 11, 29, 8))
+    expect(parseReminderWhen('9am', EVENING)).toBe(Date.UTC(2026, 11, 29, 8))
+    expect(parseReminderWhen('2027-01-05 08:15', LATE)).toBe(Date.UTC(2027, 0, 5, 7, 15))
+  })
+  it('keeps the clock time on the day Madrid springs forward', () => {
+    const before = Date.UTC(2027, 2, 27, 12)
+    expect(parseReminderWhen('tomorrow 9am', before)).toBe(Date.UTC(2027, 2, 28, 7))
+    expect(parseReminderWhen('2027-03-28 09:00', before)).toBe(Date.UTC(2027, 2, 28, 7))
   })
 })

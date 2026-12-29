@@ -1,6 +1,8 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { setZone } from './zone'
 import {
   dateMatches,
+  relRange,
   describe as describeFilter,
   filterFields,
   activeCount,
@@ -362,5 +364,60 @@ describe('imported ClickUp date and status filters', () => {
         .map((i) => i.id)
     expect(hit('closed')).toEqual(['done'])
     expect(hit('active')).toEqual(['open', 'skip'])
+  })
+})
+
+describe('date filters in the Settings time zone', () => {
+  // Madrid is already on Tue 29 at LATE (New York is not); at EVENING Kolkata is, not Madrid.
+  const LATE = Date.UTC(2026, 11, 28, 23, 30)
+  const EVENING = Date.UTC(2026, 11, 28, 20, 0)
+  beforeEach(() => setZone('Europe/Madrid'))
+  afterEach(() => setZone(null))
+
+  it('takes relative ranges from the zone day', () => {
+    const dec29 = [Date.UTC(2026, 11, 28, 23), Date.UTC(2026, 11, 29, 23)]
+    const dec28 = [Date.UTC(2026, 11, 27, 23), Date.UTC(2026, 11, 28, 23)]
+    expect(relRange('today', LATE)).toEqual(dec29)
+    expect(relRange('today', EVENING)).toEqual(dec28)
+    // Sun 3 Jan in New York is already Monday in Madrid; Mon 4 in Kolkata is still Sunday.
+    expect(relRange('thisweek', Date.UTC(2027, 0, 3, 23, 30))).toEqual([
+      Date.UTC(2027, 0, 3, 23),
+      Date.UTC(2027, 0, 10, 23),
+    ])
+    expect(relRange('thisweek', Date.UTC(2027, 0, 3, 20))).toEqual([
+      Date.UTC(2026, 11, 27, 23),
+      Date.UTC(2027, 0, 3, 23),
+    ])
+    expect(relRange('thismonth', Date.UTC(2026, 11, 31, 23, 30))).toEqual([
+      Date.UTC(2026, 11, 31, 23),
+      Date.UTC(2027, 0, 31, 23),
+    ])
+  })
+  it('ends months, weeks and years on zone midnights', () => {
+    const mid = Date.UTC(2026, 11, 15, 12)
+    const month = { op: 'thismonth' }
+    expect(dateMatches(Date.UTC(2026, 10, 30, 23, 30), month, mid)).toBe(true)
+    expect(dateMatches(Date.UTC(2026, 10, 30, 20), month, mid)).toBe(false)
+    const week = { op: 'thisweek' }
+    expect(dateMatches(Date.UTC(2027, 0, 3, 23, 30), week, Date.UTC(2027, 0, 5, 12))).toBe(true)
+    expect(dateMatches(Date.UTC(2027, 0, 3, 20), week, Date.UTC(2027, 0, 5, 12))).toBe(false)
+    const years = { op: 'nextXYears', x: 1 }
+    expect(dateMatches(Date.UTC(2027, 11, 28, 22), years, LATE)).toBe(true)
+    expect(dateMatches(Date.UTC(2027, 11, 28, 23), years, LATE)).toBe(false)
+    expect(dateMatches(Date.UTC(2027, 11, 27, 23), years, EVENING)).toBe(false)
+  })
+  it('matches a picked day from its zone midnight to the next', () => {
+    const on = { op: 'on', date: LATE }
+    expect(dateMatches(Date.UTC(2026, 11, 28, 23), on, 0)).toBe(true)
+    expect(dateMatches(Date.UTC(2026, 11, 28, 22, 59), on, 0)).toBe(false)
+    expect(dateMatches(Date.UTC(2026, 11, 29, 23), on, 0)).toBe(false)
+  })
+})
+
+describe('dateMatches with years past the calendar', () => {
+  it('matches nothing', () => {
+    const now = Date.UTC(2026, 11, 28)
+    for (const x of [1e6, -1e6])
+      expect(dateMatches(Date.UTC(2027, 0, 1), { op: 'nextXYears', x }, now)).toBe(false)
   })
 })

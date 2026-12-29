@@ -60,7 +60,7 @@ export function parseDuration(
 }
 
 export interface TimeRange {
-  /** Minutes after local midnight of the entry's day. */
+  /** Minutes after midnight of the entry's day on the Settings zone clock. */
   startMin: number
   /** Always after `startMin`; above 1440 when the range runs past midnight. */
   endMin: number

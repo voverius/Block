@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { calendarTitle, periodLabel, shortDay } from './calendar'
-import { dayWords, monthYearWords, partsOfDate, rangeWords } from './dayFormat'
+import { dayWords, monthYearWords, rangeWords } from './dayFormat'
 import { formatDayHeader } from './format'
 import { DEFAULT_RULE, describeRule, summaryDate } from './recurrence'
 import { chipDate, entryWhen } from './trackTime'
@@ -17,21 +17,17 @@ const weekdayComma = /\b\w{3,9}, \d{1,2} [A-Z]/
 
 describe('day-first words', () => {
   it('words a day, a month and ranges', () => {
-    const w = partsOfDate(new Date(2026, 11, 27))
+    const w = { y: 2026, m: 11, d: 27, wd: 0 }
     expect(dayWords(w, { year: true })).toBe('Sun 27 Dec 2026')
     expect(dayWords(w, { year: 2026 })).toBe('Sun 27 Dec')
     expect(dayWords(w, { year: 2027 })).toBe('Sun 27 Dec 2026')
     expect(dayWords(w, { weekday: false, month: 'long', year: false })).toBe('27 December')
     expect(monthYearWords(2026, 11)).toBe('December 2026')
-    const a = partsOfDate(new Date(2026, 11, 21))
-    expect(rangeWords(a, partsOfDate(new Date(2026, 11, 27)), { year: true })).toBe(
-      '21 – 27 Dec 2026',
-    )
-    expect(
-      rangeWords(partsOfDate(new Date(2026, 11, 28)), partsOfDate(new Date(2027, 0, 3)), {
-        year: true,
-      }),
-    ).toBe('28 Dec 2026 – 3 Jan 2027')
+    const a = { y: 2026, m: 11, d: 21, wd: 1 }
+    const b = { y: 2026, m: 11, d: 28, wd: 1 }
+    const c = { y: 2027, m: 0, d: 3, wd: 0 }
+    expect(rangeWords(a, w, { year: true })).toBe('21 – 27 Dec 2026')
+    expect(rangeWords(b, c, { year: true })).toBe('28 Dec 2026 – 3 Jan 2027')
   })
 
   it('no helper writes the month before its day or a comma after the weekday', () => {

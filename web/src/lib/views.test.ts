@@ -1,4 +1,5 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { setZone } from './zone'
 import {
   allColumns,
   breakdown,
@@ -7,6 +8,7 @@ import {
   calcOps,
   calculate,
   comparator,
+  dateGroup,
   isCollapsed,
   locationStatuses,
   parseView,
@@ -751,5 +753,20 @@ describe('a new list', () => {
       'CANCELLED',
       'COMPLETE',
     ])
+  })
+})
+
+describe('date groups in the Settings time zone', () => {
+  // Madrid is already on Tue 29 at LATE (New York is not); at EVENING Kolkata is, not Madrid.
+  const LATE = Date.UTC(2026, 11, 28, 23, 30)
+  const EVENING = Date.UTC(2026, 11, 28, 20, 0)
+  beforeEach(() => setZone('Europe/Madrid'))
+  afterEach(() => setZone(null))
+
+  it('splits days at zone midnights', () => {
+    expect(dateGroup(Date.UTC(2026, 11, 28, 23), LATE)).toBe('today')
+    expect(dateGroup(Date.UTC(2026, 11, 28, 22, 59), LATE)).toBe('past')
+    expect(dateGroup(Date.UTC(2026, 11, 28, 12), EVENING)).toBe('today')
+    expect(dateGroup(Date.UTC(2026, 11, 28, 23), EVENING)).toBe('tomorrow')
   })
 })

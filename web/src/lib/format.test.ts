@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { formatClock, formatDuration, isoDate, parseDayText } from './format'
 
 describe('format', () => {
@@ -82,5 +82,44 @@ describe('money and labour hours', () => {
     expect(formatLabourHours(0)).toBe('0h')
     expect(formatHoursExact(30.79)).toBe('30h 47m')
     expect(formatHoursExact(40.5)).toBe('40h 30m')
+  })
+})
+
+import { fromLocalInput, toLocalInput } from './format'
+import { setZone } from './zone'
+
+describe('days and clocks in the Settings time zone', () => {
+  // Madrid is already on the 29th at LATE (New York is not); at EVENING Kolkata is, not Madrid.
+  const LATE = Date.UTC(2026, 11, 28, 23, 30)
+  const EVENING = Date.UTC(2026, 11, 28, 20, 0)
+  beforeEach(() => setZone('Europe/Madrid'))
+  afterEach(() => setZone(null))
+
+  it('words the day and the clock', () => {
+    expect(formatDayHeader(LATE)).toBe('Tue 29 Dec')
+    expect(formatDayHeader(EVENING)).toBe('Mon 28 Dec')
+    expect(formatTimeOfDay(LATE)).toBe('00:30')
+    expect(formatTimeOfDay(EVENING)).toBe('21:00')
+  })
+  it('fills and reads a date input', () => {
+    expect(toDateInput(LATE)).toBe('2026-12-29')
+    expect(toDateInput(EVENING)).toBe('2026-12-28')
+    expect(fromDateInput('2026-12-29')).toBe(Date.UTC(2026, 11, 28, 23))
+    expect(fromDateInput('2026-12-32')).toBe(Date.UTC(2026, 11, 31, 23))
+  })
+  it('fills and reads a datetime-local input', () => {
+    expect(toLocalInput(LATE)).toBe('2026-12-29T00:30')
+    expect(toLocalInput(EVENING)).toBe('2026-12-28T21:00')
+    expect(toLocalInput(null)).toBe('')
+    expect(fromLocalInput('2026-12-29T00:30')).toBe(LATE)
+    expect(fromLocalInput('2026-12-28T21:00')).toBe(EVENING)
+    expect(fromLocalInput('')).toBeNull()
+    expect(fromLocalInput('soon')).toBeNull()
+  })
+  it('takes the reference year from the Settings zone', () => {
+    // New Year: Madrid is in 2027 at the first moment, still in 2026 at the second.
+    expect(parseDayText('jan 2', Date.UTC(2026, 11, 31, 23, 30))).toBe('2027-01-02')
+    expect(parseDayText('jan 2', Date.UTC(2026, 11, 31, 20))).toBe('2026-01-02')
+    expect(parseDayText('dec 1 2026', LATE)).toBe('2026-12-01')
   })
 })

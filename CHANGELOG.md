@@ -479,6 +479,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `web` - task view: the Task type chip, the "3m left" label, the comment composer, the
   activity side column, the maximize button and the second Start button under time entries
 ### Fixed
+- `web` - Days and clock times follow the Settings time zone on a device set to another zone: date
+  pickers and fields, Today and Tomorrow labels, date filters and groups, reminders and recurring
+  previews no longer fall on the day before or after
 - `timer` - A typed range such as `3pm-5pm` lands on the right day and hour on a device whose clock
   is in another time zone than Settings
 - `web` - Completing a recurring task never brings back a day that the repair removed.

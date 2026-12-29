@@ -1,5 +1,5 @@
 import 'fake-indexeddb/auto'
-import { beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { BlockDB } from './db'
 import { makeStore, type Store } from './store'
 import { makeActions } from './actions'
@@ -7,6 +7,7 @@ import { createUndo } from '../lib/undo'
 import { makeTracking } from './tracking'
 import { DEFAULT_RULE } from '../lib/recurrence'
 import { dropStatus } from '../lib/listDnd'
+import { setZone } from '../lib/zone'
 
 let n = 0
 let store: Store
@@ -487,6 +488,24 @@ describe('status change toasts', () => {
     clock = start
     await act.setNamedStatus([i.id], { status: 'complete', source_status: 'COMPLETE' })
     expect((await undo.undo())?.label).toBe('Status changed, next task created for Sun 27 Dec')
+  })
+  describe('in the Settings time zone', () => {
+    beforeEach(() => setZone('Europe/Madrid'))
+    afterEach(() => setZone(null))
+
+    it.each([
+      [Date.UTC(2026, 11, 21, 23, 30), 'Tue 29 Dec'],
+      [Date.UTC(2026, 11, 21, 20), 'Mon 28 Dec'],
+    ])('names the day of the next task there (%#)', async (start, next) => {
+      const s = await store.createContainer({ name: 'W', parent_id: null })
+      const i = await store.createItem({ container_id: s.id, name: 'Pay', start_at: start })
+      const tr = makeTracking(store, () => `r${++n}`)
+      tr.register()
+      await tr.setRecurrence(i.id, { ...afterDone, action: 'create' })
+      clock = start
+      await act.setNamedStatus([i.id], { status: 'complete', source_status: 'COMPLETE' })
+      expect((await undo.undo())?.label).toBe(`Status changed, next task created for ${next}`)
+    })
   })
   it('moves an on-schedule series on at completion, never ahead of it', async () => {
     const s = await store.createContainer({ name: 'W', parent_id: null })

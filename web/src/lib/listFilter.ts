@@ -1,8 +1,10 @@
+import { addDays, startOfDay } from './dates'
 import { dropDownOptions, dropDownSelection, labelOptions, toBool, toNumber } from './fields'
 import { formatDuration, isoDate } from './format'
 import { isClosed, type StatusRow } from './status'
 import type { FieldDef, Item } from './types'
 import { rowValue, statusNameOf, type Data } from './views'
+import { wall, wallToMs } from './zone'
 
 /** One filter row of a view, in ClickUp's saved shape. */
 export interface Filter {
@@ -243,23 +245,12 @@ export function isComplete(f: Filter, kind: FilterKind | null): boolean {
 /** The field name of a nested filter group: its op is AND or OR, its values the rows. */
 export const GROUP = '__group'
 
-const startOfDay = (ms: number) => {
-  const x = new Date(ms)
-  x.setHours(0, 0, 0, 0)
-  return x.getTime()
-}
-const addDays = (ms: number, n: number) => {
-  const x = new Date(ms)
-  x.setDate(x.getDate() + n)
-  return x.getTime()
-}
-
 /** [from, to) of a relative day range: a day, a week from `weekStart`, or a month. */
 export function relRange(rel: string, now: number, weekStart: 0 | 1 = 1): [number, number] {
   const today = startOfDay(now)
-  const n = new Date(now)
-  const week = addDays(today, -((n.getDay() + 7 - weekStart) % 7))
-  const month = (k: number) => new Date(n.getFullYear(), n.getMonth() + k, 1).getTime()
+  const n = wall(now)
+  const week = addDays(today, -((n.wd + 7 - weekStart) % 7))
+  const month = (k: number) => wallToMs(n.y, n.m + k, 1)
   switch (rel) {
     case 'yesterday':
       return [addDays(today, -1), today]
@@ -282,7 +273,7 @@ export function relRange(rel: string, now: number, weekStart: 0 | 1 = 1): [numbe
 
 /**
  * Whether a date satisfies a date filter value; unknown operators let it pass. Days end at the
- * next local midnight; "This week" starts on `weekStart` (1 Monday, 0 Sunday).
+ * next midnight of the Settings zone; "This week" starts on `weekStart` (1 Monday, 0 Sunday).
  */
 export function dateMatches(
   ms: number | null,
@@ -293,7 +284,7 @@ export function dateMatches(
   const o = rec(v)
   if (ms === null) return false
   const today = startOfDay(now)
-  const n = new Date(now)
+  const n = wall(now)
   const within = (from: number, to: number) => ms >= from && ms < to
   if (o.op === 'is' || o.op === 'before' || o.op === 'after') {
     const d = dateValue(o)
@@ -321,7 +312,7 @@ export function dateMatches(
     case 'tomorrow':
       return within(addDays(today, 1), addDays(today, 2))
     case 'thisweek': {
-      const first = addDays(today, -((n.getDay() + 7 - weekStart) % 7))
+      const first = addDays(today, -((n.wd + 7 - weekStart) % 7))
       return within(first, addDays(first, 7))
     }
     case 'last7':
@@ -329,15 +320,9 @@ export function dateMatches(
     case 'next7':
       return within(today, addDays(today, 7))
     case 'thismonth':
-      return within(
-        new Date(n.getFullYear(), n.getMonth(), 1).getTime(),
-        new Date(n.getFullYear(), n.getMonth() + 1, 1).getTime(),
-      )
+      return within(wallToMs(n.y, n.m, 1), wallToMs(n.y, n.m + 1, 1))
     case 'nextXYears':
-      return within(
-        today,
-        new Date(n.getFullYear() + (toNumber(o.x) ?? 1), n.getMonth(), n.getDate()).getTime(),
-      )
+      return within(today, wallToMs(n.y + (toNumber(o.x) ?? 1), n.m, n.d))
     case 'overdue':
       return ms < today
     case 'before':

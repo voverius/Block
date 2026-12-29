@@ -165,7 +165,7 @@ export function YearBar({
   const [undoing, setUndoing] = useState<OrganiseRecord | null>(null)
   const menuRef = useRef<HTMLButtonElement>(null)
   const current = useCurrentBuild()
-  const year = prefs.year ?? new Date(range.from).getFullYear()
+  const year = range.year
   const period =
     prefs.mode === 'month' ? 'this month' : prefs.mode === 'year' ? 'in year' : 'in total'
   const items: MenuItem[] = [

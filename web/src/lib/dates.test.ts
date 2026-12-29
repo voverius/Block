@@ -1,12 +1,18 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { setZone } from './zone'
 import {
+  dayLabel,
+  dayName,
   describeNaturalDate,
   formatChip,
   formatDateRange,
+  hasTime,
+  hhmm,
   monthGrid,
   orderDates,
   parseNaturalDate,
   quickPicks,
+  startOfDay,
   withDay,
   withTime,
 } from './dates'
@@ -195,5 +201,88 @@ describe('describeNaturalDate', () => {
     expect(describeNaturalDate({ at: new Date(2026, 11, 25).getTime(), hasTime: false }, NOW)).toBe(
       'Fri 25 Dec',
     )
+  })
+})
+
+describe('dates in the Settings time zone', () => {
+  // Madrid is already on Tue 29 at LATE (New York is not); at EVENING Kolkata is, not Madrid.
+  const LATE = Date.UTC(2026, 11, 28, 23, 30)
+  const EVENING = Date.UTC(2026, 11, 28, 20, 0)
+  // Madrid midnights.
+  const DEC28 = Date.UTC(2026, 11, 27, 23)
+  const DEC29 = Date.UTC(2026, 11, 28, 23)
+  beforeEach(() => setZone('Europe/Madrid'))
+  afterEach(() => setZone(null))
+  const pick = (now: number, key: string) => quickPicks(now).find((p) => p.key === key)!.at
+
+  it('starts days and reads clocks in the zone', () => {
+    expect(startOfDay(LATE)).toBe(DEC29)
+    expect(startOfDay(EVENING)).toBe(DEC28)
+    expect(hhmm(LATE)).toBe('00:30')
+    expect(hhmm(EVENING)).toBe('21:00')
+    expect(hasTime(DEC29)).toBe(false)
+    expect(dayName(LATE)).toBe('Tue')
+    expect(dayName(EVENING)).toBe('Mon')
+  })
+  it('counts the quick picks from the zone day', () => {
+    expect(pick(LATE, 'today')).toBe(DEC29)
+    expect(pick(EVENING, 'today')).toBe(DEC28)
+    expect(pick(LATE, 'tomorrow')).toBe(Date.UTC(2026, 11, 29, 23))
+    expect(pick(EVENING, 'tomorrow')).toBe(DEC29)
+    expect(pick(LATE, 'weekend')).toBe(Date.UTC(2027, 0, 1, 23))
+    expect(pick(EVENING, 'nextweek')).toBe(Date.UTC(2027, 0, 3, 23))
+    // 02:32:50 in Madrid rounds to 02:30.
+    expect(pick(LATE + 170_000, 'later')).toBe(Date.UTC(2026, 11, 29, 1, 30))
+    expect(pick(EVENING, 'later')).toBe(Date.UTC(2026, 11, 28, 22, 0))
+  })
+  it('sets a day or a clock time on the zone calendar', () => {
+    const jan5 = Date.UTC(2027, 0, 4, 23)
+    expect(withDay(LATE + 45_000, jan5)).toBe(Date.UTC(2027, 0, 4, 23, 30))
+    expect(withDay(EVENING, jan5)).toBe(Date.UTC(2027, 0, 5, 20))
+    expect(withDay(null, jan5 + 3_600_000)).toBe(jan5)
+    expect(withTime(LATE, 540)).toBe(Date.UTC(2026, 11, 29, 8))
+    expect(withTime(EVENING, 540)).toBe(Date.UTC(2026, 11, 28, 8))
+  })
+  it('keeps the clock time on the day Madrid springs forward', () => {
+    expect(withTime(Date.UTC(2027, 2, 27, 23), 540)).toBe(Date.UTC(2027, 2, 28, 7))
+  })
+  it('builds the month grid from zone midnights', () => {
+    const december = monthGrid(2026, 11)
+    expect(december).toHaveLength(35)
+    expect(december[0]).toBe(Date.UTC(2026, 10, 29, 23))
+    expect(december[34]).toBe(Date.UTC(2027, 0, 2, 23))
+    // March 2027 starts on a Monday; the 29th comes after the DST change.
+    expect(monthGrid(2027, 2)[28]).toBe(Date.UTC(2027, 2, 28, 22))
+  })
+  it('names a day relative to the zone today', () => {
+    expect(formatChip(LATE, EVENING)).toBe('Tomorrow 00:30')
+    expect(formatChip(EVENING, Date.UTC(2026, 11, 28, 8))).toBe('Today 21:00')
+    expect(formatChip(Date.UTC(2027, 0, 4, 23, 30), LATE)).toBe('Tue 5 Jan 00:30')
+    expect(dayLabel(LATE, EVENING)).toBe('Tomorrow')
+  })
+  it('leaves out the year of the zone today', () => {
+    const jan5 = Date.UTC(2027, 0, 4, 23, 30)
+    // New Year: Madrid is in 2027 at the first moment, still in 2026 at the second.
+    expect(dayLabel(jan5, Date.UTC(2026, 11, 31, 23, 30))).toBe('Tue 5 Jan')
+    expect(dayLabel(jan5, Date.UTC(2026, 11, 31, 20))).toBe('Tue 5 Jan 2027')
+  })
+  it('reads typed days on the zone calendar', () => {
+    const at = (text: string, now: number) => parseNaturalDate(text, now)?.at
+    expect(at('today', LATE)).toBe(DEC29)
+    expect(at('today', EVENING)).toBe(DEC28)
+    expect(at('next month', LATE)).toBe(Date.UTC(2027, 0, 28, 23))
+    expect(at('in 1 month', EVENING)).toBe(Date.UTC(2027, 0, 27, 23))
+    expect(at('29 dec', LATE)).toBe(DEC29)
+    expect(at('28 dec', EVENING)).toBe(DEC28)
+    expect(at('2027-01-05', LATE)).toBe(Date.UTC(2027, 0, 4, 23))
+    expect(at('2027-02-30', LATE)).toBeUndefined()
+  })
+})
+
+describe('typed dates past the calendar', () => {
+  it('do not throw', () => {
+    const now = Date.UTC(2026, 11, 28)
+    for (const text of ['99999999999d', '999999999w', '99999999m', 'in 999999999 days'])
+      expect(() => parseNaturalDate(text, now)).not.toThrow()
   })
 })

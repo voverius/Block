@@ -1,6 +1,7 @@
-import { dayWords, partsOfDate } from './dayFormat'
+import { dayWords } from './dayFormat'
 import { containerPath } from './tree'
 import type { Container, Item } from './types'
+import { wall } from './zone'
 
 /** Where a task lives and when it is planned, to tell same-named tasks apart in pickers. */
 export function taskContext(item: Item, containers: Container[]): string {
@@ -10,7 +11,6 @@ export function taskContext(item: Item, containers: Container[]): string {
     .map((id) => byId.get(id))
     .filter((n): n is string => !!n)
     .join(' / ')
-  const when =
-    item.start_at === null ? '' : dayWords(partsOfDate(new Date(item.start_at)), { year: false })
+  const when = item.start_at === null ? '' : dayWords(wall(item.start_at), { year: false })
   return [place, when].filter(Boolean).join(' · ')
 }

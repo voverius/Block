@@ -1,5 +1,6 @@
 import { parseDuration, parseTimeOfDay } from './duration'
 import type { Item, Reminder } from './types'
+import { wall, wallToMs } from './zone'
 
 export type { Reminder } from './types'
 export type ReminderItem = Pick<
@@ -10,8 +11,8 @@ export type ReminderItem = Pick<
 const DEFAULT_HOUR = 9 * 60
 
 function dayAt(now: number, plusDays: number, min: number): number {
-  const d = new Date(now)
-  return new Date(d.getFullYear(), d.getMonth(), d.getDate() + plusDays, 0, min).getTime()
+  const d = wall(now)
+  return wallToMs(d.y, d.m, d.d + plusDays, 0, min)
 }
 
 /**
@@ -30,7 +31,7 @@ export function parseReminderWhen(text: string, now: number): number | null {
   if (iso) {
     const min = iso[4] === undefined ? DEFAULT_HOUR : parseTimeOfDay(iso[4])
     if (min === null) return null
-    return new Date(Number(iso[1]), Number(iso[2]) - 1, Number(iso[3]), 0, min).getTime()
+    return wallToMs(Number(iso[1]), Number(iso[2]) - 1, Number(iso[3]), 0, min)
   }
   const day = /^(today|tomorrow)(?:\s+(?:at\s+)?(.+))?$/.exec(t)
   if (day) {

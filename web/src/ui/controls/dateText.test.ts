@@ -1,4 +1,5 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { setZone } from '../../lib/zone'
 import {
   afterMax,
   datePattern,
@@ -161,5 +162,39 @@ describe('afterMax', () => {
     expect(afterMax('2026-12-27', '2026-12-27')).toBe(false)
     expect(afterMax('2026-12-26', '2026-12-27')).toBe(false)
     expect(afterMax('2030-01-01', undefined)).toBe(false)
+  })
+})
+
+describe('calendar days in the Settings time zone', () => {
+  // Madrid is already on the 29th at LATE (New York is not); at EVENING Kolkata is, not Madrid.
+  const LATE = Date.UTC(2026, 11, 28, 23, 30)
+  const EVENING = Date.UTC(2026, 11, 28, 20, 0)
+  // Madrid midnights.
+  const DEC28 = Date.UTC(2026, 11, 27, 23)
+  const DEC29 = Date.UTC(2026, 11, 28, 23)
+  beforeEach(() => setZone('Europe/Madrid'))
+  afterEach(() => setZone(null))
+
+  it('takes the day of a moment from the zone', () => {
+    expect(dayOfMs(LATE)).toBe('2026-12-29')
+    expect(dayOfMs(EVENING)).toBe('2026-12-28')
+  })
+  it('gives the zone midnight of a day', () => {
+    expect(msOfDay('2026-12-29')).toBe(DEC29)
+    expect(msOfDay('2026-12-28')).toBe(DEC28)
+    expect(msOfDay('2026-02-30')).toBeNull()
+  })
+  it('words the day of the field', () => {
+    expect(fieldDateText('2026-12-29')).toBe('Tue 29 Dec 2026')
+  })
+  it('moves between zone midnights with the keys', () => {
+    expect(moveDay(DEC29, 'ArrowLeft', 1)).toBe(DEC28)
+    expect(moveDay(DEC29, 'ArrowDown', 1)).toBe(Date.UTC(2027, 0, 4, 23))
+    expect(moveDay(DEC29, 'PageDown', 1)).toBe(Date.UTC(2027, 0, 28, 23))
+    expect(moveDay(DEC29, 'PageUp', 1)).toBe(Date.UTC(2026, 10, 28, 23))
+    expect(moveDay(DEC29, 'Home', 1)).toBe(DEC28)
+    expect(moveDay(DEC29, 'End', 1)).toBe(Date.UTC(2027, 0, 2, 23))
+    // Across the day Madrid springs forward.
+    expect(moveDay(Date.UTC(2027, 2, 27, 23), 'ArrowRight', 1)).toBe(Date.UTC(2027, 2, 28, 22))
   })
 })

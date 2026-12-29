@@ -1,4 +1,5 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { setZone } from './zone'
 import {
   bestTarget,
   listMatches,
@@ -246,5 +247,19 @@ describe('wrapIndex and recentLists', () => {
     const live = pickableContainers(tree)
     const r = recentLists(live, ['gone', 'w-tb', 's-fn', 'w-rec', 's-ft', 's'], 3)
     expect(r.map((c) => c.id)).toEqual(['w-tb', 's-fn', 'w-rec'])
+  })
+})
+
+describe('quickHint in the Settings time zone', () => {
+  // Madrid is already on Tue 29 at LATE (New York is not); at EVENING Kolkata is, not Madrid.
+  const LATE = Date.UTC(2026, 11, 28, 23, 30)
+  const EVENING = Date.UTC(2026, 11, 28, 20, 0)
+  beforeEach(() => setZone('Europe/Madrid'))
+  afterEach(() => setZone(null))
+
+  it('words the day of the pick in the zone', () => {
+    const hint = (at: number) => quickHint({ key: 'today', at }, '24h')
+    expect(hint(LATE)).toBe('Tue 29 Dec')
+    expect(hint(EVENING)).toBe('Mon 28 Dec')
   })
 })

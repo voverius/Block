@@ -38,3 +38,15 @@ describe('Settings time zone', () => {
     expect(zoneMsOfDay('2026-02-30')).toBeNull()
   })
 })
+
+describe('moments past the range of Date', () => {
+  it('stay invalid instead of throwing, like Date', () => {
+    setZone('Europe/Madrid')
+    expect(wall(NaN).y).toBeNaN()
+    expect(wall(Infinity).d).toBeNaN()
+    expect(wallToMs(2026, 0, 1e9)).toBeNaN()
+    expect(zoneDayStart(1e300)).toBeNaN()
+    expect(zoneAddDays(Date.UTC(2026, 11, 28), 1e9)).toBeNaN()
+    expect(zoneMsOfDay('2026-12-28')).toBe(Date.UTC(2026, 11, 27, 23))
+  })
+})

@@ -84,7 +84,7 @@ export function openItems(items: Item[], scope: Scope): Item[] {
 /** A task's dates with what says whether each has a clock time (see `dateHasClock`). */
 type Dated = Pick<Item, 'start_at' | 'due_at' | 'start_has_time' | 'due_has_time' | 'clickup_id'>
 
-/** The last local day a task is due on (an all day span ends at the next midnight). */
+/** The last Settings-zone day a task is due on (an all day span ends at the next midnight). */
 export function dueDay(i: Dated): number | null {
   const span = itemSpan(i)
   if (!span) return null
@@ -98,7 +98,7 @@ export interface Due {
 }
 
 /**
- * The moment a task turns late: its due time when it has one, else the next local midnight
+ * The moment a task turns late: its due time when it has one, else the next Settings-zone midnight
  * after its last day. Null without a due date (a start date alone never makes a task late).
  */
 export function deadlineOf(i: Dated): number | null {

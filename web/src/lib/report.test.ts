@@ -1,4 +1,5 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { setZone } from './zone'
 import {
   buildReport,
   entryTrackedMs,
@@ -160,6 +161,41 @@ describe('rangeFor', () => {
     expect(rangeFor('year', anchor)).toEqual({
       from: new Date(2026, 0, 1).getTime(),
       to: new Date(2027, 0, 1).getTime(),
+    })
+  })
+})
+
+describe('rangeFor in the Settings time zone', () => {
+  beforeEach(() => setZone('Europe/Madrid'))
+  afterEach(() => setZone(null))
+
+  it('starts weeks, months and years at zone midnights', () => {
+    expect(rangeFor('week', Date.UTC(2027, 0, 3, 23, 30))).toEqual({
+      from: Date.UTC(2027, 0, 3, 23),
+      to: Date.UTC(2027, 0, 10, 23),
+    })
+    expect(rangeFor('week', Date.UTC(2027, 0, 3, 20))).toEqual({
+      from: Date.UTC(2026, 11, 27, 23),
+      to: Date.UTC(2027, 0, 3, 23),
+    })
+    // New Year: Madrid is in 2027 at the first moment, still in 2026 at the second.
+    const late = Date.UTC(2026, 11, 31, 23, 30)
+    const evening = Date.UTC(2026, 11, 31, 20)
+    expect(rangeFor('month', late)).toEqual({
+      from: Date.UTC(2026, 11, 31, 23),
+      to: Date.UTC(2027, 0, 31, 23),
+    })
+    expect(rangeFor('month', evening)).toEqual({
+      from: Date.UTC(2026, 10, 30, 23),
+      to: Date.UTC(2026, 11, 31, 23),
+    })
+    expect(rangeFor('year', late)).toEqual({
+      from: Date.UTC(2026, 11, 31, 23),
+      to: Date.UTC(2027, 11, 31, 23),
+    })
+    expect(rangeFor('year', evening)).toEqual({
+      from: Date.UTC(2025, 11, 31, 23),
+      to: Date.UTC(2026, 11, 31, 23),
     })
   })
 })

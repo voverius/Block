@@ -153,7 +153,7 @@ const DAY_MS = 86_400_000
 /** The occurrence's day (YYYY-MM-DD) in the Settings time zone. */
 export const occurrenceKey = (ms: number): string => zoneDayKey(ms)
 
-/** Same series and local day give the same id on every device, so offline devices never fork. */
+/** Same series and Settings-zone day give one id on every device: offline devices never fork. */
 export function occurrenceId(seriesId: string, ms: number): string {
   return uuidv5(`${seriesId}|${occurrenceKey(ms)}`, SERIES_NAMESPACE)
 }

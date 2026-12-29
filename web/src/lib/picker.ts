@@ -1,4 +1,5 @@
-import { dayLabel, dayName, monthName } from './dates'
+import { dayLabel } from './dates'
+import { formatDayHeader } from './format'
 import { matchScore, rankMatches } from './match'
 import { clockText, type TimeFormat } from './settings'
 import { statusLabel } from './status'
@@ -228,8 +229,7 @@ export function taskHint(
 /** The right-hand hint of a quick date pick: "Sat 2 Jan", or the clock for "Later". */
 export function quickHint(p: { key: string; at: number }, format: TimeFormat): string {
   if (p.key === 'later') return clockText(p.at, format)
-  const d = new Date(p.at)
-  return `${dayName(p.at)} ${d.getDate()} ${monthName(d.getMonth())}`
+  return formatDayHeader(p.at)
 }
 
 /** Minute of the day of typed text in either clock ("07:00", "7:15 pm", "930"); else null. */

@@ -80,8 +80,12 @@ const SLOT = 900_000
 /** Offsets already read, per zone and quarter hour: zones only change on a quarter. */
 const offsets = new Map<string, Map<number, number>>()
 
-/** Offset of `tz` from UTC at a moment, in ms (Madrid in winter: +3 600 000). */
+/**
+ * Offset of `tz` from UTC at a moment, in ms (Madrid in winter: +3 600 000). NaN for a moment
+ * `Date` cannot hold, where Intl would throw.
+ */
 export function zoneOffset(ms: number, tz: string = getZone()): number {
+  if (!(Math.abs(ms) < 8.64e15)) return NaN
   let known = offsets.get(tz)
   if (!known) offsets.set(tz, (known = new Map()))
   const slot = Math.floor(ms / SLOT)

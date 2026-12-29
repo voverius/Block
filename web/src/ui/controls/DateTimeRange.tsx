@@ -1,4 +1,5 @@
 import { orderDates, withTime } from '../../lib/dates'
+import { zoneMinuteOfDay } from '../../lib/zone'
 import { DateInput } from './DateInput'
 import { dayOfMs, msOfDay } from './dateText'
 import { TimeInput } from './TimeInput'
@@ -17,11 +18,6 @@ interface Props {
   endLabel?: string
   /** "Now" for typed words and empty days; the clock by default. */
   now?: number
-}
-
-const minuteOf = (ms: number) => {
-  const d = new Date(ms)
-  return d.getHours() * 60 + d.getMinutes()
 }
 
 /**
@@ -45,7 +41,7 @@ export function DateTimeRange({
   }
   const part = (key: 'start' | 'end', name: string) => {
     const ms = value[key]
-    const min = ms === null ? null : minuteOf(ms)
+    const min = ms === null ? null : zoneMinuteOfDay(ms)
     return (
       <span className="ui-range-part">
         <DateInput
@@ -65,8 +61,7 @@ export function DateTimeRange({
           optional
           value={min === 0 ? null : min}
           onChange={(m) => {
-            const base = ms ?? new Date(now ?? Date.now()).setHours(0, 0, 0, 0)
-            set(key, withTime(base, m ?? 0))
+            set(key, withTime(ms ?? now ?? Date.now(), m ?? 0))
           }}
         />
       </span>

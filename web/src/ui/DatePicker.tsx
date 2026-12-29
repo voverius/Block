@@ -12,6 +12,8 @@ import {
   withTime,
 } from '../lib/dates'
 import { useSettings } from '../data/settings'
+import { dayWords } from '../lib/dayFormat'
+import { wall } from '../lib/zone'
 import { parseClock, quickHint } from '../lib/picker'
 import { clockText, type TimeFormat } from '../lib/settings'
 import { Popover } from './Popover'
@@ -211,8 +213,8 @@ export function DatesBody({
     initial ?? (value.start_at === null ? 'start_at' : 'due_at'),
   )
   const [cursor, setCursor] = useState(() => {
-    const d = new Date(value.start_at ?? value.due_at ?? now)
-    return { y: d.getFullYear(), m: d.getMonth() }
+    const { y, m } = wall(value.start_at ?? value.due_at ?? now)
+    return { y, m }
   })
   const recur = useRecurPart(recurItemId, now, timeFormat, onClose)
   const cur = value[which]
@@ -257,7 +259,8 @@ export function DatesBody({
             [w]: withDay(value[w], at),
             ...(flag === undefined ? {} : { [flagOf(w)]: flag }),
           })
-          setCursor({ y: new Date(at).getFullYear(), m: new Date(at).getMonth() })
+          const shown = wall(at)
+          setCursor({ y: shown.y, m: shown.m })
           setWhich(w === 'start_at' && value.due_at === null ? 'due_at' : w)
         }}
         now={now}
@@ -313,8 +316,8 @@ export function DatesBody({
               type="button"
               className="link small"
               onClick={() => {
-                const d = new Date(now)
-                setCursor({ y: d.getFullYear(), m: d.getMonth() })
+                const { y, m } = wall(now)
+                setCursor({ y, m })
               }}
             >
               Today
@@ -343,7 +346,8 @@ export function DatesBody({
               </span>
             ))}
             {monthGrid(cursor.y, cursor.m, weekStart).map((d) => {
-              const inMonth = new Date(d).getMonth() === cursor.m
+              const day = wall(d)
+              const inMonth = day.m === cursor.m
               const repeat = hatched.has(d) && !days.has(d)
               const cls = [
                 'cal-day',
@@ -359,10 +363,10 @@ export function DatesBody({
                   type="button"
                   className={cls}
                   aria-pressed={days.has(d)}
-                  aria-label={`${new Date(d).toDateString()}${repeat ? ', repeats' : ''}`}
+                  aria-label={`${dayWords(day, { year: true })}${repeat ? ', repeats' : ''}`}
                   onClick={() => set(withDay(cur, d), true)}
                 >
-                  {new Date(d).getDate()}
+                  {day.d}
                 </button>
               )
             })}

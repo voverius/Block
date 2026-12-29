@@ -2,7 +2,9 @@ import { useEffect, useRef, useState } from 'react'
 import { useIsMobile } from '../../app'
 import { useSettings } from '../../data/settings'
 import { monthGrid, monthName, startOfDay } from '../../lib/dates'
+import { dayWords } from '../../lib/dayFormat'
 import { isTouch } from '../../lib/touch'
+import { wall, wallToMs } from '../../lib/zone'
 import { CalendarDays, ChevronLeft, ChevronRight, X } from '../icons'
 import {
   afterMax,
@@ -349,8 +351,8 @@ export function DatePanel({
   useEffect(() => {
     if (shownMs !== null) setFocus(shownMs)
   }, [shownMs])
-  const cursor = new Date(focus)
-  const grid = monthGrid(cursor.getFullYear(), cursor.getMonth(), weekStart)
+  const cursor = wall(focus)
+  const grid = monthGrid(cursor.y, cursor.m, weekStart)
   const gridRef = useRef<HTMLDivElement>(null)
   const moved = useRef(false)
   const focusCell = () => gridRef.current?.querySelector<HTMLElement>('[tabindex="0"]')?.focus()
@@ -368,15 +370,14 @@ export function DatePanel({
     setFocus(d)
   }
   const shiftMonth = (k: number) => {
-    const last = new Date(cursor.getFullYear(), cursor.getMonth() + k + 1, 0).getDate()
-    const d = new Date(cursor.getFullYear(), cursor.getMonth() + k, 1)
-    setFocus(new Date(d.getFullYear(), d.getMonth(), Math.min(cursor.getDate(), last)).getTime())
+    const last = new Date(Date.UTC(cursor.y, cursor.m + k + 1, 0)).getUTCDate()
+    setFocus(wallToMs(cursor.y, cursor.m + k, Math.min(cursor.d, last)))
   }
   return (
     <div className="ui-cal">
       <div className="ui-cal-nav">
         <span className="ui-cal-month" aria-live="polite">
-          {monthName(cursor.getMonth())} {cursor.getFullYear()}
+          {monthName(cursor.m)} {cursor.y}
         </span>
         <button type="button" className="btn ghost ui-cal-today" onClick={() => setFocus(today)}>
           Today
@@ -402,7 +403,7 @@ export function DatePanel({
         ref={gridRef}
         className="ui-cal-grid"
         role="grid"
-        aria-label={`${monthName(cursor.getMonth())} ${cursor.getFullYear()}`}
+        aria-label={`${monthName(cursor.m)} ${cursor.y}`}
         onKeyDown={(e) => {
           const next = moveDay(focus, e.key, weekStart)
           if (next === null) return
@@ -416,9 +417,10 @@ export function DatePanel({
           </span>
         ))}
         {grid.map((d) => {
+          const day = wall(d)
           const cls = [
             'ui-cal-day',
-            new Date(d).getMonth() === cursor.getMonth() ? '' : 'out',
+            day.m === cursor.m ? '' : 'out',
             d === chosen ? 'sel' : '',
             d === today ? 'today' : '',
             afterMax(dayOfMs(d), max) ? 'later' : '',
@@ -433,10 +435,10 @@ export function DatePanel({
               aria-selected={d === chosen}
               aria-current={d === today ? 'date' : undefined}
               disabled={afterMax(dayOfMs(d), max)}
-              aria-label={new Date(d).toDateString()}
+              aria-label={dayWords(day, { year: true })}
               onClick={() => onPick(dayOfMs(d))}
             >
-              {new Date(d).getDate()}
+              {day.d}
             </button>
           )
         })}

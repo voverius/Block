@@ -1,3 +1,4 @@
+import { addDays } from './dates'
 import { dropDownOptions, dropDownSelection, labelOptions, toBool, toNumber } from './fields'
 import { evalFormula } from './formula'
 import { STATUSES, isClosed, mapStatus, statusLabel, type StatusRow } from './status'
@@ -540,9 +541,7 @@ const DATE_GROUPS: [string, string][] = [
 /** The date group of a task date: before today, today, tomorrow, the next week, or later. */
 export function dateGroup(ms: number | null, now: number): string {
   if (ms === null) return ''
-  const day = new Date(now)
-  day.setHours(0, 0, 0, 0)
-  const at = (n: number) => new Date(day.getFullYear(), day.getMonth(), day.getDate() + n).getTime()
+  const at = (n: number) => addDays(now, n)
   if (ms < at(0)) return 'past'
   if (ms < at(1)) return 'today'
   if (ms < at(2)) return 'tomorrow'

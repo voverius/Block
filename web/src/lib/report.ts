@@ -1,5 +1,6 @@
 import { itemSpan } from './calendar'
 import type { Container, Item, TimeEntry } from './types'
+import { wall, wallToMs } from './zone'
 
 export const NO_TASK_ID = 'no-task'
 
@@ -26,17 +27,13 @@ export function plannedMs(item: Item, range: Range): number {
 
 export type RangeKind = 'week' | 'month' | 'year'
 
+/** The week (from Monday), month or year around `anchor` in the Settings zone. */
 export function rangeFor(kind: RangeKind, anchor: number): Range {
-  const d = new Date(anchor)
-  const y = d.getFullYear()
-  const m = d.getMonth()
-  if (kind === 'year')
-    return { from: new Date(y, 0, 1).getTime(), to: new Date(y + 1, 0, 1).getTime() }
-  if (kind === 'month')
-    return { from: new Date(y, m, 1).getTime(), to: new Date(y, m + 1, 1).getTime() }
-  const back = (d.getDay() + 6) % 7
-  const from = new Date(y, m, d.getDate() - back)
-  return { from: from.getTime(), to: new Date(y, m, d.getDate() - back + 7).getTime() }
+  const { y, m, d, wd } = wall(anchor)
+  if (kind === 'year') return { from: wallToMs(y, 0, 1), to: wallToMs(y + 1, 0, 1) }
+  if (kind === 'month') return { from: wallToMs(y, m, 1), to: wallToMs(y, m + 1, 1) }
+  const monday = d - ((wd + 6) % 7)
+  return { from: wallToMs(y, m, monday), to: wallToMs(y, m, monday + 7) }
 }
 
 export interface ReportNode {

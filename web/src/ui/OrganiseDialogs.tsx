@@ -1,5 +1,6 @@
-import { dayWords, partsOfDate } from '../lib/dayFormat'
+import { dayWords } from '../lib/dayFormat'
 import { formatTimeOfDay } from '../lib/format'
+import { wall } from '../lib/zone'
 import { useMemo, useState } from 'react'
 import { organise, useCurrentBuild } from '../data/organise'
 import { useEntries, useItems } from '../app'
@@ -8,8 +9,7 @@ import { previewOf, type Conflict, type OrganiseRecord } from '../lib/organise'
 import type { Item } from '../lib/types'
 import { Dialog, showToast } from './controls'
 
-const when = (ms: number) =>
-  `${dayWords(partsOfDate(new Date(ms)), { year: true })} ${formatTimeOfDay(ms)}`
+const when = (ms: number) => `${dayWords(wall(ms), { year: true })} ${formatTimeOfDay(ms)}`
 
 /** Preview of the organisation with the exact counts, then the one action that applies it. */
 export function OrganiseDialog({

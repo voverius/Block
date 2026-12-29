@@ -1,19 +1,19 @@
 import { SHORT_DAYS, SHORT_MONTHS } from './dayFormat'
 import { pad2 } from './format'
 import { clockText, type TimeFormat } from './settings'
+import { wall, wallToMs, zoneDayStart } from './zone'
 
 const DAY_NAMES = SHORT_DAYS
 const MONTH_NAMES = SHORT_MONTHS
 
-export const startOfDay = (ms: number) => {
-  const d = new Date(ms)
-  return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()
+/** Midnight of the day of `ms` in the Settings zone, like every day here. */
+export const startOfDay = (ms: number) => zoneDayStart(ms)
+/** Midnight `n` days after the day of `ms`. */
+export const addDays = (ms: number, n: number) => {
+  const w = wall(ms)
+  return wallToMs(w.y, w.m, w.d + n)
 }
-const addDays = (ms: number, n: number) => {
-  const d = new Date(ms)
-  return new Date(d.getFullYear(), d.getMonth(), d.getDate() + n).getTime()
-}
-const dow = (ms: number) => new Date(ms).getDay()
+const dow = (ms: number) => wall(ms).wd
 
 export interface QuickPick {
   key: string
@@ -24,15 +24,16 @@ export interface QuickPick {
 /** The quick list of ClickUp's date picker. Only "Later" carries a time of day. */
 export function quickPicks(now: number): QuickPick[] {
   const today = startOfDay(now)
-  const later = new Date(now + 2 * 3_600_000)
-  later.setMinutes(Math.round(later.getMinutes() / 5) * 5, 0, 0)
+  const soon = now + 2 * 3_600_000
+  const w = wall(soon)
+  const later = soon + (Math.round(w.min / 5) * 5 - w.min) * 60_000 - w.s * 1000 - w.ms
   const weekend = addDays(today, (6 - dow(today) + 7) % 7)
   const nextWeek = addDays(today, (8 - dow(today)) % 7 || 7)
   const nextWeekend = addDays(nextWeek, 5)
   const weekendStarted = dow(today) === 0 || dow(today) === 6
   return [
     { key: 'today', label: 'Today', at: today },
-    { key: 'later', label: 'Later', at: later.getTime() },
+    { key: 'later', label: 'Later', at: later },
     { key: 'tomorrow', label: 'Tomorrow', at: addDays(today, 1) },
     ...(weekendStarted ? [] : [{ key: 'weekend', label: 'This weekend', at: weekend }]),
     { key: 'nextweek', label: 'Next week', at: nextWeek },
@@ -45,34 +46,28 @@ export function quickPicks(now: number): QuickPick[] {
 
 /** `day` (any time that day) combined with the time of day of `current`, midnight if none. */
 export function withDay(current: number | null, day: number): number {
-  const d = new Date(day)
-  const t = current === null ? null : new Date(current)
-  return new Date(
-    d.getFullYear(),
-    d.getMonth(),
-    d.getDate(),
-    t?.getHours() ?? 0,
-    t?.getMinutes() ?? 0,
-  ).getTime()
+  const d = wall(day)
+  const t = current === null ? null : wall(current)
+  return wallToMs(d.y, d.m, d.d, t?.h ?? 0, t?.min ?? 0)
 }
 
+/** The clock time `minutes` after midnight on the day of `day`, also across a DST change. */
 export function withTime(day: number, minutes: number): number {
-  const d = new Date(day)
-  return new Date(d.getFullYear(), d.getMonth(), d.getDate(), 0, minutes).getTime()
+  const d = wall(day)
+  return wallToMs(d.y, d.m, d.d, 0, minutes)
 }
 
 /** Whole weeks covering the month (month is 0-based), Monday-first unless `weekStart` is 0. */
 export function monthGrid(year: number, month: number, weekStart: 0 | 1 = 1): number[] {
-  const first = new Date(year, month, 1).getTime()
-  const start = addDays(first, -((dow(first) + 7 - weekStart) % 7))
-  const last = new Date(year, month + 1, 0).getTime()
-  const weeks = Math.ceil(((last - start) / 86_400_000 + 1) / 7 - 0.01)
-  return Array.from({ length: weeks * 7 }, (_, i) => addDays(start, i))
+  const lead = (new Date(Date.UTC(year, month, 1)).getUTCDay() + 7 - weekStart) % 7
+  const length = new Date(Date.UTC(year, month + 1, 0)).getUTCDate()
+  const weeks = Math.ceil((lead + length) / 7)
+  return Array.from({ length: weeks * 7 }, (_, i) => wallToMs(year, month, 1 - lead + i))
 }
 
 export const hhmm = (ms: number) => {
-  const d = new Date(ms)
-  return `${pad2(d.getHours())}:${pad2(d.getMinutes())}`
+  const w = wall(ms)
+  return `${pad2(w.h)}:${pad2(w.min)}`
 }
 
 export const hasTime = (ms: number) => hhmm(ms) !== '00:00'
@@ -81,7 +76,7 @@ export const hasTime = (ms: number) => hhmm(ms) !== '00:00'
 export function formatChip(ms: number | null, now: number): string {
   if (ms === null) return ''
   const diff = Math.round((startOfDay(ms) - startOfDay(now)) / 86_400_000)
-  const d = new Date(ms)
+  const d = wall(ms)
   const day =
     diff === 0
       ? 'Today'
@@ -89,7 +84,7 @@ export function formatChip(ms: number | null, now: number): string {
         ? 'Tomorrow'
         : diff === -1
           ? 'Yesterday'
-          : `${DAY_NAMES[d.getDay()]} ${d.getDate()} ${MONTH_NAMES[d.getMonth()]}`
+          : `${DAY_NAMES[d.wd]} ${d.d} ${MONTH_NAMES[d.m]}`
   return hasTime(ms) ? `${day} ${hhmm(ms)}` : day
 }
 
@@ -102,9 +97,9 @@ export function dayLabel(ms: number, now: number): string {
   if (diff === 0) return 'Today'
   if (diff === 1) return 'Tomorrow'
   if (diff === -1) return 'Yesterday'
-  const d = new Date(ms)
-  const year = d.getFullYear() === new Date(now).getFullYear() ? '' : ` ${d.getFullYear()}`
-  return `${DAY_NAMES[d.getDay()]} ${d.getDate()} ${MONTH_NAMES[d.getMonth()]}${year}`
+  const d = wall(ms)
+  const year = d.y === wall(now).y ? '' : ` ${d.y}`
+  return `${DAY_NAMES[d.wd]} ${d.d} ${MONTH_NAMES[d.m]}${year}`
 }
 
 /**
@@ -161,20 +156,20 @@ function clockOf(text: string): number | null {
 }
 
 const validDay = (y: number, m: number, d: number) => {
-  const t = new Date(y, m, d)
-  return t.getMonth() === m && t.getDate() === d ? t.getTime() : null
+  const t = wallToMs(y, m, d)
+  const w = wall(t)
+  return w.m === m && w.d === d ? t : null
 }
 
 /** The day part of typed text, or null. Month-day dates are the next such date, today included. */
 function dayOf(text: string, now: number): { day: number; at?: number } | null {
   const today = startOfDay(now)
-  const n = new Date(today)
+  const n = wall(today)
   if (text === '' || text === 'today' || text === 'tod') return { day: today }
   if (['tomorrow', 'tmr', 'tom', 'tmrw'].includes(text)) return { day: addDays(today, 1) }
   if (text === 'yesterday') return { day: addDays(today, -1) }
   if (text === 'next week') return { day: addDays(today, (8 - dow(today)) % 7 || 7) }
-  if (text === 'next month')
-    return { day: new Date(n.getFullYear(), n.getMonth() + 1, n.getDate()).getTime() }
+  if (text === 'next month') return { day: wallToMs(n.y, n.m + 1, n.d) }
   const rel = /^(?:in\s+)?(\d+)\s*(d|days?|w|weeks?|m|months?|h|hrs?|hours?)$/.exec(text)
   if (rel && (text.startsWith('in') || /^\d+[dwm]$/.test(text))) {
     const k = Number(rel[1])
@@ -182,7 +177,7 @@ function dayOf(text: string, now: number): { day: number; at?: number } | null {
     if (u === 'h') return { day: today, at: Math.floor(now / 60_000) * 60_000 + k * 3_600_000 }
     if (u === 'd') return { day: addDays(today, k) }
     if (u === 'w') return { day: addDays(today, 7 * k) }
-    return { day: new Date(n.getFullYear(), n.getMonth() + k, n.getDate()).getTime() }
+    return { day: wallToMs(n.y, n.m + k, n.d) }
   }
   const wd = /^(next\s+)?([a-z]+)$/.exec(text)
   if (wd && weekdayIndex(wd[2]!) >= 0) {
@@ -215,7 +210,7 @@ function dayOf(text: string, now: number): { day: number; at?: number } | null {
     const d = validDay(year, month, day)
     return d === null ? null : { day: d }
   }
-  for (let y = n.getFullYear(); y <= n.getFullYear() + 4; y++) {
+  for (let y = n.y; y <= n.y + 4; y++) {
     const d = validDay(y, month, day)
     if (d !== null && d >= today) return { day: d }
   }
