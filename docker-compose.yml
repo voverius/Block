@@ -1,0 +1,77 @@
+# The whole app: `docker compose up -d --build` serves it on port 8080. Everything it stores sits
+# in folders beside this file, so moving to another server means copying the folder.
+# Block has no login: keep this port inside a trusted network, or select an overlay with
+# COMPOSE_FILE in .env (docker-compose.tailscale.yml, .cloud.yml for public servers, .tunnel.yml).
+services:
+  # Runs once before the others. Docker creates missing bind mounts as root, so this hands them to
+  # the user the app runs as. It changes nothing when that user can already write there.
+  init:
+    image: ${BLOCK_IMAGE:-block:beta}
+    user: "0:0"
+    network_mode: none
+    environment:
+      OWNER: ${PUID:-1000}
+      GROUP: ${PGID:-1000}
+    volumes:
+      - ${BLOCK_DATA_DIR:-./data}:/data
+      - ${BLOCK_BACKUP_DIR:-./backups}:/backups
+    healthcheck:
+      disable: true
+    entrypoint: ["sh", "-ec"]
+    command:
+      - |
+        for dir in /data /backups; do
+          setpriv --reuid "$$OWNER" --regid "$$GROUP" --clear-groups test -w "$$dir" ||
+            chown "$$OWNER:$$GROUP" "$$dir"
+        done
+        find /data -maxdepth 1 -name 'block.db*' ! -user "$$OWNER" \
+          -exec chown "$$OWNER:$$GROUP" {} +
+    restart: "no"
+
+  block:
+    image: ${BLOCK_IMAGE:-block:beta}
+    build: .
+    user: "${PUID:-1000}:${PGID:-1000}"
+    # Passes the stop signal on, so stopping takes no ten seconds.
+    init: true
+    depends_on:
+      init:
+        condition: service_completed_successfully
+    environment:
+      TZ: ${TZ:-Etc/UTC}
+      CLICKUP_TOKEN: ${CLICKUP_TOKEN:-}
+      CLICKUP_TEAM: ${CLICKUP_TEAM:-}
+      BLOCK_PUSH_SUBJECT: ${BLOCK_PUSH_SUBJECT:-mailto:block@localhost}
+    volumes:
+      - ${BLOCK_DATA_DIR:-./data}:/data
+    ports:
+      - "${BLOCK_LAN_PORT:-8080}:8080"
+    restart: unless-stopped
+
+  backup:
+    image: ${BLOCK_IMAGE:-block:beta}
+    user: "${PUID:-1000}:${PGID:-1000}"
+    init: true
+    depends_on:
+      block:
+        condition: service_healthy
+    environment:
+      TZ: ${TZ:-Etc/UTC}
+      BLOCK_BACKUP_TIME: ${BLOCK_BACKUP_TIME:-02:30}
+      BLOCK_BACKUP_KEEP_DAYS: ${BLOCK_BACKUP_KEEP_DAYS:-30}
+    volumes:
+      - ${BLOCK_DATA_DIR:-./data}:/data
+      - ${BLOCK_BACKUP_DIR:-./backups}:/backups
+    healthcheck:
+      disable: true
+    entrypoint: ["sh", "-ec"]
+    command:
+      - |
+        while true; do
+          now=$$(date +%s)
+          next=$$(date -d "today $$BLOCK_BACKUP_TIME" +%s)
+          [ "$$next" -gt "$$now" ] || next=$$(date -d "tomorrow $$BLOCK_BACKUP_TIME" +%s)
+          sleep $$((next - now))
+          block backup --dir /backups || echo "backup failed" >&2
+        done
+    restart: unless-stopped

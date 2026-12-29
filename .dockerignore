@@ -1,0 +1,16 @@
+# Only what the image is built from: private folders and local state never reach the builder.
+*
+!Cargo.toml
+!Cargo.lock
+!migrations
+!src
+!web
+web/node_modules
+web/dist
+web/dev-dist
+web/e2e
+web/playwright*
+web/test-results
+**/*.db
+**/*.db-*
+**/.env*

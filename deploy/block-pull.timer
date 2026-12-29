@@ -1,0 +1,11 @@
+# Pick a time after the server's BLOCK_BACKUP_TIME; add a zone such as Europe/Berlin to the end of
+# OnCalendar when the two machines use different ones.
+[Unit]
+Description=Fetch Block backups every night, or at boot after a missed run
+
+[Timer]
+OnCalendar=*-*-* 02:45:00
+Persistent=true
+
+[Install]
+WantedBy=timers.target

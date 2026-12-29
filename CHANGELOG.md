@@ -1,0 +1,73 @@
+# Changelog
+
+All notable changes to this project will be documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+
+## [v0.1.0] - 2026-12-29
+### Added
+- `overview` - home page with a day timeline on desktop, the current or next task, overdue and
+  due today, routines and time tracked this week by space
+- `calendar` - day, 4 day, week and month views with zoom and foldable hours, with blocks created,
+  moved and resized by dragging or long press
+- `calendar` - previews of future recurring tasks that open the real task
+- `calendar` - options for weekends, week numbers, fading past tasks and block colour by space,
+  list or status
+- `calendar` - bundled public holidays of one Spanish municipality for 2026 and 2027, linked to the
+  official source
+- `timer` - start and stop from the header, a phone page or a task, with the running time in the
+  tab title
+- `timer` - add and edit time entries with notes, tags and a billable switch, and browse history
+- `tasks` - task panel with dates, markdown description, subtasks, checklists and custom fields
+- `tasks` - waiting and blocking relations by slash command, plus imported links and attachments
+- `tasks` - rename, move, duplicate, archive or delete, and paste several lines as subtasks or
+  checklist items
+- `recurring tasks` - repeat every number of days, weeks, months, quarters or years, or days after,
+  with weekday, month day and weekend rules and an optional end
+- `recurring tasks` - reopen the task or create the next one when it is completed or done, skip a
+  date or stop repeating
+- `routines` - habits with weekly goals, check-ins, skips, consistency, runs and an archive
+- `lists` - table view with grouping, multiple sort rules and filters that match all or any rules
+- `lists` - show, hide and move columns, edit cells in place and show column calculations
+- `lists` - select many rows to move, set dates, archive or delete, and reorder by drag and drop
+- `lists` - several saved views per list, each renamed, duplicated or deleted from its tab
+- `custom fields` - dropdown, labels, text, date, number, money, checkbox, rating, website, email
+  and phone fields
+- `statuses` - editable status sets with names, colours and meanings
+- `folders` - spaces, folders and lists with colours, icons, favourites and archiving
+- `budget` - yearly labour, software and hardware spending, paid or planned, with CSV export
+- `budget` - monthly and yearly subscriptions with price changes, skipped payments, cancelling and
+  splitting a yearly charge into monthly payments
+- `budget` - hardware builds made of parts
+- `budget` - labour cost from tracked time and a euro hourly rate history, adjustable by month
+- `reports` - tracked time per period, overall by space and by project, with drill down
+- `reports` - add, move, resize and remove periods, and export CSV on desktop
+- `search` - find tasks and places and jump to pages with Ctrl K
+- `shortcuts` - keyboard shortcuts for creating tasks, views and dates, listed with the ? key
+- `slash commands` - type / in text fields to set status, dates or list, add blocks and formatting,
+  and type @@ in a description to mention a task
+- `undo` - undo recent changes from a notice or with Ctrl Z
+- `phone` - bottom bar layout with a menu for reports, routines, search and settings
+- `notifications` - reminders at a chosen time or before the start or due date, delivered by web
+  push when the app is closed
+- `settings` - accent colour, week start, clock and date format, time zone, working days and hours,
+  labour, sync and the app version
+- `offline` - installable app over HTTPS that keeps a local copy, works without a connection and
+  syncs changes later, with a button to rebuild the copy
+- `updates` - the app reloads into a new version when idle or offers a reload, and the server
+  refuses writes from builds older than it accepts
+- `clickup import` - command line import of spaces, lists, tasks, custom fields, tags, checklists,
+  attachments, comments, time entries, views and the budget list
+- `clickup sync` - temporary desktop button that pulls changes from ClickUp, newest change wins
+- `clickup sync` - needs `CLICKUP_TOKEN`, and tasks deleted in ClickUp are not detected
+- `api` - health, incremental sync, ClickUp sync and web push endpoints over a SQLite database
+- `docker` - one command Docker Compose setup on port 8080 with a health check and no login, so
+  keep it on a trusted network
+- `tailscale` - compose overlay that serves the app over HTTPS inside your tailnet
+- `cloudflare` - compose overlays for a Cloudflare tunnel with no published port
+- `backup` - nightly database backups kept for 30 days plus the first of each month, and a script
+  and timer to pull copies to another machine
+- `ci` - GitHub Actions checks for secrets, web and server code, dependency audits and compose
+  files, install and browser tests, and a version check with a tagged release for each version

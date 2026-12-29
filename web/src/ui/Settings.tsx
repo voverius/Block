@@ -1,0 +1,308 @@
+import { useState, useEffect, type CSSProperties, type ReactNode } from 'react'
+import { ACCENTS, applyAccent } from '../lib/accent'
+import { syncer, useSyncStatus } from '../app'
+import { saveSettings, useSettings } from '../data/settings'
+import {
+  DATE_FORMATS,
+  dateTimeText,
+  focusSection,
+  weekOrder,
+  type Settings as S,
+  type SettingsSection,
+} from '../lib/settings'
+import { zoneNames } from '../lib/zone'
+import { VERSION } from '../lib/build'
+import { LabourSettings } from './LabourSettings'
+import { Button, ConfirmDialog, Select, TimeInput, showToast } from './controls'
+import { hoursPatch, toggleDay } from './settingsHours'
+import { ChevronRight } from './icons'
+
+export type { SettingsSection }
+
+const DAY = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
+const ZONES = zoneNames().map((z) => ({ value: z, label: z.replace(/_/g, ' ') }))
+
+export function Settings({ focus }: { focus?: SettingsSection }) {
+  useEffect(() => {
+    focusSection(document, focus)
+  }, [focus])
+  return (
+    <div className="settings">
+      <AppearanceSection />
+      <CalendarSection />
+      <Section id="labour" title="Labour" hint="What your time is worth and which lists count.">
+        <LabourSettings />
+      </Section>
+      <SyncSection />
+    </div>
+  )
+}
+
+function Section({
+  id,
+  title,
+  hint,
+  children,
+}: {
+  id: string
+  title: string
+  hint: string
+  children: ReactNode
+}) {
+  return (
+    <section className="st-sec" id={`settings-${id}`} aria-labelledby={`st-${id}`}>
+      <h2 id={`st-${id}`}>{title}</h2>
+      <p className="st-hint">{hint}</p>
+      {children}
+    </section>
+  )
+}
+
+/** Label left, control right; on phones segmented controls and day toggles go under the label. */
+function Row({
+  label,
+  hint,
+  stack,
+  named,
+  children,
+}: {
+  label: string
+  hint?: string
+  stack?: boolean
+  /** The control carries this label itself: the row's text is shown, not read twice. */
+  named?: boolean
+  children: ReactNode
+}) {
+  return (
+    <div className={`st-row${stack ? ' stack' : ''}`}>
+      <div className="st-label">
+        <span aria-hidden={named || undefined}>{label}</span>
+        {hint && <span className="st-sub">{hint}</span>}
+      </div>
+      <div className="st-ctl">{children}</div>
+    </div>
+  )
+}
+
+/** Appearance › Accent (design-r8 C4): six labelled swatches; a change applies at once. */
+function AppearanceSection() {
+  const s = useSettings()
+  return (
+    <Section id="appearance" title="Appearance" hint="The colour of current and selected things.">
+      <Row label="Accent" stack>
+        <div className="st-accents" role="group" aria-label="Accent">
+          {ACCENTS.map((a) => (
+            <button
+              key={a.id}
+              type="button"
+              aria-pressed={s.accent === a.id}
+              className="st-accent"
+              style={{ '--sw': a.swatch } as CSSProperties}
+              onClick={() => {
+                applyAccent(a.id)
+                void saveSettings({ accent: a.id })
+              }}
+            >
+              <i aria-hidden />
+              {a.label}
+            </button>
+          ))}
+        </div>
+      </Row>
+    </Section>
+  )
+}
+
+function CalendarSection() {
+  const s = useSettings()
+  const save = (p: Partial<S>) => void saveSettings(p)
+  return (
+    <Section
+      id="calendar"
+      title="Calendar and time"
+      hint="How weeks, times and dates look across the app."
+    >
+      <Row label="Week starts on" stack>
+        <SegBtn
+          label="Week starts on"
+          value={s.weekStart}
+          options={[
+            { value: 1, text: 'Monday' },
+            { value: 0, text: 'Sunday' },
+          ]}
+          onChange={(v) => save({ weekStart: v })}
+        />
+      </Row>
+      <Row label="Time format" stack>
+        <SegBtn
+          label="Time format"
+          value={s.timeFormat}
+          options={[
+            { value: '24h', text: '24-hour' },
+            { value: '12h', text: '12-hour' },
+          ]}
+          onChange={(v) => save({ timeFormat: v })}
+        />
+      </Row>
+      <Row label="Date format" stack>
+        <SegBtn
+          label="Date format"
+          value={s.dateFormat}
+          options={DATE_FORMATS.map((f) => ({ value: f.value, text: f.label }))}
+          onChange={(v) => save({ dateFormat: v })}
+        />
+      </Row>
+      <Row label="Time zone" named>
+        <Select
+          label="Time zone"
+          hideLabel
+          searchable
+          className="st-zone"
+          value={s.timeZone}
+          options={ZONES}
+          onChange={(v) => save({ timeZone: v })}
+        />
+      </Row>
+      <Row label="Working days" hint="Other days and hours are shaded in the calendar." stack>
+        <div className="st-days" role="group" aria-label="Working days">
+          {weekOrder(s.weekStart).map((d) => (
+            <button
+              key={d}
+              type="button"
+              className={`st-day${s.workDays.includes(d) ? ' on' : ''}`}
+              aria-pressed={s.workDays.includes(d)}
+              onClick={() => save({ workDays: toggleDay(s.workDays, d) })}
+            >
+              {DAY[d]}
+            </button>
+          ))}
+        </div>
+      </Row>
+      <Row label="Working hours">
+        <div className="st-hours">
+          <TimeInput
+            label="Working day starts"
+            hideLabel
+            value={Math.min(s.workStart, 1439)}
+            onChange={(m) => m !== null && save(hoursPatch(s, { workStart: m }))}
+          />
+          <span aria-hidden>to</span>
+          <TimeInput
+            label="Working day ends"
+            hideLabel
+            value={Math.min(s.workEnd, 1439)}
+            onChange={(m) => m !== null && save(hoursPatch(s, { workEnd: m }))}
+          />
+        </div>
+      </Row>
+    </Section>
+  )
+}
+
+function SegBtn<T extends string | number>({
+  label,
+  value,
+  options,
+  onChange,
+}: {
+  label: string
+  value: T
+  options: { value: T; text: string }[]
+  onChange: (v: T) => void
+}) {
+  return (
+    <div className="seg-tabs" role="radiogroup" aria-label={label}>
+      {options.map((o) => (
+        <button
+          key={String(o.value)}
+          type="button"
+          role="radio"
+          aria-checked={o.value === value}
+          className={`tbtn${o.value === value ? ' on' : ''}`}
+          onClick={() => onChange(o.value)}
+        >
+          {o.text}
+        </button>
+      ))}
+    </div>
+  )
+}
+
+const STATE: Record<string, string> = {
+  idle: 'Waiting to sync',
+  syncing: 'Syncing',
+  synced: 'Up to date',
+  offline: 'Offline',
+  error: 'Sync failed',
+}
+
+function SyncSection() {
+  const s = useSyncStatus()
+  const cfg = useSettings()
+  const [busy, setBusy] = useState(false)
+  const [asking, setAsking] = useState(false)
+  const [troubleOpen, setTroubleOpen] = useState(false)
+  const rebuild = async () => {
+    setAsking(false)
+    setBusy(true)
+    try {
+      await syncer.fullResync()
+    } catch {
+      showToast({ text: 'Could not rebuild the local copy.', tone: 'error' })
+    }
+    setBusy(false)
+  }
+  return (
+    <Section
+      id="sync"
+      title="Sync"
+      hint="This device keeps a local copy and sends changes to the server."
+    >
+      <Row label="Status">
+        <span className={`st-state ${s.state}`}>
+          {STATE[s.state] ?? s.state}
+          {s.error ? ` (${s.error})` : ''}
+        </span>
+      </Row>
+      <Row label="Pending changes">
+        <span>{s.pending}</span>
+      </Row>
+      <Row label="Last sync">
+        <span>{s.lastSync ? dateTimeText(s.lastSync, cfg) : 'Never'}</span>
+      </Row>
+      <Row label="Version">
+        <span>{VERSION}</span>
+      </Row>
+      <div className="st-actions">
+        <Button onClick={() => void syncer.sync()} disabled={busy} pending={s.state === 'syncing'}>
+          Sync now
+        </Button>
+      </div>
+      <details className="st-trouble" onToggle={(e) => setTroubleOpen(e.currentTarget.open)}>
+        <summary>
+          <ChevronRight size={14} aria-hidden />
+          Troubleshooting
+          <span className="st-trouble-state">{troubleOpen ? 'Hide' : 'Show'}</span>
+        </summary>
+        <Row
+          label="Rebuild local copy"
+          hint="Sends pending changes, then downloads everything from the server again."
+        >
+          <Button onClick={() => setAsking(true)} disabled={busy} pending={busy}>
+            Rebuild
+          </Button>
+        </Row>
+      </details>
+      {asking && (
+        <ConfirmDialog
+          title="Rebuild the local copy?"
+          message="Pending changes are sent first, then everything is downloaded again."
+          confirmLabel="Rebuild"
+          danger
+          onConfirm={() => void rebuild()}
+          onCancel={() => setAsking(false)}
+        />
+      )}
+    </Section>
+  )
+}

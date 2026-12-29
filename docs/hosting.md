@@ -1,0 +1,91 @@
+# Hosting
+This page is for the person who runs Block: how to reach it from outside, keep its data safe, move
+it and fill it from ClickUp. The [README](../README.md#install) covers the installation itself.
+
+## Remote access
+Both ways need `COMPOSE_FILE` in `.env`, which adds an overlay to every `docker compose` command.
+
+### Tailscale
+```bash
+COMPOSE_FILE=docker-compose.yml:docker-compose.tailscale.yml
+```
+- Enable HTTPS certificates for the tailnet (admin console, DNS), create an auth key, set it as
+  `TS_AUTHKEY` and start the stack: the app is at `https://block.<tailnet>.ts.net`
+- The key is read once and `tailscale/` keeps the identity: remove it from `.env` afterwards, and
+  disable key expiry for `block` in the admin console
+- The LAN port stays published. On a public server add `:docker-compose.cloud.yml`, which closes it
+
+**Installed before the overlays existed?** Tailscale used to be part of `docker-compose.yml`. Copy
+the overlay next to it and set, before the next `up`:
+```bash
+COMPOSE_FILE=docker-compose.yml:docker-compose.tailscale.yml
+TZ=Europe/Berlin
+```
+Use the name your base file has there (such as `compose.yaml`) and your own zone: backups run at
+02:30 in `TZ`, now UTC by default. `data/`, `backups/` and `tailscale/` stay as they are.
+
+### Cloudflare tunnel
+Create a tunnel, protect the hostname on your domain with Cloudflare Access **first**, and set the
+tunnel's token as `TUNNEL_TOKEN`. No port is published.
+
+Without Tailscale, point the tunnel at `http://block:8080`, set this and run
+`docker compose up -d`:
+```bash
+COMPOSE_FILE=docker-compose.yml:docker-compose.tunnel.yml
+```
+Next to Tailscale, point it at `http://tailscale:8080`, set this and run
+`docker compose --profile tunnel up -d`:
+```bash
+COMPOSE_FILE=docker-compose.yml:docker-compose.tailscale.yml:docker-compose.cloud.yml
+```
+
+## Backups
+Every night the `backup` service writes `backups/block-YYYYMMDD-HHMMSS.db` (UTC). It keeps the
+newest one of each of the last 30 days and the first of every month. Make one now:
+```bash
+docker compose exec backup block backup --dir /backups
+```
+
+### Restore
+This replaces the current database, so make a backup first. Put the chosen name in the second line:
+```bash
+docker compose down
+docker compose run --rm --no-deps --entrypoint sh init -ec \
+  'rm -f /data/block.db*; cp /backups/block-YYYYMMDD-HHMMSS.db /data/block.db'
+docker compose up -d
+```
+
+### Copies on another machine
+`deploy/pull-backup.sh` runs on the machine that keeps the copies and fetches them over SSH, so the
+server holds no key to it. It checks the newest copy, fails when that is over 36 hours old, and
+prunes on its own, so an emptied server cannot empty the copies.
+```bash
+deploy/pull-backup.sh server:/path/to/block/backups /path/to/backups
+```
+To run it every night, fill in `deploy/block-pull.service` and install it with
+`deploy/block-pull.timer`.
+
+## Move to another server
+Never run both copies at once: they would take different changes and share one Tailscale identity.
+1. On the old server make a backup, then run `docker compose down`.
+2. Copy the whole folder, including `.env`, keeping the owners:
+   ```bash
+   ssh old-server 'sudo tar -C /path/to -cf - block' | ssh server 'sudo tar -C /path/to -xpf -'
+   ```
+3. On the new server run `docker compose up -d --build` and open the app.
+
+## Import from ClickUp
+Set `CLICKUP_TOKEN` in `.env`, run `docker compose up -d`, then:
+```bash
+docker compose exec block block import clickup
+```
+It is safe to repeat: rows are matched by ClickUp id. With the token set, the Sync button in the
+app takes in what is new. Options: `--team` when the token sees several workspaces, `--since
+YYYY-MM-DD` for the first time entries, `--rate-limit` (requests per minute, default 100),
+`--views-only` (only the views of already imported spaces, folders and lists) and `--budget-only`
+(rebuild the expenses from the budget list already stored; no token and no API calls).
+
+A full import also fills Budget from the ClickUp list that has the Cost and Expense Type fields. It
+keeps your edits to notes and repeat, and never touches rows added in the app. Labour is the time
+tracked in the space chosen in the Budget settings times the hourly rate, unless ClickUp recorded
+an amount for the month.

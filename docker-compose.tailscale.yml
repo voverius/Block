@@ -1,0 +1,28 @@
+# Added on top of docker-compose.yml: serves the app at https://block.<tailnet>.ts.net through
+# deploy/tailscale-serve.json. The app shares the network of the tailscale container, so that
+# container also publishes the LAN port. Select it in .env:
+# COMPOSE_FILE=docker-compose.yml:docker-compose.tailscale.yml
+services:
+  tailscale:
+    image: tailscale/tailscale
+    hostname: block
+    environment:
+      TS_HOSTNAME: block
+      TS_AUTHKEY: ${TS_AUTHKEY:-}
+      TS_STATE_DIR: /var/lib/tailscale
+      TS_SERVE_CONFIG: /config/tailscale-serve.json
+      TS_USERSPACE: "true"
+    volumes:
+      - ./tailscale:/var/lib/tailscale
+      - ./deploy/tailscale-serve.json:/config/tailscale-serve.json:ro
+    ports:
+      - "${BLOCK_LAN_PORT:-8080}:8080"
+    restart: unless-stopped
+
+  block:
+    network_mode: service:tailscale
+    ports: !reset []
+    depends_on:
+      tailscale:
+        condition: service_started
+        restart: true
