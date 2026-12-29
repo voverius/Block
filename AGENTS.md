@@ -12,10 +12,10 @@ project knowledge outside this repository.
 - Use runtime sqlx queries, not the compile-time `query!` macros.
 
 ## Branching
-- GitFlow without release branches. Work happens on `feat/<topic>` branches cut from `develop`,
-  and each one reaches `develop` through a pull request.
-- `master` holds released versions only. The owner merges `develop` into `master`.
-- Agents never merge pull requests and never push to `develop` or `master`.
+- `master` is the only long-lived branch. Work happens on `feat/<topic>` branches cut from the latest
+  `master`, and each one reaches `master` through a pull request with green CI.
+- Pull requests land as one merge commit, never squashed or rebased.
+- Agents never merge pull requests and never push to `master`.
 
 ## Layout
 - `src/lib.rs` exposes `backup`, `cli`, `clickup`, `db`, `server` and `sync`; `src/main.rs` is the
