@@ -6,3 +6,8 @@
 declare const __BUILD_ID__: number | undefined
 
 export const BUILD_ID: number = typeof __BUILD_ID__ === 'number' ? __BUILD_ID__ : 0
+
+/** The version of Block this bundle belongs to, such as `0.1.0`; set by Vite from `Cargo.toml`. */
+declare const __VERSION__: string
+
+export const VERSION: string = __VERSION__

@@ -11,6 +11,7 @@ import {
   type SettingsSection,
 } from '../lib/settings'
 import { zoneNames } from '../lib/zone'
+import { VERSION } from '../lib/build'
 import { LabourSettings } from './LabourSettings'
 import { Button, ConfirmDialog, Select, TimeInput, showToast } from './controls'
 import { hoursPatch, toggleDay } from './settingsHours'
@@ -268,6 +269,9 @@ function SyncSection() {
       </Row>
       <Row label="Last sync">
         <span>{s.lastSync ? dateTimeText(s.lastSync, cfg) : 'Never'}</span>
+      </Row>
+      <Row label="Version">
+        <span>{VERSION}</span>
       </Row>
       <div className="st-actions">
         <Button onClick={() => void syncer.sync()} disabled={busy} pending={s.state === 'syncing'}>

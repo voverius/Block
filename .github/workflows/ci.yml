@@ -1,5 +1,7 @@
 name: CI
 
+# Jobs run side by side. `e2e` decides how long a run takes, so it is split three ways and its
+# image layers are cached. The other jobs take about a minute each: splitting them wins nothing.
 on:
   pull_request:
   push:
@@ -36,6 +38,11 @@ jobs:
         run: pipx run pre-commit==4.6.0 run --all-files --show-diff-on-failure
         env:
           SKIP: gitleaks # Only looks at staged changes; the step above scans everything.
+      - name: Version and changelog are ready to merge
+        if: github.event_name == 'pull_request'
+        run: scripts/release.sh check
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
 
   web:
     runs-on: ubuntu-latest
@@ -59,7 +66,6 @@ jobs:
         run: npm test
         env:
           TZ: America/New_York
-      - run: npm run build
 
   rust:
     runs-on: ubuntu-latest
@@ -128,29 +134,46 @@ jobs:
               jq -e '[.services[].ports // [] | .[]] == []'
           done
 
+  # The production image, installed as a new user would, once per part.
   e2e:
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [install, desktop, phone]
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+      - uses: docker/setup-buildx-action@v4
+      # Each part builds it: with cached layers that beats waiting for a job that shares it.
+      - name: Build the image
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          load: true
+          tags: block:ci
+          cache-from: type=gha
+          cache-to: ${{ matrix.part == 'install' && 'type=gha,mode=max' || '' }}
       - uses: actions/setup-node@v7
+        if: matrix.part != 'install'
         with:
           node-version: 22
           cache: npm
           cache-dependency-path: web/package-lock.json
       - name: Install the browser tests
+        if: matrix.part != 'install'
         working-directory: web
         run: |
           npm ci --no-audit --no-fund
           npx playwright install --with-deps --only-shell chromium
-      - name: Install Block like a new user, smoke test it, run the browser tests
-        run: scripts/smoke.sh --e2e
+      - name: Start Block and test it
+        run: scripts/smoke.sh --image block:ci --only ${{ matrix.part }}
       - uses: actions/upload-artifact@v7
         if: failure()
         with:
-          name: playwright
+          name: playwright-${{ matrix.part }}
           path: |
             web/playwright-report
             web/test-results
@@ -168,3 +191,29 @@ jobs:
         run: jq -e 'all(.[]; .result == "success")' <<<"$NEEDS"
         env:
           NEEDS: ${{ toJSON(needs) }}
+
+  # Tags the version a merge brought to master and publishes its changelog section as a release.
+  release:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+    needs: ci
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Tag and release
+        run: |
+          tag=$(scripts/release.sh version)
+          if git rev-parse -q --verify "refs/tags/$tag" >/dev/null; then
+            [ "$(git rev-parse "$tag^{commit}")" = "$GITHUB_SHA" ] && exit
+            echo "::error::$tag already belongs to another commit: raise the version"
+            exit 1
+          fi
+          scripts/release.sh notes |
+            gh release create "$tag" --target "$GITHUB_SHA" --title "$tag" --notes-file -
+        env:
+          GH_TOKEN: ${{ github.token }}

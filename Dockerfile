@@ -4,16 +4,25 @@ WORKDIR /src/web
 COPY web/package.json web/package-lock.json ./
 RUN npm ci --no-audit --no-fund
 COPY web/ ./
+# Holds the version shown in the app.
+COPY Cargo.toml /src/
 RUN npm run build
+
+# The manifests without Block's own version, so a release does not recompile every dependency.
+FROM debian:bookworm-slim AS manifests
+WORKDIR /src
+COPY Cargo.toml Cargo.lock ./
+RUN sed -i '/^name = "block"$/{n;s/.*/version = "0.0.0"/}' Cargo.toml Cargo.lock
 
 FROM rust:1-bookworm AS build
 WORKDIR /src
 # Dependencies first, compiled for an empty crate, so a source change only rebuilds Block.
-COPY Cargo.toml Cargo.lock ./
+COPY --from=manifests /src ./
 RUN mkdir src \
     && echo 'fn main() {}' > src/main.rs \
     && touch src/lib.rs \
     && cargo build --release --locked
+COPY Cargo.toml Cargo.lock ./
 COPY migrations ./migrations
 COPY src ./src
 # Cargo compares timestamps, and copied files can be older than the empty crate.

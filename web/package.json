@@ -1,6 +1,5 @@
 {
   "name": "block-web",
-  "version": "0.1.0",
   "description": "Block web app",
   "scripts": {
     "dev": "vite",

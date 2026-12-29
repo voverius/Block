@@ -32,6 +32,8 @@ services:
     image: ${BLOCK_IMAGE:-block:beta}
     build: .
     user: "${PUID:-1000}:${PGID:-1000}"
+    # Passes the stop signal on, so stopping takes no ten seconds.
+    init: true
     depends_on:
       init:
         condition: service_completed_successfully

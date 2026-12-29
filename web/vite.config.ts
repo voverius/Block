@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { defineConfig } from 'vitest/config'
 import type { Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
@@ -5,6 +6,11 @@ import { VitePWA } from 'vite-plugin-pwa'
 
 /** Unix seconds of this build: sent with every sync, and the minimum the server then demands. */
 const BUILD_ID = Math.floor(Date.now() / 1000)
+
+/** The version of Block. `Cargo.toml` is its only home. */
+const VERSION = /^version = "(.+)"$/m.exec(
+  readFileSync(new URL('../Cargo.toml', import.meta.url), 'utf8'),
+)?.[1]
 
 /** Writes `build.json` next to index.html; the server reads it as the minimum build to accept. */
 const buildInfo = (): Plugin => ({
@@ -19,7 +25,7 @@ const buildInfo = (): Plugin => ({
 })
 
 export default defineConfig({
-  define: { __BUILD_ID__: BUILD_ID },
+  define: { __BUILD_ID__: BUILD_ID, __VERSION__: JSON.stringify(VERSION) },
   plugins: [
     buildInfo(),
     react(),

@@ -93,7 +93,10 @@ pub fn router_full(
     let api = Router::new()
         .route(
             "/api/health",
-            get(move || async move { Json(json!({"ok": true, "min_build": min_build})) }),
+            get(move || async move {
+                let version = env!("CARGO_PKG_VERSION");
+                Json(json!({"ok": true, "min_build": min_build, "version": version}))
+            }),
         )
         .route("/api/sync", get(pull).post(push))
         .route(

@@ -63,7 +63,10 @@ async fn health_reports_ok() {
     let (status, body) = app().await.get("/api/health").await;
     assert_eq!(
         (status, body),
-        (StatusCode::OK, json!({"ok": true, "min_build": 0}))
+        (
+            StatusCode::OK,
+            json!({"ok": true, "min_build": 0, "version": env!("CARGO_PKG_VERSION")})
+        )
     );
 }
 
