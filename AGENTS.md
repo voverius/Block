@@ -12,8 +12,8 @@ project knowledge outside this repository.
 - Use runtime sqlx queries, not the compile-time `query!` macros.
 
 ## Branching
-- `master` is the only long-lived branch. Work happens on `feat/<topic>` branches cut from the latest
-  `master`, and each one reaches `master` through a pull request with green CI.
+- `master` is the only long-lived branch. Work happens on `feat/<topic>` branches cut from
+  the latest `master`, and each one reaches `master` through a pull request with green CI.
 - Pull requests land as one merge commit, never squashed or rebased.
 - Agents never merge pull requests and never push to `master`.
 
