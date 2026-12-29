@@ -156,5 +156,13 @@ fn serve_refuses_a_partial_or_missing_required_login_before_opening_the_database
     assert!(partial.contains("BLOCK_PUBLIC_URL"), "{partial}");
     let required = run(&[("BLOCK_LOGIN_REQUIRED", "true"), ("BLOCK_PUBLIC_URL", "")]);
     assert!(required.contains("BLOCK_LOGIN_REQUIRED"), "{required}");
+    let open = run(&[
+        ("BLOCK_PUBLIC_URL", "https://block.example.com"),
+        ("BLOCK_GOOGLE_CLIENT_ID", "fake-client-id"),
+        ("BLOCK_GOOGLE_CLIENT_SECRET", "fake-client-secret"),
+        ("BLOCK_LOGIN_EMAIL", "owner@example.com"),
+        ("BLOCK_OPEN_HOSTS", "block.example.com"),
+    ]);
+    assert!(open.contains("BLOCK_OPEN_HOSTS"), "{open}");
     assert!(!db.exists());
 }

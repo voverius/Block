@@ -83,6 +83,9 @@ pub struct ServeArgs {
     /// `true` refuses to start without sign-in, for installs reachable from the internet
     #[arg(long, env = "BLOCK_LOGIN_REQUIRED")]
     pub login_required: Option<String>,
+    /// Home addresses that never ask to sign in (localhost:8080,192.168.1.10:8080)
+    #[arg(long, env = "BLOCK_OPEN_HOSTS")]
+    pub open_hosts: Option<String>,
     /// Google authorization endpoint
     #[arg(long, default_value = login::GOOGLE_AUTH_URL)]
     pub google_auth_url: String,
@@ -174,6 +177,7 @@ pub async fn run(cli: Cli) -> anyhow::Result<()> {
                     client_secret: args.google_client_secret,
                     email: args.login_email,
                     required: args.login_required,
+                    open_hosts: args.open_hosts,
                 },
                 login::Endpoints {
                     auth: args.google_auth_url,

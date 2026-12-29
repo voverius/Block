@@ -58,6 +58,14 @@ nothing changes. With it on, a guard denies the whole `/api` router by default: 
 static app stays open, as it holds no data. A state-changing request whose `Origin` is not
 `BLOCK_PUBLIC_URL` is refused (403), because sibling subdomains count as the same site for cookies.
 
+`BLOCK_OPEN_HOSTS` lists [home addresses](hosting.md#home-addresses) that need no session. A
+request is open only if its one `Host` header (or HTTP/2 authority) equals an entry, port included,
+and it has none of `CF-Connecting-IP`, `CF-Ray`, `CF-Visitor`, `CDN-Loop`, `Forwarded`,
+`X-Forwarded-For`, `X-Forwarded-Host` and `X-Real-IP`. Only `localhost` and loopback or private IPs
+can be listed, and matching that list, never "any host but the public one", is what stops DNS
+rebinding. An open request still gets the 426 check, its writes must have no `Origin` or
+`http://<that host>`, and `/api/auth/session` answers as with login off.
+
 Sign-in is the OAuth code flow with state, nonce and PKCE. The redirect address is built from
 `BLOCK_PUBLIC_URL`, never from request headers. A session is 32 random bytes in a `__Host-` cookie;
 `login_sessions` keeps only their SHA-256, is not synced, and expires 400 days after last use.
@@ -76,7 +84,8 @@ shown, the connection returns or a sync is requested. A network failure remains 
 The web app is the only client, so the API is small.
 
 - `GET /api/auth/login` and `/api/auth/callback` run the sign-in, `GET /api/auth/session` says
-  whether login is on and who is signed in, and `POST /api/auth/logout` ends the session
+  whether login is on (never at a home address) and who is signed in, and `POST /api/auth/logout`
+  ends the session
 - `GET /api/health` returns `ok`, the `version` and `min_build`, the oldest build allowed to write
 - `GET /api/sync?since=<rev>` returns `{"rev", "db_id", "changes": {table: [rows]}}` with deleted
   rows included

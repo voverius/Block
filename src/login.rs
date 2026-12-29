@@ -2,12 +2,13 @@
 //! browser sessions. Login is off unless configured, and then nothing here changes anything.
 
 use std::collections::HashMap;
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{anyhow, bail};
 use axum::extract::{Query, Request, State};
-use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
+use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, Version, header};
 use axum::middleware::{self, Next};
 use axum::response::{Html, IntoResponse, Redirect, Response};
 use axum::routing::{get, post};
@@ -31,6 +32,17 @@ const FLOW_SECONDS: i64 = 600;
 const DAY_MS: i64 = 86_400_000;
 const SESSION_DAYS: i64 = 400;
 const TOKEN_TIMEOUT: Duration = Duration::from_secs(10);
+/// Headers that proxies add: a request with any of them did not come straight from home.
+const PROXY_HEADERS: [&str; 8] = [
+    "cf-connecting-ip",
+    "cf-ray",
+    "cf-visitor",
+    "cdn-loop",
+    "forwarded",
+    "x-forwarded-for",
+    "x-forwarded-host",
+    "x-real-ip",
+];
 
 /// The settings as they arrive from the environment; an empty string counts as unset.
 #[derive(Default)]
@@ -40,6 +52,7 @@ pub struct Values {
     pub client_secret: Option<String>,
     pub email: Option<String>,
     pub required: Option<String>,
+    pub open_hosts: Option<String>,
 }
 
 /// Google's addresses, replaceable so that tests can stand in for Google.
@@ -66,6 +79,8 @@ struct Config {
     client_id: String,
     client_secret: String,
     email: String,
+    /// Home addresses that need no session, in the normal form of `Host`.
+    open_hosts: Vec<String>,
     auth_url: Url,
     token_url: String,
     http: reqwest::Client,
@@ -124,6 +139,7 @@ impl Login {
             client_id,
             client_secret,
             email: email.to_lowercase(),
+            open_hosts: open_hosts(&set(values.open_hosts).unwrap_or_default())?,
             auth_url,
             token_url: endpoints.token,
             http,
@@ -133,6 +149,98 @@ impl Login {
     fn redirect_uri(&self) -> String {
         format!("{}/api/auth/callback", self.0.origin)
     }
+
+    /// The origin of a request that needs no session: it names a listed host exactly and shows no
+    /// sign of a proxy. Anything in doubt gives `None`.
+    fn open_origin(&self, request: &Request) -> Option<String> {
+        let headers = request.headers();
+        if PROXY_HEADERS.iter().any(|name| headers.contains_key(*name)) {
+            return None;
+        }
+        let authority = request.uri().authority().map(|a| a.as_str());
+        let mut hosts = headers.get_all(header::HOST).iter();
+        let host = match (hosts.next(), hosts.next()) {
+            (Some(host), None) => Host::parse(host.to_str().ok()?)?,
+            (None, _) if request.version() == Version::HTTP_2 => Host::parse(authority?)?,
+            _ => return None,
+        };
+        let agrees = authority.is_none_or(|a| Host::parse(a).is_some_and(|a| a == host));
+        (agrees && self.0.open_hosts.contains(&host.normal))
+            .then(|| format!("http://{}", host.normal))
+    }
+}
+
+/// `localhost` or an IP literal, with an optional port.
+#[derive(PartialEq)]
+struct Host {
+    /// `None` for `localhost`.
+    ip: Option<IpAddr>,
+    /// The one form hosts are compared in: as a browser writes it, without port 80.
+    normal: String,
+}
+
+impl Host {
+    fn parse(text: &str) -> Option<Self> {
+        let (name, port) = match text.rsplit_once(':') {
+            Some((name, port)) if !port.contains(']') => (name, Some(port)),
+            _ => (text, None),
+        };
+        let port = match port {
+            None => 80,
+            Some(digits) if digits.bytes().all(|b| b.is_ascii_digit()) => {
+                digits.parse::<u16>().ok().filter(|port| *port != 0)?
+            }
+            Some(_) => return None,
+        };
+        let v6 = name.strip_prefix('[').and_then(|n| n.strip_suffix(']'));
+        let (ip, name) = if name.eq_ignore_ascii_case("localhost") {
+            (None, "localhost".to_string())
+        } else if let Some(v6) = v6 {
+            let ip = v6.parse::<Ipv6Addr>().ok()?;
+            (Some(IpAddr::V6(ip)), format!("[{ip}]"))
+        } else {
+            let ip = name.parse::<Ipv4Addr>().ok()?;
+            (Some(IpAddr::V4(ip)), ip.to_string())
+        };
+        let normal = if port == 80 {
+            name
+        } else {
+            format!("{name}:{port}")
+        };
+        Some(Self { ip, normal })
+    }
+
+    /// Whether only this machine or a private network can be meant.
+    fn is_home(&self) -> bool {
+        match self.ip {
+            None => true,
+            Some(IpAddr::V4(ip)) => ip.is_loopback() || ip.is_private(),
+            Some(IpAddr::V6(ip)) => ip.is_loopback() || ip.is_unique_local(),
+        }
+    }
+}
+
+/// The entries of `BLOCK_OPEN_HOSTS` in normal form. An IPv6 address without a port may be written
+/// without brackets.
+fn open_hosts(list: &str) -> anyhow::Result<Vec<String>> {
+    list.split(',')
+        .map(str::trim)
+        .filter(|entry| !entry.is_empty())
+        .map(|entry| {
+            let host = match entry.parse::<Ipv6Addr>() {
+                Ok(ip) => Host::parse(&format!("[{ip}]")),
+                Err(_) => Host::parse(entry),
+            };
+            host.filter(Host::is_home)
+                .map(|host| host.normal)
+                .ok_or_else(|| {
+                    anyhow!(
+                        "BLOCK_OPEN_HOSTS has a bad entry \"{entry}\": use localhost or a \
+                         loopback or private IP address, with an optional port"
+                    )
+                })
+        })
+        .collect()
 }
 
 /// The origin of the public address, which must be nothing but an origin.
@@ -166,13 +274,19 @@ pub fn routes(login: Option<Login>) -> Router<SqlitePool> {
             .route("/api/auth/session", get(session))
             .route("/api/auth/logout", post(logout))
             .layer(Extension(login)),
-        None => Router::new().route(
-            "/api/auth/session",
-            get(|| async { Json(json!({"login": false, "signed_in": false})) }),
-        ),
+        None => Router::new().route("/api/auth/session", get(|| async { no_login() })),
     };
     routes.layer(middleware::map_response(no_store))
 }
+
+/// What the session route says where nothing needs a sign-in.
+fn no_login() -> Json<Value> {
+    Json(json!({"login": false, "signed_in": false}))
+}
+
+/// Marks a request that the guard let in because of its host.
+#[derive(Clone)]
+struct OpenHost;
 
 async fn no_store(mut response: Response) -> Response {
     response
@@ -183,16 +297,18 @@ async fn no_store(mut response: Response) -> Response {
 
 /// Deny by default: everything under the router it is layered on needs a session, except the
 /// health check and the sign-in routes. State-changing requests from another origin are refused,
-/// because sibling subdomains count as the same site for `SameSite` cookies.
+/// because sibling subdomains count as the same site for `SameSite` cookies. A request to a listed
+/// home address needs no session, and its own `http` origin takes the public one's place.
 pub async fn guard(
     State((login, pool)): State<(Login, SqlitePool)>,
-    request: Request,
+    mut request: Request,
     next: Next,
 ) -> Response {
     let path = request.uri().path();
-    let open = path == "/api/health" || path.starts_with("/api/auth/");
+    let public = path == "/api/health" || path.starts_with("/api/auth/");
+    let open_origin = login.open_origin(&request);
     let mut renewal = None;
-    if !open {
+    if !public && open_origin.is_none() {
         match authenticate(&login, &pool, request.headers()).await {
             Ok(Some(session)) => renewal = session.renewal,
             Ok(None) => {
@@ -208,9 +324,13 @@ pub async fn guard(
         Method::GET | Method::HEAD | Method::OPTIONS
     );
     let origin = request.headers().get(header::ORIGIN);
-    if !safe && origin.is_some_and(|o| o.as_bytes() != login.0.origin.as_bytes()) {
+    let own = open_origin.as_deref().unwrap_or(&login.0.origin);
+    if !safe && origin.is_some_and(|o| o.as_bytes() != own.as_bytes()) {
         let body = json!({"error": "request from another origin"});
         return (StatusCode::FORBIDDEN, Json(body)).into_response();
+    }
+    if open_origin.is_some() {
+        request.extensions_mut().insert(OpenHost);
     }
     let mut response = next.run(request).await;
     if let Some(cookie) = renewal {
@@ -494,8 +614,12 @@ fn check(login: &Login, claims: &Value, nonce: &str) -> Result<(), Refusal> {
 async fn session(
     Extension(login): Extension<Login>,
     State(pool): State<SqlitePool>,
+    open: Option<Extension<OpenHost>>,
     headers: HeaderMap,
 ) -> Response {
+    if open.is_some() {
+        return no_login().into_response();
+    }
     match authenticate(&login, &pool, &headers).await {
         Ok(Some(session)) => {
             let body = json!({"login": true, "signed_in": true, "email": login.0.email});

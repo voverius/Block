@@ -6,6 +6,8 @@ services:
     ports: !reset []
     environment:
       BLOCK_LOGIN_REQUIRED: "true"
+      # No port is published, so there is no home address: every request needs sign-in.
+      BLOCK_OPEN_HOSTS: ""
 
   cloudflared:
     image: cloudflare/cloudflared

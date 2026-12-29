@@ -7,6 +7,8 @@ services:
   block:
     environment:
       BLOCK_LOGIN_REQUIRED: "true"
+      # A tailnet device can reach port 8080 directly and send any Host: never skip sign-in.
+      BLOCK_OPEN_HOSTS: ""
 
   tailscale:
     ports: !reset []

@@ -49,6 +49,8 @@ services:
       BLOCK_GOOGLE_CLIENT_SECRET: ${BLOCK_GOOGLE_CLIENT_SECRET:-}
       BLOCK_LOGIN_EMAIL: ${BLOCK_LOGIN_EMAIL:-}
       BLOCK_LOGIN_REQUIRED: ${BLOCK_LOGIN_REQUIRED:-}
+      # Home addresses that never ask to sign in (docs/hosting.md)
+      BLOCK_OPEN_HOSTS: ${BLOCK_OPEN_HOSTS:-}
     volumes:
       - ${BLOCK_DATA_DIR:-./data}:/data
     ports:

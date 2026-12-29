@@ -26,6 +26,7 @@ fn values() -> Values {
         client_secret: Some("fake-client-secret".into()),
         email: Some(OWNER.into()),
         required: None,
+        open_hosts: None,
     }
 }
 
@@ -645,6 +646,7 @@ async fn with_login_off_everything_is_as_before() {
         client_secret: None,
         email: Some(String::new()),
         required: Some(String::new()),
+        open_hosts: Some("localhost:8080".into()),
     };
     assert!(env.login(empty).is_none());
     let app = env.app_with(None, 0);
@@ -746,5 +748,247 @@ fn the_public_url_must_be_a_bare_https_origin_or_localhost() {
         "block.example.com",
     ] {
         assert!(refusal(with(bad)).contains("BLOCK_PUBLIC_URL"), "{bad}");
+    }
+}
+
+const LAN: &str = "192.168.1.10:8080";
+
+fn open_values(hosts: &str) -> Values {
+    Values {
+        open_hosts: Some(hosts.into()),
+        ..values()
+    }
+}
+
+impl Env {
+    fn open_app(&self, hosts: &str) -> Router {
+        self.app_with(self.login(open_values(hosts)), 0)
+    }
+}
+
+async fn read(app: &Router, uri: &str, headers: &[(&str, &str)]) -> StatusCode {
+    send(app, Method::GET, uri, headers, "").await.status
+}
+
+#[tokio::test]
+async fn a_listed_host_reads_and_writes_without_a_session() {
+    let env = env().await;
+    let app = env.open_app(&format!(" localhost:8080 , {LAN},[::1]:8080,"));
+    for host in ["localhost:8080", "LocalHost:8080", LAN, "[::1]:8080"] {
+        let status = read(&app, "/api/sync?since=0", &[("host", host)]).await;
+        assert_eq!(status, StatusCode::OK, "{host}");
+    }
+    let origin = format!("http://{LAN}");
+    for headers in [
+        vec![("host", LAN), ("origin", origin.as_str())],
+        vec![("host", LAN)],
+    ] {
+        let body = r#"{"changes": {}}"#;
+        let reply = send(&app, Method::POST, "/api/sync", &headers, body).await;
+        assert_eq!(reply.status, StatusCode::OK, "{}", reply.body);
+    }
+    // A full address in the request line is fine while it agrees with Host.
+    let uri = format!("http://{LAN}/api/sync?since=0");
+    assert_eq!(read(&app, &uri, &[("host", LAN)]).await, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn a_request_through_a_proxy_needs_a_session_on_a_listed_host() {
+    let env = env().await;
+    let app = env.open_app(LAN);
+    for name in [
+        "cf-connecting-ip",
+        "cf-ray",
+        "cf-visitor",
+        "cdn-loop",
+        "forwarded",
+        "x-forwarded-for",
+        "X-Forwarded-Host",
+        "x-real-ip",
+    ] {
+        for value in ["203.0.113.7", ""] {
+            let headers = [("host", LAN), (name, value)];
+            let status = read(&app, "/api/sync?since=0", &headers).await;
+            assert_eq!(status, StatusCode::UNAUTHORIZED, "{name} {value:?}");
+        }
+        let session = send(
+            &app,
+            Method::GET,
+            "/api/auth/session",
+            &[("host", LAN), (name, "x")],
+            "",
+        )
+        .await;
+        assert_eq!(session.json()["login"], true, "{name}");
+    }
+}
+
+#[tokio::test]
+async fn any_other_or_doubtful_host_needs_a_session() {
+    let env = env().await;
+    let app = env.open_app(&format!("{LAN},localhost:8080"));
+    for host in [
+        "block.example.com",
+        "evil.example.com:8080",
+        "192.168.1.11:8080",
+        "192.168.1.10:8081",
+        "192.168.1.10",
+        "localhost.:8080",
+        "localhost:+8080",
+        "localhost:08080x",
+        "user@localhost:8080",
+        "localhost:8080, evil.example.com",
+        "127.0.0.1:8080",
+        "",
+    ] {
+        let status = read(&app, "/api/sync?since=0", &[("host", host)]).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED, "{host:?}");
+    }
+    let uri = "/api/sync?since=0";
+    assert_eq!(read(&app, uri, &[]).await, StatusCode::UNAUTHORIZED);
+    for second in [LAN, "evil.example.com"] {
+        let headers = [("host", LAN), ("host", second)];
+        let status = read(&app, uri, &headers).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED, "{second}");
+    }
+    let absolute = format!("http://{LAN}{uri}");
+    assert_eq!(read(&app, &absolute, &[]).await, StatusCode::UNAUTHORIZED);
+    let other = [("host", "block.example.com")];
+    assert_eq!(
+        read(&app, &absolute, &other).await,
+        StatusCode::UNAUTHORIZED
+    );
+    let elsewhere = format!("http://block.example.com{uri}");
+    assert_eq!(
+        read(&app, &elsewhere, &[("host", LAN)]).await,
+        StatusCode::UNAUTHORIZED
+    );
+}
+
+#[tokio::test]
+async fn http2_may_name_a_listed_host_in_the_authority() {
+    let env = env().await;
+    let app = env.open_app(LAN);
+    let request = Request::builder()
+        .version(axum::http::Version::HTTP_2)
+        .uri(format!("http://{LAN}/api/sync?since=0"))
+        .body(Body::empty())
+        .unwrap();
+    let reply = app.oneshot(request).await.unwrap();
+    assert_eq!(reply.status(), StatusCode::OK);
+}
+
+#[tokio::test]
+async fn port_80_may_be_left_out() {
+    let env = env().await;
+    for listed in ["192.168.1.10", "192.168.1.10:80"] {
+        let app = env.open_app(listed);
+        for host in ["192.168.1.10", "192.168.1.10:80"] {
+            let headers = [("host", host), ("origin", "http://192.168.1.10")];
+            let body = r#"{"changes": {}}"#;
+            let reply = send(&app, Method::POST, "/api/sync", &headers, body).await;
+            assert_eq!(reply.status, StatusCode::OK, "{listed} {host}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_foreign_origin_cannot_change_anything_on_a_listed_host() {
+    let env = env().await;
+    let app = env.open_app(&format!("{LAN},localhost:8080"));
+    for origin in [
+        ORIGIN,
+        "https://192.168.1.10:8080",
+        "http://localhost:8080",
+        "http://192.168.1.10",
+        "null",
+    ] {
+        let headers = [("host", LAN), ("origin", origin)];
+        for uri in ["/api/sync", "/api/push/unsubscribe", "/api/auth/logout"] {
+            let reply = send(&app, Method::POST, uri, &headers, "{}").await;
+            assert_eq!(reply.status, StatusCode::FORBIDDEN, "{origin} {uri}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_listed_host_answers_the_session_as_with_login_off() {
+    let env = env().await;
+    let app = env.open_app(LAN);
+    let cookie = sign_in(&env, &app).await;
+    set_expiry(&env, now_s() * 1000 + DAY_MS).await;
+    let before = expires_at(&env).await;
+    for cookie in ["", cookie.as_str()] {
+        let headers = [("host", LAN), ("cookie", cookie)];
+        let reply = send(&app, Method::GET, "/api/auth/session", &headers, "").await;
+        assert_eq!(reply.json(), json!({"login": false, "signed_in": false}));
+        assert_eq!(reply.header(header::CACHE_CONTROL), "no-store");
+        assert!(reply.set_cookie(SESSION).is_none());
+    }
+    assert_eq!(expires_at(&env).await, before);
+    let public = [("host", "block.example.com")];
+    let reply = send(&app, Method::GET, "/api/auth/session", &public, "").await;
+    assert_eq!(reply.json(), json!({"login": true, "signed_in": false}));
+}
+
+#[tokio::test]
+async fn an_old_build_is_refused_on_a_listed_host_too() {
+    let env = env().await;
+    let app = env.app_with(env.login(open_values(LAN)), 100);
+    for (build, status) in [
+        ("99", StatusCode::UPGRADE_REQUIRED),
+        ("100", StatusCode::OK),
+    ] {
+        let headers = [("host", LAN), ("x-block-build", build)];
+        let body = r#"{"changes": {}}"#;
+        let reply = send(&app, Method::POST, "/api/sync", &headers, body).await;
+        assert_eq!(reply.status, status, "{build}");
+    }
+}
+
+#[test]
+fn only_home_addresses_can_be_listed() {
+    for good in [
+        "",
+        "  ",
+        "localhost",
+        "localhost:8080",
+        "127.0.0.1:8080",
+        "10.1.2.3",
+        "172.16.0.1:80",
+        "192.168.1.10:8080",
+        "::1",
+        "[::1]:8080",
+        "[fd12:3456::1]:8080",
+        "fc00::1",
+    ] {
+        let result = Login::configure(open_values(good), Endpoints::default());
+        assert!(result.is_ok(), "{good}: {:?}", result.err());
+    }
+    for bad in [
+        "block.example.com",
+        "nas",
+        "nas.local:8080",
+        "localhost.example.com",
+        "0.0.0.0:8080",
+        "203.0.113.7",
+        "172.32.0.1",
+        "169.254.1.1",
+        "100.64.0.1",
+        "127.1",
+        "[::]:8080",
+        "[2001:db8::1]:8080",
+        "[fe80::1]:8080",
+        "[::ffff:192.168.1.10]:8080",
+        "http://localhost:8080",
+        "localhost:8080/",
+        "localhost:",
+        "localhost:0",
+        "localhost:65536",
+        "*",
+    ] {
+        let error = refusal(open_values(&format!("{LAN},{bad}")));
+        assert!(error.contains("BLOCK_OPEN_HOSTS"), "{bad}: {error}");
+        assert!(error.contains(bad), "{bad}: {error}");
     }
 }

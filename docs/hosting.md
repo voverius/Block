@@ -7,12 +7,12 @@ Block has no login until you set one up. With it, one Google account can read an
 and everyone else gets only the empty app. It needs an https address (the Tailscale or tunnel one
 below), and `http://localhost:<port>` works for trying it out.
 
-**Sync every device first.** Once sign-in is on, a browser can sign in only at
-`BLOCK_PUBLIC_URL`. At any other address, such as `http://<machine>:8080`, its queued changes can
-no longer be sent. Each address also has its own browser copy, which starts empty at a new one.
-So open each device at the address it uses now and wait until Settings, under Sync, shows 0 pending
-changes. Then block notifications for that address in the browser, or its reminders keep coming next
-to those of the new one.
+**Sync every device first.** Once sign-in is on, a browser can sign in only at `BLOCK_PUBLIC_URL`.
+At any other address that is not [listed as a home address](#home-addresses), such as
+`http://<machine>:8080`, its queued changes can no longer be sent. Each address also has its own
+browser copy, which starts empty at a new one. So open each device at the address it uses now and
+wait until Settings, under Sync, shows 0 pending changes. Then block notifications for that address
+in the browser, or its reminders keep coming next to those of the new one.
 
 1. In the Google Cloud console create an OAuth client of type "Web application" with the authorized
    redirect address `<BLOCK_PUBLIC_URL>/api/auth/callback`
@@ -31,6 +31,23 @@ so an install that used one before this existed needs the four values before its
 
 A sign-in lasts 400 days and renews itself with use. Sign out is in Settings, under Account.
 Changing `BLOCK_LOGIN_EMAIL` ends the old account's sessions.
+
+### Home addresses
+To never be asked to sign in at home, list the addresses you open Block at there:
+```bash
+BLOCK_OPEN_HOSTS=localhost:8080,192.168.1.10:8080
+```
+Each entry is `localhost` or a loopback or private IP address, with the port typed in the browser
+(none means 80); write IPv6 as `[::1]:8080`. With sign-in on, any other entry stops the server from
+starting. These addresses use plain `http` and behave as with sign-in off. A request that came
+through a proxy, such as the Cloudflare tunnel or Tailscale's https address, still needs sign-in.
+
+**Anyone who can reach the port can read and change everything**, because the address a request
+asks for is whatever its sender writes. Set this only where the port is reachable from your own
+network alone: never on a public server or with the port forwarded on your router. Do not put a
+proxy of your own in front that rewrites the `Host` to a listed address without adding a forwarding
+header such as `X-Forwarded-For`. With the Tailscale overlay this includes every device on your
+tailnet. The tunnel and cloud overlays ignore the setting.
 
 ## Remote access
 Both ways need `COMPOSE_FILE` in `.env`, which adds an overlay to every `docker compose` command.
@@ -58,7 +75,8 @@ Use the name your base file has there (such as `compose.yaml`) and your own zone
 The order matters: turn on [Google sign-in](#google-sign-in) **first**, then add the public
 hostname to the tunnel. Cloudflare Access is then not needed in front. `BLOCK_PUBLIC_URL` is that
 hostname. Sync every device at its old address to 0 pending changes before this: the new address
-starts with an empty browser copy, and the old one can no longer sync.
+starts with an empty browser copy, and an old one that is not
+[listed as a home address](#home-addresses) can no longer sync.
 
 Create a tunnel and set its token as `TUNNEL_TOKEN`. No port is published.
 

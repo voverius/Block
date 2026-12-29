@@ -102,7 +102,8 @@ pub fn router_full(
     router_login(pool, static_dir, min_build, clickup, None)
 }
 
-/// Everything explicit. With `login`, the whole API needs a session (see `login::guard`).
+/// Everything explicit. With `login`, the whole API needs a session, except at the listed home
+/// addresses (see `login::guard`).
 pub fn router_login(
     pool: SqlitePool,
     static_dir: Option<PathBuf>,
