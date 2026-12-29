@@ -1,6 +1,8 @@
 import { useState, useEffect, type CSSProperties, type ReactNode } from 'react'
 import { ACCENTS, applyAccent } from '../lib/accent'
 import { syncer, useSyncStatus } from '../app'
+import { signIn } from '../data/auth'
+import { AccountSection } from './AccountSection'
 import { saveSettings, useSettings } from '../data/settings'
 import {
   DATE_FORMATS,
@@ -34,6 +36,7 @@ export function Settings({ focus }: { focus?: SettingsSection }) {
         <LabourSettings />
       </Section>
       <SyncSection />
+      <AccountSection />
     </div>
   )
 }
@@ -234,6 +237,7 @@ const STATE: Record<string, string> = {
   synced: 'Up to date',
   offline: 'Offline',
   error: 'Sync failed',
+  'signed-out': 'Signed out',
 }
 
 function SyncSection() {
@@ -274,6 +278,11 @@ function SyncSection() {
         <span>{VERSION}</span>
       </Row>
       <div className="st-actions">
+        {s.state === 'signed-out' && (
+          <Button variant="primary" onClick={() => signIn(s.loginUrl)}>
+            Sign in
+          </Button>
+        )}
         <Button onClick={() => void syncer.sync()} disabled={busy} pending={s.state === 'syncing'}>
           Sync now
         </Button>

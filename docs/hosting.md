@@ -2,6 +2,36 @@
 This page is for the person who runs Block: how to reach it from outside, keep its data safe, move
 it and fill it from ClickUp. The [README](../README.md#install) covers the installation itself.
 
+## Google sign-in
+Block has no login until you set one up. With it, one Google account can read and change the data
+and everyone else gets only the empty app. It needs an https address (the Tailscale or tunnel one
+below), and `http://localhost:<port>` works for trying it out.
+
+**Sync every device first.** Once sign-in is on, a browser can sign in only at
+`BLOCK_PUBLIC_URL`. At any other address, such as `http://<machine>:8080`, its queued changes can
+no longer be sent. Each address also has its own browser copy, which starts empty at a new one.
+So open each device at the address it uses now and wait until Settings, under Sync, shows 0 pending
+changes. Then block notifications for that address in the browser, or its reminders keep coming next
+to those of the new one.
+
+1. In the Google Cloud console create an OAuth client of type "Web application" with the authorized
+   redirect address `<BLOCK_PUBLIC_URL>/api/auth/callback`
+2. Set all four in `.env`, then run `docker compose up -d`:
+   ```bash
+   BLOCK_PUBLIC_URL=https://block.example.com
+   BLOCK_GOOGLE_CLIENT_ID=your-client-id
+   BLOCK_GOOGLE_CLIENT_SECRET=your-client-secret
+   BLOCK_LOGIN_EMAIL=owner@example.com
+   ```
+3. Open `BLOCK_PUBLIC_URL` and press Sign in
+
+With only some of the four set, the server does not start and names the missing ones.
+`BLOCK_LOGIN_REQUIRED=true` also stops it when none is set; the tunnel and cloud overlays set it,
+so an install that used one before this existed needs the four values before its next start.
+
+A sign-in lasts 400 days and renews itself with use. Sign out is in Settings, under Account.
+Changing `BLOCK_LOGIN_EMAIL` ends the old account's sessions.
+
 ## Remote access
 Both ways need `COMPOSE_FILE` in `.env`, which adds an overlay to every `docker compose` command.
 
@@ -25,8 +55,12 @@ Use the name your base file has there (such as `compose.yaml`) and your own zone
 02:30 in `TZ`, now UTC by default. `data/`, `backups/` and `tailscale/` stay as they are.
 
 ### Cloudflare tunnel
-Create a tunnel, protect the hostname on your domain with Cloudflare Access **first**, and set the
-tunnel's token as `TUNNEL_TOKEN`. No port is published.
+The order matters: turn on [Google sign-in](#google-sign-in) **first**, then add the public
+hostname to the tunnel. Cloudflare Access is then not needed in front. `BLOCK_PUBLIC_URL` is that
+hostname. Sync every device at its old address to 0 pending changes before this: the new address
+starts with an empty browser copy, and the old one can no longer sync.
+
+Create a tunnel and set its token as `TUNNEL_TOKEN`. No port is published.
 
 Without Tailscale, point the tunnel at `http://block:8080`, set this and run
 `docker compose up -d`:

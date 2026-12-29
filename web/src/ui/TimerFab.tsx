@@ -8,7 +8,8 @@ import { syncClickUp, useNow, usePendingFor, useSyncStatus } from '../app'
 import { formatClock } from '../lib/format'
 import { timerColor } from '../lib/timer'
 import { syncAlert } from '../lib/syncAlert'
-import { CloudAlert, CloudOff, Play, RefreshCw, Square, Timer } from './icons'
+import { CloudAlert, CloudOff, LogIn, Play, RefreshCw, Square, Timer } from './icons'
+import { signIn } from '../data/auth'
 
 /** Opens the timer popover (desktop) or page (phone, see App) from anywhere. */
 export const openTrackTime = () => window.dispatchEvent(new Event('block:track-time'))
@@ -58,13 +59,20 @@ export function SyncIndicator({ onClick }: { onClick?: () => void }) {
   const s = useSyncStatus()
   const alert = syncAlert({ ...s, pendingFor: usePendingFor(s.pending) })
   if (!alert) return null
-  const Icon = s.state === 'offline' ? CloudOff : alert.kind === 'bad' ? CloudAlert : RefreshCw
+  const signedOut = s.state === 'signed-out'
+  const Icon = signedOut
+    ? LogIn
+    : s.state === 'offline'
+      ? CloudOff
+      : alert.kind === 'bad'
+        ? CloudAlert
+        : RefreshCw
   return (
     <button
       className={`sync ${alert.kind}`}
       title={s.error ? `${alert.text}: ${s.error}` : alert.text}
-      aria-label={`${alert.text}. Open sync settings`}
-      onClick={onClick}
+      aria-label={signedOut ? alert.text : `${alert.text}. Open sync settings`}
+      onClick={signedOut ? () => signIn(s.loginUrl) : onClick}
     >
       <Icon size={16} />
       <span className="sync-text">{alert.text}</span>

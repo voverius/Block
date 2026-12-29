@@ -1,8 +1,13 @@
 # Added after docker-compose.tailscale.yml on a public server. Docker opens published ports past
-# the host firewall and Block has no login, so nothing is published here: access is through
-# Tailscale, or through a Cloudflare tunnel (profile "tunnel", pointed at http://tailscale:8080)
-# protected by Cloudflare Access. Without Tailscale use docker-compose.tunnel.yml instead.
+# the host firewall, so nothing is published here: access is through Tailscale, or through a
+# Cloudflare tunnel (profile "tunnel", pointed at http://tailscale:8080). The app refuses to start
+# here until Google sign-in is set up (docs/hosting.md). Without Tailscale use
+# docker-compose.tunnel.yml instead.
 services:
+  block:
+    environment:
+      BLOCK_LOGIN_REQUIRED: "true"
+
   tailscale:
     ports: !reset []
 

@@ -1,9 +1,11 @@
 # Added on top of docker-compose.yml to reach the app only through a Cloudflare tunnel, without
-# Tailscale. Nothing is published on the server. Block has no login: protect the hostname with
-# Cloudflare Access before pointing the tunnel at http://block:8080.
+# Tailscale. Nothing is published on the server. The app refuses to start here until Google
+# sign-in is set up (docs/hosting.md); then point the tunnel at http://block:8080.
 services:
   block:
     ports: !reset []
+    environment:
+      BLOCK_LOGIN_REQUIRED: "true"
 
   cloudflared:
     image: cloudflare/cloudflared

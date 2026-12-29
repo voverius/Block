@@ -15,6 +15,7 @@ use tower_http::compression::CompressionLayer;
 use tower_http::services::{ServeDir, ServeFile};
 
 use crate::clickup_sync::{self, ClickupSync};
+use crate::login::{self, Login};
 use crate::push;
 use crate::sync::{self, SyncError};
 
@@ -69,11 +70,21 @@ pub fn router_with_clickup(
     static_dir: Option<PathBuf>,
     clickup: Option<ClickupSync>,
 ) -> Router {
+    router_serve(pool, static_dir, clickup, None)
+}
+
+/// What `block serve` runs: ClickUp and Google sign-in as configured.
+pub fn router_serve(
+    pool: SqlitePool,
+    static_dir: Option<PathBuf>,
+    clickup: Option<ClickupSync>,
+    login: Option<Login>,
+) -> Router {
     let min = min_build(
         static_dir.as_deref(),
         std::env::var("BLOCK_MIN_BUILD").ok().as_deref(),
     );
-    router_full(pool, static_dir, min, clickup)
+    router_login(pool, static_dir, min, clickup, login)
 }
 
 /// `router` with an explicit minimum web build for writes.
@@ -81,12 +92,23 @@ pub fn router_with(pool: SqlitePool, static_dir: Option<PathBuf>, min_build: u64
     router_full(pool, static_dir, min_build, None)
 }
 
-/// Everything explicit: the minimum web build for writes and the ClickUp sync configuration.
+/// The minimum web build for writes and the ClickUp sync configuration, without login.
 pub fn router_full(
     pool: SqlitePool,
     static_dir: Option<PathBuf>,
     min_build: u64,
     clickup: Option<ClickupSync>,
+) -> Router {
+    router_login(pool, static_dir, min_build, clickup, None)
+}
+
+/// Everything explicit. With `login`, the whole API needs a session (see `login::guard`).
+pub fn router_login(
+    pool: SqlitePool,
+    static_dir: Option<PathBuf>,
+    min_build: u64,
+    clickup: Option<ClickupSync>,
+    login: Option<Login>,
 ) -> Router {
     let clickup =
         clickup.unwrap_or_else(|| ClickupSync::new(None, clickup_sync::DEFAULT_BASE_URL, None));
@@ -104,8 +126,18 @@ pub fn router_full(
             post(clickup_sync::handler).layer(Extension(clickup)),
         )
         .merge(push::routes())
+        .merge(login::routes(login.clone()))
         .route("/api/{*rest}", any(not_found))
-        .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
+        .layer(DefaultBodyLimit::max(MAX_BODY_BYTES));
+    // The last layer runs first: an outdated client gets its 426 before the guard's 401.
+    let api = match login {
+        Some(login) => api.layer(middleware::from_fn_with_state(
+            (login, pool.clone()),
+            login::guard,
+        )),
+        None => api,
+    };
+    let api = api
         .layer(middleware::from_fn_with_state(min_build, require_build))
         .with_state(pool);
     let app = match static_dir.filter(|dir| dir.is_dir()) {
