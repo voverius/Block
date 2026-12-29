@@ -6,6 +6,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 
+## [v0.2.0] - 2026-12-29
+### Added
+- `sign-in` - optional Google sign-in for one account, which stays signed in while the app is used
+- `sign-in` - home addresses listed in `BLOCK_OPEN_HOSTS` never ask to sign in
+- `sign-in` - a signed out device keeps its data and queued changes, and sends them after signing in
+- `settings` - the signed in account and Sign out
+
+### Changed
+- `hosting` - the tunnel and cloud overlays refuse to start until Google sign-in is set up
+
+
 ## [v0.1.0] - 2026-12-29
 ### Added
 - `overview` - home page with a day timeline on desktop, the current or next task, overdue and

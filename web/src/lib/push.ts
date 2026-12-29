@@ -24,6 +24,35 @@ export function pushSupported(): boolean {
 let active = false
 export const pushActive = () => active
 
+let onSignedOut: ((res: Response) => void) | undefined
+/** What to do when the server answers 401 (set once by app.ts). */
+export const setOnPushSignedOut = (fn: (res: Response) => void) => (onSignedOut = fn)
+
+/** A response, after reporting a missing sign-in. */
+function checked(res: Response): Response {
+  if (res.status === 401) onSignedOut?.(res.clone())
+  return res
+}
+
+/**
+ * Removes this browser's subscription, from the server first and then from the browser. Throws,
+ * leaving the browser subscribed, when the server cannot be told.
+ */
+export async function dropPush(fetcher: typeof fetch = fetch): Promise<void> {
+  if (!pushSupported()) return
+  const reg = await navigator.serviceWorker.getRegistration()
+  const sub = await reg?.pushManager.getSubscription()
+  if (!sub) return
+  const res = await fetcher('/api/push/unsubscribe', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ endpoint: sub.endpoint }),
+  })
+  if (!res.ok) throw new Error(`HTTP ${res.status}`)
+  await sub.unsubscribe()
+  active = false
+}
+
 /**
  * Subscribes (or re-registers the existing subscription) with the server. Needs granted
  * notification permission and a reachable server; resolves false otherwise.
@@ -34,7 +63,7 @@ export async function ensurePush(fetcher: typeof fetch = fetch): Promise<boolean
     const reg = await navigator.serviceWorker.ready
     let sub = await reg.pushManager.getSubscription()
     if (!sub) {
-      const res = await fetcher('/api/push/key')
+      const res = checked(await fetcher('/api/push/key'))
       if (!res.ok) return false
       const { key } = (await res.json()) as { key: string }
       sub = await reg.pushManager.subscribe({
@@ -42,11 +71,13 @@ export async function ensurePush(fetcher: typeof fetch = fetch): Promise<boolean
         applicationServerKey: urlBase64ToBytes(key),
       })
     }
-    const res = await fetcher('/api/push/subscribe', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify(sub.toJSON()),
-    })
+    const res = checked(
+      await fetcher('/api/push/subscribe', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(sub.toJSON()),
+      }),
+    )
     active = res.ok
     return active
   } catch {

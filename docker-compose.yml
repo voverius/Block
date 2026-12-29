@@ -1,7 +1,8 @@
 # The whole app: `docker compose up -d --build` serves it on port 8080. Everything it stores sits
 # in folders beside this file, so moving to another server means copying the folder.
-# Block has no login: keep this port inside a trusted network, or select an overlay with
-# COMPOSE_FILE in .env (docker-compose.tailscale.yml, .cloud.yml for public servers, .tunnel.yml).
+# Block has no login until Google sign-in is set up (docs/hosting.md): keep this port inside a
+# trusted network, or select an overlay with COMPOSE_FILE in .env (docker-compose.tailscale.yml,
+# .cloud.yml for public servers, .tunnel.yml).
 services:
   # Runs once before the others. Docker creates missing bind mounts as root, so this hands them to
   # the user the app runs as. It changes nothing when that user can already write there.
@@ -42,6 +43,14 @@ services:
       CLICKUP_TOKEN: ${CLICKUP_TOKEN:-}
       CLICKUP_TEAM: ${CLICKUP_TEAM:-}
       BLOCK_PUSH_SUBJECT: ${BLOCK_PUSH_SUBJECT:-mailto:block@localhost}
+      # Google sign-in: all four or none. Empty counts as unset.
+      BLOCK_PUBLIC_URL: ${BLOCK_PUBLIC_URL:-}
+      BLOCK_GOOGLE_CLIENT_ID: ${BLOCK_GOOGLE_CLIENT_ID:-}
+      BLOCK_GOOGLE_CLIENT_SECRET: ${BLOCK_GOOGLE_CLIENT_SECRET:-}
+      BLOCK_LOGIN_EMAIL: ${BLOCK_LOGIN_EMAIL:-}
+      BLOCK_LOGIN_REQUIRED: ${BLOCK_LOGIN_REQUIRED:-}
+      # Home addresses that never ask to sign in (docs/hosting.md)
+      BLOCK_OPEN_HOSTS: ${BLOCK_OPEN_HOSTS:-}
     volumes:
       - ${BLOCK_DATA_DIR:-./data}:/data
     ports:

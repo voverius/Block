@@ -5,10 +5,19 @@ import { BUILD_ID } from '../lib/build'
 import { KEY_COLUMNS, TABLES, type TableName } from '../lib/types'
 
 export interface SyncStatus {
-  state: 'idle' | 'syncing' | 'synced' | 'offline' | 'error'
+  state: 'idle' | 'syncing' | 'synced' | 'offline' | 'error' | 'signed-out'
   pending: number
   lastSync: number | null
   error?: string
+  /** Where to sign in, while the state is 'signed-out'. */
+  loginUrl?: string
+}
+
+/** The sign-in address of a 401 answer; anything that is not a web address is ignored. */
+async function loginUrlOf(res: Response): Promise<string> {
+  const body = (await res.json().catch(() => null)) as { login_url?: unknown } | null
+  const url = body?.login_url
+  return typeof url === 'string' && /^https?:\/\//.test(url) ? url : '/api/auth/login'
 }
 
 interface Opts {
@@ -43,6 +52,11 @@ export function createSync({
   const doFetch: typeof fetch = (...a) => (fetchFn ?? fetch)(...a)
   let running: Promise<SyncStatus> | null = null
   let again = false
+  /**
+   * Set while the last answer was 401: nothing is retried or sent by itself until the page is
+   * shown again, the connection returns or a sync is asked for. Queued edits stay queued.
+   */
+  let locked: string | null = null
   let status: SyncStatus = { state: 'idle', pending: 0, lastSync: null }
 
   const set = async (patch: Partial<SyncStatus>) => {
@@ -79,6 +93,7 @@ export function createSync({
         signal: ctl.signal,
       })
       if (res.status === 426) onStale?.()
+      if (res.status === 401) locked = await loginUrlOf(res)
       if (!res.ok) throw new HttpError(res.status)
       return (await res.json()) as { rev: number; db_id?: string; changes?: Changes }
     } catch (e) {
@@ -147,6 +162,7 @@ export function createSync({
    * bodies at 64 KB). The rows stay queued: the next sync sends them again, which is harmless.
    */
   function beacon(): void {
+    if (locked) return
     const send = (body: string) => {
       if (body.length >= 60_000) return
       void doFetch('/api/sync', {
@@ -229,21 +245,46 @@ export function createSync({
     })
   }
 
+  /** 'syncing', except while signed out: asking again must not make the Sign in control blink. */
+  const busy = () => (locked ? set({}) : set({ state: 'syncing' }))
+
+  const done = () => {
+    locked = null
+    return set({ state: 'synced', error: undefined, loginUrl: undefined })
+  }
+
+  const signedOut = () =>
+    set({ state: 'signed-out', error: undefined, loginUrl: locked ?? undefined })
+
   async function cycle(): Promise<SyncStatus> {
-    await set({ state: 'syncing' })
+    await busy()
     try {
       await push()
       await pull()
-      return await set({ state: 'synced', error: undefined })
+      return await done()
     } catch (e) {
       return await fail(e)
     }
   }
 
-  const fail = (e: unknown) =>
-    e instanceof HttpError
-      ? set({ state: 'error', error: e.message })
-      : set({ state: 'offline', error: e instanceof Error ? e.message : String(e) })
+  function fail(e: unknown) {
+    if (e instanceof HttpError && e.status === 401) return signedOut()
+    // Any other failure is retried as usual; a further 401 locks again.
+    locked = null
+    return e instanceof HttpError
+      ? set({ state: 'error', error: e.message, loginUrl: undefined })
+      : set({
+          state: 'offline',
+          error: e instanceof Error ? e.message : String(e),
+          loginUrl: undefined,
+        })
+  }
+
+  /** A call made outside this engine was answered 401. */
+  async function refused(res: Response): Promise<void> {
+    locked = await loginUrlOf(res)
+    await signedOut()
+  }
 
   /** One sync at a time; a request during a run queues exactly one more run. */
   function sync(): Promise<SyncStatus> {
@@ -266,7 +307,7 @@ export function createSync({
       running = null
       // A failed run keeps its changes queued: try again soon, not only at the next 30 s tick.
       void db.outbox.count().then((n) => {
-        if (n > 0 && status.state !== 'synced') schedule(retryMs)
+        if (n > 0 && !locked && status.state !== 'synced') schedule(retryMs)
       })
     })
     return running
@@ -274,11 +315,11 @@ export function createSync({
 
   /** Drop the mirror and rebuild it from the server. Aborts if local rows cannot be pushed. */
   async function fullResync(): Promise<SyncStatus> {
-    await set({ state: 'syncing' })
+    await busy()
     try {
       await push()
       await rebuild(true)
-      return await set({ state: 'synced', error: undefined })
+      return await done()
     } catch (e) {
       return await fail(e)
     }
@@ -300,8 +341,8 @@ export function createSync({
   /** Browser wiring: on start, every 30 s, on `online`, after edits and when the page hides. */
   function start(subscribe: (fn: (rows?: Written[]) => void) => () => void): () => void {
     const tick = () => {
-      if (navigator.onLine) void sync()
-      else void set({ state: 'offline' })
+      if (!navigator.onLine) void set({ state: 'offline' })
+      else if (!locked) void sync()
     }
     const timer = setInterval(tick, 30_000)
     const onOnline = () => void sync()
@@ -311,6 +352,7 @@ export function createSync({
     // A tab or PWA closed right after an edit must not lose the server push.
     const onHide = () => {
       if (document.visibilityState === 'hidden') beacon()
+      else if (locked && navigator.onLine) void sync()
     }
     const onPageHide = () => beacon()
     document.addEventListener('visibilitychange', onHide)
@@ -319,7 +361,7 @@ export function createSync({
       note(rows)
       void set({})
       void prepare()
-      schedule()
+      if (!locked) schedule()
     })
     tick()
     return () => {
@@ -342,6 +384,7 @@ export function createSync({
     note,
     pull,
     fullResync,
+    refused,
     start,
     schedule,
     status: () => status,

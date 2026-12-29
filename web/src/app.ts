@@ -10,6 +10,7 @@ import { readStored, writeStored } from './lib/persist'
 import { PENDING_QUIET_MS, shownState } from './lib/syncAlert'
 import { dataState, type DataState } from './lib/dataLoad'
 import { makeStatusColors } from './lib/statusColors'
+import { setOnPushSignedOut } from './lib/push'
 
 let status: SyncStatus = { state: 'idle', pending: 0, lastSync: null }
 const listeners = new Set<() => void>()
@@ -34,6 +35,10 @@ export async function syncClickUp(): Promise<string> {
     headers: { 'X-Block-Build': String(BUILD_ID) },
   }).catch(() => null)
   if (!res) throw new Error('Block is offline')
+  if (res.status === 401) {
+    await syncer.refused(res)
+    throw new Error('Sign in first')
+  }
   if (res.status === 409) throw new Error('A sync is already running')
   if (res.status === 503) throw new Error('No ClickUp key on the server')
   if (!res.ok) throw new Error('ClickUp sync failed')
@@ -51,6 +56,8 @@ export async function syncClickUp(): Promise<string> {
     k ? [`${k} ${k === 1 ? one : many}`] : []
   return `Synced ${[...count(tasks, 'task', 'tasks'), ...count(entries, 'time entry', 'time entries')].join(', ')}`
 }
+
+setOnPushSignedOut((res) => void syncer.refused(res))
 
 export const startSync = () => {
   warmTables()
