@@ -1,5 +1,5 @@
 import { uuidv5 } from './uuid5'
-import { daysBetween, yearOf } from './budget'
+import { daysBetween, monthLabel, yearOf } from './budget'
 import type { BudgetSetting, Expense } from './types'
 
 /** Key prefix of a series in `budget_settings`: `sub:<series id>`. */
@@ -95,6 +95,22 @@ export const occurrenceId = (seriesId: string, period: string) =>
 
 export const isVirtual = (e: Expense) => e.id.startsWith('virtual:')
 export const isExtra = (e: Expense) => e.provenance === 'extra'
+
+/** A month reads "October 2026"; an extra charge is named by its note. */
+export function paymentName(e: Expense): string {
+  if (isExtra(e)) return e.notes ? `Extra · ${e.notes}` : 'Extra'
+  const month = (e.period ?? e.date).slice(0, 7)
+  return `${monthLabel(month)} ${yearOf(month)}`
+}
+
+/** A payment row's one date: when it was paid, else when it is due. */
+export const shownDate = (e: Expense) => (e.status === 'paid' && e.paid_on) || e.date
+
+export function payState(e: Expense, today: string) {
+  if (e.state === 'skipped') return 'Skipped'
+  if (e.status === 'paid') return 'Paid'
+  return e.date < today ? 'Overdue' : 'Planned'
+}
 /** Marks a stored month whose first change was undone: it is projected again, not deleted. */
 export const UNDONE = 'undone'
 /** A month put back to its projection by Undo: ignored, so the month is projected again. */

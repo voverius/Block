@@ -39,7 +39,8 @@ export function useHeadAway(on: boolean, place: string): boolean {
     if (!on) return
     const seen = new WeakMap<Element, HeadState>()
     let shown = true
-    let input = 0
+    // Nobody has scrolled yet: a page that opens at its own place keeps the header.
+    let input = -Infinity
     const touched = () => {
       input = performance.now()
     }

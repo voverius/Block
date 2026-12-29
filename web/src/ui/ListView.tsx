@@ -4,6 +4,7 @@ import {
   useRef,
   useState,
   type CSSProperties,
+  type MouseEvent,
   type PointerEvent,
   type ReactNode,
 } from 'react'
@@ -68,10 +69,16 @@ import {
   calcUnit,
   calculate,
   groupChoices,
+  headerSort,
   isCollapsed,
   isRolled,
   locationStatuses,
+  NAME_MIN,
+  NAME_NARROW,
+  nameLimit,
+  nameWidth,
   rowValue,
+  savedNameWidth,
   sortChoices,
   statusNameOf,
   type Col,
@@ -128,9 +135,6 @@ import {
   X,
 } from './icons'
 
-/** Name absorbs the room the other columns leave, between these widths (design-system 7). */
-const NAME_MIN = 240
-const NAME_MAX = 480
 /** How long a finger rests on a row before its actions open. */
 const HOLD_MS = 450
 /** Horizontal cell padding, 12px each side. */
@@ -329,7 +333,6 @@ export function ListView({
   // The open column menu and the footer cell whose Calculate menu is open.
   const [colMenu, setColMenu] = useState<{ field: string; el: HTMLElement } | null>(null)
   const [calcMenu, setCalcMenu] = useState<{ field: string; el: HTMLElement } | null>(null)
-  const menuClosed = useRef({ field: '', at: 0 })
   const [search, setSearch] = useState('')
   const [searching, setSearching] = useState(false)
   const [colsOpen, setColsOpen] = useState(false)
@@ -424,6 +427,8 @@ export function ListView({
   const primaryDir = (f: string) =>
     effective.sorting[0]?.field === f ? effective.sorting[0].dir : 0
   const sorted = effective.sorting.length > 0
+  const ariaSort = (f: string) =>
+    primaryDir(f) === 1 ? 'ascending' : primaryDir(f) === -1 ? 'descending' : undefined
   /** A header sort replaces the rules with that one rule (screens §4); 0 clears the sort. */
   const sortBy = (f: string, dir: number) => save(setSorting(raw, dir ? [{ field: f, dir }] : []))
 
@@ -1070,43 +1075,64 @@ export function ListView({
     return v === null ? null : { label: calcLabel(c.calc, c.kind), value: calcText(c, v, c.calc) }
   }
 
-  // With no calculation set the footer row stays collapsed until the group is hovered.
-  const calcRow = (g: Group): ReactNode => (
-    <tr
-      className={`lv-calcrow${columns.some((c) => footOf(c, g)) ? '' : ' empty'}`}
-      key={`calc-${g.key}`}
-      data-dnd-group={g.key}
-    >
-      <td className="lv-name" />
-      {columns.map((c) => {
-        const foot = footOf(c, g)
-        return (
-          <td key={c.field} className={`lv-cell lv-calccell${alignOf(c)}`}>
-            {foot ? (
-              <button
-                className="lv-calc"
-                title={`${foot.label} ${foot.value}`}
-                aria-label={`${c.label}: ${foot.label} ${foot.value}. Change calculation`}
-                onClick={(e) => setCalcMenu({ field: c.field, el: e.currentTarget })}
-              >
-                <span className="lv-calc-v">{foot.value}</span>
+  // One footer per group: Add Task in the Name cell and the calculations in their columns. With
+  // neither, the row stays blank until the group is hovered.
+  const footRow = (g: Group): ReactNode => {
+    const feet = columns.map((c) => footOf(c, g))
+    const totals = feet.some(Boolean)
+    const add = !!target && addable(g) && adding !== g.key
+    if (!columns.length && !add) return null
+    return (
+      <tr
+        className={`lv-foot${totals ? ' totals' : add ? '' : ' bare'}`}
+        key={`foot-${g.key}`}
+        data-dnd-group={g.key}
+      >
+        <td className="lv-name">
+          <span className="lv-foot-in">
+            {add && (
+              <button className="lv-add" aria-label="Add Task" onClick={() => startAdd(g)}>
+                <Plus size={14} />
+                <span>
+                  Add<span className="lv-add-word"> Task</span>
+                </span>
               </button>
-            ) : (
-              !c.calc && (
+            )}
+            {totals && <span className="lv-total">Total</span>}
+          </span>
+        </td>
+        {columns.map((c, n) => {
+          const foot = feet[n]
+          return (
+            <td key={c.field} className={`lv-cell lv-calccell${alignOf(c)}`}>
+              {foot ? (
                 <button
-                  className="lv-calc-add"
-                  aria-label={`Calculate ${c.label}`}
+                  className="lv-calc"
+                  title={`${foot.label} ${foot.value}`}
+                  aria-label={`${c.label}: ${foot.label} ${foot.value}. Change calculation`}
                   onClick={(e) => setCalcMenu({ field: c.field, el: e.currentTarget })}
                 >
-                  Calculate <ChevronDown size={12} />
+                  {/* "Total" already names a sum; anything else says what it is. */}
+                  {c.calc !== 'sum' && <span className="lv-calc-k">{foot.label}</span>}
+                  <span className="lv-calc-v">{foot.value}</span>
                 </button>
-              )
-            )}
-          </td>
-        )
-      })}
-    </tr>
-  )
+              ) : (
+                !c.calc && (
+                  <button
+                    className="lv-calc-add"
+                    aria-label={`Calculate ${c.label}`}
+                    onClick={(e) => setCalcMenu({ field: c.field, el: e.currentTarget })}
+                  >
+                    Calculate <ChevronDown size={12} />
+                  </button>
+                )
+              )}
+            </td>
+          )
+        })}
+      </tr>
+    )
+  }
 
   const submit = (g: Group | null) => {
     const n = name.trim()
@@ -1138,80 +1164,74 @@ export function ListView({
   }
   const listName = (cid: string) => containers.find((c) => c.id === cid)?.name ?? ''
 
-  const addRow = (g: Group | null): ReactNode => {
+  // The entry form is its own row, above the footer, where the task will land.
+  const addForm = (g: Group | null): ReactNode => {
     const key = g?.key ?? ADD_KEY
     const info = statusInfo(g?.statusName ?? statusChoices[0]?.name ?? null, null)
     const into = pending.containerId ?? target
     return (
       <tr className="lv-addrow" key={`add-${key}`} data-dnd-group={g?.key}>
-        <td className="lv-name" colSpan={adding === key ? cols : 1}>
-          {adding === key ? (
-            <form
-              onSubmit={(e) => {
-                e.preventDefault()
-                submit(g)
+        <td className="lv-name" colSpan={cols}>
+          <form
+            onSubmit={(e) => {
+              e.preventDefault()
+              submit(g)
+            }}
+          >
+            <StatusIcon status={info.status} color={info.color} size={14} />
+            <SlashField
+              autoFocus
+              aria-label="Task name"
+              placeholder="Task Name"
+              value={name}
+              onValueChange={setName}
+              submitOnCtrlEnter
+              slash={addSlash}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape') {
+                  e.stopPropagation()
+                  setAdding(null)
+                  clear()
+                }
               }}
-            >
-              <StatusIcon status={info.status} color={info.color} size={14} />
-              <SlashField
-                autoFocus
-                aria-label="Task name"
-                placeholder="Task Name"
-                value={name}
-                onValueChange={setName}
-                submitOnCtrlEnter
-                slash={addSlash}
-                onKeyDown={(e) => {
-                  if (e.key === 'Escape') {
-                    e.stopPropagation()
-                    setAdding(null)
-                    clear()
-                  }
-                }}
-                onBlur={(e) => {
-                  const inside = (e.relatedTarget as Element | null)?.closest?.('.lv-addrow, .pop')
-                  if (!name.trim() && !hasPending && !inSlash(e.relatedTarget) && !inside) {
-                    setAdding(null)
-                  }
-                }}
-              />
-              <PendingChips pending={pending} onChange={setPending} skip="containerId" />
-              {!listId && into && (
-                <span className="lv-anchor">
-                  <button
-                    type="button"
-                    className="lv-chip lv-inlist"
-                    aria-label={`List: ${listName(into)}`}
-                    title="Choose the list"
-                    onClick={() => setAddListOpen(!addListOpen)}
-                  >
-                    <ListChecks size={12} /> {listName(into)}
-                  </button>
-                  {addListOpen && (
-                    <ListPick
-                      label="Add to list"
-                      current={into}
-                      onClose={() => setAddListOpen(false)}
-                      onPick={(cid) => {
-                        setAddListOpen(false)
-                        setAddList(cid)
-                        setPending({ ...pending, containerId: undefined })
-                      }}
-                    />
-                  )}
-                </span>
-              )}
-              <button className="btn save" type="submit">
-                Save
-              </button>
-            </form>
-          ) : (
-            <button className="lv-add" onClick={() => startAdd(g)}>
-              <Plus size={14} /> Add Task
+              onBlur={(e) => {
+                const inside = (e.relatedTarget as Element | null)?.closest?.('.lv-addrow, .pop')
+                if (!name.trim() && !hasPending && !inSlash(e.relatedTarget) && !inside) {
+                  setAdding(null)
+                }
+              }}
+            />
+            <PendingChips pending={pending} onChange={setPending} skip="containerId" />
+            {!listId && into && (
+              <span className="lv-anchor">
+                <button
+                  type="button"
+                  className="lv-chip lv-inlist"
+                  aria-label={`List: ${listName(into)}`}
+                  title="Choose the list"
+                  onClick={() => setAddListOpen(!addListOpen)}
+                >
+                  <ListChecks size={12} /> {listName(into)}
+                </button>
+                {addListOpen && (
+                  <ListPick
+                    label="Add to list"
+                    current={into}
+                    onClose={() => setAddListOpen(false)}
+                    onPick={(cid) => {
+                      setAddListOpen(false)
+                      setAddList(cid)
+                      setPending({ ...pending, containerId: undefined })
+                    }}
+                  />
+                )}
+              </span>
+            )}
+            <button className="btn save" type="submit">
+              Save
             </button>
-          )}
+          </form>
         </td>
-        {adding !== key && <td colSpan={cols - 1} />}
       </tr>
     )
   }
@@ -1291,10 +1311,6 @@ export function ListView({
     return c.def?.type === 'date' ? dateText(v, cfg.dateFormat) : formatNumber(v, c.def)
   }
   /**
-   * The narrowest a column may be (design-system 7): the header, the widest untruncated value
-   * and the footer's first label letter, an ellipsis and its value, each plus the cell padding.
-   */
-  /**
    * Widths per column (design-system 7): `min`, the narrowest it may get (header, widest
    * untruncated value, footer label's first letter and value); `base`, which shows footer labels
    * in full and is the least a column opens with; `fit`, the double-click auto-fit, which also
@@ -1315,8 +1331,10 @@ export function ListView({
     // Canvas widths can trail the rendered text by a pixel; keep a little room.
     const tw = (t: string, font: string) => textWidth(t, font) + 2
     for (const c of columns) {
-      // Header: the label and the 12px sort arrow with its 4px gap.
-      let min = Math.max(COL_FLOOR, tw(c.label, `500 ${f2}`) + 16)
+      // Header: the label, the 12px sort arrow with its 4px gap and, with a mouse, the menu
+      // chevron beside them (on both sides' worth of room when the label is centred).
+      const chevron = phone ? 0 : alignOf(c) === ' mid' ? 30 : 16
+      let min = Math.max(COL_FLOOR, tw(c.label, `500 ${f2}`) + 16 + chevron)
       let extra = 0
       for (const i of all) {
         const t = cellText(c, i)
@@ -1340,8 +1358,10 @@ export function ListView({
       for (const g of groups) {
         const f = footOf(c, g)
         if (!f) continue
-        min = Math.max(min, tw(`${f.label[0]}…`, f2) + 6 + tw(f.value, fb))
-        base = Math.max(base, tw(f.label, f2) + 6 + tw(f.value, fb))
+        const value = tw(f.value, `700 ${fb}`)
+        const sum = c.calc === 'sum'
+        min = Math.max(min, value + (sum ? 0 : tw(`${f.label[0]}…`, f2) + 6))
+        base = Math.max(base, value + (sum ? 0 : tw(f.label, f2) + 6))
       }
       base = Math.max(base, min)
       out.set(c.field, {
@@ -1352,7 +1372,7 @@ export function ListView({
     }
     return out
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [groups, columns, data, cfg.dateFormat])
+  }, [groups, columns, data, cfg.dateFormat, phone])
   const minOf = (c: Col) => sizes.get(c.field)?.min ?? COL_FLOOR + PAD
   const fitOf = (c: Col) => sizes.get(c.field)?.fit ?? minOf(c)
   const widthOf = (c: Col) =>
@@ -1360,12 +1380,25 @@ export function ListView({
       ? resize.width
       : Math.max(c.fixed ? minOf(c) : (sizes.get(c.field)?.base ?? minOf(c)), c.width)
   const others = columns.reduce((a, c) => a + widthOf(c), 0)
-  // Name takes what is left up to 480px, then the table simply ends; phones keep it sticky at
-  // 140–169px only when the other columns must scroll.
-  const nameW =
-    room < 768
-      ? Math.max(Math.round(Math.max(140, Math.min(169, window.innerWidth * 0.45))), room - others)
-      : Math.max(NAME_MIN, Math.min(NAME_MAX, room - others))
+  const nameOwn = resize?.field === 'name' ? resize.width : savedNameWidth(effective.columns)
+  const nameW = nameWidth({ room, others, viewport: window.innerWidth, own: nameOwn })
+  /** Double click on the Name edge: the longest task shown, with its hints and row buttons. */
+  const fitName = (): number => {
+    let fit = NAME_MIN
+    rootRef.current?.querySelectorAll<HTMLElement>('.lv-row .lv-name-in').forEach((box) => {
+      const parts = [...box.children] as HTMLElement[]
+      const td = getComputedStyle(box.parentElement!)
+      let need = parseFloat(td.paddingLeft) + parseFloat(td.paddingRight)
+      need += (parseFloat(getComputedStyle(box).columnGap) || 0) * (parts.length - 1)
+      for (const el of parts) {
+        // Hints stop at their CSS maximum; a squeezed title still tells its full width.
+        const max = parseFloat(getComputedStyle(el).maxWidth) || Infinity
+        need += Math.min(Math.max(el.scrollWidth, el.offsetWidth), max)
+      }
+      fit = Math.max(fit, Math.ceil(need) + 2)
+    })
+    return Math.min(fit, nameLimit(room))
+  }
   const total = nameW + others
   const narrowed = !!search || filters.length > 0
   const clearFilters = () => {
@@ -1377,28 +1410,31 @@ export function ListView({
     undoStack.push('Cleared filters', async () => save(was))
   }
   const menuCol = colMenu ? columns.find((c) => c.field === colMenu.field) : undefined
-  const anyCalc = columns.some((c) => c.calc)
   const calcCol = calcMenu ? columns.find((c) => c.field === calcMenu.field) : undefined
   const setCalc = (field: string, op: string | null) =>
     save(setColumn(raw, effective.columns, field, { calc: op }))
   const [tableH, setTableH] = useState(0)
 
+  const resizeTo = (field: string, width: number) => {
+    if (!resize) setTableH(scrollRef.current?.querySelector('table')?.offsetHeight ?? 0)
+    setResize({ field, width })
+  }
+  const saveWidth = (field: string, width: number) =>
+    save(setColumn(raw, effective.columns, field, { width, fixed: true }))
+
   const header = (c: Col | null) => {
     const field = c?.field ?? 'name'
     const label = c?.label ?? 'Name'
     const d = primaryDir(field)
+    const atRest = c ? widthOf(c) : nameW
     return (
       <>
         <button
           className={`lv-th${d ? ' sorted' : ''}`}
-          aria-label={`${label} column options`}
-          aria-haspopup="menu"
-          aria-expanded={colMenu?.field === field}
-          onClick={(e) => {
-            // A click on the open column's header only closes its menu.
-            const m = menuClosed.current
-            if (m.field === field && Date.now() - m.at < 400) return
-            setColMenu({ field, el: e.currentTarget })
+          aria-label={`Sort by ${label}`}
+          onClick={() => {
+            setColMenu(null)
+            save(setSorting(raw, headerSort(effective.sorting, field)))
           }}
         >
           <span className="lv-th-l">{label}</span>
@@ -1408,46 +1444,47 @@ export function ListView({
             </span>
           )}
         </button>
-        {c && (
+        <button
+          className="lv-th-menu"
+          aria-label={`${label} column options`}
+          aria-haspopup="menu"
+          aria-expanded={colMenu?.field === field}
+          onClick={(e) =>
+            // The menu leaves presses on its anchor alone, so the chevron closes it itself.
+            setColMenu(colMenu?.field === field ? null : { field, el: e.currentTarget })
+          }
+        >
+          <ChevronDown size={12} />
+        </button>
+        {(c || room >= NAME_NARROW) && (
           <ColumnResizeHandle
             label={`Resize ${label}`}
-            width={widthOf(c)}
-            min={minOf(c)}
-            max={800}
+            width={atRest}
+            min={c ? minOf(c) : NAME_MIN}
+            max={c ? 800 : nameLimit(room)}
             lineHeight={tableH}
-            onResize={(w) => {
-              if (!resize) setTableH(scrollRef.current?.querySelector('table')?.offsetHeight ?? 0)
-              setResize({ field: c.field, width: w })
-            }}
+            onResize={(w) => resizeTo(field, w)}
             onCommit={(w) => {
               setResize(null)
-              save(setColumn(raw, effective.columns, c.field, { width: w, fixed: true }))
+              saveWidth(field, w)
             }}
-            onAutoFit={() =>
-              save(setColumn(raw, effective.columns, c.field, { width: fitOf(c), fixed: true }))
-            }
+            onAutoFit={() => saveWidth(field, c ? fitOf(c) : fitName())}
           />
         )}
       </>
     )
   }
-  const closeColMenu = () => {
-    if (colMenu) menuClosed.current = { field: colMenu.field, at: Date.now() }
-    setColMenu(null)
-  }
-
   /**
-   * Touch: holding a row still for 450ms opens its actions (the phone's only route to them);
-   * moving first (a scroll) cancels. Touch never drags rows (design-system 17), so a hold
-   * always means the menu. The mouse drags from the grip as before.
+   * A finger held still for HOLD_MS opens a menu; moving first (a scroll) cancels. `key` marks
+   * what shows pressed meanwhile.
    */
-  const pressSource = (i: Item) => ({
-    onPointerDown: (e: PointerEvent) => {
-      if (e.pointerType === 'mouse') return dragSource(i).onPointerDown?.(e)
+  const touchHold = (key: string, open: (x: number, y: number, el: HTMLElement) => void) => ({
+    onPointerDown: (e: PointerEvent<HTMLElement>) => {
+      if (e.pointerType === 'mouse') return
       if ((e.target as Element).closest('input, textarea, [contenteditable="true"]')) return
       endHold()
-      const { clientX: x, clientY: y } = e
-      setPressing(i.id)
+      const { clientX: x, clientY: y, currentTarget: el } = e
+      setPressing(key)
       hold.current = {
         x,
         y,
@@ -1457,19 +1494,21 @@ export function ListView({
           heldAt.current = Date.now()
           navigator.vibrate?.(10)
           // The finger lifts over the new sheet: the click of that release must reach nothing
-          // (not the row, not a menu entry under the finger), however long the hold lasted.
+          // (not what was held, not a menu entry under the finger), however long the hold.
           const stop = (ev: Event) => {
             ev.preventDefault()
             ev.stopPropagation()
           }
           const lifted = () => {
             heldAt.current = Date.now()
+            window.removeEventListener('pointerup', lifted, true)
+            window.removeEventListener('pointercancel', lifted, true)
             setTimeout(() => window.removeEventListener('click', stop, true), 400)
           }
           window.addEventListener('click', stop, true)
-          window.addEventListener('pointerup', lifted, { capture: true, once: true })
-          setActive(i.id)
-          rowMenu(i, x, y)
+          window.addEventListener('pointerup', lifted, true)
+          window.addEventListener('pointercancel', lifted, true)
+          open(x, y, el)
         }, HOLD_MS),
       }
     },
@@ -1480,6 +1519,32 @@ export function ListView({
     onPointerUp: () => endHold(),
     onPointerCancel: () => endHold(),
   })
+  /** Right click or long press on a header: the column menu; a plain tap or click sorts. */
+  const headerMenu = (field: string) => ({
+    ...touchHold(`th:${field}`, (_x, _y, el) => setColMenu({ field, el })),
+    onContextMenu: (e: MouseEvent<HTMLElement>) => {
+      e.preventDefault()
+      setColMenu({ field, el: e.currentTarget })
+    },
+  })
+
+  /**
+   * Touch: holding a row opens its actions (the phone's only route to them). Touch never drags
+   * rows (design-system 17), so a hold always means the menu. The mouse drags from the grip.
+   */
+  const pressSource = (i: Item) => {
+    const held = touchHold(i.id, (x, y) => {
+      setActive(i.id)
+      rowMenu(i, x, y)
+    })
+    return {
+      ...held,
+      onPointerDown: (e: PointerEvent<HTMLElement>) => {
+        if (e.pointerType === 'mouse') return dragSource(i).onPointerDown?.(e)
+        held.onPointerDown(e)
+      },
+    }
+  }
 
   /** Mouse drags from the grip in manual order only; touch never drags rows (design-system 17). */
   const dragSource = (i: Item) => {
@@ -1494,6 +1559,7 @@ export function ListView({
   const options: ViewOptions = {
     showSubtasks: saved.showSubtasks === 3 ? 3 : expandAll ? 2 : 1,
     showClosedSubtasks: effective.showClosedSubtasks,
+    showClosed,
     showEmptyStatuses: effective.showEmptyStatuses,
     showTaskLocations: effective.showTaskLocations,
     showParentNames: effective.showParentNames,
@@ -1750,7 +1816,7 @@ export function ListView({
       />
       <div className="lv-scroll" ref={scrollRef}>
         <table
-          className={`lv${anyCalc ? ' has-calc' : ''}`}
+          className="lv"
           style={{ '--lv-total': `${total}px`, '--lv-name': `${nameW}px` } as CSSProperties}
         >
           <colgroup>
@@ -1761,9 +1827,17 @@ export function ListView({
           </colgroup>
           <thead>
             <tr>
-              <th className="lv-name">{header(null)}</th>
+              <th className="lv-name" aria-sort={ariaSort('name')} {...headerMenu('name')}>
+                {header(null)}
+              </th>
               {columns.map((c) => (
-                <th key={c.field} className={alignOf(c).trim() || undefined} data-col={c.field}>
+                <th
+                  key={c.field}
+                  className={alignOf(c).trim() || undefined}
+                  data-col={c.field}
+                  aria-sort={ariaSort(c.field)}
+                  {...headerMenu(c.field)}
+                >
                   {header(c)}
                 </th>
               ))}
@@ -1775,12 +1849,12 @@ export function ListView({
               <tbody key={g.key}>
                 {grouped && renderHeader(g)}
                 {!folded && g.roots.flatMap((n) => row(n, 0, g))}
-                {!folded && columns.length > 0 && calcRow(g)}
-                {!folded && target && addable(g) && addRow(g)}
+                {!folded && adding === g.key && target && addable(g) && addForm(g)}
+                {!folded && footRow(g)}
               </tbody>
             )
           })}
-          {showAddFallback && adding === ADD_KEY && <tbody>{addRow(null)}</tbody>}
+          {showAddFallback && adding === ADD_KEY && <tbody>{addForm(null)}</tbody>}
         </table>
         {!groups.length && adding !== ADD_KEY && (
           <div className="lv-empty">
@@ -1820,7 +1894,7 @@ export function ListView({
           onCalc={(op) => setCalc(colMenu.field, op)}
           onHide={() => save(setColumn(raw, effective.columns, colMenu.field, { hidden: true }))}
           onMove={(to) => save(moveColumn(raw, effective.columns, colMenu.field, to))}
-          onClose={closeColMenu}
+          onClose={() => setColMenu(null)}
         />
       )}
       {calcMenu && calcCol && (

@@ -8,8 +8,13 @@ import {
   foldTarget,
   hourHeight,
   parseZoom,
-  nowIn,
+  dayKind,
+  dayTurned,
+  pickedDay,
+  reopenDate,
   stepZoom,
+  zoomLevel,
+  zoomLevels,
   slotRange,
   zoomPercent,
   workWindow,
@@ -361,28 +366,98 @@ describe('hour scale', () => {
 })
 
 describe('calendar zoom', () => {
-  it('steps Fit, 48, 64, 96 and stops at the ends', () => {
-    expect(stepZoom('fit', 1)).toBe(48)
-    expect(stepZoom(48, 1)).toBe(64)
-    expect(stepZoom(96, 1)).toBe(96)
-    expect(stepZoom(64, -1)).toBe(48)
-    expect(stepZoom(48, -1)).toBe('fit')
-    expect(stepZoom('fit', -1)).toBe('fit')
+  const px = (fit: number, day: number) => zoomLevels(fit, day).map((l) => l.px)
+  const names = (fit: number, day: number) => zoomLevels(fit, day).map((l) => l.zoom)
+
+  it('offers the whole day, then steps relative to Fit, always growing', () => {
+    // A tall desktop grid, a short one and a phone: 13h window.
+    for (const h of [2000, 1150, 600]) {
+      const levels = px(h / 13, h / 24)
+      expect(levels).toEqual([...levels].sort((a, b) => a - b))
+      expect(new Set(levels).size).toBe(levels.length)
+    }
+    expect(names(100, 50)).toEqual(['day', 0.75, 'fit', 1.25, 1.5, 2, 3])
+    expect(px(64, 36)).toEqual([36, 48, 64, 80, 96, 128, 192])
   })
-  it('reads an unknown stored level as fit', () => {
-    expect(parseZoom(64)).toBe(64)
-    expect(parseZoom('fit')).toBe('fit')
+  it('keeps half hours in whole 1/64px units, the day never over the grid', () => {
+    for (const p of px(1150 / 13, 1150 / 24)) expect(Number.isInteger(p * 32)).toBe(true)
+    expect(px(1150 / 13, 1150 / 24)[0]! * 24).toBeLessThanOrEqual(1150)
+  })
+  it('has 0.75 only when clearly above the whole day', () => {
+    expect(names(100, 70)).not.toContain(0.75)
+    expect(names(100, 68)).toContain(0.75)
+  })
+  it('has nothing below Fit when Fit already covers the whole day', () => {
+    expect(names(48, 48)).toEqual(['fit', 1.25, 1.5, 2, 3])
+    expect(stepZoom('fit', -1, zoomLevels(48, 48))).toBe('fit')
+  })
+  it('steps both ways and stops at the ends', () => {
+    const l = zoomLevels(100, 50)
+    expect(stepZoom('fit', 1, l)).toBe(1.25)
+    expect(stepZoom('fit', -1, l)).toBe(0.75)
+    expect(stepZoom(0.75, -1, l)).toBe('day')
+    expect(stepZoom('day', -1, l)).toBe('day')
+    expect(stepZoom(3, 1, l)).toBe(3)
+  })
+  it('shows a level this screen lacks as the nearest one it has', () => {
+    expect(zoomLevel(0.75, zoomLevels(100, 70)).zoom).toBe('day')
+    expect(zoomLevel('day', zoomLevels(48, 48)).zoom).toBe('fit')
+    expect(zoomLevel(0.75, zoomLevels(48, 48)).zoom).toBe('fit')
+    expect(stepZoom(0.75, 1, zoomLevels(100, 70))).toBe('fit')
+  })
+  it('reads the old fixed levels, and an unknown one as fit', () => {
+    expect([48, 64, 96].map(parseZoom)).toEqual([1.25, 1.5, 2])
+    expect(['day', 0.75, 'fit', 3].map(parseZoom)).toEqual(['day', 0.75, 'fit', 3])
     expect(parseZoom(50)).toBe('fit')
     expect(parseZoom(null)).toBe('fit')
   })
 })
 
-describe('now line in a block', () => {
-  it('is the px from the block top while now is inside it', () => {
-    const h = 3_600_000
-    expect(nowIn(0, 2 * h, h / 2, 60)).toBe(30)
-    expect(nowIn(0, h, h, 60)).toBeNull()
-    expect(nowIn(h, 2 * h, 0, 60)).toBeNull()
+describe('day header colour', () => {
+  it('is red for a holiday on any weekday, Saturday included', () => {
+    expect(dayKind(5, true)).toBe('holiday')
+    expect(dayKind(6, true)).toBe('holiday')
+    expect(dayKind(6, false)).toBe('sat')
+    expect(dayKind(0, false)).toBe('sun')
+    expect(dayKind(3, false)).toBe('')
+  })
+})
+
+describe('the date a rebuilt calendar opens', () => {
+  const yesterday = { date: at(14, 0), here: true, today: at(15, 0) }
+  it('is the one it was on, not the start of its period', () => {
+    const wednesday = { date: at(16, 11), here: true, today: at(16, 0) }
+    expect(reopenDate(wednesday, at(16, 22))).toBe(at(16, 11))
+    expect(reopenDate(yesterday, at(15, 22))).toBe(at(14, 0))
+    expect(reopenDate({ ...yesterday, here: false }, at(20, 9))).toBe(at(14, 0))
+  })
+  it('is today again when its period held today and a new day has started', () => {
+    expect(reopenDate(yesterday, at(16, 1))).toBeUndefined()
+  })
+})
+
+describe('a new day under an open calendar', () => {
+  const shown = { date: at(14, 0), here: true, today: at(14, 0) }
+  it('moves a period that held the old today, and only that', () => {
+    expect(dayTurned(shown, at(14, 23))).toBe(false)
+    expect(dayTurned(shown, at(15, 0))).toBe(true)
+    expect(dayTurned({ ...shown, here: false }, at(15, 0))).toBe(false)
+  })
+})
+
+describe('a day picked on the Overview', () => {
+  const picked = { day: at(16, 0), on: at(14, 0) }
+  it('stays while it lies ahead', () => {
+    expect(pickedDay(picked, at(14, 0))).toBe(at(16, 0))
+    expect(pickedDay(picked, at(15, 0))).toBe(at(16, 0))
+  })
+  it('counts as today once it is today or gone by', () => {
+    expect(pickedDay(picked, at(16, 0))).toBeNull()
+    expect(pickedDay(picked, at(17, 0))).toBeNull()
+  })
+  it('stays when it was already past as it was picked', () => {
+    expect(pickedDay({ day: at(12, 0), on: at(14, 0) }, at(17, 0))).toBe(at(12, 0))
+    expect(pickedDay(null, at(17, 0))).toBeNull()
   })
 })
 

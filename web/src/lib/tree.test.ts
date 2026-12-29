@@ -10,7 +10,6 @@ import {
   descendantIds,
   liveContainerIds,
   moveTargets,
-  openCounts,
   listColor,
   planMove,
   spaceOf,
@@ -140,29 +139,6 @@ describe('sidebar helpers', () => {
   })
   it('returns nothing when the position does not change', () => {
     expect(planMove(tree, 'l1', 'l2', 'before')).toEqual([])
-  })
-
-  it('counts open tasks per container', () => {
-    const it = (id: string, container_id: string, status: string, extra = {}) => ({
-      id,
-      container_id,
-      status,
-      archived: 0,
-      deleted_at: null,
-      ...extra,
-    })
-    const m = openCounts([
-      it('a', 'l1', 'todo'),
-      it('b', 'l1', 'in_progress'),
-      it('c', 'l1', 'complete'),
-      it('d', 'l1', 'cancelled'),
-      it('e', 'l2', 'todo', { archived: 1 }),
-      it('f', 'l2', 'todo', { deleted_at: 5 }),
-      it('g', 'l3', 'todo'),
-    ])
-    expect(m.get('l1')).toBe(2)
-    expect(m.get('l2')).toBeUndefined()
-    expect(m.get('l3')).toBe(1)
   })
 
   it('lists live containers and labels them by path', () => {

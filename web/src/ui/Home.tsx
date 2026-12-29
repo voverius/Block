@@ -10,7 +10,7 @@ import {
 import { makeActions } from '../data/actions'
 import { store } from '../data/store'
 import { useContainers, useEntries, useIsMobile, useItems, useNow, usePersisted } from '../app'
-import { addDays, dayStart, periodLabel } from '../lib/calendar'
+import { addDays, dayStart, periodLabel, pickedDay, type Picked } from '../lib/calendar'
 import { formatDuration } from '../lib/format'
 import { useSettings } from '../data/settings'
 import { clockText, type Settings } from '../lib/settings'
@@ -107,9 +107,14 @@ export function Home({ onOpen, onNotice }: Props) {
   const today = dayStart(tick)
   // The day the timeline shows (design-r8 C3): moved by the TimeNav, null while it is today, so
   // it follows midnight. Now, Overdue, Due today and Tracked this week stay on the real today.
-  const [picked, setPicked] = useState<number | null>(null)
+  const [pick, setPick] = useState<Picked | null>(null)
+  const picked = pickedDay(pick, today)
   const day = picked ?? today
-  const goDay = (d: number) => setPicked(dayStart(d) === today ? null : dayStart(d))
+  // Read from the clock: `today` is as old as the last tick, a day old after a night away.
+  const goDay = (d: number) => {
+    const on = dayStart(Date.now())
+    setPick(dayStart(d) === on ? null : { day: dayStart(d), on })
+  }
   // A day to come shows recurring previews like the calendar.
   const ghosts = useGhosts(Math.min(today, day), addDays(Math.max(today, day), 2))
   const root = useRef<HTMLDivElement>(null)
@@ -147,6 +152,7 @@ export function Home({ onOpen, onNotice }: Props) {
   )
   const embed = {
     day,
+    live: picked === null,
     onDay: goDay,
     keeps: scope.keeps,
   }
@@ -201,7 +207,7 @@ export function Home({ onOpen, onNotice }: Props) {
               isCurrent={day === today}
               onPrev={() => goDay(addDays(day, -1))}
               onNext={() => goDay(addDays(day, 1))}
-              onToday={() => setPicked(null)}
+              onToday={() => setPick(null)}
               prevLabel="Previous day"
               nextLabel="Next day"
               day={dayOfMs(day)}

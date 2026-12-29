@@ -134,3 +134,15 @@ describe('accent', () => {
     expect(normalizeSettings({ accent: 3 }).accent).toBe('blue')
   })
 })
+
+describe('home', () => {
+  it('is Overview unless a page or a location is chosen', () => {
+    expect(normalizeSettings(undefined).home).toBe('overview')
+    for (const home of ['overview', 'calendar', 'budget', 'reports', 'loc:abc']) {
+      expect(normalizeSettings({ home }).home).toBe(home)
+    }
+    for (const home of ['settings', 'loc:', 7, null]) {
+      expect(normalizeSettings({ home }).home).toBe('overview')
+    }
+  })
+})

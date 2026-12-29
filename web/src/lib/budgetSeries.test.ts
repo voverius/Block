@@ -4,6 +4,9 @@ import {
   addMonths,
   isVirtual,
   newSeries,
+  payState,
+  paymentName,
+  shownDate,
   planConvert,
   occurrenceId,
   parseSeries,
@@ -319,5 +322,30 @@ describe('planConvert and newSeries', () => {
     const rows = withProjections([], [s], 2027)
     expect(rows.map((r) => r.period).slice(0, 3)).toEqual(['2026-12', '2027-01', '2027-02'])
     expect(rows).toHaveLength(13)
+  })
+})
+
+describe('a payment row', () => {
+  const due = exp({ id: 'p', date: '2026-10-05', period: '2026-10', status: 'planned' })
+
+  it('is named by its month, or by its note when it is an extra charge', () => {
+    expect(paymentName(due)).toBe('October 2026')
+    expect(paymentName({ ...due, period: undefined })).toBe('October 2026')
+    expect(paymentName({ ...due, provenance: 'extra' })).toBe('Extra')
+    expect(paymentName({ ...due, provenance: 'extra', notes: 'Seats' })).toBe('Extra · Seats')
+  })
+
+  it('shows the paid date when paid, else the due date', () => {
+    expect(shownDate(due)).toBe('2026-10-05')
+    expect(shownDate({ ...due, status: 'paid', paid_on: '2026-10-09' })).toBe('2026-10-09')
+    expect(shownDate({ ...due, status: 'paid', paid_on: null })).toBe('2026-10-05')
+    expect(shownDate({ ...due, paid_on: '2026-10-09' })).toBe('2026-10-05')
+  })
+
+  it('is skipped, paid, overdue or planned', () => {
+    expect(payState({ ...due, state: 'skipped' }, '2026-12-01')).toBe('Skipped')
+    expect(payState({ ...due, status: 'paid' }, '2026-12-01')).toBe('Paid')
+    expect(payState(due, '2026-12-01')).toBe('Overdue')
+    expect(payState(due, '2026-10-05')).toBe('Planned')
   })
 })

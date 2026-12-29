@@ -71,6 +71,8 @@ const initial = () => {
   applyAccent(first.accent)
   return first
 }
+/** The settings known on this device before anything is loaded. */
+export const cachedSettings = initial
 // The cached zone and accent apply before the first render, so nothing paints in the browser's
 // zone or the default accent.
 if (typeof localStorage !== 'undefined') initial()

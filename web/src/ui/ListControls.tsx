@@ -769,6 +769,8 @@ export function SortPanel({
 export interface ViewOptions {
   showSubtasks: 1 | 2 | 3
   showClosedSubtasks: boolean
+  /** Closed tasks are on screen, and their subtasks with them. */
+  showClosed: boolean
   showEmptyStatuses: boolean
   showTaskLocations: boolean
   showParentNames: boolean
@@ -825,7 +827,8 @@ export function CustomizePopover({
       </div>
       <div className="lv-fields-h">Show</div>
       {toggle('Empty statuses', 'show_empty_statuses', options.showEmptyStatuses)}
-      {toggle('Closed subtasks', 'show_closed_subtasks', options.showClosedSubtasks)}
+      {!options.showClosed &&
+        toggle('Closed subtasks', 'show_closed_subtasks', options.showClosedSubtasks)}
       {toggle('Task locations', 'show_task_locations', options.showTaskLocations)}
       {toggle('Subtask parent names', 'show_subtask_parent_names', options.showParentNames)}
       {onAddView && (

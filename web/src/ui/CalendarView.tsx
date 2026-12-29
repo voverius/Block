@@ -40,8 +40,10 @@ import {
   applyChange,
   blockLayout,
   blockTimes,
+  dayKind,
   periodLabel,
   dayStart,
+  dayTurned,
   defaultCalendarView,
   fmtRange,
   fitHourPx,
@@ -52,15 +54,18 @@ import {
   itemSpan,
   markerEnd,
   markerTimes,
-  nowIn,
   parseZoom,
+  reopenDate,
   slotRange,
   zoomPercent,
   shortDay,
   stepZoom,
   weekNumber,
+  zoomLevel,
+  zoomLevels,
   type BlockMode,
   type CalZoom,
+  type Shown,
 } from '../lib/calendar'
 import { foldPill } from '../lib/foldPill'
 import { blockHue, blockState, type BlockLook } from '../lib/colors'
@@ -104,6 +109,8 @@ interface Props {
    */
   embed?: {
     day: number
+    /** The host follows today: `day` is not a picked one and moves at midnight. */
+    live: boolean
     onDay: (day: number) => void
     keeps: (containerId: string) => boolean
   }
@@ -264,7 +271,9 @@ export function CalendarView({ onOpen, onNotice, embed }: Props) {
   const [view, setView] = useState<ViewName>(embed ? 'timeGridDay' : picked)
   // The day last browsed, kept across reloads; empty while the window shows today.
   const [savedDay, saveDay] = usePersisted<number | null>('block.cal.day', null)
-  const [startDay] = useState(embed ? embed.day : savedDay)
+  const [startDay] = useState(savedDay)
+  // Leaving the tab destroys FullCalendar; it is built again on what it last showed.
+  const [shown, setShown] = useState<Shown | null>(null)
   const keeps = embed?.keeps
   /** The shown period (end exclusive) and whether it holds today: the TimeNav's state. */
   const [period, setPeriod] = useState(() => ({ start: Date.now(), end: Date.now(), here: true }))
@@ -309,13 +318,20 @@ export function CalendarView({ onOpen, onNotice, embed }: Props) {
 
   // One uniform hour height. Fit (B.1): the working hours with an equal pad above and below
   // fill the grid exactly; under 20px an hour the grid scrolls and opens at the window. The
-  // other zoom levels fix the half hour at 48, 64 or 96px. One level for all views, per browser.
+  // other levels are multiples of it, or the whole day. The Overview keeps its own level.
   const win = fitWindow(cfg.workStart, cfg.workEnd)
-  const [storedZoom, storeZoom] = usePersisted<CalZoom>('block.cal.zoom', 'fit')
-  const zoom = parseZoom(storedZoom)
-  const [fitPx, setFitPx] = useState(56)
-  const hourPx = zoom === 'fit' ? fitPx : zoom * 2
-  const zoomPct = zoomPercent(hourPx, fitPx)
+  const [storedZoom, storeZoom] = usePersisted<CalZoom>(
+    embed ? 'block.home.zoom' : 'block.cal.zoom',
+    'fit',
+  )
+  const chosen = parseZoom(storedZoom)
+  /** The hour heights that put the working window, or all 24 hours, in the grid. */
+  const [gridPx, setGridPx] = useState({ fit: 56, day: 24 })
+  const levels = zoomLevels(gridPx.fit, gridPx.day)
+  const { zoom, px: hourPx } = zoomLevel(chosen, levels)
+  const zoomPct = zoomPercent(hourPx, gridPx.fit)
+  const canZoomOut = levels[0]!.zoom !== zoom
+  const canZoomIn = levels.at(-1)!.zoom !== zoom
   /** The grid's vertical centre as a fraction of its height, kept in place across a zoom. */
   const zoomAnchor = useRef<number | null>(null)
   const step = useRef<(dir: 1 | -1 | 'fit') => void>(() => {})
@@ -489,6 +505,8 @@ export function CalendarView({ onOpen, onNotice, embed }: Props) {
   ])
   // Day and Week always show the All day band, with or without all-day items.
   const hasAllDay = true
+  const kindOf = (at: number) =>
+    dayKind(wall(at, cfg.timeZone).wd, !!holidayOn(zoneDayKey(at, cfg.timeZone)))
   const [holidayAt, setHolidayAt] = useState<{ h: Holiday; x: number; y: number } | null>(null)
   const uncovered = view.startsWith('timeGrid')
     ? holidayNote(zoneDayKey(range.start, cfg.timeZone), zoneDayKey(range.end - 1, cfg.timeZone))
@@ -525,9 +543,43 @@ export function CalendarView({ onOpen, onNotice, embed }: Props) {
   }, [mobile])
 
   const embedDay = embed?.day
+  const embedLive = embed?.live
+  // Nothing moves under a drag, a create form or an open popover: afterwards.
+  const busy =
+    dragging || !!(create || menu || chooser || holidayAt || itemMenu.node || statusMenu.node)
+  // The DOM knows the rest: a range being drawn, and layers other components own.
+  const inHand = () =>
+    busy || !!document.querySelector('.fc-event-mirror, .fc-highlight, [data-layer], .pop')
   useEffect(() => {
-    if (embedDay !== undefined) api()?.gotoDate(embedDay)
-  }, [embedDay])
+    const cal = api()
+    if (!cal || embedDay === undefined || (embedLive && inHand())) return
+    // A live day is asked from the clock: the host's may be from before the tab was left.
+    const day = embedLive ? dayStart(Date.now()) : embedDay
+    if (dayStart(cal.getDate().getTime()) === day) return
+    // After React's commit: FullCalendar renders synchronously, which React rejects inside one.
+    queueMicrotask(() => cal.gotoDate(day))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [embedDay, embedLive, busy, now])
+  // A new day: a period that held the old today moves on, one picked elsewhere stays. The
+  // minute tick notices; a phone app coming back does not wait for it.
+  useEffect(() => {
+    const roll = () => {
+      const cal = api()
+      const at = Date.now()
+      if (embed || !cal || !shown || shown.today === dayStart(at) || inHand()) return
+      const { currentStart, currentEnd } = cal.view
+      const here = dayTurned(shown, at) || (+currentStart <= at && at < +currentEnd)
+      setShown({ ...shown, here, today: dayStart(at) })
+      setPeriod((p) => ({ ...p, here }))
+      if (shown.here) queueMicrotask(() => cal.gotoDate(at))
+    }
+    roll()
+    document.addEventListener('visibilitychange', roll)
+    return () => document.removeEventListener('visibilitychange', roll)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [now, busy, shown])
+  const today = useRef(goToday)
+  today.current = goToday
   useEffect(
     () =>
       calendarBus.on((a) => {
@@ -536,7 +588,7 @@ export function CalendarView({ onOpen, onNotice, embed }: Props) {
           if (!embed) changeView(v)
         } else if (a === 'cal-next') api()?.next()
         else if (a === 'cal-prev') api()?.prev()
-        else if (a === 'cal-today') goToday()
+        else if (a === 'cal-today') today.current()
         else if (a === 'cal-zoom-in') step.current(1)
         else if (a === 'cal-zoom-out') step.current(-1)
       }),
@@ -572,14 +624,17 @@ export function CalendarView({ onOpen, onNotice, embed }: Props) {
         view === 'timeGridDay' ? 1 : view === 'timeGridFourDay' ? 4 : cfg.showWeekends ? 7 : 5
       setNarrow((el.clientWidth - 64) / days < 84)
       const scroller = gridEls()?.scroller
-      if (!scroller) return
+      if (!scroller?.clientHeight) return
       // While the phone's header is away the grid is taller; Fit keeps its hours, so the
       // page under the finger never changes size.
       const head = document.querySelector('.app-head')
       if (head && head.getBoundingClientRect().top < 0) return
-      // A half hour in whole layout units (1/64px), so rows do not drift from the lines.
-      const next = Math.floor(fitHourPx(scroller.clientHeight, win.from, win.to) * 32) / 32
-      setFitPx((cur) => (Math.abs(cur - next) < 0.01 ? cur : next))
+      const h = scroller.clientHeight
+      const fit = fitHourPx(h, win.from, win.to)
+      const day = h / 24
+      setGridPx((cur) =>
+        Math.abs(cur.fit - fit) < 0.01 && Math.abs(cur.day - day) < 0.01 ? cur : { fit, day },
+      )
     }
     const ro = new ResizeObserver(measure)
     ro.observe(el)
@@ -588,27 +643,40 @@ export function CalendarView({ onOpen, onNotice, embed }: Props) {
     measure()
     return () => ro.disconnect()
   }, [view, cfg.showWeekends, win.from, win.to, mobile, hasAllDay])
-  // A new hour height or working window brings the window back to the top; a zoom keeps the
-  // time at the grid's vertical centre where it was.
+  /** The minute of day at the grid's top; it outlives the grid when the tab is left. */
+  const topMin = useRef<number | null>(null)
+  const placedFor = useRef<{ zoom: CalZoom; from: number } | null>(null)
+  // A new zoom level or working window opens at the window's top (a zoom step keeps the time at
+  // the grid's vertical centre). Anything else (the grid built again or resized) keeps the time.
   useEffect(() => {
     api()?.updateSize()
     const frac = zoomAnchor.current
     zoomAnchor.current = null
+    const was = placedFor.current
+    placedFor.current = { zoom: chosen, from: win.from }
     const grid = gridEls()
     if (frac !== null && grid) {
       pin.current = null
       const centre = grid.scroller.getBoundingClientRect().top + grid.scroller.clientHeight / 2
       const rect = grid.slots.getBoundingClientRect()
       grid.scroller.scrollTop += rect.top + frac * rect.height - centre
+      topMin.current = minuteAtTop(grid)
       fitTop.current = null
       markFit()
-    } else scrollToMin(win.from)
+      return
+    }
+    const same = was?.zoom === chosen && was.from === win.from
+    scrollToMin((same ? topMin.current : null) ?? (zoom === 'day' ? 0 : win.from))
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [hourPx, win.from])
+  }, [chosen, hourPx, win.from])
   function gridEls() {
     const slots = bodyRef.current?.querySelector<HTMLElement>('.fc-timegrid-slots')
     const scroller = slots?.closest<HTMLElement>('.fc-scroller')
     return slots && scroller ? { slots, scroller } : null
+  }
+  function minuteAtTop({ slots, scroller }: { slots: HTMLElement; scroller: HTMLElement }) {
+    const g = slots.getBoundingClientRect()
+    return ((scroller.getBoundingClientRect().top - g.top) / g.height) * 1440
   }
   /** Puts minute `min` of the day at the grid's top edge, exactly (Fit's gaps stay equal). */
   function scrollToMin(min: number) {
@@ -629,6 +697,7 @@ export function CalendarView({ onOpen, onNotice, embed }: Props) {
         : 0
     grid.scroller.scrollTop = Math.round(grid.scroller.scrollTop + y - Math.max(0, spare))
     pin.current = min
+    topMin.current = min
     fitTop.current = zoom === 'fit' && min === win.from ? grid.scroller.scrollTop : null
     markFit()
   }
@@ -645,8 +714,16 @@ export function CalendarView({ onOpen, onNotice, embed }: Props) {
     const at = !!sc && fitTop.current !== null && Math.abs(sc.scrollTop - fitTop.current) <= 1
     bodyRef.current?.classList.toggle('at-fit', at)
   }
-  const mark = useRef(markFit)
-  mark.current = markFit
+  /** Remembers where the user scrolled to. */
+  function scrolled() {
+    markFit()
+    const grid = gridEls()
+    if (!grid?.scroller.clientHeight) return
+    const atFit = bodyRef.current?.classList.contains('at-fit')
+    topMin.current = atFit ? win.from : minuteAtTop(grid)
+  }
+  const mark = useRef(scrolled)
+  mark.current = scrolled
   const place = useRef(scrollToMin)
   place.current = scrollToMin
   useEffect(() => {
@@ -668,7 +745,7 @@ export function CalendarView({ onOpen, onNotice, embed }: Props) {
   }, [])
   step.current = (dir) => {
     if (view === 'dayGridMonth') return
-    const next = dir === 'fit' ? 'fit' : stepZoom(zoom, dir)
+    const next = dir === 'fit' ? 'fit' : stepZoom(zoom, dir, levels)
     // Choosing Fit always returns to the window's top, also when already in Fit.
     if (next === 'fit' && zoom === 'fit') {
       scrollToMin(win.from)
@@ -676,13 +753,12 @@ export function CalendarView({ onOpen, onNotice, embed }: Props) {
     }
     if (next === zoom) return
     const grid = gridEls()
-    if (grid && next !== 'fit' && next * 2 !== hourPx) {
+    if (grid && next !== 'fit') {
       const centre = grid.scroller.getBoundingClientRect().top + grid.scroller.clientHeight / 2
       const rect = grid.slots.getBoundingClientRect()
       zoomAnchor.current = (centre - rect.top) / rect.height
     }
     storeZoom(next)
-    if (next === 'fit' && fitPx === hourPx) scrollToMin(win.from)
   }
 
   // The quick-create popover sits 8px right of the day column, top aligned with the
@@ -1028,7 +1104,6 @@ export function CalendarView({ onOpen, onNotice, embed }: Props) {
           .join(', ')}
         stripe={stripe}
         more={more}
-        nowPx={nowIn(segStart, segEnd, now, hourPx)}
       />
     )
   }
@@ -1044,19 +1119,6 @@ export function CalendarView({ onOpen, onNotice, embed }: Props) {
     const ms = a.date.getTime()
     return h24 ? `${wall(ms).h}:00` : fmtTime(ms, false).replace(':00', '')
   }
-  // An hour label within 14px of the now time would touch it: hide it (Overview does the same).
-  // Done on the cells, as FullCalendar does not redraw labels when only the clock moves.
-  useEffect(() => {
-    const w = wall(now, cfg.timeZone)
-    const nowMin = w.h * 60 + w.min
-    const here = now >= period.start && now < period.end
-    for (const td of bodyRef.current?.querySelectorAll<HTMLElement>('.fc-timegrid-slot-label') ??
-      []) {
-      const [hh, mm] = (td.dataset.time ?? '').split(':').map(Number)
-      const near = here && Math.abs((((hh ?? 0) * 60 + (mm ?? 0) - nowMin) / 60) * hourPx) < 14
-      td.classList.toggle('near-now', near)
-    }
-  })
   // The working window's boundaries: a line across the days and an emphasised gutter time.
   const edge = (ms: number) => {
     const min = Math.round(ms / 60_000)
@@ -1101,7 +1163,8 @@ export function CalendarView({ onOpen, onNotice, embed }: Props) {
       onZoomOut={() => step.current(-1)}
       onZoomIn={() => step.current(1)}
       onFit={() => step.current('fit')}
-      canZoomIn={zoom !== 96}
+      canZoomOut={canZoomOut}
+      canZoomIn={canZoomIn}
     />
   )
 
@@ -1178,7 +1241,8 @@ export function CalendarView({ onOpen, onNotice, embed }: Props) {
                   onZoomOut={() => step.current(-1)}
                   onZoomIn={() => step.current(1)}
                   onFit={() => step.current('fit')}
-                  canZoomIn={zoom !== 96}
+                  canZoomOut={canZoomOut}
+                  canZoomIn={canZoomIn}
                   large
                 />
               </div>
@@ -1209,7 +1273,15 @@ export function CalendarView({ onOpen, onNotice, embed }: Props) {
             plugins={[timeGridPlugin, dayGridPlugin, interactionPlugin, zonePlugin]}
             timeZone={cfg.timeZone}
             initialView={view}
-            initialDate={startDay ?? undefined}
+            initialDate={
+              embed
+                ? embed.live
+                  ? undefined
+                  : embed.day
+                : shown
+                  ? reopenDate(shown, Date.now())
+                  : (startDay ?? undefined)
+            }
             headerToolbar={false}
             height="100%"
             allDaySlot={hasAllDay}
@@ -1219,7 +1291,6 @@ export function CalendarView({ onOpen, onNotice, embed }: Props) {
             weekends={cfg.showWeekends}
             businessHours={businessHours(cfg)}
             nowIndicator
-            nowIndicatorContent={(a) => (a.isAxis ? fmtTime(now, h24) : null)}
             weekNumbers={cfg.showWeekNumbers && !(mobile && view === 'dayGridMonth')}
             weekNumberCalculation={weekNumber}
             weekNumberContent={(a) => (
@@ -1258,16 +1329,26 @@ export function CalendarView({ onOpen, onNotice, embed }: Props) {
             selectMinDistance={4}
             editable
             eventResizableFromStart={false}
+            // Month colours its day numbers the way the Day and Week headers do.
+            dayCellClassNames={(a) => {
+              const kind = kindOf(a.date.getTime())
+              return kind ? [`day-${kind}`] : []
+            }}
+            dayCellDidMount={(a) => {
+              const hol = holidayOn(zoneDayKey(a.date.getTime(), cfg.timeZone))
+              if (hol)
+                a.el.querySelector('.fc-daygrid-day-number')?.setAttribute('title', hol.label)
+            }}
             dayHeaderContent={(a) => {
-              if (a.view.type === 'dayGridMonth') return a.text
+              if (a.view.type === 'dayGridMonth')
+                return <span className={`dow ${dayKind(a.dow, false)}`}>{a.text}</span>
               const w = wall(a.date.getTime(), cfg.timeZone)
               const dow = (narrow ? SHORT_DAYS : LONG_DAYS)[w.wd]
               const hol = holidayOn(zoneDayKey(a.date.getTime(), cfg.timeZone))
-              // Saturday green, Sunday red; a weekday holiday reddens its date.
-              const kind = w.wd === 6 ? ' sat' : w.wd === 0 ? ' sun' : hol ? ' holiday' : ''
+              const kind = kindOf(a.date.getTime())
               return (
                 <div
-                  className={`dh${a.isToday ? ' today' : ''}${kind}`}
+                  className={`dh${a.isToday ? ' today' : ''}${kind && ` ${kind}`}`}
                   aria-current={a.isToday ? 'date' : undefined}
                   title={hol?.label}
                 >
@@ -1290,10 +1371,11 @@ export function CalendarView({ onOpen, onNotice, embed }: Props) {
               const here =
                 a.view.currentStart.getTime() <= today && today < a.view.currentEnd.getTime()
               setPeriod({ start: a.start.getTime(), end: a.end.getTime(), here })
-              const day = here ? null : a.view.currentStart.getTime()
+              const at = a.view.currentStart.getTime()
+              setShown({ date: a.view.calendar.getDate().getTime(), here, today: dayStart(today) })
+              const day = here ? null : at
               if (embed) {
-                const at = a.view.currentStart.getTime()
-                if (at !== embed.day) embed.onDay(at)
+                if (at !== (embed.live ? dayStart(today) : embed.day)) embed.onDay(at)
               } else if (day !== savedDay) saveDay(day)
               if (a.view.type !== view) setView(a.view.type as ViewName)
             }}

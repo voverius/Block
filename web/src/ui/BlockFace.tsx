@@ -26,8 +26,6 @@ export interface BlockFaceProps {
   ariaLabel: string
   stripe: ReactNode
   more?: ReactNode
-  /** Where the now line crosses the block, in px from its top: drawn behind the text. */
-  nowPx?: number | null
 }
 
 /**
@@ -78,7 +76,6 @@ export function BlockFace(p: BlockFaceProps) {
       data-tip={p.tip}
       aria-label={p.ariaLabel}
     >
-      {p.nowPx != null && <i className="blk-now" style={{ top: p.nowPx }} aria-hidden />}
       {p.stripe}
       {p.mode === 'two' ? (
         <div className="blk-body">

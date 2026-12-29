@@ -6,6 +6,37 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 
+## [v0.2.0] - 2026-12-29
+### Added
+- `settings` - choose what Home is: Overview, Calendar, Budget, Reports or any space, folder or
+  list, opened by the logo and when the app starts
+- `calendar` - zoom out until the whole day fits the screen
+- `lists` - adjust the width of the Name column
+
+### Changed
+- `lists` - click a column heading to sort by it and again to reverse, with the column menu on
+  right click, long press or the arrow
+- `lists` - Add Task and the totals share one highlighted row
+- `lists` - completed subtasks show whenever completed tasks do
+- `calendar` - one unbroken line marks the current time, without the time beside it
+- `budget` - expenses, parts and monthly payments are indented under their group
+- `budget` - shorter card titles
+
+### Fixed
+- `calendar` - the period, zoom and scroll position stay as left when changing pages
+- `calendar` - the day name of a public holiday is red like its date
+- `calendar` - Month colours weekends and public holidays like Week does
+- `lists` - on phones the subtask count opens the subtasks, not the status menu
+- `lists` - resizing a column with quick arrow key presses no longer loses steps
+- `lists` - quick changes in a new list no longer leave several List views
+- `lists` - a second click on a column arrow closes its menu
+- `calendar` - a calendar or overview left open overnight moves on to the new day
+- `navigation` - long folder paths shorten in narrow windows instead of overlapping
+- `navigation` - on phones the top bar no longer hides when the calendar opens
+
+### Removed
+- `folders` - task counts in the sidebar
+
 ## [v0.1.0] - 2026-12-29
 ### Added
 - `overview` - home page with a day timeline on desktop, the current or next task, overdue and

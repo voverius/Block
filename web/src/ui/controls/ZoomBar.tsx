@@ -10,8 +10,8 @@ export interface ZoomBarProps {
   /** The middle button: back to Fit. */
   onFit: () => void
   /** The ends of the range: their buttons are disabled. */
-  canZoomOut?: boolean
-  canZoomIn?: boolean
+  canZoomOut: boolean
+  canZoomIn: boolean
   /** Phone sheets: 44px buttons. */
   large?: boolean
 }
@@ -26,8 +26,8 @@ export function ZoomBar({
   onZoomOut,
   onZoomIn,
   onFit,
-  canZoomOut = !fit,
-  canZoomIn = true,
+  canZoomOut,
+  canZoomIn,
   large,
 }: ZoomBarProps) {
   return (

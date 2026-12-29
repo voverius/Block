@@ -1,9 +1,10 @@
 import { useTable } from '../lib/sharedLive'
-import { useEffect, useMemo } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { db } from '../data/db'
 import { store } from '../data/store'
 import { makeActions } from '../data/actions'
 import { useContainers, useItems, usePersisted } from '../app'
+import { createOnce } from '../lib/createOnce'
 import { locationKey, readStored, writeStored } from '../lib/persist'
 import { rowsForPath } from '../lib/status'
 import { containerKind, containerPath, descendantIds, liveContainerIds } from '../lib/tree'
@@ -16,6 +17,8 @@ import { PageHeader } from './PageHeader'
 import { defaultRaw, localViewKey } from './viewSettings'
 
 const actions = makeActions(store)
+// Outside the component: the flight outlives a page switch made while it is in the air.
+const creations = createOnce<unknown>((id, settings) => store.update('views', id, { settings }))
 
 /** What a list view shows: the tasks of its location and the location's statuses. */
 export interface ViewProps {
@@ -160,23 +163,36 @@ export function LocationView({
     if (!id.startsWith('default.')) return (await db.views.get(id))?.settings ?? {}
     return readStored(localViewKey(id), defaultRaw(view))
   }
+  const flight = `${kind}:${selected}`
+  useEffect(() => {
+    if (current) creations.done(flight)
+  }, [current, flight])
+  // A default view that just became a saved one is the same view: no remount, so the header
+  // keeps its focus and quick edits their latest state.
+  const [shown, setShown] = useState({ flight, id: view.id, key: view.id })
+  if (shown.id !== view.id) {
+    const born = shown.flight === flight && shown.id.startsWith('default.') && creations.has(flight)
+    setShown({ flight, id: view.id, key: born ? shown.key : view.id })
+  }
   /**
    * Saves the default list as a real view (synced, so phone and desktop agree), with `settings`
-   * or the device's; returns its id.
+   * or the device's; returns its id. One view per location, however many saves ask for it.
    */
   const materialize = async (settings?: unknown): Promise<string | null> => {
     if (current || !kind) return current?.id ?? null
     const own = isYearView(view.id) ? {} : undefined
-    const v = await actions.createView({
-      kind,
-      locationId: selected,
-      name: 'List',
-      type: 'list',
-      settings: settings ?? own ?? (await settingsOf(view.id)),
-      position: 0,
+    return creations.save(flight, settings, async (first) => {
+      const v = await actions.createView({
+        kind,
+        locationId: selected,
+        name: 'List',
+        type: 'list',
+        settings: first ?? own ?? (await settingsOf(view.id)),
+        position: 0,
+      })
+      remember(v.id)
+      return v.id
     })
-    remember(v.id)
-    return v.id
   }
   const plain = current
     ? list
@@ -263,7 +279,7 @@ export function LocationView({
       {/* View tabs and + View lead the page toolbar (design-r8 B). */}
       {tabBar && <PageHeader filters={tabBar} />}
       {yearWanted && <YearBar view={yv} listName={container?.name ?? ''} onOpen={onOpen} />}
-      <ListView key={view.id} {...props} />
+      <ListView key={shown.key} {...props} />
     </div>
   )
 }

@@ -1070,7 +1070,8 @@ function Expenses({
             <col />
             {!compact && <col className="w-112" />}
             {!compact && <col className="w-96" />}
-            <col className="w-104" />
+            {/* phones give the name the room short amounts leave */}
+            <col className={compact ? 'w-72' : 'w-104'} />
             <col className="w-40" />
           </colgroup>
           <thead>
@@ -1465,7 +1466,6 @@ function Upcoming({
   return (
     <section className="bd-card bd-renewals" aria-label="Upcoming payments">
       <h2 className="bd-h">Upcoming payments</h2>
-      <p className="bd-subtitle">Next {WINDOW_DAYS} days · includes overdue</p>
       {shown.length === 0 && <p className="bd-empty">Nothing due in the next 30 days</p>}
       {shown.length > 0 && (
         <table className="bd-table bd-upt">
@@ -1570,11 +1570,11 @@ function YearComparison({
     col('total', 'Total'),
   ]
   return (
-    <section className="bd-card bd-yoy" aria-label="Recorded cost by year">
-      <h2 className="bd-h">Recorded cost by year</h2>
+    <section className="bd-card bd-yoy" aria-label="By year">
+      <h2 className="bd-h">By year</h2>
       <DataTable
         id="budget-years"
-        label="Recorded cost by year"
+        label="By year"
         columns={columns}
         rows={data}
         rowKey={(r) => r.key}

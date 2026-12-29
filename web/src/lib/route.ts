@@ -6,6 +6,10 @@
  *   #/folders[/<kind>/<containerId>[/view/<viewId>]]
  *   any of them followed by /task/<itemId> for the task panel opened over it
  */
+import { HOME_PAGES } from './settings'
+import { buildContainerTree, containerKind, type ContainerKind, type ContainerNode } from './tree'
+import type { Container } from './types'
+
 export type Dest = 'calendar' | 'today' | 'timer' | 'folders' | 'budget' | 'reports' | 'settings'
 export type SettingsAt = 'calendar' | 'labour' | 'sync'
 
@@ -74,6 +78,40 @@ export function formatRoute(r: Partial<Route> & { dest: Dest }): string {
   }
   if (r.taskId) path += `/task/${e(r.taskId)}`
   return `#${path}`
+}
+
+/** The spaces, folders and lists that can be home, in explorer order, named by their path. */
+export function homePlaces(containers: Container[]) {
+  const out: { id: string; path: string; kind: ContainerKind; container: Container }[] = []
+  const walk = (nodes: ContainerNode[], above: string) => {
+    for (const { container, children } of nodes) {
+      const path = above + container.name
+      const kind = containerKind(container, children.length > 0)
+      out.push({ id: container.id, path, kind, container })
+      walk(children, `${path} / `)
+    }
+  }
+  walk(buildContainerTree(containers), '')
+  return out
+}
+
+const PAGE_DEST = { overview: 'today', calendar: 'calendar', budget: 'budget', reports: 'reports' }
+
+/**
+ * Where the `home` setting leads, and its name. A location that is gone or archived means
+ * Overview; `null` containers (not loaded yet) keep the location until that can be told.
+ */
+export function homeTarget(
+  home: string,
+  containers: Container[] | null,
+): { to: Partial<Route> & { dest: Dest }; name: string } {
+  const page = HOME_PAGES.find((p) => p.value === home)
+  if (page) return { to: { dest: PAGE_DEST[page.value] as Dest }, name: page.label }
+  const id = home.slice('loc:'.length)
+  if (!containers) return { to: { dest: 'folders', locationId: id, kind: 'list' }, name: '' }
+  const place = homePlaces(containers).find((p) => p.id === id)
+  if (!place) return { to: { dest: 'today' }, name: 'Overview' }
+  return { to: { dest: 'folders', locationId: id, kind: place.kind }, name: place.container.name }
 }
 
 /** The slice of `window` the router drives; tests pass a fake. */

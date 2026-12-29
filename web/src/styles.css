@@ -1229,7 +1229,7 @@ textarea,
   border-right: 1px solid var(--line);
   background: var(--surface-1);
 }
-/* the Block mark fills the top 56px cell and opens Overview */
+/* the Block mark fills the top 56px cell and opens the chosen home */
 .rail-mark {
   flex: none;
   width: 100%;
@@ -1974,7 +1974,17 @@ textarea,
 }
 .dh.sun .dow,
 .dh.sun .dnum,
+.dh.holiday .dow,
 .dh.holiday .dnum {
+  color: var(--sunday);
+}
+.dow.sat,
+.fc .day-sat:not(.fc-day-today) .fc-daygrid-day-number {
+  color: var(--saturday);
+}
+.dow.sun,
+.fc .day-sun:not(.fc-day-today) .fc-daygrid-day-number,
+.fc .day-holiday:not(.fc-day-today) .fc-daygrid-day-number {
   color: var(--sunday);
 }
 /* today (design-r8 C4): the date number in an accent pill; the weekday keeps its colour */
@@ -2117,6 +2127,10 @@ textarea,
   height: calc(var(--cal-hour, 56px) / 2);
   border-bottom: 0;
 }
+/* FullCalendar's filler space in empty cells would keep a row from shrinking under a line */
+.fc .fc-timegrid-slot:empty::before {
+  content: none;
+}
 /* the hour label hangs on its line from a zero-height frame, so it never stretches a row;
    in Fit the window's first label sits below its line and the last one above it */
 .fc .fc-timegrid-slot-label {
@@ -2185,15 +2199,9 @@ textarea,
 .fc td.fc-daygrid-day.fc-day-today {
   background: rgba(255, 255, 255, 0.03);
 }
+/* one unbroken now line over the blocks (FullCalendar's events layer is 3) */
 .fc .fc-timegrid-now-indicator-container {
-  z-index: 2;
-}
-.blk-now {
-  position: absolute;
-  left: 0;
-  right: 0;
-  height: 0;
-  border-top: 2px solid var(--now);
+  z-index: 4;
   pointer-events: none;
 }
 .fc .fc-timegrid-now-indicator-line {
@@ -5216,16 +5224,6 @@ mark.hl {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.count {
-  margin-left: auto;
-  padding-right: var(--s-1);
-  color: var(--text-3);
-  font-size: var(--fs-secondary);
-  font-variant-numeric: tabular-nums;
-}
-.row:hover .count {
-  display: none;
-}
 .row-actions {
   display: none;
   gap: 2px;
@@ -5956,6 +5954,10 @@ table.lv {
   font-weight: var(--fw-medium);
   white-space: nowrap;
   overflow: visible;
+  /* a long press opens the column menu, not the text selection */
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
 }
 /* the resize zone sits inside its own header cell (10px wide at the right edge), so the next
    sticky header cell never covers half of it; its accent line marks the column edge */
@@ -5967,6 +5969,18 @@ table.lv {
 .lv th .ui-col-resize-line {
   left: auto;
   right: 0;
+}
+/* while dragging: the line and readout paint over the cells beside them (the sticky Name
+   column stays above), and the readout sits under the header, where the scroller shows it */
+.lv th:not(.lv-name):has(.ui-col-resize.dragging) {
+  z-index: 3;
+}
+.lv th .ui-col-resize-readout {
+  top: 100%;
+  bottom: auto;
+  left: auto;
+  right: var(--s-1);
+  transform: none;
 }
 /* header hover: a divider at every column edge, where the resize handles are */
 .lv thead tr:hover th {
@@ -5986,6 +6000,7 @@ table.lv {
   align-items: center;
   gap: 4px;
   width: 100%;
+  min-width: 0;
   height: 32px;
   padding: 0;
   border: 0;
@@ -5997,7 +6012,7 @@ table.lv {
 }
 .lv-th:hover,
 .lv-th.sorted,
-.lv-th[aria-expanded='true'] {
+.lv th:has(.lv-th-menu[aria-expanded='true']) .lv-th {
   color: var(--text);
 }
 .lv th.num .lv-th {
@@ -6013,6 +6028,42 @@ table.lv {
   display: inline-flex;
   color: var(--accent-text);
 }
+/* the column menu: over free header room, left of the resize zone; numbers read from the
+   right, so theirs sits on the left */
+.lv-th-menu {
+  position: absolute;
+  top: 50%;
+  right: 10px;
+  transform: translateY(-50%);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-xs);
+  background: var(--surface-3);
+  color: var(--text-2);
+  opacity: 0;
+}
+.lv th.num .lv-th-menu {
+  right: auto;
+  left: 10px;
+}
+.lv th:hover .lv-th-menu,
+.lv-th-menu:focus-visible,
+.lv-th-menu[aria-expanded='true'] {
+  opacity: 1;
+}
+.lv-th-menu:hover {
+  color: var(--text);
+}
+@media (hover: none) {
+  .lv-th-menu {
+    display: none;
+  }
+}
 .lv td.lv-name,
 .lv th.lv-name {
   position: sticky;
@@ -6023,8 +6074,7 @@ table.lv {
   z-index: 1;
   overflow: hidden;
 }
-.lv td,
-.lv th {
+.lv td {
   overflow: hidden;
   text-overflow: ellipsis;
 }
@@ -6099,24 +6149,38 @@ table.lv {
 .lv th.mid .lv-th {
   justify-content: center;
 }
-/* footer: the value alone, aligned like the column; the calculation's name is the title */
-.lv-calcrow td {
-  height: var(--row-footer-h);
+/* a group's footer: Add Task at the left, its totals under their columns */
+.lv-foot td {
+  height: var(--row-h);
   padding: 0 var(--cell-pad-x);
   border-bottom: 1px solid var(--line-soft);
   white-space: nowrap;
 }
-/* no calculation set: the footer keeps its height (nothing shifts) but has no border,
-   and its add buttons appear only while the group is hovered (desktop) */
-.lv-calcrow.empty td {
+/* opaque, so columns scrolling under the sticky Name cell never show through */
+.lv .lv-foot.totals td {
+  background: var(--surface-1);
+}
+.lv-foot td.lv-name {
+  padding-left: 92px;
+}
+.lv-foot-in {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+}
+.lv-total {
+  margin-left: auto;
+  color: var(--text-3);
+  font-size: var(--fs-secondary);
+}
+/* nothing to add or total: blank until the group is hovered (nothing shifts) */
+.lv-foot.bare td {
+  height: var(--row-footer-h);
   border-bottom-color: transparent;
 }
-.lv-calcrow.empty .lv-calc-add {
-  visibility: hidden;
-}
 @media (hover: hover) {
-  tbody:hover > .lv-calcrow.empty .lv-calc-add,
-  tbody:focus-within > .lv-calcrow.empty .lv-calc-add {
+  tbody:hover > .lv-foot:not(.totals) .lv-calc-add,
+  tbody:focus-within > .lv-foot:not(.totals) .lv-calc-add {
     visibility: visible;
   }
 }
@@ -6137,11 +6201,19 @@ table.lv {
 .lv td.num .lv-calc {
   justify-content: flex-end;
 }
+.lv-calc-k {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--text-3);
+  font-size: var(--fs-secondary);
+}
 .lv-calc-v {
   flex: none;
   white-space: nowrap;
   color: var(--text);
   font-size: var(--fs-body);
+  font-weight: var(--fw-bold);
   font-variant-numeric: tabular-nums;
 }
 .lv-calc-add {
@@ -6151,7 +6223,7 @@ table.lv {
   font-size: var(--fs-secondary);
   visibility: hidden;
 }
-.lv-calcrow td:hover .lv-calc-add,
+.lv-foot td:hover .lv-calc-add,
 .lv-calc-add:focus-visible {
   visibility: visible;
 }
@@ -7214,8 +7286,13 @@ body.dnd-active .lv-grip {
     height: 44px;
   }
   /* Add Task starts where the task names start */
+  .lv-foot td.lv-name,
   .lv-addrow td.lv-name {
     padding-left: 49px;
+  }
+  /* the narrow Name column holds "+ Add" beside "Total" */
+  .lv-foot.totals .lv-add-word {
+    display: none;
   }
   .lv th.lv-name {
     padding-left: 50px;
@@ -7234,7 +7311,7 @@ body.dnd-active .lv-grip {
   /* the 14px status mark keeps a 44px hit area that overlaps its neighbours' padding */
   .lv-row .lv-status {
     position: relative;
-    z-index: var(--z-raised);
+    z-index: 0;
     width: var(--touch-min);
     height: var(--touch-min);
     margin: 0 -15px;
@@ -7351,11 +7428,10 @@ body.dnd-active .lv-grip {
   .lv-calc-add {
     display: none;
   }
-  .lv-calcrow.empty,
-  .lv:not(.has-calc) .lv-calcrow {
+  .lv-foot.bare {
     display: none;
   }
-  .lv-calcrow td {
+  .lv-foot td {
     height: var(--touch-min);
   }
   .tbtn.icon {
@@ -7553,10 +7629,13 @@ body.dnd-active * {
     flex: none;
     gap: var(--s-0);
     width: auto;
-    min-width: var(--touch-min);
+    /* above the status mark's wide hit area, and ending where the mark itself starts */
+    position: relative;
+    z-index: var(--z-raised);
+    min-width: 32px;
     height: var(--touch-min);
-    margin: 0 -12px;
-    padding: 0 12px;
+    margin: 0 0 0 -12px;
+    padding: 0 0 0 12px;
     justify-content: flex-start;
     color: var(--text-2);
   }
@@ -8028,7 +8107,7 @@ body.dnd-active * {
   font-weight: var(--fw-medium);
 }
 /* current destination: accent tint and accent text, no top line (design-r8 B) */
-/* Overview is the logo: it needs no label, only its name for screen readers */
+/* the logo needs no label, only its name for screen readers */
 .bn-btn.bn-logo svg {
   width: 28px;
   height: 28px;
@@ -8932,12 +9011,6 @@ body.dnd-active * {
   font-weight: var(--fw-regular);
   font-variant-numeric: tabular-nums;
 }
-.bd-subtitle {
-  margin: calc(-1 * var(--s-2)) 0 var(--s-2);
-  font-size: 12px;
-  line-height: 16px;
-  color: var(--text-3);
-}
 .bd-hint {
   margin: 0 0 var(--s-3);
   font-size: 13px;
@@ -9191,6 +9264,9 @@ body.dnd-active * {
 }
 /* ledger tables: one 40px action column ends every table, so amounts line up */
 .bd-table {
+  /* one column for a caret or a dot; every level of the hierarchy is one step further in */
+  --bd-slot: 16px;
+  --bd-indent: calc(var(--bd-slot) + var(--s-2));
   width: 100%;
   table-layout: fixed;
   border-collapse: collapse;
@@ -9298,6 +9374,7 @@ body.dnd-active * {
   height: var(--row-group-h);
   font-weight: var(--fw-bold);
   color: var(--text);
+  background: var(--surface-2);
   border-bottom-color: var(--line);
 }
 .bd-ghname {
@@ -9305,20 +9382,34 @@ body.dnd-active * {
   align-items: center;
   gap: var(--s-2);
 }
+.bd-ghname > .bd-dot,
+.bd-upt .bd-cell > .bd-dot {
+  margin: 0 calc((var(--bd-slot) - 8px) / 2);
+}
 .bd-caret {
   display: inline-flex;
   flex: none;
   align-items: center;
   justify-content: center;
-  width: 16px;
+  width: var(--bd-slot);
   height: 16px;
   padding: 0;
   border: 0;
   background: none;
   color: var(--text-2);
 }
-.bd-part > td:first-child {
-  padding-left: calc(var(--cell-pad-x) + 24px);
+/* rows under a group header sit one step in; a build's parts one more */
+.bd-gh ~ .bd-row > td:first-child {
+  padding-left: calc(var(--cell-pad-x) + var(--bd-indent));
+}
+.bd-gh ~ .bd-part > td:first-child {
+  padding-left: calc(var(--cell-pad-x) + 2 * var(--bd-indent));
+}
+/* a row without a caret keeps its place, so names of one level line up */
+.bd-ledger .bd-row:not(.bd-build) > td:first-child > .bd-cell::before {
+  content: '';
+  flex: none;
+  width: var(--bd-slot);
 }
 .bd-buildlabel {
   white-space: nowrap;
@@ -9347,55 +9438,50 @@ body.dnd-active * {
   font-size: 12px;
   color: var(--text-3);
 }
-.bd-sep {
-  color: var(--text-3);
-}
 .bd-sub-line {
   color: var(--text-2);
 }
-/* a subscription's months: a nested table that spans the ledger columns */
-.bd-table .bd-occ-row > td {
-  height: auto;
-  padding: 0 0 var(--s-2) 28px;
-  overflow: visible;
-  background: var(--surface-0, transparent);
-}
-.bd-occ {
-  width: 100%;
-  table-layout: auto;
-  border-collapse: collapse;
-}
-.bd-occ th,
-.bd-occ td {
-  height: 36px;
-  padding: 0 var(--cell-pad-x);
-  border-bottom: 1px solid var(--line-soft);
-  text-align: left;
-  white-space: nowrap;
-}
-.bd-occ thead th {
-  height: 28px;
-  font-size: 12px;
-  font-weight: var(--fw-medium);
-  color: var(--text-2);
-}
-.bd-occ .r {
-  text-align: right;
-}
-.bd-occ .bd-act {
-  width: 1%;
-  padding: 0;
-}
-.bd-occ .skipped td:not(.bd-act) {
+/* an opened subscription's months are rows of the ledger, like a build's parts */
+.bd-ledger .skipped td:not(.bd-act) {
   color: var(--text-3);
 }
-.bd-occ .bd-evidence td {
+.bd-ledger .bd-gh ~ .bd-evidence > td:first-child {
   height: auto;
-  padding: var(--s-2) var(--cell-pad-x);
+  /* it has no empty slot, so one more step puts it under the month names */
+  padding: var(--s-2) var(--cell-pad-x) var(--s-2) calc(var(--cell-pad-x) + 3 * var(--bd-indent));
   font-size: 12px;
   white-space: normal;
   color: var(--text-3);
-  border-bottom: 0;
+}
+/* a month's Mark paid takes the status pill's place while the row is pointed at or focused,
+   so the name keeps its width */
+.bd-table td.bd-state {
+  position: relative;
+}
+.bd-state > .bd-pay-btn {
+  position: absolute;
+  inset: 0;
+  width: fit-content;
+  height: fit-content;
+  margin: auto;
+}
+/* :focus-visible, so the pill is back after a click in the row's menu */
+.bd-table .bd-row > .bd-state > .bd-pay-btn {
+  opacity: 0;
+}
+.bd-table .bd-row:is(:hover, :has(:focus-visible)) > .bd-state > .bd-pay-btn {
+  opacity: 1;
+}
+@media (hover: hover) {
+  .bd-row:is(:hover, :has(:focus-visible)) > .bd-state:has(.bd-pay-btn) > :not(.bd-pay-btn) {
+    visibility: hidden;
+  }
+}
+/* touch has no hover to swap on: the row menu has Mark paid */
+@media (hover: none) {
+  .bd-table .bd-state > .bd-pay-btn {
+    display: none;
+  }
 }
 /* Mark paid appears on hover or focus (always on touch) */
 .bd-pay-btn {
@@ -9406,8 +9492,8 @@ body.dnd-active * {
 .bd-row:focus-within .bd-pay-btn {
   opacity: 1;
 }
-.bd-up-sub td:first-child {
-  padding-left: calc(var(--cell-pad-x) + 24px);
+.bd-upt .bd-up-sub td:first-child {
+  padding-left: calc(var(--cell-pad-x) + 2 * var(--bd-indent));
 }
 .bd-overdue {
   color: var(--warn);
@@ -9489,6 +9575,10 @@ body.dnd-active * {
   }
   .bd-upt .bd-up-due {
     padding-right: 0;
+  }
+  /* the indented month wraps rather than being cut */
+  .bd-upt .bd-up-sub .bd-trunc {
+    white-space: normal;
   }
 }
 .bd-acts {
@@ -9615,40 +9705,21 @@ body.dnd-active * {
   .bd-ledger .bd-row td {
     height: max(var(--row-group-h), 44px);
   }
-  .bd-occ td {
-    height: 44px;
+  .bd-table {
+    /* narrower cells and steps: the indented names keep their room */
+    --cell-pad-x: 8px;
+    --bd-slot: 12px;
+    --bd-indent: calc(var(--bd-slot) + var(--s-1));
   }
-  .bd-occ th,
-  .bd-occ td {
-    padding: 0 6px;
+  .bd-ledger .bd-pay > td:first-child {
+    padding-right: 0;
   }
-  .bd-occ td:first-child {
+  .bd-ledger .bd-cell,
+  .bd-ghname {
+    gap: var(--s-1);
+  }
+  .bd-ledger :is(.bd-series, .bd-build) .bd-stack2 .bd-sub {
     white-space: normal;
-    line-height: 1.25;
-  }
-  .bd-occ td:first-child > span {
-    display: block;
-  }
-  .bd-occ .bd-pay-btn {
-    padding: 0 4px;
-    min-width: 0;
-    font-size: 12px;
-  }
-  .bd-occ .bd-acts {
-    flex-wrap: nowrap;
-    gap: 0;
-  }
-  .bd-occ .bd-act {
-    width: auto;
-  }
-  .bd-occ .bd-sep {
-    display: none;
-  }
-  .bd-table .bd-occ-row > td {
-    padding-left: 8px;
-  }
-  .bd-pay-btn {
-    min-height: 44px;
   }
   .bd-form {
     grid-template-columns: minmax(0, 1fr);
@@ -9660,7 +9731,8 @@ body.dnd-active * {
   .bd-caret {
     width: var(--touch-min);
     height: var(--touch-min);
-    margin: 0 calc(-1 * var(--s-3));
+    /* a full touch target that still takes only its column */
+    margin: 0 calc((var(--bd-slot) - var(--touch-min)) / 2);
   }
 }
 
@@ -11292,18 +11364,20 @@ body.dnd-active * {
   line-height: var(--lh-view-title);
   white-space: nowrap;
 }
+/* short of room, the parents give way before the open place does */
 .ah-title .loc-crumb {
+  flex: 0 100000 auto;
   min-width: 0;
-}
-.ah-title .loc-crumb:last-child {
-  flex: 0 1 auto;
   overflow: hidden;
 }
+.ah-title .loc-crumb:last-child {
+  flex-shrink: 1;
+}
 .ah-title .loc-crumb-btn {
+  min-width: 0;
   min-height: 32px;
 }
-.ah-title .loc-crumb:last-child .loc-crumb-btn,
-.ah-title .loc-crumb:last-child .loc-crumb-btn > span {
+.ah-title .loc-crumb-btn > span:last-child {
   overflow: hidden;
   text-overflow: ellipsis;
 }
@@ -11757,7 +11831,10 @@ body.dnd-active * {
 @media (max-width: 767px) {
   .bd-yoy .dt th,
   .bd-yoy .dt td {
-    padding: 0 var(--s-2);
+    padding: 0 var(--s-1);
+  }
+  .bd-yoy .dt :is(th, td):first-child {
+    padding-left: var(--s-2);
   }
 }
 
@@ -11781,33 +11858,11 @@ body.dnd-active * {
   height: 8px;
   border-radius: 50%;
 }
-/* the now time in the gutter: plain red text, no box (Overview and calendar the same) */
-.fc .fc-timegrid-now-indicator-arrow {
-  display: block;
-  margin: 0;
-  border: 0;
-  padding: 0 var(--s-2) 0 0;
-  width: auto;
-  left: auto;
-  right: 0;
-  text-align: right;
-  transform: translateY(-50%);
-  color: var(--now);
-  font-size: var(--fs-caption);
-  font-weight: var(--fw-bold);
-  line-height: var(--s-4);
-  font-variant-numeric: tabular-nums;
-  box-sizing: border-box;
-  pointer-events: none;
-}
 /* the timeline card is only its grid: no card padding or frame around it */
 .hm-card.hm-today {
   padding: 0;
   border: 0;
   background: none;
-}
-.fc .fc-timegrid-slot-label.near-now .fc-timegrid-slot-label-cushion {
-  visibility: hidden;
 }
 /* Month: the week number on one line beside the day number, clear of the first block */
 .fc .fc-daygrid-week-number .wn {
