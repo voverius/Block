@@ -131,6 +131,12 @@ fn a_feature_makes_the_next_minor_version() {
     assert!(repo.read("Cargo.lock").contains(own));
     assert_eq!(repo.read("Cargo.lock").matches("0.8.0").count(), 2);
     assert_eq!(repo.passes(&["notes"]).trim_end(), expected.trim_end());
+    // GitHub shows a line break where the changelog only wraps.
+    repo.write(
+        "CHANGELOG.md",
+        &changelog.replacen("weekly goals", "weekly\n  goals", 1),
+    );
+    assert_eq!(repo.passes(&["notes"]).trim_end(), expected.trim_end());
 }
 
 #[test]

@@ -125,6 +125,13 @@ case ${1:-} in
   final) final "${2:-}" ;;
   check) check ;;
   version) echo "v$(version_in Cargo.toml)" ;;
-  notes) section | sed '/./,$!d' ;;
+  # One line per entry, since GitHub would show the wraps as line breaks.
+  notes) section | awk '
+    /^  / { text = text " " substr($0, 3); next }
+    text != "" { print text }
+    { text = $0 }
+    $0 == "" && seen { print "" }
+    $0 != "" { seen = 1 }
+    END { if (text != "") print text }' ;;
   *) sed -n '2,12s/^# \{0,1\}//p' "$0" >&2; exit 2 ;;
 esac

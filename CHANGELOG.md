@@ -15,7 +15,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `calendar` - previews of future recurring tasks that open the real task
 - `calendar` - options for weekends, week numbers, fading past tasks and block colour by space,
   list or status
-- `calendar` - bundled Spanish public holidays for 2026 and 2027, linked to the official source
+- `calendar` - bundled public holidays of one Spanish municipality for 2026 and 2027, linked to the
+  official source
 - `timer` - start and stop from the header, a phone page or a task, with the running time in the
   tab title
 - `timer` - add and edit time entries with notes, tags and a billable switch, and browse history
