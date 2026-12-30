@@ -96,7 +96,9 @@ export function matches(t: Title, query: string): boolean {
     .every((word) => hay.includes(word))
 }
 
-export const shortName = (name: string) => name.split(/:\s/)[0]!
+/** A book's name without its subtitle; "Volume One" and the like stay, as they tell books apart. */
+export const shortName = (name: string) =>
+  name.split(/:\s(?!(?:volume|vol\.?|book|part) (?:\d|one|two|three|four|five|six)\b)/i)[0]!
 
 /** Rounded to tenths, as tastes are shown and compared. */
 export const tenth = (x: number) => Math.round(x * 10) / 10

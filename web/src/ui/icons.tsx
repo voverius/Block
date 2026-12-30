@@ -18,7 +18,6 @@ export {
   CalendarCheck,
   ChevronRight,
   Undo2,
-  CloudDownload,
   ChevronUp,
   Clock,
   Copy,

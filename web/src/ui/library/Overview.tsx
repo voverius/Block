@@ -1,5 +1,5 @@
 import { Fragment, useMemo, useState, type ReactNode } from 'react'
-import { starsText } from '../../lib/library/text'
+import { shortName, starsText } from '../../lib/library/text'
 import { byYear, highlights, type Look, type Sum, type Year } from '../../lib/library/years'
 import type { Title } from '../../lib/types'
 import { usePersisted } from '../../app'
@@ -68,7 +68,7 @@ export function Overview({ name, rows, look, color, today }: Props) {
                     <i style={{ width: `${(100 * y.count) / most}%` }} />
                   </td>
                   <td>{y.count}</td>
-                  <td>{y.average === null ? '–' : y.average.toFixed(1)}</td>
+                  <td>{y.average === null ? '–' : y.average.toFixed(2)}</td>
                   {priced && <td>{y.price > 0 ? euros(y.price) : '–'}</td>}
                 </tr>
                 {open === y.key && (
@@ -149,7 +149,7 @@ function YearDetail({
               {k.count}
               {k.average !== null && (
                 <small>
-                  {k.average.toFixed(1)}
+                  {k.average.toFixed(2)}
                   {star}
                 </small>
               )}
@@ -189,7 +189,7 @@ function YearDetail({
             name: genre(g),
             value: (
               <>
-                {g.average!.toFixed(1)}
+                {g.average!.toFixed(2)}
                 {star}
               </>
             ),
@@ -201,7 +201,7 @@ function YearDetail({
         rows={best.slice(0, 10)}
         render={(t) => ({
           key: t.id,
-          name: t.name,
+          name: name === 'books' ? shortName(t.name) : t.name,
           value: (
             <>
               {starsText(look.stars(t)!)}

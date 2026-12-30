@@ -12346,11 +12346,6 @@ body.dnd-active * {
   gap: var(--s-0);
   padding: var(--s-1);
 }
-.lb-side.two {
-  display: grid;
-  grid-template-columns: auto auto;
-  align-content: start;
-}
 .lb-address {
   width: 220px;
 }
@@ -12885,5 +12880,11 @@ body.dnd-active * {
   }
   .lb-side:has(> .lb-yes) .btn {
     height: 36px;
+  }
+  .lb-side:has(> a + a + .lb-yes) {
+    gap: 0;
+  }
+  .lb-side:has(> a + a + .lb-yes) .btn {
+    height: 32px;
   }
 }

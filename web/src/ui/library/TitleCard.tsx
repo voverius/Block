@@ -3,7 +3,6 @@ import { genreColor, starsText, tasteText, votesText } from '../../lib/library/t
 import {
   CalendarCheck,
   Clapperboard,
-  CloudDownload,
   ExternalLink,
   Feather,
   LibraryBig,
@@ -99,7 +98,7 @@ export interface CardProps {
   score: Score
   link: { href: string; site: string }
   /** A second link, after the first. */
-  extra?: { href: string; site: string }
+  extra?: { href: string; site: string; icon: string }
   /** Buttons under the link, in one column. */
   actions?: ReactNode
   /** The drag handle of a list that can be reordered. */
@@ -123,7 +122,7 @@ export function TitleCard(p: CardProps) {
         </span>
         <ScoreBox {...p.score} />
       </button>
-      <div className={`lb-side${p.extra && p.actions ? ' two' : ''}`}>
+      <div className="lb-side">
         <a
           className="btn ghost ui-icon-btn"
           href={p.link.href}
@@ -143,7 +142,7 @@ export function TitleCard(p: CardProps) {
             aria-label={`Open ${p.name} in ${p.extra.site}`}
             title={`Open in ${p.extra.site}`}
           >
-            <CloudDownload size={16} />
+            <img src={p.extra.icon} width={18} height={18} alt="" />
           </a>
         )}
         {p.actions}

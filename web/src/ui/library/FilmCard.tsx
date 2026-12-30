@@ -1,4 +1,5 @@
 import type { LibraryData } from '../../data/library'
+import jellyseerr from '../../assets/jellyseerr.svg'
 import { jellyseerrLink } from '../../lib/library/settings'
 import { count, filmGenre, lengthText, seasonsText, yearsText } from '../../lib/library/text'
 import type { Title } from '../../lib/types'
@@ -111,7 +112,11 @@ export function FilmCard({
       link={{ href: `https://www.imdb.com/title/${f.id}/`, site: 'IMDb' }}
       extra={
         data.settings.jellyseerr
-          ? { href: jellyseerrLink(data.settings.jellyseerr, f.id), site: 'Jellyseerr' }
+          ? {
+              href: jellyseerrLink(data.settings.jellyseerr, f.id),
+              site: 'Jellyseerr',
+              icon: jellyseerr,
+            }
           : undefined
       }
       actions={offered && <Verdict id={f.id} name={f.name} />}
