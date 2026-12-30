@@ -2,14 +2,14 @@ import { useLayoutEffect, useRef } from 'react'
 import { usePersisted } from '../../app'
 import { useLibrary } from '../../data/library'
 import { useSettings } from '../../data/settings'
-import type { Format } from '../../lib/library/books'
+import { NO_FILTER, type BookFilter, type Format } from '../../lib/library/books'
 import { count } from '../../lib/library/text'
 import { router, type LibraryPage } from '../../lib/route'
 import { dateTimeText } from '../../lib/settings'
 import { IconButton } from '../controls'
 import { SlidersHorizontal } from '../icons'
 import { PageHeader } from '../PageHeader'
-import { BooksHome, BookShelves, BooksWorth } from './BookPages'
+import { BOOKS_FILTER, BooksHome, BookShelves, BooksWorth } from './BookPages'
 import { BooksRead } from './BooksRead'
 import { useTasteOff } from './BookTools'
 import { FilmList } from './FilmPages'
@@ -40,6 +40,7 @@ export function Library({ page }: { page: LibraryPage }) {
   const data = useLibrary(off)
   const formats = useSettings()
   const [format, setFormat] = usePersisted<Format>('block.library.format', 'all')
+  const [, setFilter] = usePersisted<BookFilter>(BOOKS_FILTER, NO_FILTER)
   const open = (to: LibraryPage) => router.go({ dest: 'library', libraryAt: to })
   const part = partOf(page)
   const { run } = data
@@ -102,6 +103,11 @@ export function Library({ page }: { page: LibraryPage }) {
           data={data}
           onShelf={(f) => {
             setFormat(f)
+            open('books')
+          }}
+          onTag={(tag) => {
+            setFormat('all')
+            setFilter({ ...NO_FILTER, tag })
             open('books')
           }}
         />

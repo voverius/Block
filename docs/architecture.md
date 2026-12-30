@@ -41,12 +41,22 @@ Books, movies and shows sync like everything else, in three tables with one writ
 | Table | Written by | Holds |
 | --- | --- | --- |
 | `titles` | the agent's daily run | facts: name, rating, state, genres, about |
-| `title_marks` | the app | the owner's queue, snoozes and answers to recommendations |
+| `title_marks` | the app | the owner's queue and answers to recommendations |
 | `library_state` | both, a row each | `settings` of the owner, `run` of the agent |
 
 So a run can never undo a choice, and a choice never waits for a run. A run sends its whole file; the
-server writes only the rows that differ, so a device pulls just those. The ranking is computed in the
-browser (`web/src/lib/library/`), which is why a changed setting shows at once and offline.
+server writes only the rows that differ, so a device pulls just those. The ranking is computed in
+the browser (`web/src/lib/library/`), which is why a changed setting shows at once and offline.
+
+## Look
+Every page uses the tokens at the top of `web/src/styles.css`, and these rules:
+
+- **One accent:** the owner picks it in Settings. `--accent` fills the main button, and what is
+  selected gets `--accent-tint` with `--accent-text`. The tint is mixed from the accent, so no page
+  sets a colour of its own for a choice. Green, red and orange are left for states such as done.
+- **Phone sheets:** a menu or picker slides in from the edge its button is near: from the top for
+  the upper half of the screen, else from the bottom. `Popover`, `Menu` and `Select` do this by
+  themselves.
 
 ## Sync
 Each device writes to its own database first and queues the row in an outbox. The sync then runs in

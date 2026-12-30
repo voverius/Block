@@ -20,7 +20,6 @@ export const LIBRARY_DEFAULTS = {
   seriesBonus: 0.2,
   queueSize: 20,
   homeShown: 5,
-  snoozeAfter: 5,
   worthMinStars: 4.1,
   filmWorthMin: 7.5,
   filmNewMin: 7.0,

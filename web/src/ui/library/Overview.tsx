@@ -1,39 +1,27 @@
 import { Fragment, useMemo, useState } from 'react'
-import { byYear, type Span } from '../../lib/library/years'
+import { byYear, type Span, type Split } from '../../lib/library/years'
 import type { Title } from '../../lib/types'
 import { usePersisted } from '../../app'
 import { ChevronRight, Star } from '../icons'
 
-const MONTHS = [
-  'January',
-  'February',
-  'March',
-  'April',
-  'May',
-  'June',
-  'July',
-  'August',
-  'September',
-  'October',
-  'November',
-  'December',
-]
-
-/** Titles finished per year, closed to one line; each year opens into its months. */
+/** Titles finished per year, closed to one line; each year opens into its parts. */
 export function Overview({
   name,
   rows,
   stars,
+  splits,
   today,
 }: {
   name: 'books' | 'titles'
   rows: Title[]
   stars: (t: Title) => number | null
+  /** What a year is divided by. */
+  splits: readonly Split[]
   today: string
 }) {
   const [shown, setShown] = usePersisted(`block.library.overview.${name}`, false)
   const [open, setOpen] = useState<string | null>(null)
-  const years = useMemo(() => byYear(rows, stars), [rows, stars])
+  const years = useMemo(() => byYear(rows, stars, splits), [rows, stars, splits])
   const now = years.find((y) => y.key === today.slice(0, 4))
   const cells = (span: Span, most: number) => (
     <>
@@ -87,11 +75,20 @@ export function Overview({
                   {cells(y, most)}
                 </tr>
                 {open === y.key &&
-                  y.months.map((m) => (
-                    <tr key={m.key} className="lb-month">
-                      <th scope="row">{MONTHS[Number(m.key.slice(5)) - 1]}</th>
-                      {cells(m, Math.max(...y.months.map((o) => o.count)))}
-                    </tr>
+                  y.parts.map((p) => (
+                    <Fragment key={p.name}>
+                      <tr className="lb-part-name">
+                        <th scope="colgroup" colSpan={name === 'books' ? 5 : 4}>
+                          {p.name}
+                        </th>
+                      </tr>
+                      {p.rows.map((r) => (
+                        <tr key={r.key} className="lb-part-row">
+                          <th scope="row">{r.key}</th>
+                          {cells(r, y.count)}
+                        </tr>
+                      ))}
+                    </Fragment>
                   ))}
               </Fragment>
             ))}

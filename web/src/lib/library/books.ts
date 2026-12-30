@@ -14,6 +14,8 @@ export interface BookFilter {
   /** 'f' fiction, 'n' non-fiction. */
   kind: '' | 'f' | 'n'
   shelf: number | null
+  /** A genre from Goodreads. */
+  tag?: string
 }
 export const NO_FILTER: BookFilter = { kind: '', shelf: null }
 
@@ -125,21 +127,17 @@ export function planBooks(
     return (shelfOf(b) ?? 200) >= 200
   }
   const passes = (f: BookFilter) => (b: Title) =>
-    (!f.kind || isFiction(b) === (f.kind === 'f')) && (f.shelf === null || shelfOf(b) === f.shelf)
+    (!f.kind || isFiction(b) === (f.kind === 'f')) &&
+    (f.shelf === null || shelfOf(b) === f.shelf) &&
+    (!f.tag || b.genres.includes(f.tag))
 
   const queuePos = (b: Title) => mark(b)?.queue_pos ?? null
-  /** Finished books until a snoozed one returns; 0 when it is not snoozed. */
-  const snoozeLeft = (b: Title) => {
-    const at = mark(b)?.snoozed_at ?? null
-    if (at === null || queuePos(b) !== null) return 0
-    return Math.max(0, at + s.snoozeAfter - finished)
-  }
 
   const unread = all.filter((b) => b.state === 'owned')
   const queue = unread
     .filter((b) => queuePos(b) !== null)
     .sort((a, b) => queuePos(a)! - queuePos(b)!)
-  const free = unread.filter((b) => !waitsFor(b) && !snoozeLeft(b) && queuePos(b) === null)
+  const free = unread.filter((b) => !waitsFor(b) && queuePos(b) === null)
   /** Ebooks are kept for the best books; the rest is listened to. */
   const forEbook = (b: Title) =>
     !!b.facts.ebook &&
@@ -181,11 +179,9 @@ export function planBooks(
     format === 'all' || !!(format === 'audio' ? b.facts.audio : b.facts.ebook)
   const shelved = (format: Format, filter: BookFilter) => {
     const pool = unread.filter(inFormat(format)).filter(passes(filter))
-    const awake = pool.filter((b) => !snoozeLeft(b))
     return {
-      list: awake.sort((a, b) => rank(b) - rank(a)),
-      later: awake.filter(isLater).length,
-      snoozed: pool.filter((b) => snoozeLeft(b)),
+      list: pool.sort((a, b) => rank(b) - rank(a)),
+      later: pool.filter(isLater).length,
     }
   }
 
@@ -311,7 +307,6 @@ export function planBooks(
     untracked,
     started,
     bonus,
-    snoozeLeft,
     queuePos,
     shownParts,
     shownTaste,

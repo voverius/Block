@@ -17,7 +17,7 @@ import { useSettings } from './settings'
 import { store as defaultStore, type Store } from './store'
 
 export type MarkPatch = Partial<
-  Pick<TitleMark, 'queue_pos' | 'snoozed_at' | 'dismissed_at' | 'got_at' | 'taste_off'>
+  Pick<TitleMark, 'queue_pos' | 'dismissed_at' | 'got_at' | 'taste_off'>
 >
 
 /** The owner's writes: marks on titles and the Library's settings. */
@@ -29,7 +29,6 @@ export function makeLibrary(store: Store = defaultStore) {
     const row: TitleMark = {
       title_id: id,
       queue_pos: null,
-      snoozed_at: null,
       dismissed_at: null,
       got_at: null,
       my_rating: null,
@@ -51,7 +50,7 @@ export function makeLibrary(store: Store = defaultStore) {
   async function enqueue(id: string) {
     const marks = await store.db.title_marks.toArray()
     const last = Math.max(0, ...marks.map((m) => m.queue_pos ?? 0))
-    return mark(id, { queue_pos: Math.max(store.now(), last + 1), snoozed_at: null })
+    return mark(id, { queue_pos: Math.max(store.now(), last + 1) })
   }
 
   /** Moves a queued book between the two that are around its new place. */

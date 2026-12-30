@@ -33,7 +33,6 @@ export const marksOf = (rows: Record<string, Partial<TitleMark>>): Marks =>
       {
         title_id,
         queue_pos: null,
-        snoozed_at: null,
         dismissed_at: null,
         got_at: null,
         my_rating: null,

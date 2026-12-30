@@ -88,7 +88,7 @@ test('Read keeps the card and adds the stars, the date and the overview', async 
     .getByRole('button', { name: /^Overview/ })
     .click()
   await main(page).getByRole('button', { name: '2021', exact: true }).click()
-  await expect(main(page).getByRole('row', { name: /^March 1/ })).toBeVisible()
+  await expect(main(page).getByRole('row', { name: /^Audiobook 1/ })).toBeVisible()
   await main(page).getByPlaceholder('Search by title or author').fill(liked)
   await expect(main(page).locator('.lb-card')).toHaveCount(1)
 })
@@ -116,7 +116,7 @@ test('one effect of a rating can be switched off for that book', async ({
   await page.goto('/#/library/read')
   const card = main(page).locator('.lb-card', { hasText: `${disliked} 10` })
   await card.locator('.lb-main').click()
-  const effect = card.getByRole('button', { name: /Ghosts/ })
+  const effect = card.locator('.lb-effect', { hasText: 'Ghosts' })
   await expect(effect).toHaveAttribute('aria-pressed', 'true')
   await effect.click()
   await expect(effect).toHaveAttribute('aria-pressed', 'false')
@@ -125,4 +125,26 @@ test('one effect of a rating can be switched off for that book', async ({
     (r) => r.title_id === `${disliked}10` && r.taste_off !== null,
   )
   expect(row.taste_off).toEqual(['genre:Ghosts'])
+})
+
+test('a genre on a card narrows the list, and its popup comes from the top on a phone', async ({
+  page,
+  request,
+  isMobile,
+}) => {
+  const [mind, war] = [unique('Mind'), unique('War')]
+  const book = (t: string, g: string) => ({ id: t, t, a: 'Ann', st: 'owned', g: [g], gr: 4, n: 9 })
+  await request.put('/api/agent/library/books?allow_shrink=true', {
+    data: { catalogue: { a: { books: [book(mind, 'Mental Health'), book(war, 'War')] } } },
+  })
+  await page.goto('/#/library/books')
+  const cards = main(page).locator('.lb-card')
+  await expect(cards).toHaveCount(2)
+  await cards.filter({ hasText: mind }).locator('.lb-main').click()
+  await cards.getByRole('button', { name: 'Mental Health' }).click()
+  await expect(cards).toHaveCount(1)
+  await main(page).getByRole('button', { name: 'Genre Mental Health' }).click()
+  if (isMobile) await expect(page.locator('.ui-sheet')).toHaveClass(/top/)
+  await page.getByRole('option', { name: /^All genres/ }).click()
+  await expect(cards).toHaveCount(2)
 })

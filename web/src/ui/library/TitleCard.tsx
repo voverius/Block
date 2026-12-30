@@ -1,6 +1,17 @@
 import type { CSSProperties, ReactNode } from 'react'
 import { genreColor, starsText, tasteText, votesText } from '../../lib/library/text'
-import { CloudDownload, ExternalLink, Star, Users } from '../icons'
+import {
+  CalendarCheck,
+  Clapperboard,
+  CloudDownload,
+  ExternalLink,
+  Feather,
+  LibraryBig,
+  Link,
+  Star,
+  Tag,
+  Users,
+} from '../icons'
 
 export interface Score {
   /** The Goodreads or IMDb rating, and where it is from. */
@@ -142,31 +153,77 @@ export function TitleCard(p: CardProps) {
   )
 }
 
-/** The numbers and dates of the opened card: each under its name, empty ones left out. */
-export function Facts({ rows }: { rows: [string, ReactNode][] }) {
-  const known = rows.filter(([, value]) => value)
+/** The numbers and dates of the opened card, each clear without a name; empty ones left out. */
+export function Facts({ rows }: { rows: ReactNode[] }) {
+  const known = rows.filter(Boolean)
   return (
     known.length > 0 && (
-      <dl className="lb-facts">
-        {known.map(([name, value]) => (
-          <div key={name}>
-            <dt>{name}</dt>
-            <dd>{value}</dd>
-          </div>
+      <p className="lb-facts">
+        {known.map((value, i) => (
+          <span key={i}>{value}</span>
         ))}
-      </dl>
+      </p>
     )
   )
 }
 
-/** A line of the opened card: its name on the left. Several stand in a `lb-lines` list. */
-export function Line({ name, children }: { name: string; children: ReactNode }) {
+const GLYPHS = {
+  author: ['Author', Feather],
+  director: ['Director', Clapperboard],
+  creator: ['Creator', Clapperboard],
+  genres: ['Genres', Tag],
+  votes: ['Number of ratings', Users],
+  series: ['Series', LibraryBig],
+  read: ['When you read it', CalendarCheck],
+  similar: ['Similar to', Link],
+} as const
+export type GlyphName = keyof typeof GLYPHS
+
+/** The small picture that says what stands after it. */
+export function Glyph({ name }: { name: GlyphName }) {
+  const [label, Icon] = GLYPHS[name]
   return (
-    <div>
-      <dt>{name}</dt>
-      <dd>{children}</dd>
+    <span className="lb-glyph" role="img" aria-label={label} title={label}>
+      <Icon size={16} aria-hidden />
+    </span>
+  )
+}
+
+/** A line of the opened card after its picture. */
+export function Line({ name, children }: { name: GlyphName; children: ReactNode }) {
+  return (
+    <div className="lb-line">
+      <Glyph name={name} />
+      <div>{children}</div>
     </div>
   )
+}
+
+/** Back to the start of the list: its search field, or the page's top without one. */
+function toListTop(page: HTMLElement | null) {
+  const view = page?.parentElement
+  if (!page || !view) return
+  const field = page.querySelector('.lb-search')
+  const above = field ? field.getBoundingClientRect().top - page.getBoundingClientRect().top : 0
+  view.scrollTop = Math.max(0, above - 16)
+}
+
+/** Genres that narrow the list to one when tapped. */
+export function Tags({ names, onTag }: { names: string[]; onTag: (tag: string) => void }) {
+  return names.map((name) => (
+    <button
+      key={name}
+      type="button"
+      className="lb-tag"
+      onClick={(e) => {
+        const page = e.currentTarget.closest<HTMLElement>('.lb-page')
+        onTag(name)
+        requestAnimationFrame(() => toListTop(page))
+      }}
+    >
+      {name}
+    </button>
+  ))
 }
 
 /** The best rated titles by the same people, at most three. */

@@ -264,7 +264,6 @@ export function Ranking({ data }: { data: LibraryData }) {
         {row('seriesBonus', 'Bonus for a series you started', 0.1, { unit: '★' })}
         {row('queueSize', 'Picks per format', 1)}
         {row('homeShown', 'Picks shown on the first page', 1)}
-        {row('snoozeAfter', 'Snooze length', 1, { unit: 'books' })}
         {row('worthMinStars', 'Worth getting: rating plus taste at least', 0.05, {
           unit: '★',
           hint: `${count(books.getting.filter(books.isWorth).length, 'book')} now.`,
@@ -273,7 +272,7 @@ export function Ranking({ data }: { data: LibraryData }) {
       <section className="lb-panel">
         <h2>Movies and shows</h2>
         <p className="muted">
-          They rank by IMDb rating plus your taste. The daily run works that taste out from your{' '}
+          They rank by IMDb rating plus your taste. The daily run works that out from your{' '}
           {films.rated.length} IMDb ratings and sends it along.
         </p>
         {row('filmWorthMin', 'Worth getting: rating plus taste at least', 0.1, {

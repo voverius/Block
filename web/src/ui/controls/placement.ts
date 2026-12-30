@@ -22,6 +22,12 @@ export interface Placement {
 export const FLIP_BELOW = 240
 const MARGIN = 8
 
+export type Side = 'top' | 'bottom'
+
+/** The edge a phone sheet opens from: the one nearest the control that opened it. */
+export const sheetSide = (anchor: Rect | null, height: number): Side =>
+  anchor && anchor.top + anchor.height / 2 < height / 2 ? 'top' : 'bottom'
+
 /** A zero-size rect at a point: the anchor of a context menu. */
 export const pointRect = (x: number, y: number): Rect => ({
   left: x,

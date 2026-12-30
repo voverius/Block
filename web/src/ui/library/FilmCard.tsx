@@ -1,10 +1,9 @@
 import type { LibraryData } from '../../data/library'
-import { useSettings } from '../../data/settings'
 import { jellyseerrLink } from '../../lib/library/settings'
-import { filmGenre, lengthText, seasonsText, yearsText } from '../../lib/library/text'
+import { count, filmGenre, lengthText, seasonsText, yearsText } from '../../lib/library/text'
 import type { Title } from '../../lib/types'
-import { Chip, DayChip, dayText } from './BookCard'
-import { Facts, Line, RatedList, TasteValue, TitleCard } from './TitleCard'
+import { Chip, DayChip } from './BookCard'
+import { Facts, Line, RatedList, Tags, TasteValue, TitleCard } from './TitleCard'
 import { Verdict } from './Verdict'
 
 function chips(f: Title, { films, marks }: LibraryData, showState: boolean) {
@@ -29,8 +28,15 @@ function chips(f: Title, { films, marks }: LibraryData, showState: boolean) {
   )
 }
 
-function Detail({ f, data }: { f: Title; data: LibraryData }) {
-  const { dateFormat } = useSettings()
+function Detail({
+  f,
+  data,
+  onTag,
+}: {
+  f: Title
+  data: LibraryData
+  onTag: (genre: string) => void
+}) {
   const { minutes, seasons, episodes } = f.facts
   const show = f.kind === 'show'
   const reads = data.films.ratedBy(f)
@@ -39,29 +45,31 @@ function Detail({ f, data }: { f: Title; data: LibraryData }) {
     <>
       <Facts
         rows={[
-          ['Rated', f.state === 'finished' && f.finished_on && dayText(f.finished_on, dateFormat)],
-          [
-            'You against IMDb',
-            f.my_rating !== null && f.rating !== null && (
-              <TasteValue value={f.my_rating - f.rating} />
-            ),
-          ],
-          [show ? 'Years' : 'Released', yearsText(f)],
-          ['Seasons', show && seasons],
-          ['Episodes', show && episodes],
-          ['Length', !show && minutes && lengthText(minutes)],
+          !show && minutes && lengthText(minutes),
+          show && seasons && count(seasons, 'season'),
+          show && episodes && count(episodes, 'episode'),
+          f.my_rating !== null && f.rating !== null && (
+            <>
+              <TasteValue value={f.my_rating - f.rating} />{' '}
+              <span className="muted">against IMDb</span>
+            </>
+          ),
         ]}
       />
       {f.about && <p className="lb-about">{f.about}</p>}
-      <dl className="lb-lines">
+      <div className="lb-lines">
         {reads.length > 0 && (
-          <Line name={show ? 'Same creator' : 'Same director'}>
+          <Line name={show ? 'creator' : 'director'}>
             <RatedList rows={reads} text={(r) => `${r}/10`} />
           </Line>
         )}
-        {f.genres.length > 0 && <Line name="Genres">{f.genres.slice(0, 3).join(', ')}</Line>}
-        {similar && <Line name="Similar to">{similar}</Line>}
-      </dl>
+        {f.genres.length > 0 && (
+          <Line name="genres">
+            <Tags names={f.genres} onTag={onTag} />
+          </Line>
+        )}
+        {similar && <Line name="similar">Similar to {similar}</Line>}
+      </div>
     </>
   )
 }
@@ -69,6 +77,7 @@ function Detail({ f, data }: { f: Title; data: LibraryData }) {
 export function FilmCard({
   f,
   data,
+  onTag,
   pos,
   showState = false,
   open,
@@ -76,6 +85,8 @@ export function FilmCard({
 }: {
   f: Title
   data: LibraryData
+  /** Narrows the list to one genre. */
+  onTag: (genre: string) => void
   pos?: number
   showState?: boolean
   open: boolean
@@ -106,7 +117,7 @@ export function FilmCard({
       actions={offered && <Verdict id={f.id} name={f.name} />}
       open={open}
       onToggle={onToggle}
-      detail={() => <Detail f={f} data={data} />}
+      detail={() => <Detail f={f} data={data} onTag={onTag} />}
     />
   )
 }

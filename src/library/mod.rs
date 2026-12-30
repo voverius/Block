@@ -521,9 +521,14 @@ pub struct Bundle {
 #[serde(default)]
 struct Override {
     uq: Option<f64>,
-    snooze: Option<i64>,
     dismiss: Option<i64>,
     got: Option<i64>,
+}
+
+impl Override {
+    fn says_something(&self) -> bool {
+        self.uq.is_some() || self.dismiss.is_some() || self.got.is_some()
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -556,11 +561,11 @@ pub async fn import(pool: &SqlitePool, bundle: Bundle, now: i64) -> Result<Impor
     let marks: Vec<Value> = overrides
         .iter()
         .filter(|(id, _)| !known.contains(*id))
+        .filter(|(id, mark)| mark.says_something() || bundle.halves.contains_key(*id))
         .map(|(id, mark)| {
             json!({
                 "title_id": id,
                 "queue_pos": mark.uq,
-                "snoozed_at": mark.snooze,
                 "dismissed_at": mark.dismiss,
                 "got_at": mark.got,
                 "my_rating": bundle.halves.get(id),

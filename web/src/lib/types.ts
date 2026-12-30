@@ -342,8 +342,6 @@ export interface Title extends Stamped {
 export interface TitleMark extends Stamped {
   title_id: string
   queue_pos: number | null
-  /** The number of finished books when it was snoozed. */
-  snoozed_at: number | null
   dismissed_at: number | null
   got_at: number | null
   /** A half star that refines the whole one of Goodreads. */

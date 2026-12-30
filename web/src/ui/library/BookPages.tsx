@@ -29,13 +29,17 @@ const SORTS: readonly (readonly [BookSort, string])[] = [
   ['added', 'Newest'],
   ['genre', 'Genre'],
 ]
+/** Where this device keeps the filter of the Library page. */
+export const BOOKS_FILTER = 'block.library.books.filter'
+
 /** Which card is open: one at a time per page. */
-function useOpen(data: LibraryData) {
+function useOpen(data: LibraryData, onTag: (tag: string) => void) {
   const [open, setOpen] = useState<string | null>(null)
   return (b: Title, more: Partial<BookCardProps> = {}) => (
     <BookCard
       b={b}
       data={data}
+      onTag={onTag}
       open={open === b.id}
       onToggle={() => setOpen(open === b.id ? null : b.id)}
       {...more}
@@ -46,11 +50,13 @@ function useOpen(data: LibraryData) {
 export function BooksHome({
   data,
   onShelf,
+  onTag,
 }: {
   data: LibraryData
   onShelf: (format: Format) => void
+  onTag: (tag: string) => void
 }) {
-  const card = useOpen(data)
+  const card = useOpen(data, onTag)
   const { books, settings } = data
   const row = (b: Title, i?: number) => (
     <li key={b.id}>{card(b, i === undefined ? {} : { pos: i + 1 })}</li>
@@ -131,14 +137,17 @@ export function BookShelves({
   format: Format
   onFormat: (f: Format) => void
 }) {
-  const card = useOpen(data)
   const { books, settings, today } = data
-  const [filter, setFilter] = usePersisted<BookFilter>('block.library.books.filter', NO_FILTER)
+  const [filter, setFilter] = usePersisted<BookFilter>(BOOKS_FILTER, NO_FILTER)
   const [sort, setSort] = usePersisted<BookSort>('block.library.books.sort', 'sum')
   const [reversed, setReversed] = usePersisted('block.library.books.reversed', false)
   const [nextOnly, setNextOnly] = usePersisted('block.library.books.nextOnly', true)
   const [query, setQuery] = useState('')
   const search = query.trim()
+  const card = useOpen(data, (tag) => {
+    setQuery('')
+    setFilter({ ...NO_FILTER, tag })
+  })
   const field = <SearchField label="Search by title or author" value={query} onChange={setQuery} />
 
   if (search.length >= 2) {
@@ -155,7 +164,7 @@ export function BookShelves({
     )
   }
 
-  const { list: all, later, snoozed } = books.shelved(format, filter)
+  const { list: all, later } = books.shelved(format, filter)
   const list = nextOnly ? all.filter((b) => !books.isLater(b)) : all
   // Recommended in one format starts with the numbered picks of the first page.
   const picks = sort === 'queue' && format !== 'all' ? books[format] : []
@@ -185,7 +194,6 @@ export function BookShelves({
   const facts = [
     count(list.length, 'book'),
     nextOnly && later ? `${count(later, 'later volume')} hidden` : '',
-    snoozed.length ? `${snoozed.length} snoozed` : '',
   ]
   return (
     <>
@@ -214,31 +222,22 @@ export function BookShelves({
       </Toolbar>
       <p className="lb-count muted">{facts.filter(Boolean).join(' · ')}</p>
       <Paged
-        key={`${format}/${filter.kind}/${filter.shelf}/${sort}`}
+        key={`${format}/${filter.kind}/${filter.shelf}/${filter.tag}/${sort}`}
         rows={[...next, ...rest]}
         first={settings.queueSize}
         empty="No unread book matches."
         render={row}
       />
-      {snoozed.length > 0 && (
-        <Fold title={`${snoozed.length} snoozed`}>
-          <ul className="lb-list">
-            {snoozed.map((b) => (
-              <li key={b.id}>{card(b)}</li>
-            ))}
-          </ul>
-        </Fold>
-      )}
     </>
   )
 }
 
 export function BooksWorth({ data }: { data: LibraryData }) {
-  const card = useOpen(data)
   const { books, settings } = data
   const [filter, setFilter] = usePersisted<BookFilter>('block.library.get.filter', NO_FILTER)
   const [sort, setSort] = usePersisted<BookSort>('block.library.get.sort', 'queue')
   const [reversed, setReversed] = usePersisted('block.library.get.reversed', false)
+  const card = useOpen(data, (tag) => setFilter({ ...NO_FILTER, tag }))
   const pool = books.getting.filter(books.passes(filter))
   const list = sort === 'queue' ? pool : books.sorted(pool, sort)
   if (reversed) list.reverse()

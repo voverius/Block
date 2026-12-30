@@ -32,10 +32,10 @@ it('queues books at the end and moves them between others', async () => {
 })
 
 it('undoes one mark without touching the others, and syncs both writes', async () => {
-  await library.mark('a', { snoozed_at: 3 })
+  await library.mark('a', { got_at: 3 })
   const undo = await library.mark('a', { dismissed_at: 9 })
   await undo()
-  expect(await db.title_marks.get('a')).toMatchObject({ snoozed_at: 3, dismissed_at: null })
+  expect(await db.title_marks.get('a')).toMatchObject({ got_at: 3, dismissed_at: null })
   expect((await db.outbox.toArray()).map((o) => o.k)).toEqual(['title_marks|a'])
 })
 

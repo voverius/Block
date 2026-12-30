@@ -107,29 +107,29 @@ describe('picks', () => {
     expect(ids(p.audio)).toEqual(['a', 'c', 'b'])
   })
 
-  it('leave out queued, snoozed and waiting books', () => {
+  it('leave out queued and waiting books', () => {
     const books = [
       title('queued', { facts: audio }),
-      title('snoozed', { facts: audio }),
       volume('one', 1),
       volume('two', 2, {
         facts: { ...audio, series: { name: 'Saga', position: 2, later: null } },
       }),
       title('free', { facts: audio }),
     ]
-    const marks = marksOf({ queued: { queue_pos: 5 }, snoozed: { snoozed_at: 0 } })
+    const marks = marksOf({ queued: { queue_pos: 5 } })
     const p = plan(books, marks)
     expect(ids(p.audio)).toEqual(['free'])
     expect(ids(p.queue)).toEqual(['queued'])
-    expect(p.waitsFor(books[3]!)?.id).toBe('one')
-    expect(p.snoozeLeft(books[1]!)).toBe(5)
-    // Five finished books later it is back.
-    const done = READS.slice(0, 5)
-    expect(ids(plan([...books, ...done], marks).audio)).toContain('snoozed')
+    expect(p.waitsFor(books[2]!)?.id).toBe('one')
   })
 })
 
 describe('the shelves', () => {
+  it('can be narrowed to a genre from Goodreads', () => {
+    const p = plan([title('a', { genres: ['Health', 'Science'] }), title('b')])
+    expect(ids(p.shelved('all', { kind: '', shelf: null, tag: 'Science' }).list)).toEqual(['a'])
+  })
+
   it('count waiting volumes and place each after the one it waits for', () => {
     const p = plan([
       volume('two', 2, { rating: 5 }),

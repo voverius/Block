@@ -2,7 +2,8 @@ import { useMemo, useState } from 'react'
 import { usePersisted } from '../../app'
 import type { LibraryData } from '../../data/library'
 import { FILM_SORTS, type FilmKind, type FilmPage, type FilmSort } from '../../lib/library/films'
-import { count, genreColor, matches, votesText } from '../../lib/library/text'
+import { count, filmGenre, genreColor, matches, votesText } from '../../lib/library/text'
+import { type Split } from '../../lib/library/years'
 import type { Title } from '../../lib/types'
 import { Select } from '../controls'
 import { FilmCard } from './FilmCard'
@@ -25,6 +26,16 @@ const SORT_NAMES: Record<FilmSort, string> = {
   mine: 'Your rating',
 }
 const ownRating = (f: Title) => f.my_rating
+const SPLITS: Split[] = [
+  { name: 'Type', of: (f) => (f.kind === 'show' ? 'Shows' : 'Movies') },
+  { name: 'Genre', of: filmGenre },
+  {
+    name: 'Your rating',
+    of: (f) => (f.my_rating === null ? null : `${f.my_rating}/10`),
+    order: [10, 9, 8, 7, 6, 5, 4, 3, 2, 1].map((n) => `${n}/10`),
+    ratings: true,
+  },
+]
 const EMPTY: Record<FilmPage, string> = {
   tv: 'Everything on the drive is rated.',
   'tv-get': 'Nothing to recommend yet.',
@@ -54,6 +65,10 @@ export function FilmList({ page, data }: { page: FilmPage; data: LibraryData }) 
       <FilmCard
         f={f}
         data={data}
+        onTag={(g) => {
+          setQuery('')
+          setGenre(g)
+        }}
         open={open === f.id}
         onToggle={() => setOpen(open === f.id ? null : f.id)}
         {...more}
@@ -90,7 +105,13 @@ export function FilmList({ page, data }: { page: FilmPage; data: LibraryData }) 
   return (
     <>
       {page === 'watched' && (
-        <Overview name="titles" rows={films.list('watched')} stars={ownRating} today={data.today} />
+        <Overview
+          name="titles"
+          rows={films.list('watched')}
+          stars={ownRating}
+          splits={SPLITS}
+          today={data.today}
+        />
       )}
       <Toolbar
         top={

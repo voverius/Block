@@ -4,6 +4,8 @@ import { statusPillColor } from '../lib/status'
 
 export {
   CalendarDays,
+  Clapperboard,
+  Feather,
   ExternalLink,
   Headphones,
   LibraryBig,

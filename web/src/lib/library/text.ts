@@ -71,6 +71,11 @@ export function genreColor(genre: string | number | null): string {
 }
 export const shelfText = (shelf: number) => `${shelf} ${SHELVES[shelf] ?? ''}`.trim()
 
+const FORMATS_AND_KINDS = new Set(['Fiction', 'Nonfiction', 'Audiobook', 'Adult', 'Novels'])
+/** Goodreads' genres of a book, without the ones that only say its format or kind. */
+export const publicGenres = (b: Title) =>
+  b.genres.filter((g) => !FORMATS_AND_KINDS.has(g) && !b.creators.includes(g))
+
 /** Text without accents, case and punctuation, to compare and search names. */
 export const norm = (s: string | undefined) =>
   (s ?? '')

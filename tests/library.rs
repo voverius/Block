@@ -408,14 +408,14 @@ async fn importing_the_old_page_never_undoes_a_choice_made_in_block() {
     assert_eq!((first.books.added, first.films.added), (3, 1));
     assert_eq!(
         (first.facts.changed, first.marks, first.settings),
-        (1, 4, true)
+        (1, 3, true)
     );
     let marks = app.rows("title_marks").await;
     let mark = |id: &str| marks.iter().find(|row| row["title_id"] == id).unwrap();
     assert_eq!(mark("0")["queue_pos"], 1.5);
     assert_eq!(mark("0")["my_rating"], 4.5);
     assert_eq!(mark("1")["dismissed_at"], 7);
-    assert_eq!(mark("2")["snoozed_at"], 4);
+    assert!(!marks.iter().any(|row| row["title_id"] == "2"));
     assert_eq!(mark("old")["got_at"], 9);
     let state = app.rows("library_state").await;
     let settings = state.iter().find(|row| row["id"] == "settings").unwrap();

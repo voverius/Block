@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
+import { Fragment, useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { rankMatches } from '../../lib/match'
 import { ChevronDown } from '../icons'
 import { Field } from './Field'
@@ -14,6 +14,8 @@ export interface SelectOption<T extends string = string> {
   /** Right-aligned secondary text. */
   hint?: string
   disabled?: boolean
+  /** A heading over this option and the ones after it that name the same. */
+  group?: string
 }
 
 export interface SelectProps<T extends string = string> {
@@ -33,7 +35,7 @@ export interface SelectProps<T extends string = string> {
 
 /**
  * The app's only select (design-system 11): a 32px trigger that opens a searchable option
- * list (a bottom sheet on phones). Enter, Space or ↓ opens it, arrows move, Enter chooses,
+ * list (a sheet on phones). Enter, Space or ↓ opens it, arrows move, Enter chooses,
  * Escape closes; focus returns to the trigger.
  */
 export function Select<T extends string = string>({
@@ -125,7 +127,11 @@ export function OptionList<T extends string>({
 }) {
   const listId = useId()
   const [q, setQ] = useState('')
-  const shown = q.trim() ? rankMatches(q, options, (o) => o.label) : options
+  const found = q.trim() ? rankMatches(q, options, (o) => o.label) : options
+  // Matches come best first: each group stays together, in the order of its best match.
+  const groups = [...new Set(found.map((o) => o.group))]
+  const shown =
+    groups.length > 1 ? groups.flatMap((g) => found.filter((o) => o.group === g)) : found
   const selected = shown.findIndex((o) => o.value === value)
   const [active, setActive] = useState(selected)
   const at = Math.min(active, shown.length - 1)
@@ -178,22 +184,26 @@ export function OptionList<T extends string>({
         ref={listRef}
       >
         {shown.map((o, i) => (
-          <div
-            key={o.value}
-            id={optionId(i)}
-            role="option"
-            aria-selected={o.value === value}
-            aria-disabled={o.disabled || undefined}
-            className={`cm-item${i === at ? ' on' : ''}${o.value === value ? ' cur' : ''}`}
-            onMouseEnter={() => setActive(i)}
-            onMouseDown={(e) => e.preventDefault()}
-            onClick={() => !o.disabled && onPick(o.value)}
-          >
-            {o.icon && <span className="cm-icon">{o.icon}</span>}
-            {o.dot && <span className="cm-dot" style={{ background: o.dot }} />}
-            <span className="cm-label">{o.label}</span>
-            {o.hint && <span className="cm-hint">{o.hint}</span>}
-          </div>
+          <Fragment key={o.value}>
+            {o.group && o.group !== shown[i - 1]?.group && (
+              <p className="ui-option-group">{o.group}</p>
+            )}
+            <div
+              id={optionId(i)}
+              role="option"
+              aria-selected={o.value === value}
+              aria-disabled={o.disabled || undefined}
+              className={`cm-item${i === at ? ' on' : ''}${o.value === value ? ' cur' : ''}`}
+              onMouseEnter={() => setActive(i)}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => !o.disabled && onPick(o.value)}
+            >
+              {o.icon && <span className="cm-icon">{o.icon}</span>}
+              {o.dot && <span className="cm-dot" style={{ background: o.dot }} />}
+              <span className="cm-label">{o.label}</span>
+              {o.hint && <span className="cm-hint">{o.hint}</span>}
+            </div>
+          </Fragment>
         ))}
         {!shown.length && <p className="ui-empty-line">No matches</p>}
       </div>

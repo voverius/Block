@@ -171,6 +171,7 @@ test('the Name column keeps the width it was given', async ({ page, server }) =>
     (row) => row.location_id === list && JSON.stringify(row.settings).includes('"name"'),
   )
   await page.reload()
+  await expect(header).toBeVisible()
   await expect.poll(width).toBe(given)
 })
 

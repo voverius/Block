@@ -3,7 +3,7 @@ import { useIsMobile, usePersisted } from '../../app'
 import type { LibraryData } from '../../data/library'
 import type { BookFilter } from '../../lib/library/books'
 import type { Parts } from '../../lib/library/taste'
-import { genreColor, shelfText } from '../../lib/library/text'
+import { genreColor, publicGenres, shelfText } from '../../lib/library/text'
 import type { Title } from '../../lib/types'
 import { IconButton, Popover, Select } from '../controls'
 import { Filter } from '../icons'
@@ -17,6 +17,9 @@ const PARTS: readonly (readonly [keyof Parts, string])[] = [
 
 /** Taste parts left out of what cards show, kept on this device. */
 export const useTasteOff = () => usePersisted<(keyof Parts)[]>('block.library.tasteOff', [])
+
+/** Before a Goodreads genre among the values, to tell it from a shelf. */
+const TAG = '#'
 
 const KINDS = [
   ['', 'All'],
@@ -43,7 +46,7 @@ export function KindSegments({
   )
 }
 
-/** One shelf or all of them; on a wide page also fiction or non-fiction. */
+/** One of the owner's shelves or of Goodreads' genres; on a wide page also fiction or not. */
 export function GenreSelect({
   pool,
   data: { books },
@@ -60,9 +63,11 @@ export function GenreSelect({
   const options = useMemo(() => {
     const within = pool.filter(books.passes({ kind, shelf: null }))
     const sizes = new Map<number, number>()
+    const tags = new Map<string, number>()
     for (const b of within) {
       const shelf = books.shelfOf(b)
       if (shelf !== null) sizes.set(shelf, (sizes.get(shelf) ?? 0) + 1)
+      for (const tag of publicGenres(b)) tags.set(tag, (tags.get(tag) ?? 0) + 1)
     }
     const size = (k: 'f' | 'n') =>
       String(pool.filter(books.passes({ kind: k, shelf: null })).length)
@@ -81,6 +86,15 @@ export function GenreSelect({
           label: shelfText(shelf),
           hint: String(n),
           dot: genreColor(shelf),
+          group: 'Your genres',
+        })),
+      ...[...tags]
+        .sort(([a, n], [b, m]) => m - n || a.localeCompare(b))
+        .map(([tag, n]) => ({
+          value: TAG + tag,
+          label: tag,
+          hint: String(n),
+          group: 'Goodreads genres',
         })),
     ]
   }, [pool, books, kind, phone])
@@ -89,13 +103,23 @@ export function GenreSelect({
       label="Genre"
       hideLabel
       className="lb-genre"
-      value={value.shelf === null ? (phone ? '' : value.kind) : String(value.shelf)}
+      value={
+        value.tag
+          ? TAG + value.tag
+          : value.shelf === null
+            ? phone
+              ? ''
+              : value.kind
+            : String(value.shelf)
+      }
       options={options}
       onChange={(v) =>
         onChange(
           v === '' || v === 'f' || v === 'n'
             ? { kind: v || kind, shelf: null }
-            : { kind, shelf: Number(v) },
+            : v.startsWith(TAG)
+              ? { kind, shelf: null, tag: v.slice(TAG.length) }
+              : { kind, shelf: Number(v) },
         )
       }
     />
