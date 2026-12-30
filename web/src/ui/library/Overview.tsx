@@ -42,7 +42,7 @@ export function Overview({
       </td>
       <td>{span.count}</td>
       <td>{span.average === null ? '–' : span.average.toFixed(1)}</td>
-      <td>{Math.round(name === 'books' ? span.amount : span.amount / 60) || '–'}</td>
+      {name === 'books' && <td>{span.audiobooks || '–'}</td>}
     </>
   )
   if (!years.length) return null
@@ -67,7 +67,7 @@ export function Overview({
               <th>
                 <Star size={12} fill="currentColor" role="img" aria-label="Your average rating" />
               </th>
-              <th>{name === 'books' ? 'Audio' : 'Movie hours'}</th>
+              {name === 'books' && <th>Audio</th>}
             </tr>
           </thead>
           <tbody>

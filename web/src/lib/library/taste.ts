@@ -45,6 +45,11 @@ export interface TasteModel {
   fit: Fit | null
   authors: Lean[]
   genres: Lean[]
+  /**
+   * What the owner's rating of a book changed, in stars on the next book by its author or in one
+   * of its genres; biggest first, without the ones too small to show.
+   */
+  changed: (b: Title) => { name: string; value: number }[]
 }
 
 /** Rating of a book without any Goodreads rating, before the fit knows better. */
@@ -228,6 +233,22 @@ export function tasteModel(titles: Title[], marks: Marks, s: LibrarySettings): T
       })
     }
 
+  const changed = (b: Title) => {
+    const self = own.get(b.id)
+    if (!fit || self === undefined) return []
+    const change = (tally: Tally, damping: number, key: string, input: number, name: string) => {
+      const now = lean(tally, damping, key, undefined) ?? 0
+      const before = lean(tally, damping, key, self) ?? 0
+      return { name, value: (fit.w[input]! * (now - before)) / fit.sd[input]! }
+    }
+    return [
+      change(authors, s.kAuthor, authorOf(b), 2, b.creators[0] ?? ''),
+      ...tellingGenres(b).map((g) => change(genres, s.kGenre, g, 3, g)),
+    ]
+      .filter((c) => c.name && tenth(c.value) !== 0)
+      .sort((x, y) => Math.abs(y.value) - Math.abs(x.value))
+  }
+
   const leans = (tally: Tally, damping: number, label = (k: string) => k): Lean[] =>
     [...tally]
       .map(([k, e]) => ({ name: label(k), value: e.sum / (e.count + damping), count: e.count }))
@@ -251,6 +272,7 @@ export function tasteModel(titles: Title[], marks: Marks, s: LibrarySettings): T
     },
     authors: leans(authors, s.kAuthor, (k) => names.get(k) || k),
     genres: leans(genres, s.kGenre),
+    changed,
   }
 }
 

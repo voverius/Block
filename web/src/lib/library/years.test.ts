@@ -20,7 +20,7 @@ it('adds up titles by year, newest first, and by month from January', () => {
     ],
     (t) => t.my_rating,
   )
-  expect(years.map((y) => [y.key, y.count, y.average, y.amount])).toEqual([
+  expect(years.map((y) => [y.key, y.count, y.average, y.audiobooks])).toEqual([
     ['2026', 3, 3.5, 2],
     ['2025', 1, 4, 1],
   ])

@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { library, withUndo, type LibraryData } from '../../data/library'
-import { LIBRARY_DEFAULTS, type LibraryNumber } from '../../lib/library/settings'
+import { LIBRARY_DEFAULTS, webAddress, type LibraryNumber } from '../../lib/library/settings'
 import { myStars, type Lean } from '../../lib/library/taste'
 import { count } from '../../lib/library/text'
 import { Button } from '../controls'
@@ -159,6 +159,47 @@ function ByStars({ data }: { data: LibraryData }) {
   )
 }
 
+/** Where the cards of movies and shows find the owner's Jellyseerr. */
+function JellyseerrRow({ data }: { data: LibraryData }) {
+  const stored = data.settings.jellyseerr
+  const [draft, setDraft] = useState<string | null>(null)
+  const address = webAddress(draft ?? stored)
+  const save = () => {
+    if (address === null) return
+    setDraft(null)
+    if (address !== stored)
+      void withUndo('Jellyseerr address saved', library.saveSettings({ jellyseerr: address }))
+  }
+  return (
+    <div className="st-row">
+      <label className="st-label" htmlFor="lb-jellyseerr">
+        <span>Jellyseerr address</span>
+        <span className="st-sub">
+          {address === null
+            ? 'This is not a web address.'
+            : 'Adds a link to each movie and show. Empty shows none.'}
+        </span>
+      </label>
+      <div className="st-ctl">
+        <input
+          id="lb-jellyseerr"
+          type="url"
+          className={`ui-input lb-address${address === null ? ' invalid' : ''}`}
+          aria-invalid={address === null}
+          placeholder="http://"
+          value={draft ?? stored}
+          onChange={(e) => setDraft(e.target.value)}
+          onBlur={save}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') save()
+            if (e.key === 'Escape') setDraft(null)
+          }}
+        />
+      </div>
+    </div>
+  )
+}
+
 /** How titles are ranked, and every number the owner can change. */
 export function Ranking({ data }: { data: LibraryData }) {
   const { books, films } = data
@@ -239,11 +280,12 @@ export function Ranking({ data }: { data: LibraryData }) {
           unit: '★',
           hint: `${worth('tv-get')} now, with everything on your watchlist.`,
         })}
-        {row('filmNewMin', 'New: rating plus taste at least', 0.1, {
+        {row('filmNewMin', 'New releases: rating plus taste at least', 0.1, {
           unit: '★',
           hint: `${worth('tv-new')} now.`,
         })}
-        {row('filmNewVotes', 'New: IMDb ratings at least', 1, { unit: 'k' })}
+        {row('filmNewVotes', 'New releases: IMDb ratings at least', 1, { unit: 'k' })}
+        <JellyseerrRow data={data} />
       </section>
       <Button
         onClick={() =>

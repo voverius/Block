@@ -46,6 +46,15 @@ test('a run sent by an agent shows up, and the queue reaches the server', async 
 
   await main(page).getByRole('button', { name: 'TV', exact: true }).click()
   await main(page).getByRole('button', { name: 'Worth getting' }).click()
+  await main(page).getByRole('button', { name: 'Ranking' }).click()
+  const address = main(page).getByLabel('Jellyseerr address')
+  await address.fill('seerr.example.org/')
+  await address.press('Enter')
+  await main(page).getByRole('button', { name: 'TV', exact: true }).click()
+  await main(page).getByRole('button', { name: 'Worth getting' }).click()
+  await expect(
+    main(page).getByRole('link', { name: `Open ${film} in Jellyseerr` }),
+  ).toHaveAttribute('href', /^http:\/\/seerr\.example\.org\/search\?query=imdb%3A/)
   await main(page)
     .getByRole('button', { name: `${film} is not for me` })
     .click()
@@ -73,7 +82,7 @@ test('Read keeps the card and adds the stars, the date and the overview', async 
   await expect(page).toHaveURL(/#\/library\/read$/)
   const card = main(page).locator('.lb-card', { hasText: liked })
   await expect(card).toContainText('2021-03-04')
-  await expect(card).toContainText('You 5★')
+  await expect(card.getByText('your rating 5 of 5')).toBeAttached()
   await expect(card.getByRole('img', { name: 'Audiobook' })).toBeVisible()
   await main(page)
     .getByRole('button', { name: /^Overview/ })

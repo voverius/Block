@@ -17,18 +17,8 @@ import {
 import { useSettings } from '../../data/settings'
 import type { Title, TitleState } from '../../lib/types'
 import { Button, IconButton } from '../controls'
-import {
-  BookOpen,
-  CalendarCheck,
-  CircleUser,
-  Headphones,
-  Hourglass,
-  ListChecks,
-  ListPlus,
-  Tag,
-  Users,
-} from '../icons'
-import { Fact, RatedList, TasteValue, TitleCard } from './TitleCard'
+import { BookOpen, Headphones, Hourglass, ListChecks, ListPlus } from '../icons'
+import { Facts, Line, RatedList, TasteValue, TitleCard } from './TitleCard'
 import { Verdict } from './Verdict'
 
 const STATE: Record<TitleState, string> = {
@@ -54,7 +44,7 @@ const AS = {
   book: ['Read as a book', <BookOpen key="b" size={14} />],
 } as const
 
-const dayText = (day: string, format: Parameters<typeof dateText>[1]) =>
+export const dayText = (day: string, format: Parameters<typeof dateText>[1]) =>
   dateText(Date.parse(`${day}T12:00`), format)
 
 /** The day the owner finished a title. */
@@ -127,32 +117,38 @@ function Detail({ b, data }: { b: Title; data: LibraryData }) {
   const blind = done ? books.model.blind.get(b.id) : undefined
   const taste = tenth(blind ?? books.shownTaste(b))
   const parts = splitTenths(books.shownParts(b), taste)
-  const length = audio && hours ? lengthText(hours * 60) : pages ? `${pages} pages` : null
+  const listened = done ? read_as === 'audio' : audio
   const reads = readsBy(b, books.model, marks)
   const genres = otherGenres(b, books.shelfOf(b))
   const later = series?.later
+  const stars = myStars(b, marks)
   const subtitle = b.name.split(/:\s/).slice(1).join(': ')
+  const began = started_on && b.finished_on && started_on <= b.finished_on ? started_on : null
+  const took = began ? daysFrom(began, b.finished_on!) + 1 : 0
   const why = (
     [
-      ['Author', 'author', CircleUser],
-      ['Genres', 'genres', Tag],
-      ['Number of ratings', 'votes', Users],
+      ['author', 'author'],
+      ['genres', 'genres'],
+      ['number of ratings', 'votes'],
     ] as const
   ).filter(([, key]) => parts[key] !== 0)
+  const changed = done ? books.model.changed(b).slice(0, 3) : []
   return (
     <>
-      {done && b.finished_on && (
-        <Fact name="When and how you read it" icon={<CalendarCheck size={16} />}>
-          {started_on && started_on <= b.finished_on && `${dayText(started_on, dateFormat)} to `}
-          {dayText(b.finished_on, dateFormat)}
-          {read_as && `, ${read_as === 'audio' ? 'audiobook' : 'read as a book'}`}
-        </Fact>
-      )}
-      <div className="lb-strip">
-        {b.year && <span>{b.year}</span>}
-        {length && <span>{length}</span>}
+      <Facts
+        rows={[
+          ['Started', began && dayText(began, dateFormat)],
+          ['Finished', done && b.finished_on && dayText(b.finished_on, dateFormat)],
+          ['Took', took > 0 && count(took, 'day')],
+          ['Format', done && read_as && (listened ? 'Audiobook' : 'Book')],
+          ['Published', b.year],
+          ['Length', listened && hours ? lengthText(hours * 60) : pages && `${pages} pages`],
+        ]}
+      />
+      {(b.about || subtitle) && <p className="lb-about">{b.about || subtitle}</p>}
+      <dl className="lb-lines">
         {series && (
-          <span>
+          <Line name="Series">
             {series.name}
             {series.position !== null && ` #${series.position}`}
             {!!later?.count && later.rating !== null && (
@@ -161,30 +157,35 @@ function Detail({ b, data }: { b: Title; data: LibraryData }) {
                 {count(later.count, 'later book')}, {later.rating.toFixed(2)}★ on average
               </span>
             )}
-          </span>
+          </Line>
         )}
-      </div>
-      {(b.about || subtitle) && <p className="lb-about">{b.about || subtitle}</p>}
-      {why.length > 0 && (
-        <div className="lb-why" aria-label="Why this taste">
-          {why.map(([name, key, Icon]) => (
-            <span key={key} title={name}>
-              <Icon size={14} aria-label={name} role="img" /> <TasteValue value={parts[key]} />
-            </span>
-          ))}
-        </div>
-      )}
-      {reads.length > 0 && (
-        <Fact name="Your ratings of this author" icon={<CircleUser size={16} />}>
-          <RatedList rows={reads} text={(r) => `${starsText(r)}★`} />
-        </Fact>
-      )}
-      {genres.length > 0 && (
-        <Fact name="Genres" icon={<Tag size={16} />}>
-          {genres.join(', ')}
-        </Fact>
-      )}
-      {source && <p className="muted">{source}</p>}
+        {why.length > 0 && (
+          <Line name={done ? 'Expected taste' : 'Your taste'}>
+            {why.map(([name, key]) => (
+              <span key={key} className="lb-part">
+                <TasteValue value={parts[key]} /> {name}
+              </span>
+            ))}
+          </Line>
+        )}
+        {done && books.model.fit && stars && (
+          <Line name="Taste change">
+            {changed.length === 0 && <span className="muted">Too small to show</span>}
+            {changed.map(({ name, value }) => (
+              <span key={name} className="lb-part">
+                <TasteValue value={value} /> {name}
+              </span>
+            ))}
+          </Line>
+        )}
+        {reads.length > 0 && (
+          <Line name="Same author">
+            <RatedList rows={reads} text={(r) => `${starsText(r)}★`} />
+          </Line>
+        )}
+        {genres.length > 0 && <Line name="Genres">{genres.join(', ')}</Line>}
+        {source && <Line name="Found">{source}</Line>}
+      </dl>
       {b.state === 'owned' && books.queuePos(b) === null && (
         <Button
           variant="ghost"
@@ -255,7 +256,7 @@ export function BookCard({ b, data, pos, showState = false, grip, open, onToggle
         source: 'Goodreads',
         votes: b.votes,
         taste: done ? null : data.books.shownTaste(b),
-        mine: stars ? `${starsText(stars)}★` : null,
+        mine: stars,
       }}
       link={{ href: `https://www.goodreads.com/book/show/${b.id}`, site: 'Goodreads' }}
       actions={

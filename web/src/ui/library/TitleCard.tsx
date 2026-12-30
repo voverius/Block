@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
-import { genreHue, tasteText, votesText } from '../../lib/library/text'
-import { ExternalLink, Star, Users } from '../icons'
+import { genreHue, starsText, tasteText, votesText } from '../../lib/library/text'
+import { CloudDownload, ExternalLink, Star, Users } from '../icons'
 
 export interface Score {
   /** The Goodreads or IMDb rating, and where it is from. */
@@ -9,14 +9,26 @@ export interface Score {
   votes: number
   /** Null when there is no guess to show. */
   taste: number | null
-  /** The owner's own rating, in the place of the guess: "4½★" or "9/10". */
-  mine?: string | null
+  /** The owner's own rating, in the place of the guess: of 5 for a book, else of 10. */
+  mine?: number | null
 }
 
 export const TasteValue = ({ value }: { value: number }) => {
   const text = tasteText(value)
   const tone = text === '0.0' ? '' : value > 0 ? ' up' : ' down'
   return <span className={`lb-taste${tone}`}>{text}</span>
+}
+
+/** Five stars, as many filled as the owner gave; the last one can be half. */
+function Stars({ value }: { value: number }) {
+  return [1, 2, 3, 4, 5].map((n) => (
+    <span key={n} className="lb-fifth">
+      <Star />
+      {value > n - 1 && (
+        <Star fill="currentColor" className={value < n ? 'half' : 'full'} aria-hidden />
+      )}
+    </span>
+  ))
 }
 
 function ScoreBox({ rating, source, votes, taste, mine }: Score) {
@@ -29,7 +41,9 @@ function ScoreBox({ rating, source, votes, taste, mine }: Score) {
         {rating === null
           ? `No ${source} rating`
           : `${source} ${shown} from ${votesText(votes)} ratings`}
-        {mine ? `, your rating ${mine}` : taste !== null && `, your taste ${tasteText(taste)}`}
+        {mine
+          ? `, your rating ${starsText(mine)} of ${source === 'IMDb' ? 10 : 5}`
+          : taste !== null && `, your taste ${tasteText(taste)}`}
       </span>
       <span className="lb-big" aria-hidden>
         {shown}
@@ -42,8 +56,15 @@ function ScoreBox({ rating, source, votes, taste, mine }: Score) {
         </span>
       )}
       {mine ? (
-        <span className="lb-mine" aria-hidden>
-          You {mine}
+        <span className={`lb-mine ${source === 'IMDb' ? 'imdb' : ''}`} aria-hidden>
+          {source === 'IMDb' ? (
+            <>
+              {mine}
+              <Star className="lb-star" fill="currentColor" />
+            </>
+          ) : (
+            <Stars value={mine} />
+          )}
         </span>
       ) : (
         taste !== null && (
@@ -66,6 +87,8 @@ export interface CardProps {
   chips: ReactNode
   score: Score
   link: { href: string; site: string }
+  /** A second link, after the first. */
+  extra?: { href: string; site: string }
   /** Buttons under the link, in one column. */
   actions?: ReactNode
   /** The drag handle of a list that can be reordered. */
@@ -89,7 +112,7 @@ export function TitleCard(p: CardProps) {
         </span>
         <ScoreBox {...p.score} />
       </button>
-      <div className="lb-side">
+      <div className={`lb-side${p.extra && p.actions ? ' two' : ''}`}>
         <a
           className="btn ghost ui-icon-btn"
           href={p.link.href}
@@ -100,6 +123,18 @@ export function TitleCard(p: CardProps) {
         >
           <ExternalLink size={16} />
         </a>
+        {p.extra && (
+          <a
+            className="btn ghost ui-icon-btn"
+            href={p.extra.href}
+            target="_blank"
+            rel="noreferrer"
+            aria-label={`Open ${p.name} in ${p.extra.site}`}
+            title={`Open in ${p.extra.site}`}
+          >
+            <CloudDownload size={16} />
+          </a>
+        )}
         {p.actions}
       </div>
       {p.open && <div className="lb-detail">{p.detail()}</div>}
@@ -107,22 +142,29 @@ export function TitleCard(p: CardProps) {
   )
 }
 
-/** A line of the opened card: an icon that names it, then its text. */
-export function Fact({
-  icon,
-  name,
-  children,
-}: {
-  icon: ReactNode
-  name: string
-  children: ReactNode
-}) {
+/** The numbers and dates of the opened card: each under its name, empty ones left out. */
+export function Facts({ rows }: { rows: [string, ReactNode][] }) {
+  const known = rows.filter(([, value]) => value)
   return (
-    <div className="lb-fact">
-      <span role="img" aria-label={name} title={name}>
-        {icon}
-      </span>
-      <div>{children}</div>
+    known.length > 0 && (
+      <dl className="lb-facts">
+        {known.map(([name, value]) => (
+          <div key={name}>
+            <dt>{name}</dt>
+            <dd>{value}</dd>
+          </div>
+        ))}
+      </dl>
+    )
+  )
+}
+
+/** A line of the opened card: its name on the left. Several stand in a `lb-lines` list. */
+export function Line({ name, children }: { name: string; children: ReactNode }) {
+  return (
+    <div>
+      <dt>{name}</dt>
+      <dd>{children}</dd>
     </div>
   )
 }

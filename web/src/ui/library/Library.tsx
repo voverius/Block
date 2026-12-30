@@ -25,7 +25,7 @@ const PAGES = {
   tv: [
     ['tv', 'Library'],
     ['tv-get', 'Worth getting'],
-    ['tv-new', 'New'],
+    ['tv-new', 'New releases'],
     ['watched', 'Watched'],
   ],
 } as const

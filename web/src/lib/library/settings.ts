@@ -35,6 +35,8 @@ export const LIBRARY_DEFAULTS = {
 export type LibrarySettings = typeof LIBRARY_DEFAULTS & {
   /** When the owner last asked for a search (ms). */
   discoverRequested: number | null
+  /** The address of the owner's Jellyseerr without a slash at the end; empty shows no links. */
+  jellyseerr: string
 }
 export type LibraryNumber = keyof typeof LIBRARY_DEFAULTS
 
@@ -42,12 +44,26 @@ export const NUMBERS = Object.keys(LIBRARY_DEFAULTS) as LibraryNumber[]
 
 const isNumber = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v)
 
+/** An http(s) address without its last slash, "" for an empty one, or null when it is neither. */
+export function webAddress(text: string): string | null {
+  const typed = text.trim()
+  if (!typed) return ''
+  const url = URL.parse(typed.includes('://') ? typed : `http://${typed}`)
+  if (!url || !/^https?:$/.test(url.protocol) || url.username || url.password) return null
+  return `${url.origin}${url.pathname}`.replace(/\/+$/, '')
+}
+
+/** Jellyseerr's search for exactly this title: it knows IMDb's ids but not its own page for them. */
+export const jellyseerrLink = (base: string, imdbId: string) =>
+  `${base}/search?query=${encodeURIComponent(`imdb:${imdbId}`)}`
+
 /** The stored value over the defaults; anything that is not a number falls back. */
 export function normalizeLibrary(raw: unknown): LibrarySettings {
   const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>
-  const out: LibrarySettings = { ...LIBRARY_DEFAULTS, discoverRequested: null }
+  const out: LibrarySettings = { ...LIBRARY_DEFAULTS, discoverRequested: null, jellyseerr: '' }
   for (const key of NUMBERS) if (isNumber(r[key])) out[key] = r[key]
   if (isNumber(r.discoverRequested)) out.discoverRequested = r.discoverRequested
+  if (typeof r.jellyseerr === 'string') out.jellyseerr = webAddress(r.jellyseerr) ?? ''
   return out
 }
 

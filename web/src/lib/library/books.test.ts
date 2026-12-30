@@ -24,6 +24,15 @@ describe('taste', () => {
     expect(authors.map((a) => a.name)).toEqual(['Good', 'Bad'])
   })
 
+  it('tells what one rating changed for the next book by that author', () => {
+    const disliked = title('c', { state: 'finished', my_rating: 1, creators: ['New'], genres: [] })
+    const model = tasteModel([...READS, disliked, liked], NONE, normalizeLibrary({}))
+    const [first] = model.changed(disliked)
+    expect(first!.name).toBe('New')
+    expect(first!.value).toBeLessThan(0)
+    expect(model.changed(liked)).toEqual([])
+  })
+
   it('says nothing before ten books are rated', () => {
     const { parts, fit } = tasteModel([...READS.slice(0, 9), liked], NONE, normalizeLibrary({}))
     expect(fit).toBeNull()

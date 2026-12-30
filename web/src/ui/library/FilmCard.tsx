@@ -1,9 +1,10 @@
 import type { LibraryData } from '../../data/library'
-import { count, filmGenre, lengthText, seasonsText, yearsText } from '../../lib/library/text'
+import { useSettings } from '../../data/settings'
+import { jellyseerrLink } from '../../lib/library/settings'
+import { filmGenre, lengthText, seasonsText, yearsText } from '../../lib/library/text'
 import type { Title } from '../../lib/types'
-import { CircleUser, Tag } from '../icons'
-import { Chip, DayChip } from './BookCard'
-import { Fact, RatedList, TitleCard } from './TitleCard'
+import { Chip, DayChip, dayText } from './BookCard'
+import { Facts, Line, RatedList, TitleCard } from './TitleCard'
 import { Verdict } from './Verdict'
 
 function chips(f: Title, { films, marks }: LibraryData, showState: boolean) {
@@ -29,34 +30,32 @@ function chips(f: Title, { films, marks }: LibraryData, showState: boolean) {
 }
 
 function Detail({ f, data }: { f: Title; data: LibraryData }) {
+  const { dateFormat } = useSettings()
   const { minutes, seasons, episodes } = f.facts
-  const length =
-    f.kind === 'show'
-      ? [seasons && count(seasons, 'season'), episodes && count(episodes, 'episode')]
-      : [minutes && lengthText(minutes)]
-  // The card already names the years; here they only stand before a length.
-  const facts = length.some(Boolean) ? [yearsText(f), ...length].filter(Boolean) : []
+  const show = f.kind === 'show'
   const reads = data.films.ratedBy(f)
   const similar = data.films.similarTo(f)
   return (
     <>
-      <div className="lb-strip">
-        {facts.map((part) => (
-          <span key={part}>{part}</span>
-        ))}
-      </div>
+      <Facts
+        rows={[
+          ['Rated', f.state === 'finished' && f.finished_on && dayText(f.finished_on, dateFormat)],
+          [show ? 'Years' : 'Released', yearsText(f)],
+          ['Seasons', show && seasons],
+          ['Episodes', show && episodes],
+          ['Length', !show && minutes && lengthText(minutes)],
+        ]}
+      />
       {f.about && <p className="lb-about">{f.about}</p>}
-      {reads.length > 0 && (
-        <Fact name="Your ratings of the same people" icon={<CircleUser size={16} />}>
-          <RatedList rows={reads} text={(r) => `${r}/10`} />
-        </Fact>
-      )}
-      {f.genres.length > 0 && (
-        <Fact name="Genres" icon={<Tag size={16} />}>
-          {f.genres.slice(0, 3).join(', ')}
-        </Fact>
-      )}
-      {similar && <p className="muted">Similar to {similar}</p>}
+      <dl className="lb-lines">
+        {reads.length > 0 && (
+          <Line name="Same people">
+            <RatedList rows={reads} text={(r) => `${r}/10`} />
+          </Line>
+        )}
+        {f.genres.length > 0 && <Line name="Genres">{f.genres.slice(0, 3).join(', ')}</Line>}
+        {similar && <Line name="Similar to">{similar}</Line>}
+      </dl>
     </>
   )
 }
@@ -90,9 +89,14 @@ export function FilmCard({
         source: 'IMDb',
         votes: f.votes,
         taste: seen ? null : (f.facts.taste ?? null),
-        mine: f.my_rating ? `${f.my_rating}/10` : null,
+        mine: f.my_rating,
       }}
       link={{ href: `https://www.imdb.com/title/${f.id}/`, site: 'IMDb' }}
+      extra={
+        data.settings.jellyseerr
+          ? { href: jellyseerrLink(data.settings.jellyseerr, f.id), site: 'Jellyseerr' }
+          : undefined
+      }
       actions={offered && <Verdict id={f.id} name={f.name} />}
       open={open}
       onToggle={onToggle}

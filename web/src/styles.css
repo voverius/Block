@@ -12292,8 +12292,36 @@ body.dnd-active * {
   color: var(--block-orange);
 }
 .lb-mine {
+  display: inline-flex;
+  align-items: center;
   color: var(--warn);
   font-weight: var(--fw-bold);
+}
+.lb-mine.imdb,
+.lb-mine.imdb .lb-star {
+  color: var(--accent-text);
+}
+.lb-mine.imdb .lb-star {
+  width: 14px;
+  height: 14px;
+}
+.lb-fifth {
+  position: relative;
+  display: inline-flex;
+}
+.lb-fifth svg {
+  width: 15px;
+  height: 15px;
+}
+.lb-fifth > :first-child {
+  opacity: 0.35;
+}
+.lb-fifth > :nth-child(2) {
+  position: absolute;
+  inset: 0;
+}
+.lb-fifth > .half {
+  clip-path: inset(0 50% 0 0);
 }
 .lb-score :is(.lb-taste, .lb-mine) {
   font-size: var(--fs-page-title);
@@ -12305,6 +12333,14 @@ body.dnd-active * {
   flex-direction: column;
   gap: var(--s-0);
   padding: var(--s-1);
+}
+.lb-side.two {
+  display: grid;
+  grid-template-columns: auto auto;
+  align-content: start;
+}
+.lb-address {
+  width: 220px;
 }
 /* three buttons fit beside three lines of text */
 .lb-side:has(> .lb-yes) .btn {
@@ -12340,42 +12376,42 @@ body.dnd-active * {
 .lb-detail p {
   margin: 0;
 }
-.lb-strip,
-.lb-why {
+.lb-facts {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--s-1) var(--s-4);
+  gap: var(--s-2) var(--s-5);
+  margin: 0;
 }
-.lb-strip:empty {
-  display: none;
+.lb-detail dt {
+  color: var(--text-3);
+  font-size: var(--fs-secondary);
 }
-.lb-strip {
+.lb-detail dd {
+  margin: 0;
+}
+.lb-facts dd {
   font-weight: var(--fw-bold);
 }
-.lb-strip .muted {
-  font-weight: var(--fw-regular);
+.lb-lines {
+  display: grid;
+  gap: var(--s-2);
+  margin: 0;
 }
-.lb-why span {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--s-1);
+.lb-lines:empty {
+  display: none;
 }
-.lb-why svg,
-.lb-fact > span {
-  color: var(--text-3);
+.lb-lines > div {
+  display: grid;
+  grid-template-columns: 104px minmax(0, 1fr);
+  align-items: baseline;
+}
+.lb-part {
+  display: inline-block;
+  margin-right: var(--s-4);
 }
 .lb-about {
   max-width: 68ch;
   text-wrap: pretty;
-}
-.lb-fact {
-  display: flex;
-  gap: var(--s-2);
-}
-.lb-fact > span {
-  display: inline-flex;
-  height: var(--lh-body);
-  align-items: center;
 }
 
 /* titles finished by year, closed to one line */

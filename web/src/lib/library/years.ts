@@ -7,18 +7,12 @@ export interface Span {
   count: number
   /** The average of the owner's ratings, or null without any. */
   average: number | null
-  /** Audiobooks among the books, or minutes of the movies. */
-  amount: number
+  audiobooks: number
 }
 
 export interface Year extends Span {
   /** From January to December, without the empty ones. */
   months: Span[]
-}
-
-const amountOf = (t: Title) => {
-  if (t.kind === 'book') return t.facts.read_as === 'audio' ? 1 : 0
-  return t.kind === 'movie' ? (t.facts.minutes ?? 0) : 0
 }
 
 function add(key: string, rows: Title[], stars: (t: Title) => number | null): Span {
@@ -28,7 +22,7 @@ function add(key: string, rows: Title[], stars: (t: Title) => number | null): Sp
     key,
     count: rows.length,
     average: rated.length ? sum(rated) / rated.length : null,
-    amount: sum(rows.map(amountOf)),
+    audiobooks: rows.filter((t) => t.facts.read_as === 'audio').length,
   }
 }
 
