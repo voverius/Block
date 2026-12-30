@@ -306,7 +306,7 @@ export function makeRoutineActions(
       }
       const subtasks = to ? await cascade(item.id, to) : []
       undo.push('Done today', async () => {
-        for (const r of [...subtasks].reverse()) await r()
+        await actions.rewind(subtasks)
         await restore()
         await revert(routineId, day, w)
       })

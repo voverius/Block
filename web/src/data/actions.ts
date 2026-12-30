@@ -39,11 +39,6 @@ const sameSet = (a: StatusRow[], b: StatusRow[]) =>
 
 const withSubtasks = (n: number) => `Status changed, with ${n} ${n === 1 ? 'subtask' : 'subtasks'}`
 
-/** Runs the undos of a chain of changes, the last change first. */
-async function rewind(restores: Restore[]) {
-  for (const r of [...restores].reverse()) await r()
-}
-
 /**
  * A finished task moved to another finished named status (Done to Closed): both map to the same
  * status, but entering the new one may be what the recurrence's "When" waits for.
@@ -89,6 +84,11 @@ export interface Dates {
 
 /** User-level item and container operations. Each reversible one registers an undo entry. */
 export function makeActions(store: Store, undo: Undo = undoStack) {
+  /** Runs the undos of a chain of changes as one write, the last change first. */
+  const rewind = (restores: Restore[]) =>
+    store.batch(async () => {
+      for (const r of [...restores].reverse()) await r()
+    })
   const { db } = store
   const live = async () => (await db.containers.toArray()).filter((c) => c.deleted_at === null)
 
@@ -335,7 +335,7 @@ export function makeActions(store: Store, undo: Undo = undoStack) {
     for (const id of picked) below.set(id, await openSubtasks(id))
     const taken = new Set(picked)
 
-    return async (rootId: string, to: NamedStatus): Promise<Restore[]> => {
+    const complete = async (rootId: string, to: NamedStatus): Promise<Restore[]> => {
       const ids = (below.get(rootId) ?? []).filter((id) => !taken.has(id))
       const root = ids.length ? await db.items.get(rootId) : undefined
       if (root?.status !== 'complete') return []
@@ -356,6 +356,7 @@ export function makeActions(store: Store, undo: Undo = undoStack) {
       for (const id of ids) await store.setStatus(id, 'complete')
       return restores
     }
+    return (rootId: string, to: NamedStatus) => store.batch(() => complete(rootId, to))
   }
 
   /**
@@ -516,23 +517,25 @@ export function makeActions(store: Store, undo: Undo = undoStack) {
     let changed = 0
     let subtasks = 0
     let series: string | undefined
-    for (const id of ids) {
-      const old = await db.items.get(id)
-      if (!old || old.deleted_at !== null) continue
-      // Only a repeating task needs the move: others keep their completion dates.
-      const again = refinishes(old, to) && !!(await seriesOf(id))
-      series = old.status === 'complete' && !again ? undefined : (await seriesOf(id))?.id
-      restores.push(await statusSnapshot(id))
-      await store.update('items', id, { source_status: to.source_status })
-      if (old.status !== to.status) await store.setStatus(id, to.status)
-      else if (again) await store.setStatus(id, to.status, old)
-      changed += 1
-      if (cascade && old.status !== 'complete') {
-        const below = await cascade(id, to)
-        subtasks += below.length
-        restores.push(...below)
+    await store.batch(async () => {
+      for (const id of ids) {
+        const old = await db.items.get(id)
+        if (!old || old.deleted_at !== null) continue
+        // Only a repeating task needs the move: others keep their completion dates.
+        const again = refinishes(old, to) && !!(await seriesOf(id))
+        series = old.status === 'complete' && !again ? undefined : (await seriesOf(id))?.id
+        restores.push(await statusSnapshot(id))
+        await store.update('items', id, { source_status: to.source_status })
+        if (old.status !== to.status) await store.setStatus(id, to.status)
+        else if (again) await store.setStatus(id, to.status, old)
+        changed += 1
+        if (cascade && old.status !== 'complete') {
+          const below = await cascade(id, to)
+          subtasks += below.length
+          restores.push(...below)
+        }
       }
-    }
+    })
     if (!changed) return
     const repeat =
       ids.length === 1 && to.status === 'complete' ? await repeatNote(ids[0]!, series) : null
@@ -976,6 +979,7 @@ export function makeActions(store: Store, undo: Undo = undoStack) {
     statusTarget,
     statusSnapshot,
     planSubtasks,
+    rewind,
     dropTask,
     setNamedStatus,
     saveStatusSet,

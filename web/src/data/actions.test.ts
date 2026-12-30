@@ -997,7 +997,7 @@ describe('completing a parent completes its subtasks', () => {
     expect(await statusOf(a)).toEqual(['todo'])
   })
 
-  it('completes a parent of 250 subtasks quickly in a large list', async () => {
+  it('saves a parent of 250 subtasks as one change, and its undo too', async () => {
     const tr = makeTracking(
       store,
       () => `r${++n}`,
@@ -1008,17 +1008,28 @@ describe('completing a parent completes its subtasks', () => {
     const l = await list()
     const p = await add(l, 'P')
     const base = (await item(p.id))!
-    await store.db.items.bulkPut([
-      ...Array.from({ length: 250 }, (_, i) => ({ ...base, id: `k${i}`, parent_item_id: p.id })),
-      ...Array.from({ length: 4550 }, (_, i) => ({ ...base, id: `o${i}` })),
-    ])
-    let t = performance.now()
-    await act.setStatus(p.id, 'complete')
-    const took = performance.now() - t
-    t = performance.now()
-    expect(await label()).toBe('Status changed, with 250 subtasks')
-    console.info(
-      `250 subtasks: complete ${took.toFixed(0)}ms, undo ${(performance.now() - t).toFixed(0)}ms`,
+    await store.db.items.bulkPut(
+      Array.from({ length: 250 }, (_, i) => ({ ...base, id: `k${i}`, parent_item_id: p.id })),
     )
+    const saved: number[] = []
+    store.subscribe((rows) => saved.push(new Set(rows.map((r) => r.key)).size))
+    await act.setStatus(p.id, 'complete')
+    expect(saved).toEqual([251])
+    expect(await label()).toBe('Status changed, with 250 subtasks')
+    expect(saved).toEqual([251, 251])
+    expect((await item('k9'))?.status).toBe(base.status)
   }, 60_000)
+
+  it('changes nothing when one of the writes fails', async () => {
+    const p = await add(await list(), 'P')
+    await add(p.container_id, 'A', p)
+    const saved: unknown[] = []
+    store.subscribe((rows) => saved.push(rows))
+    store.hooks.complete.push(async (i) => {
+      if (i.name === 'A') throw new Error('no')
+    })
+    await expect(act.setStatus(p.id, 'complete')).rejects.toThrow('no')
+    expect((await item(p.id))?.status).toBe(p.status)
+    expect(saved).toEqual([])
+  })
 })

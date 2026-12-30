@@ -1,4 +1,4 @@
-import type { Table } from 'dexie'
+import Dexie, { type Table } from 'dexie'
 import { BlockDB, db as defaultDb } from './db'
 import { planStart, runningEntries, stopEntry } from '../lib/timer'
 import { rowKey } from '../lib/merge'
@@ -47,6 +47,8 @@ export function makeStore(
   }
 
   async function tx<T>(fn: () => Promise<T>): Promise<T> {
+    // Inside another write (`batch`) this joins its transaction, which reports the change.
+    if (Dexie.currentTransaction) return db.transaction('rw', db.allTables(), fn)
     let out: T
     try {
       out = await db.transaction('rw', db.allTables(), fn)
@@ -221,6 +223,12 @@ export function makeStore(
     /** The timer rules (a stop under a minute is discarded) once tracking registers them. */
     timer: null as { start(itemId: string): Promise<unknown>; stop(): Promise<void> } | null,
   }
+
+  /**
+   * Runs several writes as one: all or nothing, one change event and one redraw. `fn` may only
+   * wait for this database.
+   */
+  const batch = <T>(fn: () => Promise<T>): Promise<T> => tx(fn)
 
   async function put<T extends TableName>(table: T, rows: TableMap[T][]) {
     await tx(() => writeRows(table, rows))
@@ -429,6 +437,7 @@ export function makeStore(
       return () => listeners.delete(fn)
     },
     hooks,
+    batch,
     put,
     putAll,
     update,
