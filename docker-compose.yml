@@ -41,6 +41,8 @@ services:
       TZ: ${TZ:-Etc/UTC}
       CLICKUP_TOKEN: ${CLICKUP_TOKEN:-}
       CLICKUP_TEAM: ${CLICKUP_TEAM:-}
+      BLOCK_AGENT_TOKEN: ${BLOCK_AGENT_TOKEN:-}
+      BLOCK_DESK: ${BLOCK_DESK:-}
       BLOCK_PUSH_SUBJECT: ${BLOCK_PUSH_SUBJECT:-mailto:block@localhost}
     volumes:
       - ${BLOCK_DATA_DIR:-./data}:/data

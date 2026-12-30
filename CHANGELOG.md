@@ -6,6 +6,23 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 
+## [v0.4.0] - 2026-12-30
+### Added
+- `desk` - a page with what your coding agents do and which of their questions wait for you: open a
+  question to approve it, pick an answer or write one
+- `desk` - every agent stands under the thread and project it works for, with counts of what is for
+  you and who is busy
+- `desk` - threads of a Claude project report themselves, and Open chat leads to them
+- `desk` - a phone or computer that you allow gets a notification for each new question, which goes
+  away once it is answered
+- `desk` - your own name and logo on the page
+- `hosting` - `BLOCK_DESK` turns the Desk on, `BLOCK_AGENT_TOKEN` keeps the agents' side closed, and
+  without them nothing of it shows
+
+### Changed
+- `design` - a page that grows past the window no longer moves sideways when its scroll bar appears
+
+
 ## [v0.3.1] - 2026-12-30
 ### Fixed
 - `calendar` - the calendar opens on 6:00 to 20:00 whatever the working hours

@@ -4,6 +4,9 @@ import { statusPillColor } from '../lib/status'
 
 export {
   CalendarDays,
+  LampDesk,
+  OctagonAlert,
+  ExternalLink,
   ChartColumn,
   Check,
   ChevronDown,

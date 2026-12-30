@@ -3,6 +3,7 @@
  * place, links work and the browser or Android Back button steps back through the app.
  *
  *   #/calendar  #/today  #/timer (phones)  #/budget  #/reports  #/settings[/calendar|labour|sync]
+ *   #/desk[/<questionId>]
  *   #/folders[/<kind>/<containerId>[/view/<viewId>]]
  *   any of them followed by /task/<itemId> for the task panel opened over it
  */
@@ -10,7 +11,8 @@ import { HOME_PAGES } from './settings'
 import { buildContainerTree, containerKind, type ContainerKind, type ContainerNode } from './tree'
 import type { Container } from './types'
 
-export type Dest = 'calendar' | 'today' | 'timer' | 'folders' | 'budget' | 'reports' | 'settings'
+export type Dest =
+  'calendar' | 'today' | 'timer' | 'folders' | 'budget' | 'reports' | 'desk' | 'settings'
 export type SettingsAt = 'calendar' | 'labour' | 'sync'
 
 export interface Route {
@@ -21,10 +23,21 @@ export interface Route {
   kind: string
   viewId: string | null
   settingsAt: SettingsAt | null
+  /** The question a link to the Desk names. */
+  deskAt: string | null
   taskId: string | null
 }
 
-const DESTS: Dest[] = ['calendar', 'today', 'timer', 'folders', 'budget', 'reports', 'settings']
+const DESTS: Dest[] = [
+  'calendar',
+  'today',
+  'timer',
+  'folders',
+  'budget',
+  'reports',
+  'desk',
+  'settings',
+]
 const SECTIONS: SettingsAt[] = ['calendar', 'labour', 'sync']
 const KINDS = ['space', 'folder', 'list']
 
@@ -34,6 +47,7 @@ export const ROOT: Route = {
   kind: 'list',
   viewId: null,
   settingsAt: null,
+  deskAt: null,
   taskId: null,
 }
 
@@ -58,6 +72,7 @@ export function parseRoute(hash: string): Route {
   if (!dest) return r
   r.dest = dest
   if (dest === 'settings') r.settingsAt = SECTIONS.find((s) => s === parts[1]) ?? null
+  if (dest === 'desk') r.deskAt = parts[1] ?? null
   if (dest === 'folders') {
     let i = 1
     if (KINDS.includes(parts[i] ?? '')) r.kind = parts[i++]!
@@ -72,6 +87,7 @@ export function formatRoute(r: Partial<Route> & { dest: Dest }): string {
   const e = encodeURIComponent
   let path = `/${r.dest}`
   if (r.dest === 'settings' && r.settingsAt) path += `/${r.settingsAt}`
+  if (r.dest === 'desk' && r.deskAt) path += `/${e(r.deskAt)}`
   if (r.dest === 'folders' && r.locationId) {
     path += `/${r.kind ?? 'list'}/${e(r.locationId)}`
     if (r.viewId) path += `/view/${e(r.viewId)}`
@@ -95,7 +111,13 @@ export function homePlaces(containers: Container[]) {
   return out
 }
 
-const PAGE_DEST = { overview: 'today', calendar: 'calendar', budget: 'budget', reports: 'reports' }
+const PAGE_DEST = {
+  overview: 'today',
+  calendar: 'calendar',
+  budget: 'budget',
+  reports: 'reports',
+  desk: 'desk',
+}
 
 /**
  * Where the `home` setting leads, and its name. A location that is gone or archived means
