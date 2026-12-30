@@ -12824,6 +12824,8 @@ body.dnd-active * {
     flex: none;
   }
   .lb-sort.small {
+    position: relative;
+    overflow: hidden;
     width: var(--icon-btn);
     padding: 0;
     justify-content: center;
