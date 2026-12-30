@@ -112,8 +112,8 @@ async fn pull_rejects_a_missing_or_bad_since() {
 async fn rows_written_outside_the_api_are_pulled_too_without_clickup_raw() {
     let app = app().await;
     sqlx::query(
-        "INSERT INTO containers (id, name, created_at, updated_at, clickup_id) \
-         VALUES ('x', 'X', 1, 1, 'cu1')",
+        "INSERT INTO containers (person_id, id, name, created_at, updated_at, clickup_id) \
+         VALUES ((SELECT id FROM people), 'x', 'X', 1, 1, 'cu1')",
     )
     .execute(&app.pool)
     .await
@@ -319,7 +319,8 @@ async fn compresses_responses_when_the_client_accepts_it() {
     let app = app().await;
     for n in 0..50 {
         sqlx::query(
-            "INSERT INTO containers (id, name, created_at, updated_at) VALUES (?, ?, 1, 1)",
+            "INSERT INTO containers (person_id, id, name, created_at, updated_at) \
+             VALUES ((SELECT id FROM people), ?, ?, 1, 1)",
         )
         .bind(format!("c{n}"))
         .bind(format!("A reasonably long container name number {n}"))
@@ -370,14 +371,45 @@ async fn every_new_database_gets_its_own_db_id() {
 }
 
 #[tokio::test]
+async fn a_push_for_another_database_writes_nothing() {
+    let app = app().await;
+    let body = json!({"changes": {"containers": [container("a", "A", 10)]}}).to_string();
+    let own = app.pull(0).await["db_id"].as_str().unwrap().to_string();
+    for (id, status, rows) in [
+        ("other", StatusCode::CONFLICT, 0),
+        (&own, StatusCode::OK, 1),
+    ] {
+        let request = Request::post("/api/sync")
+            .header("content-type", "application/json")
+            .header("x-block-db", id)
+            .body(Body::from(body.clone()))
+            .unwrap();
+        let (got, answer) = app.call(request).await;
+        assert_eq!(got, status, "{answer}");
+        if status == StatusCode::CONFLICT {
+            assert_eq!(answer, json!({"error": "database"}));
+        }
+        let stored: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM containers")
+            .fetch_one(&app.pool)
+            .await
+            .unwrap();
+        assert_eq!(stored, rows);
+    }
+}
+
+#[tokio::test]
 async fn db_id_survives_reopening_the_database() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("block.db");
     let before = block::db::open(&path).await.unwrap();
-    let first = block::sync::pull(&before, 0).await.unwrap()["db_id"].clone();
+    let owner = block::people::owner_id(&before).await.unwrap();
+    let first = block::sync::pull(&before, &owner, 0).await.unwrap()["db_id"].clone();
     before.close().await;
     let after = block::db::open(&path).await.unwrap();
-    assert_eq!(block::sync::pull(&after, 0).await.unwrap()["db_id"], first);
+    assert_eq!(
+        block::sync::pull(&after, &owner, 0).await.unwrap()["db_id"],
+        first
+    );
 }
 
 #[tokio::test]
@@ -404,8 +436,10 @@ async fn report_cards_sync_with_their_json_config_and_a_rev() {
 async fn a_view_edited_on_a_client_syncs_its_settings_and_keeps_its_clickup_id() {
     let app = app().await;
     sqlx::query(
-        "INSERT INTO views (id, clickup_id, location_kind, name, type, settings, created_at, \
-         updated_at) VALUES ('v1', 'cu-v1', 'team', 'Release', 'list', '{\"sorting\":[]}', 1, 1)",
+        "INSERT INTO views (person_id, id, clickup_id, location_kind, name, type, settings, \
+         created_at, \
+         updated_at) VALUES ((SELECT id FROM people), 'v1', 'cu-v1', 'team', 'Release', 'list', \
+         '{\"sorting\":[]}', 1, 1)",
     )
     .execute(&app.pool)
     .await

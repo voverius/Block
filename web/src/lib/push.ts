@@ -1,5 +1,6 @@
 /** Web Push client: subscribe this browser so the server can notify when the app is closed. */
-import { personHeaders } from './person'
+import { confirmPerson } from '../data/session'
+import { isServed, personHeaders } from './person'
 
 export function urlBase64ToBytes(text: string): Uint8Array<ArrayBuffer> {
   const padded = text
@@ -68,6 +69,8 @@ export async function dropPush(fetcher: typeof fetch = fetch): Promise<void> {
  */
 export async function ensurePush(fetcher: typeof fetch = fetch): Promise<boolean> {
   if (!pushSupported() || Notification.permission !== 'granted') return false
+  // An older server would send this browser the owner's reminders.
+  if (!isServed() && (await confirmPerson(fetcher))) return false
   try {
     const reg = await navigator.serviceWorker.ready
     let sub = await reg.pushManager.getSubscription()

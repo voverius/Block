@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `sign-in` - a signed out device keeps its data and queued changes, and sends them after signing in
 - `people` - several people can use one Block, each with separate tasks, time, budget, settings and
   reminders
+- `people` - `block people` adds, renames and lists them, without a restart
 - `people` - at home a device asks once who is using it, elsewhere the Google account decides
 - `settings` - the signed in account and Sign out, or who is using this device and Switch
 - `settings` - expense categories and the year view list are settings of each person
@@ -20,7 +21,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 - `hosting` - the tunnel and cloud overlays refuse to start until Google sign-in is set up
-- `hosting` - backups and the copies on another machine cover every person
+- `hosting` - the database is copied to `data/before-<version>.db` before each upgrade
+- `hosting` - `block restore` puts a backup in place and keeps the database that was there
+- `sync` - only the owner's devices sync with a server that does not know several people
 - `sync` - unsent changes survive when the server's database is replaced
 
 ### Fixed

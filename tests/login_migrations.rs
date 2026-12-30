@@ -34,7 +34,7 @@ async fn lower_numbered_migrations_still_apply_after_0023() {
             .fetch_all(&pool)
             .await
             .unwrap();
-    assert_eq!(applied, [18, 19, 20, 21, 22, 23]);
+    assert_eq!(applied, [18, 19, 20, 21, 22, 23, 25]);
 }
 
 #[tokio::test]

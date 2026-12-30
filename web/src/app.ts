@@ -11,8 +11,8 @@ import { PENDING_QUIET_MS, shownState } from './lib/syncAlert'
 import { dataState, type DataState } from './lib/dataLoad'
 import { makeStatusColors } from './lib/statusColors'
 import { setOnPushSignedOut } from './lib/push'
-import { personHeaders } from './lib/person'
-import { recheck } from './data/session'
+import { isOwner, isServed, personHeaders } from './lib/person'
+import { confirmPerson, recheck } from './data/session'
 
 let status: SyncStatus = { state: 'idle', pending: 0, lastSync: null }
 const listeners = new Set<() => void>()
@@ -25,6 +25,7 @@ export const syncer = createSync({
   db,
   onStale: () => onStale?.(),
   onWrongPerson: () => void recheck(),
+  confirm: isOwner ? undefined : () => confirmPerson(),
   onStatus: (s) => {
     status = s
     listeners.forEach((l) => l())
@@ -33,6 +34,7 @@ export const syncer = createSync({
 
 /** Temporary (until ClickUp is retired): the server takes in what is new there, then we pull it. */
 export async function syncClickUp(): Promise<string> {
+  if (!isServed()) throw new Error('ClickUp sync failed')
   const res = await fetch('/api/clickup/sync', {
     method: 'POST',
     headers: { 'X-Block-Build': String(BUILD_ID), ...personHeaders() },

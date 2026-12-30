@@ -1,0 +1,410 @@
+//! Migration 0025: a database of one person becomes the database of everyone. It is run the way
+//! an upgrade runs it, through `db::open`, on a database at 0023 with rows in every table.
+
+use std::path::{Path, PathBuf};
+
+use serde_json::Value;
+use sqlx::migrate::Migrator;
+use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
+use sqlx::{AssertSqlSafe, Connection, Row, SqliteConnection, SqlitePool};
+
+/// The synced tables at 0023, parents first, and the server's own tables that held rows then.
+const SYNCED: [&str; 25] = [
+    "containers",
+    "items",
+    "time_entries",
+    "tags",
+    "item_tags",
+    "time_entry_tags",
+    "checklists",
+    "checklist_items",
+    "field_defs",
+    "field_values",
+    "comments",
+    "attachments",
+    "recurrences",
+    "reminders",
+    "statuses",
+    "item_links",
+    "field_locations",
+    "views",
+    "report_cards",
+    "builds",
+    "expenses",
+    "budget_settings",
+    "routines",
+    "routine_targets",
+    "routine_checkins",
+];
+const SERVER: [&str; 5] = [
+    "push_subscriptions",
+    "push_vapid",
+    "login_sessions",
+    "clickup_raw",
+    "rev_counter",
+];
+
+/// The embedded migrations up to and including `last`.
+async fn migrations_up_to(dir: &Path, last: u32) -> Migrator {
+    let copies = dir.join("migrations");
+    std::fs::create_dir_all(&copies).unwrap();
+    let source = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("migrations");
+    for entry in std::fs::read_dir(source).unwrap() {
+        let file = entry.unwrap().path();
+        let name = file.file_name().unwrap().to_str().unwrap().to_string();
+        if name[..4].parse::<u32>().unwrap() <= last {
+            std::fs::copy(&file, copies.join(name)).unwrap();
+        }
+    }
+    Migrator::new(copies).await.unwrap()
+}
+
+async fn columns(conn: &mut SqliteConnection, table: &str) -> Vec<(String, String)> {
+    sqlx::query(AssertSqlSafe(format!("PRAGMA table_info({table})")))
+        .fetch_all(conn)
+        .await
+        .unwrap()
+        .iter()
+        .map(|row| (row.get("name"), row.get("type")))
+        .collect()
+}
+
+/// A value for `column` of the `n`th row of `table`, as an SQL literal: right for its type, its
+/// CHECK and its parent, and different per row wherever the column allows it.
+fn literal(table: &str, column: &str, kind: &str, n: u32) -> String {
+    let parent = |of: &str| format!("'{of}-{n}'");
+    match (table, column) {
+        (_, "id") => return format!("'{table}-{n}'"),
+        // The second row hangs under the first.
+        (_, "parent_id" | "parent_item_id" | "parent_comment_id") if n == 1 => {
+            return "NULL".into();
+        }
+        (_, "parent_id" | "parent_item_id" | "parent_comment_id") => return format!("'{table}-1'"),
+        (_, "container_id" | "location_id") => return parent("containers"),
+        (_, "item_id") => return parent("items"),
+        (_, "other_item_id") => return format!("'items-{}'", 3 - n),
+        (_, "tag_id") => return parent("tags"),
+        (_, "time_entry_id") => return parent("time_entries"),
+        (_, "checklist_id") => return parent("checklists"),
+        (_, "field_def_id") => return parent("field_defs"),
+        (_, "build_id") => return parent("builds"),
+        (_, "routine_id") => return parent("routines"),
+        ("items", "status") => return "'cancelled'".into(),
+        ("expenses", "status") => return "'planned'".into(),
+        ("expenses", "repeat") => return "'monthly'".into(),
+        ("expenses", "kind") => return "'labour_adjust'".into(),
+        ("expenses" | "routine_checkins", "state") => return "'skipped'".into(),
+        ("expenses", "period") => return format!("'2026-0{n}'"),
+        ("routine_checkins", "source") => return "'import'".into(),
+        ("routine_targets", "mode") => return "'weekly'".into(),
+        ("reminders", "kind") => return "'before_due'".into(),
+        ("item_links", "kind") => return "'linked'".into(),
+        ("views", "type") => return "'board'".into(),
+        (_, "location_kind" | "source_kind") => return "'list'".into(),
+        (_, "date" | "due" | "paid_on" | "started_on" | "effective_from") => {
+            return format!("'2026-01-0{n}'");
+        }
+        (_, "config" | "value" | "rich" | "pauses" | "settings" | "payload") => {
+            return format!("'{{\"{table}\":{n}}}'");
+        }
+        (_, "archived" | "hidden" | "billable" | "resolved" | "favorite") => return "1".into(),
+        (_, "start_has_time" | "due_has_time" | "local_edit") => return "1".into(),
+        (_, "priority" | "per_week" | "weekdays") => return n.to_string(),
+        _ => {}
+    }
+    // Distinct per column too, so two columns that changed places would show.
+    let seed = column.bytes().map(u32::from).sum::<u32>() * 10 + n;
+    match kind {
+        "INTEGER" => seed.to_string(),
+        "REAL" => format!("{seed}.5"),
+        "BLOB" => format!("x'0{n}ff'"),
+        _ => format!("'{table} {column} {n}'"),
+    }
+}
+
+/// Two full rows in every table of a database at 0023.
+async fn fill(pool: &SqlitePool) {
+    let mut conn = pool.acquire().await.unwrap();
+    for table in SYNCED.iter().chain(&SERVER) {
+        let rows = match *table {
+            "push_vapid" => 1..=1,
+            "rev_counter" => continue,
+            _ => 1..=2,
+        };
+        let columns = columns(&mut conn, table).await;
+        for n in rows {
+            let names: Vec<&str> = columns.iter().map(|(name, _)| name.as_str()).collect();
+            let values: Vec<String> = columns
+                .iter()
+                .map(|(name, kind)| match (*table, name.as_str()) {
+                    ("push_vapid", "id") => "1".into(),
+                    _ => literal(table, name, kind, n),
+                })
+                .collect();
+            let sql = format!(
+                "INSERT INTO {table} ({}) VALUES ({})",
+                names.join(", "),
+                values.join(", ")
+            );
+            sqlx::query(AssertSqlSafe(sql.clone()))
+                .execute(&mut *conn)
+                .await
+                .unwrap_or_else(|error| panic!("{sql}: {error}"));
+        }
+    }
+    sqlx::query("INSERT INTO db_meta (key, value) VALUES ('person', 'sam')")
+        .execute(&mut *conn)
+        .await
+        .unwrap();
+}
+
+/// Every row of every table, in stored order, `person_id` left out.
+async fn contents(pool: &SqlitePool) -> Vec<(String, Vec<Value>)> {
+    let mut conn = pool.acquire().await.unwrap();
+    let mut all = Vec::new();
+    for table in SYNCED.iter().chain(&SERVER) {
+        let mut names: Vec<String> = columns(&mut conn, table)
+            .await
+            .into_iter()
+            .map(|(name, _)| name)
+            .filter(|name| name != "person_id")
+            .collect();
+        names.sort();
+        let pairs: Vec<String> = names
+            .iter()
+            .map(|name| match name.as_str() {
+                "token_hash" => format!("'{name}', hex({name})"),
+                _ => format!("'{name}', {name}"),
+            })
+            .collect();
+        let sql = format!(
+            "SELECT json_object({}) FROM {table} ORDER BY rowid",
+            pairs.join(", ")
+        );
+        let rows: Vec<String> = sqlx::query_scalar(AssertSqlSafe(sql))
+            .fetch_all(&mut *conn)
+            .await
+            .unwrap();
+        let rows: Vec<Value> = rows
+            .iter()
+            .map(|r| serde_json::from_str(r).unwrap())
+            .collect();
+        all.push((table.to_string(), rows));
+    }
+    all
+}
+
+/// A database file at 0023 with rows in every table, closed again, and what it holds.
+async fn at_0023(dir: &Path) -> (PathBuf, Vec<(String, Vec<Value>)>) {
+    let path = dir.join("block.db");
+    let options = SqliteConnectOptions::new()
+        .filename(&path)
+        .create_if_missing(true)
+        .foreign_keys(true);
+    let pool = SqlitePoolOptions::new()
+        .max_connections(1)
+        .connect_with(options)
+        .await
+        .unwrap();
+    migrations_up_to(dir, 23).await.run(&pool).await.unwrap();
+    fill(&pool).await;
+    let held = contents(&pool).await;
+    pool.close().await;
+    (path, held)
+}
+
+#[tokio::test]
+async fn everything_already_there_becomes_the_owners_and_keeps_its_rev() {
+    let dir = tempfile::tempdir().unwrap();
+    let (path, before) = at_0023(dir.path()).await;
+    for (table, rows) in &before {
+        assert!(!rows.is_empty(), "{table} has no rows to test with");
+        for column in rows[0].as_object().unwrap().keys() {
+            let filled = rows.iter().any(|row| !row[column].is_null());
+            assert!(filled, "{table}.{column} is empty in every row");
+        }
+    }
+
+    let pool = block::db::open(&path).await.unwrap();
+
+    for ((table, was), (_, is)) in before.iter().zip(contents(&pool).await) {
+        assert_eq!(*was, is, "{table}");
+    }
+    let people: Vec<(String, String, Option<String>, bool)> =
+        sqlx::query_as("SELECT id, name, email, is_owner FROM people")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    let [(owner, name, None, true)] = people.as_slice() else {
+        panic!("not one owner without an email: {people:?}");
+    };
+    assert_eq!(name, "");
+    assert_eq!(owner.len(), 32);
+    for table in SYNCED.iter().chain(&["push_subscriptions"]) {
+        let ids: Vec<String> = sqlx::query_scalar(AssertSqlSafe(format!(
+            "SELECT DISTINCT person_id FROM {table}"
+        )))
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        assert_eq!(ids, [owner.as_str()], "{table}");
+    }
+    let marks: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM db_meta WHERE key = 'person'")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(marks, 0);
+    let broken = sqlx::query("PRAGMA foreign_key_check")
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+    assert!(broken.is_empty());
+    let left: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM sqlite_temp_master")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(left, 0, "the temporary tables are gone");
+}
+
+/// The triggers are back: a write takes the next rev, as it did before.
+#[tokio::test]
+async fn revs_go_on_from_where_they_were() {
+    let dir = tempfile::tempdir().unwrap();
+    let (path, _) = at_0023(dir.path()).await;
+    let pool = block::db::open(&path).await.unwrap();
+    for table in SYNCED {
+        let counter: i64 = sqlx::query_scalar("SELECT value FROM rev_counter")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        let sql = format!("UPDATE {table} SET updated_at = 7 WHERE rowid = 1 RETURNING rowid");
+        sqlx::query(AssertSqlSafe(sql))
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        let rev: i64 = sqlx::query_scalar(AssertSqlSafe(format!(
+            "SELECT rev FROM {table} WHERE rowid = 1"
+        )))
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(rev, counter + 1, "{table}");
+    }
+}
+
+async fn one(path: &Path, sql: &str) -> i64 {
+    let options = SqliteConnectOptions::new().filename(path).read_only(true);
+    let mut conn = SqliteConnection::connect_with(&options).await.unwrap();
+    let value = sqlx::query_scalar(AssertSqlSafe(sql.to_string()))
+        .fetch_one(&mut conn)
+        .await
+        .unwrap();
+    conn.close().await.unwrap();
+    value
+}
+
+const NEWEST: &str = "SELECT MAX(version) FROM _sqlx_migrations";
+
+#[tokio::test]
+async fn an_upgrade_leaves_a_copy_of_the_database_as_it_was() {
+    let dir = tempfile::tempdir().unwrap();
+    let (path, _) = at_0023(dir.path()).await;
+    let pool = block::db::open(&path).await.unwrap();
+    pool.close().await;
+
+    let copy = dir.path().join("before-25.db");
+    assert_eq!(one(&copy, NEWEST).await, 23);
+    assert_eq!(one(&copy, "SELECT COUNT(*) FROM items").await, 2);
+    assert_eq!(one(&path, NEWEST).await, 25);
+
+    // Nothing is pending any more: opening again makes no other copy.
+    block::db::open(&path).await.unwrap().close().await;
+    assert_eq!(copies(dir.path()), ["before-25.db"]);
+}
+
+fn copies(dir: &Path) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .filter(|name| name.starts_with("before-"))
+        .collect();
+    names.sort();
+    names
+}
+
+#[tokio::test]
+async fn a_new_database_needs_no_copy() {
+    let dir = tempfile::tempdir().unwrap();
+    let pool = block::db::open(&dir.path().join("block.db")).await.unwrap();
+    pool.close().await;
+    assert!(copies(dir.path()).is_empty());
+}
+
+/// The migration must not run without the copy.
+#[tokio::test]
+async fn an_upgrade_stops_when_the_copy_cannot_be_made() {
+    let dir = tempfile::tempdir().unwrap();
+    let (path, _) = at_0023(dir.path()).await;
+    // A folder sits where the copy is written first.
+    std::fs::create_dir_all(dir.path().join("before-25.db.part").join("x")).unwrap();
+    let error = block::db::open(&path).await.unwrap_err();
+    assert!(format!("{error:#}").contains("before-25.db"), "{error:#}");
+    assert_eq!(one(&path, NEWEST).await, 23);
+}
+
+/// Starting again after a failed upgrade uses the copy that is there. A copy of something else,
+/// left by an earlier upgrade that was undone, is neither trusted nor overwritten.
+#[tokio::test]
+async fn a_copy_is_reused_only_when_it_is_of_this_database_as_it_is_now() {
+    let dir = tempfile::tempdir().unwrap();
+    let (path, _) = at_0023(dir.path()).await;
+    let copy = dir.path().join("before-25.db");
+    std::fs::copy(&path, &copy).unwrap();
+    let was = std::fs::metadata(&copy).unwrap().modified().unwrap();
+    let undo = std::fs::read(&path).unwrap();
+    block::db::open(&path).await.unwrap().close().await;
+    assert_eq!(copies(dir.path()), ["before-25.db"]);
+    assert_eq!(std::fs::metadata(&copy).unwrap().modified().unwrap(), was);
+
+    std::fs::write(&path, undo).unwrap();
+    let mut conn = SqliteConnection::connect_with(&SqliteConnectOptions::new().filename(&path))
+        .await
+        .unwrap();
+    sqlx::query("UPDATE items SET name = 'written after going back'")
+        .execute(&mut conn)
+        .await
+        .unwrap();
+    conn.close().await.unwrap();
+    block::db::open(&path).await.unwrap().close().await;
+    assert_eq!(copies(dir.path()), ["before-25-2.db", "before-25.db"]);
+    let written = "SELECT COUNT(*) FROM items WHERE name = 'written after going back'";
+    assert_eq!(one(&copy, written).await, 0);
+    assert_eq!(one(&dir.path().join("before-25-2.db"), written).await, 2);
+}
+
+/// Going back to the version before the upgrade: the copy is put in place as it was, because the
+/// older version refuses a database it does not know. Upgrading once more starts a new owner.
+#[tokio::test]
+async fn the_copy_from_before_goes_back_without_being_upgraded() {
+    let dir = tempfile::tempdir().unwrap();
+    let (path, before) = at_0023(dir.path()).await;
+    let owner = "SELECT id FROM people WHERE is_owner = 1";
+    let pool = block::db::open(&path).await.unwrap();
+    let first: String = sqlx::query_scalar(owner).fetch_one(&pool).await.unwrap();
+    pool.close().await;
+
+    let copy = dir.path().join("before-25.db");
+    let now = 1_797_567_906_000;
+    block::backup::restore(&copy, &path, now).await.unwrap();
+    assert_eq!(one(&path, NEWEST).await, 23);
+
+    let pool = block::db::open(&path).await.unwrap();
+    let again: String = sqlx::query_scalar(owner).fetch_one(&pool).await.unwrap();
+    assert_ne!(again, first);
+    let items: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM items")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let had = before.iter().find(|(name, _)| name == "items").unwrap();
+    assert_eq!(items, had.1.len() as i64);
+}

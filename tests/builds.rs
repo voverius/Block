@@ -1,12 +1,30 @@
 //! Migration 0013: builds become their own records and the parts point at them.
 
 use sqlx::SqlitePool;
+use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
 
 const CONVERT: &str = include_str!("../migrations/0013_builds.sql");
 
+/// A database as it was before 0025, when no row named a person.
 async fn open() -> (tempfile::TempDir, SqlitePool) {
     let dir = tempfile::tempdir().unwrap();
-    let pool = block::db::open(&dir.path().join("block.db")).await.unwrap();
+    let options = SqliteConnectOptions::new()
+        .filename(dir.path().join("block.db"))
+        .create_if_missing(true)
+        .foreign_keys(true);
+    let pool = SqlitePoolOptions::new()
+        .max_connections(1)
+        .connect_with(options)
+        .await
+        .unwrap();
+    let mut old = sqlx::migrate!("./migrations");
+    old.migrations = old
+        .migrations
+        .iter()
+        .filter(|m| m.version < 25)
+        .cloned()
+        .collect();
+    old.run(&pool).await.unwrap();
     (dir, pool)
 }
 

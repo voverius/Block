@@ -47,8 +47,9 @@ Or to a chosen one from the [releases](https://github.com/voverius/Block/release
 ```bash
 git fetch --tags && git checkout vX.Y.Z && docker compose up -d --build
 ```
-Going back to an older version can also need the
-[backup](docs/hosting.md#restore) made before the update.
+This is the way forward only. An older version refuses a database that a newer one has changed, so
+to go back, put the copy from before the update in place **first**:
+[Going back](docs/hosting.md#go-back-to-the-version-before-an-upgrade).
 
 [//]: # (---)
 

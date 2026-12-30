@@ -5,16 +5,18 @@ import {
   changedElsewhere,
   hasChoice,
   isPerson,
+  isServed,
   person,
+  setServed,
   storedPeople,
 } from '../lib/person'
 import type { Person } from '../lib/person'
-import { loginUrlOf } from './sync'
+import { loginUrlOf, type Hold } from './sync'
 
 interface Hooks {
   /** Stop syncing: nothing more leaves this page. */
   stop: () => void
-  /** Show the choice of person. */
+  /** Show the choice of person; nobody has a name yet when the list is empty. */
   choose: (people: Person[]) => void
 }
 
@@ -33,14 +35,22 @@ interface Answer {
   people?: unknown
 }
 
-/** The session, asked without a person; null when the server cannot say. */
-async function ask(fetcher: typeof fetch, timeoutMs: number): Promise<Answer | null> {
+/** The session, asked without a person; null when the server cannot say, or is out of reach. */
+async function ask(
+  fetcher: typeof fetch,
+  timeoutMs: number,
+): Promise<Answer | null | 'unreachable'> {
+  let res: Response
   try {
-    const res = await fetcher('/api/auth/session', {
+    res = await fetcher('/api/auth/session', {
       cache: 'no-store',
       signal: AbortSignal.timeout(timeoutMs),
     })
-    if (!res.ok) return null
+  } catch {
+    return 'unreachable'
+  }
+  if (!res.ok) return null
+  try {
     const body = (await res.json()) as Answer | null
     return typeof body?.login === 'boolean' ? body : null
   } catch {
@@ -70,6 +80,10 @@ function settle(answer: Answer | null): { verdict: Verdict; people: Person[] } {
   }
   const people = Array.isArray(answer.people) ? answer.people.filter(isPerson) : []
   keep(PEOPLE_KEY, people)
+  // Someone taken off the server keeps this device's copy: whoever is left is asked for, never
+  // opened. The owner is always there, under a new id once the database was replaced.
+  const known = !person || person.owner || people.some((p) => p.id === person?.id)
+  if (!known && !answer.signed_in) return { verdict: 'choose', people }
   if (!people.length) {
     return keep(PERSON_KEY, 'single') && person ? { verdict: 'reload', people } : stay
   }
@@ -79,14 +93,42 @@ function settle(answer: Answer | null): { verdict: Verdict; people: Person[] } {
   return keep(PERSON_KEY, found) && moved ? { verdict: 'reload', people } : stay
 }
 
+async function check(fetcher: typeof fetch, timeoutMs: number) {
+  const asked = await ask(fetcher, timeoutMs)
+  const answer = asked === 'unreachable' ? null : asked
+  const { verdict, people } = settle(answer)
+  setServed(verdict === 'stay' && lists(answer))
+  if (verdict === 'reload' || verdict === 'choose') {
+    hooks.stop()
+    if (verdict === 'reload') location.reload()
+    else hooks.choose(people)
+  }
+  return { asked, verdict }
+}
+
+/** Whether an answer names the person of this page. */
+const lists = (answer: Answer | null) =>
+  Array.isArray(answer?.people) && answer.people.some((p) => isPerson(p) && p.id === person?.id)
+
 /** Asks, and acts on the answer: at the first open of an unknown device, and on a running page. */
-export async function recheck(fetcher: typeof fetch = fetch, timeoutMs = 10_000): Promise<Verdict> {
-  const { verdict, people } = settle(await ask(fetcher, timeoutMs))
-  if (verdict !== 'reload' && verdict !== 'choose') return verdict
-  hooks.stop()
-  if (verdict === 'reload') location.reload()
-  else hooks.choose(people)
-  return verdict
+export const recheck = async (
+  fetcher: typeof fetch = fetch,
+  timeoutMs = 10_000,
+): Promise<Verdict> => (await check(fetcher, timeoutMs)).verdict
+
+/**
+ * Asks whether the server serves the person of this page, who is not the owner; null when it
+ * does, else what to show while nothing syncs. Asked before every sync, so it goes on by itself
+ * once the server answers, and stops when an older one takes its place.
+ */
+export async function confirmPerson(fetcher: typeof fetch = fetch): Promise<Hold | null> {
+  const { asked } = await check(fetcher, 10_000)
+  if (isServed()) return null
+  if (asked === 'unreachable') return { state: 'offline', error: 'No connection' }
+  if (asked?.login && !asked.signed_in) {
+    return { state: 'signed-out', loginUrl: await loginUrl(fetcher) }
+  }
+  return { state: 'error', error: `This server has no data of ${person?.name}` }
 }
 
 /**
@@ -127,8 +169,11 @@ export async function loginUrl(fetcher: typeof fetch = fetch): Promise<string | 
 /** Settings › Switch: the choice again. */
 export const askWho = () => hooks.choose(storedPeople())
 
-/** The person picked on screen. Unsent edits stay in the copy of the person who made them. */
-export function switchTo(next: Person): void {
+/**
+ * The person picked on screen; `single`: the owner, who has no name yet. Unsent edits stay in the
+ * copy of the person who made them.
+ */
+export function switchTo(next: Person | 'single'): void {
   hooks.stop()
   if (keep(PERSON_KEY, next)) location.reload()
 }

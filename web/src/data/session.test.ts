@@ -1,3 +1,4 @@
+import 'fake-indexeddb/auto'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 const alex = { id: 'alex', name: 'Alex', owner: true }
@@ -28,6 +29,57 @@ const kept = (s: ReturnType<typeof memory>) => JSON.parse(s.map.get('block.perso
 const home = (people: unknown[]) => ({ login: false, person: null, people })
 
 afterEach(() => vi.unstubAllGlobals())
+
+/**
+ * The owner's device while a second person is added: it named nobody so far, is refused for it,
+ * asks who is there and goes on as the owner with the same local data and unsent edits.
+ */
+it('keeps the data and unsent edits of the owner when a second person is added', async () => {
+  const p = await page('single')
+  const load = async () => {
+    vi.resetModules()
+    const { db } = await import('./db')
+    const { createSync } = await import('./sync')
+    const { makeStore } = await import('./store')
+    return { db, createSync, store: makeStore(db), session: await import('./session') }
+  }
+  const sent: { person: string | null; body: string }[] = []
+  let people = [alex]
+  const server = vi.fn(async (url: unknown, init?: RequestInit) => {
+    if (String(url) === '/api/auth/session') return new Response(JSON.stringify(home(people)))
+    const person = new Headers(init?.headers).get('X-Block-Person')
+    if (people.length > 1 && !person) {
+      return new Response('{"error":"person"}', { status: 409 })
+    }
+    if (init?.method === 'POST') sent.push({ person, body: String(init.body) })
+    return new Response(JSON.stringify({ rev: 1, db_id: 'a', changes: {} }))
+  }) as unknown as typeof fetch
+
+  const before = await load()
+  const { id } = await before.store.createContainer({ name: 'Unsent', parent_id: null })
+  people = [alex, sam]
+  const asked: unknown[] = []
+  before.session.onSession({ stop: vi.fn(), choose: (all) => asked.push(all) })
+  const refused = before.createSync({
+    db: before.db,
+    fetch: server,
+    onWrongPerson: () => void before.session.recheck(server),
+  })
+  expect(await refused.sync()).toMatchObject({ pending: 1 })
+  await vi.waitFor(() => expect(asked).toEqual([[alex, sam]]))
+  before.session.switchTo(alex)
+  expect(p.reload).toHaveBeenCalled()
+  before.db.close()
+
+  const after = await load()
+  expect(await after.db.containers.get(id)).toMatchObject({ name: 'Unsent' })
+  expect(await after.createSync({ db: after.db, fetch: server }).sync()).toMatchObject({
+    pending: 0,
+  })
+  expect(sent).toHaveLength(1)
+  expect(sent[0]!.person).toBe('alex')
+  expect(sent[0]!.body).toContain('Unsent')
+})
 
 describe('who is using this', () => {
   it('asks when several people share a home address and none is stored', async () => {
@@ -85,15 +137,40 @@ describe('who is using this', () => {
     expect(once).toHaveBeenCalledTimes(1)
   })
 
-  it('drops a stored person on an install that lists nobody any more', async () => {
-    const p = await page(sam)
-    const none = { login: false, person: null, people: [] }
-    expect(await p.session.recheck(answers(none))).toBe('reload')
-    expect(kept(p.storage)).toBe('single')
+  it('never opens the data of whoever is left for someone who is gone', async () => {
+    for (const left of [[alex], []]) {
+      const p = await page(sam)
+      const hooks = { stop: vi.fn(), choose: vi.fn() }
+      p.session.onSession(hooks)
+      expect(await p.session.recheck(answers(home(left)))).toBe('choose')
+      expect(hooks.choose).toHaveBeenCalledWith(left)
+      expect(kept(p.storage)).toEqual(sam)
+      expect(p.reload).not.toHaveBeenCalled()
+      // Picking the one who is left works, also while that one has no name yet.
+      p.session.switchTo(left[0] ?? 'single')
+      expect(kept(p.storage)).toEqual(left[0] ?? 'single')
+      expect(p.reload).toHaveBeenCalled()
+    }
+  })
+
+  // After going back to the copy made before an upgrade, the owner has a new id, or no name.
+  it.each([
+    ['a new id', [{ ...alex, id: 'new' }], { ...alex, id: 'new' }],
+    ['no name', [], 'single'],
+  ])('follows the owner without asking under %s', async (_, people, then) => {
+    const p = await page(alex)
+    expect(await p.session.recheck(answers(home(people)))).toBe('reload')
+    expect(kept(p.storage)).toEqual(then)
     vi.resetModules()
-    const next = await import('../lib/person')
-    expect(next.personHeaders()).toEqual({})
-    expect(next.dbName).toBe('block')
+    expect((await import('../lib/person')).dbName).toBe('block')
+  })
+
+  it('takes the only person where one person was all there was', async () => {
+    for (const stored of [undefined, 'single']) {
+      const p = await page(stored)
+      expect(await p.session.recheck(answers(home([alex])))).toBe('reload')
+      expect(kept(p.storage)).toEqual(alex)
+    }
   })
 
   it('holds a never-synced device back until the server says whose it is', async () => {
@@ -148,7 +225,7 @@ describe('who is using this', () => {
     expect(p.reload).toHaveBeenCalled()
   })
 
-  it('reloads or asks after a refused person', async () => {
+  it('asks after a refused person', async () => {
     const p = await page(sam)
     const hooks = { stop: vi.fn(), choose: vi.fn() }
     p.session.onSession(hooks)
@@ -157,8 +234,6 @@ describe('who is using this', () => {
     await p.session.recheck(answers(home([alex, { ...sam, id: 'kim' }])))
     expect(hooks.stop).toHaveBeenCalled()
     expect(hooks.choose).toHaveBeenCalledWith([alex, { ...sam, id: 'kim' }])
-    await p.session.recheck(answers({ login: false }))
-    expect(p.reload).toHaveBeenCalled()
   })
 
   it('reloads a tab that another tab switched', async () => {
@@ -172,5 +247,108 @@ describe('who is using this', () => {
     p.storage.setItem('block.person', JSON.stringify(sam))
     listeners.storage!()
     expect(p.reload).toHaveBeenCalled()
+  })
+})
+
+describe('a server that does not know the person of this device', () => {
+  const add = async (session: Awaited<ReturnType<typeof page>>) => {
+    const { db } = await import('./db')
+    const { createSync } = await import('./sync')
+    const { makeStore } = await import('./store')
+    await db.delete()
+    await db.open()
+    await makeStore(db).createContainer({ name: 'Unsent', parent_id: null })
+    return { db, createSync, confirm: session.session.confirmPerson }
+  }
+  /** Any server: `/api/sync` always takes and gives rows, as one from before people does. */
+  function server(answer: () => Response) {
+    const data: string[] = []
+    const fetcher = vi.fn(async (url: unknown, init?: RequestInit) => {
+      if (String(url) === '/api/auth/session') return answer()
+      data.push(init?.method ?? 'GET')
+      const row = { id: 'theirs', name: 'Theirs', updated_at: 1, deleted_at: null }
+      const body = { rev: 1, db_id: 'a', changes: { containers: [row] } }
+      return new Response(JSON.stringify(body))
+    }) as unknown as typeof fetch
+    return { data, fetcher }
+  }
+  const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status })
+
+  it.each([
+    ['one from before people', () => json({ error: 'not found' }, 404), 'error'],
+    ['a web page in its place', () => new Response('<html></html>'), 'error'],
+    ['one that lists others', () => json(home([alex, { ...sam, id: 'kim' }])), 'error'],
+    ['none in reach', () => Promise.reject(new TypeError('offline')) as never, 'offline'],
+  ])('gets nothing and gives nothing: %s', async (_, answer, state) => {
+    const p = await page(sam)
+    const { db, createSync, confirm } = await add(p)
+    const s = server(answer)
+    const sync = createSync({ db, fetch: s.fetcher, confirm: () => confirm(s.fetcher) })
+    expect(await sync.sync()).toMatchObject({ state, pending: 1 })
+    expect(await sync.fullResync()).toMatchObject({ state, pending: 1 })
+    await sync.flush()
+    expect(s.data).toEqual([])
+    expect(await db.containers.count()).toBe(1)
+    db.close()
+  })
+
+  it('is asked again at every sync, so it goes on without a reload and stops again', async () => {
+    const p = await page(sam)
+    const { db, createSync, confirm } = await add(p)
+    let answer = () => json({ error: 'not found' }, 404)
+    const s = server(() => answer())
+    const sync = createSync({ db, fetch: s.fetcher, confirm: () => confirm(s.fetcher) })
+    await sync.sync()
+    answer = () => json(home([alex, sam]))
+    expect(await sync.sync()).toMatchObject({ state: 'synced', pending: 0 })
+    expect(s.data).toEqual(['POST', 'GET'])
+    answer = () => json({ error: 'not found' }, 404)
+    expect(await sync.sync()).toMatchObject({ state: 'error' })
+    await sync.flush()
+    expect(s.data).toHaveLength(2)
+    db.close()
+  })
+
+  it('says to sign in when nobody is signed in', async () => {
+    const p = await page(sam)
+    const { db, createSync } = await add(p)
+    const url = 'https://block.example.com/api/auth/login'
+    const fetcher = vi.fn(async (to: unknown) =>
+      String(to) === '/api/auth/session'
+        ? json({ login: true, signed_in: false })
+        : json({ login_url: url }, 401),
+    ) as unknown as typeof fetch
+    const sync = createSync({
+      db,
+      fetch: fetcher,
+      confirm: () => p.session.confirmPerson(fetcher),
+    })
+    expect(await sync.sync()).toMatchObject({ state: 'signed-out', loginUrl: url, pending: 1 })
+    db.close()
+  })
+
+  it('is no reason for the owner or a single person to stop', async () => {
+    for (const stored of [alex, 'single']) {
+      await page(stored)
+      expect((await import('../lib/person')).isServed()).toBe(true)
+      const { syncer } = await import('../app')
+      const { db } = await import('./db')
+      const s = server(() => json({ error: 'not found' }, 404))
+      vi.stubGlobal('fetch', s.fetcher)
+      expect(await syncer.sync()).toMatchObject({ state: 'synced' })
+      expect(s.data).toContain('GET')
+      db.close()
+    }
+  })
+
+  it('holds back the app of anyone else', async () => {
+    await page(sam)
+    const { syncer } = await import('../app')
+    const { db } = await import('./db')
+    const s = server(() => json({ error: 'not found' }, 404))
+    vi.stubGlobal('fetch', s.fetcher)
+    expect(await syncer.sync()).toMatchObject({ state: 'error' })
+    expect(s.data).toEqual([])
+    db.close()
   })
 })

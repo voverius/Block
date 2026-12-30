@@ -8,7 +8,7 @@ import { SignInScreen } from './ui/SignInScreen'
 import { Unreachable } from './ui/Unreachable'
 import { signIn } from './data/auth'
 import { firstOpen, loginUrl, onSession, recheck, watchOtherTabs } from './data/session'
-import { hasChoice, type Person } from './lib/person'
+import { hasChoice, isOwner, type Person } from './lib/person'
 import { Chooser } from './ui/Chooser'
 import { liveUpdater, watchForUpdates } from './lib/pwaUpdate'
 import { showToast } from './ui/controls'
@@ -38,7 +38,8 @@ onSession({ stop: stopSync, choose })
 watchOtherTabs()
 
 /**
- * A device that knows its person opens at once, offline too, and asks the server alongside. One
+ * A device that knows its person opens at once, offline too, and asks the server alongside; for
+ * anyone but the owner every sync asks first, and nothing leaves until the server knows them. One
  * that does not yet asks first, so nobody's data loads before it is clear whose it should be.
  */
 async function open() {
@@ -61,7 +62,7 @@ async function open() {
   }
   startSync()
   show(<App />)
-  if (known) void recheck()
+  if (known && isOwner) void recheck()
 }
 let opening = false
 let retry: number | undefined

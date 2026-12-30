@@ -427,8 +427,8 @@ async fn a_running_clickup_timer_never_becomes_a_second_running_entry() {
     let pool = seed.pool.clone();
     exec(
         &pool,
-        "INSERT INTO time_entries (id, start_at, created_at, updated_at) \
-         VALUES ('mine', 1797500000000, 1, 1)",
+        "INSERT INTO time_entries (person_id, id, start_at, created_at, updated_at) \
+         VALUES ((SELECT id FROM people), 'mine', 1797500000000, 1, 1)",
     )
     .await;
     let mock = env().await;
@@ -581,8 +581,9 @@ async fn an_occurrence_made_by_both_apps_becomes_one_task_and_the_series_moves_o
         ("33333333-3333-7333-8333-333333333333", "By hand", "todo"),
     ] {
         sqlx::query(
-            "INSERT INTO items (id, container_id, name, status, start_at, created_at, updated_at) \
-             SELECT ?1, id, ?2, ?3, ?4, ?5, CASE ?2 WHEN 'Run' THEN 5 ELSE ?5 END \
+            "INSERT INTO items (person_id, id, container_id, name, status, start_at, created_at, \
+             updated_at) SELECT person_id, ?1, id, ?2, ?3, ?4, ?5, \
+             CASE ?2 WHEN 'Run' THEN 5 ELSE ?5 END \
              FROM containers WHERE clickup_id = 'l1'",
         )
         .bind(id)
@@ -596,8 +597,10 @@ async fn an_occurrence_made_by_both_apps_becomes_one_task_and_the_series_moves_o
     }
     exec(
         &seed.pool,
-        "INSERT INTO recurrences (id, item_id, rule, anchor_at, created_at, updated_at) \
-         VALUES ('r', '22222222-2222-5222-8222-222222222222', '{}', 1, 1, 1)",
+        "INSERT INTO recurrences (person_id, id, item_id, rule, anchor_at, created_at, \
+         updated_at) \
+         VALUES ((SELECT id FROM people), 'r', '22222222-2222-5222-8222-222222222222', '{}', 1, \
+         1, 1)",
     )
     .await;
     let mock = env().await;

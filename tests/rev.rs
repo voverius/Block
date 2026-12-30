@@ -24,8 +24,8 @@ async fn counter(pool: &SqlitePool) -> i64 {
     rev(pool, "SELECT value FROM rev_counter").await
 }
 
-const CONTAINER: &str = "INSERT INTO containers (id, name, created_at, updated_at) \
-                         VALUES ('c1', 'n', 1, 1)";
+const CONTAINER: &str = "INSERT INTO containers (person_id, id, name, created_at, updated_at) \
+                         VALUES ((SELECT id FROM people), 'c1', 'n', 1, 1)";
 
 #[tokio::test]
 async fn every_insert_gets_a_fresh_increasing_rev() {
@@ -45,8 +45,8 @@ async fn an_update_bumps_the_rev_above_every_other_table() {
     exec(&pool, CONTAINER).await;
     exec(
         &pool,
-        "INSERT INTO items (id, container_id, name, created_at, updated_at) \
-         VALUES ('i1', 'c1', 'n', 1, 1)",
+        "INSERT INTO items (person_id, id, container_id, name, created_at, updated_at) \
+         VALUES ((SELECT id FROM people), 'i1', 'c1', 'n', 1, 1)",
     )
     .await;
     exec(&pool, "UPDATE containers SET name = 'x' WHERE id = 'c1'").await;
@@ -59,8 +59,10 @@ async fn an_update_bumps_the_rev_above_every_other_table() {
 #[tokio::test]
 async fn an_upsert_bumps_rev_only_when_the_row_changes() {
     let (_dir, pool) = open().await;
-    let upsert = "INSERT INTO containers (id, name, created_at, updated_at, clickup_id) \
-                  VALUES ('c1', 'n', 1, 1, 'x') ON CONFLICT (clickup_id) DO UPDATE \
+    let upsert = "INSERT INTO containers (person_id, id, name, created_at, updated_at, \
+    clickup_id) \
+                  VALUES ((SELECT id FROM people), 'c1', 'n', 1, 1, 'x') \
+                  ON CONFLICT (clickup_id) DO UPDATE \
                   SET name = excluded.name WHERE excluded.updated_at > containers.updated_at";
     exec(&pool, upsert).await;
     let before = rev(&pool, "SELECT rev FROM containers").await;
@@ -74,18 +76,20 @@ async fn junction_rows_get_rev_and_updated_at() {
     exec(&pool, CONTAINER).await;
     exec(
         &pool,
-        "INSERT INTO items (id, container_id, name, created_at, updated_at) \
-         VALUES ('i1', 'c1', 'n', 1, 1)",
+        "INSERT INTO items (person_id, id, container_id, name, created_at, updated_at) \
+         VALUES ((SELECT id FROM people), 'i1', 'c1', 'n', 1, 1)",
     )
     .await;
     exec(
         &pool,
-        "INSERT INTO tags (id, name, created_at, updated_at) VALUES ('t1', 't', 1, 1)",
+        "INSERT INTO tags (person_id, id, name, created_at, updated_at) \
+         VALUES ((SELECT id FROM people), 't1', 't', 1, 1)",
     )
     .await;
     exec(
         &pool,
-        "INSERT INTO item_tags (item_id, tag_id) VALUES ('i1', 't1')",
+        "INSERT INTO item_tags (person_id, item_id, tag_id) \
+         VALUES ((SELECT id FROM people), 'i1', 't1')",
     )
     .await;
     assert_eq!(

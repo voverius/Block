@@ -26,11 +26,12 @@ in the browser, or its reminders keep coming next to those of the new one.
    ```
 3. Open `BLOCK_PUBLIC_URL` and press Sign in
 
-With [several people](#several-people), their emails in `BLOCK_PEOPLE` count too, so
-`BLOCK_LOGIN_EMAIL` may be left out when the first entry has one. If the Google consent screen is in
-testing, add every person's account there as a test user.
+`BLOCK_LOGIN_EMAIL` is the owner's. [Other people](#several-people) sign in with the email they were
+added with. If the Google consent screen is in testing, add every person's account there as a test
+user.
 
-With only some of the four set, the server does not start and names the missing ones.
+With only some of the four set, the server does not start and names the missing ones. Only
+`BLOCK_LOGIN_EMAIL` may be left out, once someone has an email in `block people`.
 `BLOCK_LOGIN_REQUIRED=true` also stops it when none is set; the tunnel and cloud overlays set it,
 so an install that used one before this existed needs the four values before its next start.
 
@@ -56,68 +57,39 @@ includes every device on your tailnet. The tunnel and cloud overlays ignore the 
 
 ## Several people
 One install can serve several people, each with data of their own: their tasks, time, budget and
-reminders never mix. Name them in `.env`, then run `docker compose up -d`:
+reminders never mix. Whoever was there first is the owner and keeps the data there is. The list is
+kept in the database and changed from the shell, and a running server follows at once.
+
+See who is there, each with their id
 ```bash
-BLOCK_PEOPLE=alex:Alex:alex@example.com,sam:Sam:sam@example.com
+docker compose exec block block people list
 ```
-Each entry is `id:Name` or `id:Name:email`. The id is up to 32 of `a-z`, `0-9` and `-`, and it
-names the person's file, so do not change it later.
 
-- **The first person is the owner and keeps the data there already is** (`data/block.db`). The
-  ClickUp import and Sync button are theirs.
-- Everyone else gets `data/people/<id>.db`. Taking a person out of the list keeps their file.
+Name the owner, which has to come first, with the id from that list
+```bash
+docker compose exec block block people rename <id> Alex
+```
+
+Add someone
+```bash
+docker compose exec block block people add Sam --email sam@example.com
+```
+
+Change an email, or remove it by leaving it out
+```bash
+docker compose exec block block people email <id> sam@example.com
+```
+
 - With [Google sign-in](#google-sign-in), each person signs in with their own email and gets only
-  their own data. `BLOCK_LOGIN_EMAIL` can stay as the owner's email, or be left out when the first
-  entry has one; two different ones stop the server. Without an email, a person can use Block only
-  at a [home address](#home-addresses).
-- A browser that is subscribed to reminders gets those of the person it last subscribed as.
-
-Each file is marked with its person's id when first used with `BLOCK_PEOPLE`. If the owner's file
-belongs to someone else than the first entry (a reordered list, a removed owner, a wrong restore),
-the server does not start and names both. Another person's file that is damaged or marked for
-someone else takes only that person offline: their requests answer 503, the log says why, and the
-nightly backup fails for them while saving everyone else.
+  their own data. Without an email, a person can use Block only at a
+  [home address](#home-addresses). The owner's email is `BLOCK_LOGIN_EMAIL` when that is set
+- At a home address a device asks once who is using it. The devices the owner already uses ask too,
+  from the moment there is a second person: choosing the owner keeps their data and unsent changes
+- The ClickUp import and Sync button work for the owner
+- A browser that is subscribed to reminders gets those of the person it last subscribed as
 
 **At home addresses, and without sign-in, the data is separate but not private:** whoever reaches
-the app there can pick either person and read and change everything of theirs.
-
-### Rename a person
-First open Block on every device of that person and check that Settings, Sync shows 0 pending
-changes. A device keeps the data of anyone but the owner under their id, so edits not yet sent
-would stay behind in the old copy. After the rename the device asks again who is using it. With
-sign-in, or with only one person left to choose, it moves to the new id by itself instead.
-
-Changing an id needs the file and its mark renamed too. Make a backup, then stop the server. For
-the owner, here from `alex` to `lex`, only the mark changes:
-```bash
-docker compose down
-docker compose run --rm --no-deps --entrypoint block init mark-person --db /data/block.db lex
-```
-Anyone else, here from `sam` to `sammy`, also has their file and backup folder moved:
-```bash
-docker compose down
-docker compose run --rm --no-deps --entrypoint sh init -ec '
-  for end in db db-wal db-shm; do
-    [ ! -e /data/people/sam.$end ] || mv /data/people/sam.$end /data/people/sammy.$end
-  done
-  mv /backups/people/sam /backups/people/sammy
-  block mark-person --db /data/people/sammy.db sammy'
-```
-Then change the id in `BLOCK_PEOPLE`, run `docker compose up -d`, and rename `people/sam/` among
-the [copies on another machine](#copies-on-another-machine). A backup made before the rename still
-carries the old mark: after restoring one, run `mark-person` again. A backup of the owner from
-before `BLOCK_PEOPLE` carries no mark at all, so whoever's file it is copied to would claim it:
-never copy it to `people/<id>.db`.
-
-### Remove a person
-Taking someone out of `BLOCK_PEOPLE` keeps their data. To delete it for good, here `sam`, take
-them out, run `docker compose up -d`, then remove their database, their backups on the server and
-their copies on the other machine, in this order (a database still there is backed up again):
-```bash
-docker compose run --rm --no-deps --entrypoint sh init -ec 'rm -f /data/people/sam.db*'
-docker compose run --rm --no-deps --entrypoint sh init -ec 'rm -rf /backups/people/sam'
-rm -rf /path/to/backups/people/sam   # on the machine that keeps the copies
-```
+the app there can pick any person and read and change everything of theirs.
 
 ## Remote access
 Both ways need `COMPOSE_FILE` in `.env`, which adds an overlay to every `docker compose` command.
@@ -162,38 +134,74 @@ COMPOSE_FILE=docker-compose.yml:docker-compose.tailscale.yml:docker-compose.clou
 ```
 
 ## Backups
-Every night the `backup` service writes `backups/block-YYYYMMDD-HHMMSS.db` (UTC). It keeps the
-newest one of each of the last 30 days and the first of every month. With
-[several people](#several-people), that is the owner's; each of the others gets the same in
-`backups/people/<id>/`. Make one now:
+Every night the `backup` service writes `backups/block-YYYYMMDD-HHMMSS.db` (UTC), which holds
+everyone's data. It keeps the newest one of each of the last 30 days and the first of every month.
+Make one now:
 ```bash
 docker compose exec backup block backup --dir /backups
 ```
 
 ### Restore
-This replaces the current database, so make a backup first. Put the chosen name in the second line:
+This replaces the data of everyone, and the list of people. With several, note that list first:
+```bash
+docker compose exec block block people list
+```
+Then stop the server, restore, and start it again, with the chosen name in the second command:
 ```bash
 docker compose down
-docker compose run --rm --no-deps --entrypoint sh init -ec \
-  'rm -f /data/block.db*; cp /backups/block-YYYYMMDD-HHMMSS.db /data/block.db'
+docker compose run --rm --no-deps --entrypoint block backup \
+  restore /backups/block-YYYYMMDD-HHMMSS.db
+docker compose up -d
+```
+The database that was there stays beside the new one as `data/replaced-block-YYYYMMDD-HHMMSS.db`,
+until you delete it. Every device then downloads the restored data and sends what it had not sent
+yet.
+
+Someone added after the backup was made is not in it, and neither is their data. Add them again
+under the id they had, and their devices send their unsent changes there:
+```bash
+docker compose exec block block people add Sam --id <id> --email sam@example.com
+```
+
+The database that was replaced still has the ids and emails. Looking there changes nothing in it:
+```bash
+docker compose exec block block people list --db /data/replaced-block-YYYYMMDD-HHMMSS.db
+```
+
+**The server does not start and says sign-in is only partly configured?** With `BLOCK_LOGIN_EMAIL`
+left out, someone in `people` needs an email, and the backup is from before anyone had one. See the
+ids and give the owner theirs while the server is stopped:
+```bash
+docker compose stop
+docker compose run --rm --no-deps --entrypoint block backup people list
+docker compose run --rm --no-deps --entrypoint block backup people email <id> alex@example.com
 docker compose up -d
 ```
 
-### Restore one person
-The commands above restore the owner and leave everyone else alone. For another person, here
-`sam`, make a backup first, then:
+### Go back to the version before an upgrade
+Before a new version changes the database, it copies it to `data/before-<number>.db`, and it does
+not start when it cannot. An older version refuses a changed database, so going back needs that
+copy. What was entered after the upgrade is not in it. Restore it while the newer version is still
+installed, then start the older one:
 ```bash
 docker compose down
-docker compose run --rm --no-deps --entrypoint sh init -ec \
-  'rm -f /data/people/sam.db*; cp /backups/people/sam/block-YYYYMMDD-HHMMSS.db /data/people/sam.db'
-docker compose up -d
+docker compose run --rm --no-deps --entrypoint block backup restore /data/before-25.db
+git checkout <older version>
+docker compose up -d --build
 ```
+With `BLOCK_IMAGE` set, name the older image there instead of the last two lines, and run
+`docker compose up -d`. The copy is as large as the database: delete it once you are happy with the
+new version.
+
+A version from before [several people](#several-people) knows only the owner. The devices of
+everyone else send it nothing and take nothing from it. Once they load that older version they show
+the owner's data, while their own copy and unsent changes stay on the device for when the newer
+version returns.
 
 ### Copies on another machine
 `deploy/pull-backup.sh` runs on the machine that keeps the copies and fetches them over SSH, so the
-server holds no key to it. It checks the newest copy of every person, fails when one is over
-36 hours old, and prunes on its own, so an emptied server cannot empty the copies. See also
-[Remove a person](#remove-a-person).
+server holds no key to it. It checks the newest one, fails when that is over 36 hours old, and
+prunes on its own, so an emptied server cannot empty the copies.
 ```bash
 deploy/pull-backup.sh server:/path/to/block/backups /path/to/backups
 ```

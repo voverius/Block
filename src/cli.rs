@@ -5,13 +5,14 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::bail;
 use clap::{Args, Parser, Subcommand};
+use sqlx::SqlitePool;
 
 use crate::clickup::client::{Client, ClientConfig};
 use crate::clickup::import::{self, ImportOptions, Summary};
 use crate::clickup::parse::parse_date;
 use crate::clickup_sync::ClickupSync;
 use crate::login::{self, Login};
-use crate::people::{self, People};
+use crate::people::People;
 use crate::{backup, db, push, server};
 
 #[derive(Debug, Parser)]
@@ -36,8 +37,10 @@ pub enum Command {
     Serve(Box<ServeArgs>),
     /// Write a database backup and prune old ones
     Backup(BackupArgs),
-    /// Say whose a database is, to rename a person of BLOCK_PEOPLE (server stopped)
-    MarkPerson(MarkArgs),
+    /// Put a backup in the place of the database, which is kept beside it (server stopped)
+    Restore(RestoreArgs),
+    /// See and change who this install is for; a running server follows at once
+    People(PeopleArgs),
     /// Exit 0 when the server answers, for the container health check
     Health(HealthArgs),
 }
@@ -75,18 +78,15 @@ pub struct ServeArgs {
     /// Address Block is opened at, for Google sign-in (https://block.example.com)
     #[arg(long, env = "BLOCK_PUBLIC_URL")]
     pub public_url: Option<String>,
-    /// Google OAuth client id; sign-in is on when it, the secret, the email and the URL are set
+    /// Google OAuth client id; sign-in is on when it, the secret, the URL and an email are set
     #[arg(long, env = "BLOCK_GOOGLE_CLIENT_ID")]
     pub google_client_id: Option<String>,
     /// Google OAuth client secret
     #[arg(long, env = "BLOCK_GOOGLE_CLIENT_SECRET", hide_env_values = true)]
     pub google_client_secret: Option<String>,
-    /// The one Google account allowed to sign in
+    /// The Google account of the owner, whatever `block people` says; others are set there
     #[arg(long, env = "BLOCK_LOGIN_EMAIL", hide_env_values = true)]
     pub login_email: Option<String>,
-    /// People with data of their own, the owner first (alex:Alex:alex@example.com,sam:Sam)
-    #[arg(long, env = "BLOCK_PEOPLE", hide_env_values = true)]
-    pub people: Option<String>,
     /// `true` refuses to start without sign-in, for installs reachable from the internet
     #[arg(long, env = "BLOCK_LOGIN_REQUIRED")]
     pub login_required: Option<String>,
@@ -116,12 +116,44 @@ pub struct BackupArgs {
 }
 
 #[derive(Debug, Args)]
-pub struct MarkArgs {
-    /// The person's database file
-    #[arg(long)]
+pub struct RestoreArgs {
+    /// SQLite database file
+    #[arg(long, env = "BLOCK_DB", default_value = "data/block.db")]
     pub db: PathBuf,
-    /// Their id in BLOCK_PEOPLE
-    pub id: String,
+    /// The backup to put in its place
+    pub file: PathBuf,
+}
+
+#[derive(Debug, Args)]
+pub struct PeopleArgs {
+    /// SQLite database file
+    #[arg(long, env = "BLOCK_DB", default_value = "data/block.db", global = true)]
+    pub db: PathBuf,
+    /// The owner's Google account, as the server has it
+    #[arg(long, env = "BLOCK_LOGIN_EMAIL", hide_env_values = true, global = true)]
+    pub login_email: Option<String>,
+    #[command(subcommand)]
+    pub change: PeopleChange,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum PeopleChange {
+    /// Everyone's id, name and email, the owner first
+    List,
+    /// Add a person with an empty Block of their own
+    Add {
+        name: String,
+        /// Google account they sign in with
+        #[arg(long)]
+        email: Option<String>,
+        /// The id they had, for someone missing after a restore (a-z, 0-9 and -)
+        #[arg(long)]
+        id: Option<String>,
+    },
+    /// Change a person's name
+    Rename { id: String, name: String },
+    /// Change the Google account a person signs in with, or remove it
+    Email { id: String, email: Option<String> },
 }
 
 #[derive(Debug, Args)]
@@ -186,8 +218,7 @@ pub async fn run(cli: Cli) -> anyhow::Result<()> {
         }
         Command::Serve(args) => {
             // Checked before anything is opened or started.
-            let people = people::parse(args.people.as_deref(), args.login_email.as_deref())?;
-            let login = Login::configure_for(
+            let login = Login::configure(
                 login::Values {
                     public_url: args.public_url,
                     client_id: args.google_client_id,
@@ -196,55 +227,98 @@ pub async fn run(cli: Cli) -> anyhow::Result<()> {
                     required: args.login_required,
                     open_hosts: args.open_hosts,
                 },
-                &people,
                 login::Endpoints {
                     auth: args.google_auth_url,
                     token: args.google_token_url,
                 },
             )?;
-            if people::emails_unused(&people, login.is_some()) {
-                tracing::warn!(
-                    "BLOCK_PEOPLE has emails but sign-in is off: anyone who reaches Block can \
-                     read and change any person's data"
-                );
+            let pool = db::open(&args.db).await?;
+            check_emails(&pool, login.as_ref()).await?;
+            if let Some(login) = &login {
+                let people = People::new(pool.clone(), login.email());
+                people.end_sessions_of_strangers().await?;
             }
-            let people = People::open(&args.db, people).await?;
-            let (key, _) = push::vapid(people.owner(), push::now_ms()).await?;
+            let (key, _) = push::vapid(&pool, push::now_ms()).await?;
             let sender = Arc::new(push::WebPushSender::new(key, args.push_subject));
             let every = std::time::Duration::from_secs(args.push_interval.max(1));
-            tokio::spawn(push::run(people.pools(), sender, every));
+            tokio::spawn(push::run(pool.clone(), sender, every));
             let clickup = ClickupSync::new(
                 args.clickup_token,
                 &args.clickup_base_url,
                 args.clickup_team.filter(|team| !team.is_empty()),
             );
-            let app = server::router_serve(people, Some(args.static_dir), Some(clickup), login);
+            let app = server::router_serve(pool, Some(args.static_dir), Some(clickup), login);
             let listener = tokio::net::TcpListener::bind(args.addr).await?;
             tracing::info!("listening on {}", listener.local_addr()?);
             axum::serve(listener, app).await?;
         }
         Command::Backup(args) => {
-            let results = backup::run_all(&args.db, &args.dir, now_ms()?, args.keep_days).await;
-            let mut failures = Vec::new();
-            for result in results {
-                match result {
-                    Ok(outcome) => println!(
-                        "Backed up to {}, removed {} old",
-                        outcome.path.display(),
-                        outcome.removed.len()
-                    ),
-                    Err(error) => failures.push(format!("{error:#}")),
-                }
-            }
-            if !failures.is_empty() {
-                bail!("backup failed: {}", failures.join("; "));
+            let pool = db::open(&args.db).await?;
+            let outcome = backup::run(&pool, &args.dir, now_ms()?, args.keep_days).await?;
+            println!(
+                "Backed up to {}, removed {} old",
+                outcome.path.display(),
+                outcome.removed.len()
+            );
+        }
+        Command::Restore(args) => {
+            let kept = backup::restore(&args.file, &args.db, now_ms()?).await?;
+            println!("Restored {}", args.file.display());
+            if let Some(kept) = kept {
+                println!("The database before it is now {}", kept.display());
             }
         }
-        Command::MarkPerson(args) => {
-            people::mark(&args.db, &args.id).await?;
-            println!("{} is now {}'s", args.db.display(), args.id);
-        }
+        Command::People(args) => people(args).await?,
         Command::Health(args) => health(args).await?,
+    }
+    Ok(())
+}
+
+/// Sign-in that is on needs someone with an email, and emails with sign-in off promise a
+/// protection that is not there.
+async fn check_emails(pool: &SqlitePool, login: Option<&Login>) -> anyhow::Result<()> {
+    let everyone = People::new(pool.clone(), login.and_then(Login::email));
+    let emails = everyone.all().await?.iter().any(|p| p.email.is_some());
+    match login {
+        Some(_) if !emails => bail!(
+            "Google sign-in is only partly configured: set BLOCK_LOGIN_EMAIL, or an email with \
+             `block people email`"
+        ),
+        None if emails => tracing::warn!(
+            "people have emails but sign-in is off: anyone who reaches Block can read and \
+             change any person's data"
+        ),
+        _ => {}
+    }
+    Ok(())
+}
+
+async fn people(args: PeopleArgs) -> anyhow::Result<()> {
+    // Looking changes nothing, not even the version: the file may be a backup or an old copy.
+    let pool = match args.change {
+        PeopleChange::List => db::open_as_it_is(&args.db).await?,
+        _ => db::open(&args.db).await?,
+    };
+    let people = People::new(pool, args.login_email.as_deref());
+    match args.change {
+        PeopleChange::List => {}
+        PeopleChange::Add { name, email, id } => {
+            people.add(&name, email.as_deref(), id.as_deref()).await?;
+        }
+        PeopleChange::Rename { id, name } => people.rename(&id, &name).await?,
+        PeopleChange::Email { id, email } => people.set_email(&id, email.as_deref()).await?,
+    }
+    for person in people.all().await? {
+        println!(
+            "{}  {}  {}{}",
+            person.id,
+            Some(person.name)
+                .filter(|n| !n.is_empty())
+                .as_deref()
+                .unwrap_or("(no name)"),
+            person.email.as_deref().unwrap_or("(no email)"),
+            if person.owner { "  owner" } else { "" }
+        );
     }
     Ok(())
 }

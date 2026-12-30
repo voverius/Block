@@ -1,82 +1,10 @@
-//! Several people on one install: the configuration, who a request is, and separate files.
+//! Several people on one install: the people table and its shell commands, who a request is, and
+//! that nobody reaches anyone else's rows.
 
-use block::people::{self, Spec};
+mod common;
 
-fn spec(id: &str, name: &str, email: Option<&str>) -> Spec {
-    Spec {
-        id: id.into(),
-        name: name.into(),
-        email: email.map(Into::into),
-    }
-}
-
-const TWO: &str = "alex:Alex:Alex@example.com, sam:Sam:sam@example.com";
-
-#[test]
-fn people_are_read_with_the_owner_first_and_emails_in_lower_case() {
-    assert_eq!(
-        people::parse(Some(TWO), None).unwrap(),
-        [
-            spec("alex", "Alex", Some("alex@example.com")),
-            spec("sam", "Sam", Some("sam@example.com")),
-        ]
-    );
-    assert_eq!(
-        people::parse(Some("alex:Alex,sam:Sam,"), None).unwrap(),
-        [spec("alex", "Alex", None), spec("sam", "Sam", None)]
-    );
-    for unset in [None, Some(""), Some("  "), Some(",")] {
-        assert!(
-            people::parse(unset, Some("alex@example.com"))
-                .unwrap()
-                .is_empty()
-        );
-    }
-}
-
-#[test]
-fn the_allowed_email_supplies_the_owners() {
-    for list in ["alex:Alex,sam:Sam", "alex:Alex:ALEX@example.com,sam:Sam"] {
-        let people = people::parse(Some(list), Some("Alex@example.com")).unwrap();
-        assert_eq!(people[0].email.as_deref(), Some("alex@example.com"));
-        assert_eq!(people[1].email, None);
-    }
-}
-
-#[test]
-fn a_bad_or_contradictory_list_is_refused() {
-    let long = format!("{}:Long", "a".repeat(33));
-    let cases = [
-        ("alex", None, "alex"),
-        ("alex:", None, "name"),
-        ("Alex:Alex", None, "id"),
-        ("../x:X", None, "id"),
-        (long.as_str(), None, "id"),
-        ("alex:Alex:a@example.com:more", None, "alex"),
-        ("alex:Alex:nobody", None, "email"),
-        ("alex:Alex,alex:Sam", None, "twice"),
-        (
-            "alex:Alex:a@example.com,sam:Sam:A@example.com",
-            None,
-            "twice",
-        ),
-        (
-            "alex:Alex:alex@example.com",
-            Some("sam@example.com"),
-            "BLOCK_LOGIN_EMAIL",
-        ),
-        (
-            "alex:Alex,sam:Sam:sam@example.com",
-            Some("sam@example.com"),
-            "twice",
-        ),
-    ];
-    for (list, email, part) in cases {
-        let error = people::parse(Some(list), email).unwrap_err().to_string();
-        assert!(error.contains("BLOCK_PEOPLE"), "{list}: {error}");
-        assert!(error.contains(part), "{list}: {error}");
-    }
-}
+use block::people::People;
+use sqlx::Connection;
 
 mod routes {
     use std::sync::{Arc, Mutex};
@@ -87,8 +15,9 @@ mod routes {
     use axum::http::{Method, Request, StatusCode, header};
     use base64ct::{Base64UrlUnpadded, Encoding};
     use block::login::{Endpoints, Login, Values};
-    use block::people::{self, People};
+    use block::people::People;
     use block::push;
+    use block::sync::TABLES;
     use http_body_util::BodyExt;
     use serde_json::{Value, json};
     use sqlx::SqlitePool;
@@ -97,7 +26,12 @@ mod routes {
     use wiremock::matchers::{method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
-    use super::TWO;
+    /// Id and email. The first is the owner; the name is the id.
+    type Members<'a> = &'a [(&'a str, Option<&'a str>)];
+    const TWO: Members = &[
+        ("alex", Some("alex@example.com")),
+        ("sam", Some("Sam@example.com")),
+    ];
 
     const ORIGIN: &str = "https://block.example.com";
     const HOME: &str = "192.168.1.10:8080";
@@ -117,24 +51,20 @@ mod routes {
 
     struct Env {
         google: MockServer,
-        people: People,
-        dir: tempfile::TempDir,
+        pool: SqlitePool,
+        _dir: tempfile::TempDir,
     }
 
-    async fn env(list: Option<&str>) -> Env {
+    async fn env(members: Members<'_>) -> Env {
         let dir = tempfile::tempdir().unwrap();
-        Env {
+        let pool = block::db::open(&dir.path().join("block.db")).await.unwrap();
+        let env = Env {
             google: MockServer::start().await,
-            people: open(&dir, list).await,
-            dir,
-        }
-    }
-
-    async fn open(dir: &tempfile::TempDir, list: Option<&str>) -> People {
-        let specs = people::parse(list, None).unwrap();
-        People::open(&dir.path().join("block.db"), specs)
-            .await
-            .unwrap()
+            pool,
+            _dir: dir,
+        };
+        env.have(members).await;
+        env
     }
 
     fn values() -> Values {
@@ -148,21 +78,41 @@ mod routes {
     }
 
     impl Env {
-        /// Without sign-in.
-        fn app(&self) -> Router {
-            block::server::router_people(self.people.clone(), None, 0, None, None)
+        /// Gives the owner the first id and adds the others.
+        async fn have(&self, members: Members<'_>) {
+            let people = People::new(self.pool.clone(), None);
+            for (at, (id, email)) in members.iter().enumerate() {
+                if at == 0 {
+                    sqlx::query("UPDATE people SET id = ?1, name = ?1")
+                        .bind(id)
+                        .execute(&self.pool)
+                        .await
+                        .unwrap();
+                    people.set_email(id, *email).await.unwrap();
+                } else {
+                    people.add(id, *email, Some(id)).await.unwrap();
+                }
+            }
         }
 
-        /// With sign-in for the people of `list`.
-        fn login_app(&self, list: &str) -> Router {
-            let specs = people::parse(Some(list), None).unwrap();
+        /// Without sign-in.
+        fn app(&self) -> Router {
+            block::server::router_login(self.pool.clone(), None, 0, None, None)
+        }
+
+        /// With sign-in, and `BLOCK_LOGIN_EMAIL` when given.
+        fn login_app(&self, email: Option<&str>) -> Router {
             let endpoints = Endpoints {
                 auth: format!("{}/auth", self.google.uri()),
                 token: format!("{}/token", self.google.uri()),
             };
-            let login = Login::configure_for(values(), &specs, endpoints).unwrap();
+            let values = Values {
+                email: email.map(Into::into),
+                ..values()
+            };
+            let login = Login::configure(values, endpoints).unwrap();
             assert!(login.is_some());
-            block::server::router_people(self.people.clone(), None, 0, None, login)
+            block::server::router_login(self.pool.clone(), None, 0, None, login)
         }
 
         /// Signs in as `email` and gives the session cookie.
@@ -269,14 +219,18 @@ mod routes {
             .unwrap_or_default()
     }
 
-    fn pool(people: &People, person: usize) -> &SqlitePool {
-        people.members()[person].pool.as_ref().unwrap()
+    async fn stored(env: &Env, person: &str, table: &str) -> i64 {
+        let sql = format!("SELECT COUNT(*) FROM {table} WHERE person_id = ?");
+        sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
+            .bind(person)
+            .fetch_one(&env.pool)
+            .await
+            .unwrap()
     }
 
-    async fn stored(env: &Env, person: usize, table: &str) -> i64 {
-        let sql = format!("SELECT COUNT(*) FROM {table}");
-        sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
-            .fetch_one(pool(&env.people, person))
+    async fn count(env: &Env, table: &str) -> i64 {
+        sqlx::query_scalar(sqlx::AssertSqlSafe(format!("SELECT COUNT(*) FROM {table}")))
+            .fetch_one(&env.pool)
             .await
             .unwrap()
     }
@@ -286,25 +240,23 @@ mod routes {
         assert_eq!(reply.body, json!({"error": "person"}), "{what}");
     }
 
-    fn person(id: &str, name: &str, owner: bool) -> Value {
-        json!({"id": id, "name": name, "owner": owner})
+    fn person(id: &str, owner: bool) -> Value {
+        json!({"id": id, "name": id, "owner": owner})
     }
 
     #[tokio::test]
     async fn one_persons_writes_never_reach_the_other() {
-        let env = env(Some(TWO)).await;
+        let env = env(TWO).await;
         let app = env.app();
         assert_eq!(write(&app, &[ALEX], "a").await.status, StatusCode::OK);
         assert_eq!(write(&app, &[SAM], "s").await.status, StatusCode::OK);
         assert_eq!(tags(&app, &[ALEX]).await, ["a"]);
         assert_eq!(tags(&app, &[SAM]).await, ["s"]);
-        assert!(env.dir.path().join("people/sam.db").exists());
-        assert!(!env.dir.path().join("people/alex.db").exists());
     }
 
     #[tokio::test]
     async fn several_people_must_be_named_on_every_data_route() {
-        let env = env(Some(TWO)).await;
+        let env = env(TWO).await;
         let app = env.app();
         let cases: [&[(&str, &str)]; 4] = [
             &[],
@@ -323,10 +275,8 @@ mod routes {
                 assert_person_refused(&reply, &format!("{verb} {uri} {headers:?}"));
             }
         }
-        for at in 0..2 {
-            assert_eq!(stored(&env, at, "tags").await, 0);
-            assert_eq!(stored(&env, at, "push_subscriptions").await, 0);
-            assert_eq!(stored(&env, at, "push_vapid").await, 0);
+        for table in ["tags", "push_subscriptions", "push_vapid"] {
+            assert_eq!(count(&env, table).await, 0);
         }
         let health = send(&app, Method::GET, "/api/health", &[], "").await;
         assert_eq!(health.status, StatusCode::OK);
@@ -334,17 +284,17 @@ mod routes {
 
     #[tokio::test]
     async fn one_named_person_may_be_left_out_but_not_replaced() {
-        let env = env(Some("alex:Alex")).await;
+        let env = env(&TWO[..1]).await;
         let app = env.app();
         assert_eq!(write(&app, &[], "a").await.status, StatusCode::OK);
         assert_eq!(write(&app, &[ALEX], "b").await.status, StatusCode::OK);
         assert_person_refused(&write(&app, &[SAM], "c").await, "sam");
-        assert_eq!(stored(&env, 0, "tags").await, 2);
+        assert_eq!(count(&env, "tags").await, 2);
     }
 
     #[tokio::test]
     async fn without_people_everything_is_as_before() {
-        let env = env(None).await;
+        let env = env(&[]).await;
         let app = env.app();
         assert_eq!(write(&app, &[], "a").await.status, StatusCode::OK);
         assert_eq!(tags(&app, &[]).await, ["a"]);
@@ -355,18 +305,17 @@ mod routes {
             session.body,
             json!({"login": false, "signed_in": false, "person": null, "people": []})
         );
-        assert!(!env.dir.path().join("people").exists());
     }
 
     #[tokio::test]
     async fn the_session_answer_lists_everyone_without_sign_in() {
-        let env = env(Some(TWO)).await;
+        let env = env(TWO).await;
         let app = env.app();
-        let everyone = json!([person("alex", "Alex", true), person("sam", "Sam", false)]);
+        let everyone = json!([person("alex", true), person("sam", false)]);
         let cases: [(&[(&str, &str)], Value); 3] = [
             (&[], Value::Null),
             (&[("x-block-person", "kim")], Value::Null),
-            (&[SAM], person("sam", "Sam", false)),
+            (&[SAM], person("sam", false)),
         ];
         for (headers, chosen) in cases {
             let reply = send(&app, Method::GET, "/api/auth/session", headers, "").await;
@@ -378,64 +327,170 @@ mod routes {
     }
 
     #[tokio::test]
-    async fn a_push_for_another_database_writes_nothing() {
-        let env = env(Some(TWO)).await;
-        let app = env.app();
-        let pulled = send(&app, Method::GET, "/api/sync?since=0", &[SAM], "").await;
-        let sam = pulled.body["db_id"].as_str().unwrap().to_string();
-        let wrong = write(&app, &[ALEX, ("x-block-db", &sam)], "a").await;
-        assert_eq!(wrong.status, StatusCode::CONFLICT);
-        assert_eq!(wrong.body, json!({"error": "database"}));
-        assert_eq!(stored(&env, 0, "tags").await, 0);
-        let right = write(&app, &[SAM, ("x-block-db", &sam)], "s").await;
-        assert_eq!(right.status, StatusCode::OK);
-        assert_eq!(stored(&env, 1, "tags").await, 1);
-    }
-
-    #[tokio::test]
-    async fn adding_a_second_person_keeps_the_owners_file_and_its_id() {
-        let env = env(None).await;
+    async fn adding_a_second_person_leaves_the_owners_data_as_it_was() {
+        let env = env(&TWO[..1]).await;
         let app = env.app();
         write(&app, &[], "a").await;
         let before = send(&app, Method::GET, "/api/sync?since=0", &[], "").await;
-        env.people.owner().close().await;
 
-        let people = open(&env.dir, Some(TWO)).await;
-        let app = block::server::router_people(people, None, 0, None, None);
+        // From another process, while the server runs.
+        People::new(env.pool.clone(), None)
+            .add("sam", None, Some("sam"))
+            .await
+            .unwrap();
+        // The owner's devices never named anyone, so they have to ask who is there.
+        assert_person_refused(&write(&app, &[], "b").await, "unnamed");
         let after = send(&app, Method::GET, "/api/sync?since=0", &[ALEX], "").await;
         assert_eq!(after.body, before.body);
-        let other = send(&app, Method::GET, "/api/sync?since=0", &[SAM], "").await;
-        assert_ne!(other.body["db_id"], before.body["db_id"]);
-        assert_eq!(other.body["changes"]["tags"], Value::Null);
+        assert_eq!(tags(&app, &[SAM]).await, [""; 0]);
+    }
+
+    /// The columns of a table a test row has to fill, with a value for each: `id` for text that
+    /// is a key or points at one.
+    async fn full_row(env: &Env, table: &block::sync::Table, id: &str) -> Value {
+        let columns: Vec<(String, String)> = sqlx::query_as(
+            "SELECT name, type FROM pragma_table_info(?) WHERE name NOT IN
+             ('person_id', 'rev', 'clickup_id', 'deleted_at')",
+        )
+        .bind(table.name)
+        .fetch_all(&env.pool)
+        .await
+        .unwrap();
+        let mut row = serde_json::Map::new();
+        for (name, kind) in columns {
+            let value = match (name.as_str(), kind.as_str()) {
+                (name, _) if table.json.contains(&name) => json!({}),
+                ("source_kind", _) => json!("list"),
+                ("location_kind", _) => json!("team"),
+                ("status", _) if table.name == "items" => json!("todo"),
+                ("status", _) => json!("paid"),
+                ("repeat", _) => json!("none"),
+                ("kind", _) if table.name == "item_links" => json!("linked"),
+                ("kind", _) if table.name == "reminders" => json!("at"),
+                ("kind", _) => json!("expense"),
+                ("type", _) if table.name == "views" => json!("list"),
+                ("mode", _) => json!("weekly"),
+                ("source", _) if table.name == "routine_checkins" => json!("manual"),
+                ("state", _) if table.name == "routine_checkins" => json!("done"),
+                ("state", _) => json!("skipped"),
+                ("period", _) => json!("2026-12"),
+                ("date" | "due" | "paid_on" | "started_on" | "effective_from", _) => {
+                    json!("2026-12-29")
+                }
+                (_, "TEXT") => json!(id),
+                (_, "REAL") => json!(1.5),
+                _ => json!(1),
+            };
+            row.insert(name, value);
+        }
+        Value::Object(row)
+    }
+
+    /// Two people write the same ids with different texts, in every synced table.
+    #[tokio::test]
+    async fn no_synced_table_shows_or_changes_another_persons_rows() {
+        let env = env(TWO).await;
+        let app = env.app();
+        let mut changes = serde_json::Map::new();
+        for table in &TABLES {
+            let row = full_row(&env, table, "one").await;
+            changes.insert(table.name.into(), json!([row]));
+        }
+        let push =
+            |changes: &serde_json::Map<String, Value>| json!({ "changes": changes }).to_string();
+        let url = "/api/sync";
+        let reply = send(&app, Method::POST, url, &[ALEX], &push(&changes)).await;
+        assert_eq!(reply.status, StatusCode::OK, "{}", reply.body);
+        let pull = "/api/sync?since=0";
+        let alex = send(&app, Method::GET, pull, &[ALEX], "").await;
+        assert_eq!(
+            alex.body["changes"].as_object().unwrap().len(),
+            TABLES.len()
+        );
+        let sam = send(&app, Method::GET, pull, &[SAM], "").await;
+        assert_eq!(sam.body["changes"], json!({}));
+
+        // Newer, and claiming to be alex's.
+        for rows in changes.values_mut() {
+            rows[0]["updated_at"] = json!(9);
+            rows[0]["person_id"] = json!("alex");
+        }
+        let reply = send(&app, Method::POST, url, &[SAM], &push(&changes)).await;
+        assert_eq!(reply.status, StatusCode::OK, "{}", reply.body);
+        let after = send(&app, Method::GET, pull, &[ALEX], "").await;
+        assert_eq!(after.body["changes"], alex.body["changes"]);
+        let sam = send(&app, Method::GET, pull, &[SAM], "").await;
+        for table in &TABLES {
+            let rows = sam.body["changes"][table.name].as_array().unwrap();
+            assert_eq!(rows.len(), 1, "{}", table.name);
+            assert_eq!(rows[0]["updated_at"], 9, "{}", table.name);
+            assert_eq!(rows[0].get("person_id"), None, "{}", table.name);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_row_cannot_point_at_another_persons_row() {
+        let env = env(TWO).await;
+        let app = env.app();
+        write(&app, &[ALEX], "tag").await;
+        let list = |id: &str| json!({"id": id, "name": id, "created_at": 1, "updated_at": 1});
+        let item = |id: &str, list: &str, parent: Option<&str>| {
+            json!({"id": id, "container_id": list, "parent_item_id": parent, "name": id,
+                   "created_at": 1, "updated_at": 1})
+        };
+        let push = async |who, changes: Value| {
+            let body = json!({ "changes": changes }).to_string();
+            send(&app, Method::POST, "/api/sync", &[who], &body).await
+        };
+        let own = json!({"containers": [list("alexs")], "items": [item("a", "alexs", None)]});
+        assert_eq!(push(ALEX, own).await.status, StatusCode::OK);
+        let own = json!({"containers": [list("sams")]});
+        assert_eq!(push(SAM, own).await.status, StatusCode::OK);
+        for changes in [
+            json!({"items": [item("s", "alexs", None)]}),
+            json!({"items": [item("s", "sams", Some("a"))]}),
+            json!({"items": [item("s", "sams", None)],
+                   "item_tags": [{"item_id": "s", "tag_id": "tag", "updated_at": 1}]}),
+        ] {
+            let reply = push(SAM, changes).await;
+            assert_eq!(reply.status, StatusCode::BAD_REQUEST, "{}", reply.body);
+            assert!(
+                reply.body["error"]
+                    .as_str()
+                    .unwrap()
+                    .contains("FOREIGN KEY")
+            );
+        }
+        assert_eq!(stored(&env, "sam", "items").await, 0);
     }
 
     #[tokio::test]
     async fn a_subscription_belongs_to_the_last_person_who_made_it() {
-        let env = env(Some(TWO)).await;
+        let env = env(TWO).await;
         let app = env.app();
         let url = "/api/push/subscribe";
         send(&app, Method::POST, url, &[ALEX], SUBSCRIPTION).await;
-        assert_eq!(stored(&env, 0, "push_subscriptions").await, 1);
-        assert_eq!(stored(&env, 1, "push_subscriptions").await, 0);
+        assert_eq!(stored(&env, "alex", "push_subscriptions").await, 1);
+        assert_eq!(stored(&env, "sam", "push_subscriptions").await, 0);
         let reply = send(&app, Method::POST, url, &[SAM], SUBSCRIPTION).await;
         assert_eq!(reply.status, StatusCode::OK);
-        assert_eq!(stored(&env, 0, "push_subscriptions").await, 0);
-        assert_eq!(stored(&env, 1, "push_subscriptions").await, 1);
+        assert_eq!(stored(&env, "alex", "push_subscriptions").await, 0);
+        assert_eq!(stored(&env, "sam", "push_subscriptions").await, 1);
     }
 
     #[tokio::test]
     async fn the_push_key_is_the_owners_for_everyone() {
-        let env = env(Some(TWO)).await;
+        let env = env(TWO).await;
         let app = env.app();
         let alex = send(&app, Method::GET, "/api/push/key", &[ALEX], "").await;
         let sam = send(&app, Method::GET, "/api/push/key", &[SAM], "").await;
         assert_eq!(alex.body, sam.body);
-        assert_eq!(stored(&env, 1, "push_vapid").await, 0);
+        assert_eq!(count(&env, "push_vapid").await, 1);
     }
 
     #[tokio::test]
     async fn only_the_owner_reaches_clickup() {
-        let env = env(Some(TWO)).await;
+        let env = env(TWO).await;
         let app = env.app();
         let url = "/api/clickup/sync";
         let sam = send(&app, Method::POST, url, &[SAM], "").await;
@@ -446,8 +501,8 @@ mod routes {
 
     #[tokio::test]
     async fn two_people_signing_in_get_their_own_data() {
-        let env = env(Some(TWO)).await;
-        let app = env.login_app(TWO);
+        let env = env(TWO).await;
+        let app = env.login_app(None);
         let alex = env.sign_in(&app, "alex@example.com").await;
         let sam = env.sign_in(&app, "Sam@example.com").await;
         let as_alex = [("cookie", alex.as_str()), ALEX];
@@ -456,12 +511,9 @@ mod routes {
         assert_eq!(write(&app, &as_sam, "s").await.status, StatusCode::OK);
         assert_eq!(tags(&app, &as_alex).await, ["a"]);
         assert_eq!(tags(&app, &as_sam).await, ["s"]);
-        // Sessions stay with the owner.
-        assert_eq!(stored(&env, 0, "login_sessions").await, 2);
-        assert_eq!(stored(&env, 1, "login_sessions").await, 0);
 
         let session = send(&app, Method::GET, "/api/auth/session", &as_sam[..1], "").await;
-        let me = person("sam", "Sam", false);
+        let me = person("sam", false);
         assert_eq!(
             session.body,
             json!({"login": true, "signed_in": true, "email": "sam@example.com",
@@ -474,8 +526,8 @@ mod routes {
 
     #[tokio::test]
     async fn the_header_never_selects_someone_else_on_a_login_host() {
-        let env = env(Some(TWO)).await;
-        let app = env.login_app(TWO);
+        let env = env(TWO).await;
+        let app = env.login_app(None);
         let sam = env.sign_in(&app, "sam@example.com").await;
         let cookie = ("cookie", sam.as_str());
         for (verb, uri) in DATA {
@@ -489,16 +541,15 @@ mod routes {
                 assert_person_refused(&reply, &format!("{verb} {uri} {headers:?}"));
             }
         }
-        for at in 0..2 {
-            assert_eq!(stored(&env, at, "tags").await, 0);
-            assert_eq!(stored(&env, at, "push_subscriptions").await, 0);
+        for table in ["tags", "push_subscriptions"] {
+            assert_eq!(count(&env, table).await, 0);
         }
     }
 
     #[tokio::test]
     async fn signed_out_nothing_is_told_and_the_header_opens_nothing() {
-        let env = env(Some(TWO)).await;
-        let app = env.login_app(TWO);
+        let env = env(TWO).await;
+        let app = env.login_app(None);
         let session = send(&app, Method::GET, "/api/auth/session", &[ALEX], "").await;
         assert_eq!(
             session.body,
@@ -512,11 +563,11 @@ mod routes {
 
     #[tokio::test]
     async fn a_home_address_selects_by_header_unless_a_proxy_was_in_between() {
-        let env = env(Some(TWO)).await;
-        let app = env.login_app(TWO);
+        let env = env(TWO).await;
+        let app = env.login_app(None);
         let home = ("host", HOME);
         assert_eq!(write(&app, &[home, SAM], "s").await.status, StatusCode::OK);
-        assert_eq!(stored(&env, 1, "tags").await, 1);
+        assert_eq!(stored(&env, "sam", "tags").await, 1);
         assert_person_refused(&write(&app, &[home], "x").await, "unnamed");
         let proxied = [home, SAM, ("x-forwarded-for", "192.0.2.1")];
         assert_eq!(
@@ -529,11 +580,12 @@ mod routes {
     }
 
     #[tokio::test]
-    async fn a_session_of_a_removed_email_ends_and_that_account_stays_out() {
-        let env = env(Some(TWO)).await;
-        let app = env.login_app(TWO);
+    async fn a_session_ends_when_its_email_is_nobodys_and_that_account_stays_out() {
+        let env = env(TWO).await;
+        let app = env.login_app(None);
         let sam = env.sign_in(&app, "sam@example.com").await;
-        let app = env.login_app("alex:Alex:alex@example.com,sam:Sam");
+        let people = People::new(env.pool.clone(), None);
+        people.set_email("sam", None).await.unwrap();
         let headers = [("cookie", sam.as_str()), SAM];
         let reply = send(&app, Method::GET, "/api/sync?since=0", &headers, "").await;
         assert_eq!(reply.status, StatusCode::UNAUTHORIZED);
@@ -542,25 +594,66 @@ mod routes {
         assert_eq!(env.sign_in(&app, "sam@example.com").await, "");
     }
 
-    #[test]
-    fn people_emails_alone_do_not_turn_sign_in_on() {
-        let specs = people::parse(Some(TWO), None).unwrap();
-        let configure = |values: Values, list| {
-            let specs = people::parse(Some(list), None).unwrap();
-            Login::configure_for(values, &specs, Endpoints::default())
-        };
-        let off = Login::configure_for(Values::default(), &specs, Endpoints::default());
-        assert!(off.unwrap().is_none());
-        assert!(configure(values(), TWO).unwrap().is_some());
-        let error = |result: anyhow::Result<Option<Login>>| result.err().unwrap().to_string();
-        let nobody = error(configure(values(), "alex:Alex,sam:Sam"));
-        assert!(nobody.contains("BLOCK_LOGIN_EMAIL"), "{nobody}");
-        let required = Values {
-            required: Some("true".into()),
-            ..Values::default()
-        };
-        let required = error(configure(required, TWO));
-        assert!(required.contains("BLOCK_PUBLIC_URL"), "{required}");
+    async fn session_of(app: &Router, cookie: &str) -> Value {
+        let headers = [("cookie", cookie)];
+        let session = send(app, Method::GET, "/api/auth/session", &headers, "").await;
+        session.body["signed_in"].clone()
+    }
+
+    /// An address given back to someone, or to somebody else, must not bring back the sessions
+    /// it had before.
+    #[tokio::test]
+    async fn an_address_that_was_taken_away_comes_back_without_its_sessions() {
+        let env = env(TWO).await;
+        let app = env.login_app(None);
+        let people = People::new(env.pool.clone(), None);
+        for between in [None, Some("other@example.com")] {
+            let sam = env.sign_in(&app, "sam@example.com").await;
+            let alex = env.sign_in(&app, "alex@example.com").await;
+            // The same address again changes nothing.
+            people
+                .set_email("sam", Some("SAM@example.com"))
+                .await
+                .unwrap();
+            assert_eq!(session_of(&app, &sam).await, true);
+            people.set_email("sam", between).await.unwrap();
+            people
+                .set_email("sam", Some("sam@example.com"))
+                .await
+                .unwrap();
+            assert_eq!(session_of(&app, &sam).await, false);
+            assert_eq!(session_of(&app, &alex).await, true);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_start_with_another_login_email_ends_the_sessions_of_the_old_one_for_good() {
+        let env = env(&TWO[..1]).await;
+        let old = Some("first@example.com");
+        let app = env.login_app(old);
+        let cookie = env.sign_in(&app, "first@example.com").await;
+        for (email, sessions) in [(old, 1), (Some("second@example.com"), 0)] {
+            let people = People::new(env.pool.clone(), email);
+            people.end_sessions_of_strangers().await.unwrap();
+            assert_eq!(count(&env, "login_sessions").await, sessions);
+        }
+        assert_eq!(session_of(&env.login_app(old), &cookie).await, false);
+    }
+
+    #[tokio::test]
+    async fn the_login_email_is_the_owners_whatever_the_table_says() {
+        // The table gives the owner another email, and someone else the owner's.
+        let env = env(&[
+            ("alex", Some("old@example.com")),
+            ("sam", Some("alex@example.com")),
+        ])
+        .await;
+        let app = env.login_app(Some("Alex@example.com"));
+        let alex = env.sign_in(&app, "alex@example.com").await;
+        let headers = [("cookie", alex.as_str())];
+        let session = send(&app, Method::GET, "/api/auth/session", &headers, "").await;
+        assert_eq!(session.body["person"], person("alex", true));
+        assert_eq!(env.sign_in(&app, "old@example.com").await, "");
     }
 
     /// Records which title went to which endpoint.
@@ -570,7 +663,7 @@ mod routes {
         /// An endpoint whose sends never return.
         hangs: Option<&'static str>,
         /// Run once, during the first send: a browser moving while a tick is under way.
-        during: Mutex<Option<(SqlitePool, String)>>,
+        during: Mutex<Option<(SqlitePool, push::Subscription)>>,
     }
 
     impl push::Sender for Fake {
@@ -589,8 +682,10 @@ mod routes {
                 .unwrap()
                 .push((sub.endpoint.clone(), title));
             let during = self.during.lock().unwrap().take();
-            if let Some((pool, endpoint)) = during {
-                push::delete_subscription(&pool, &endpoint).await.unwrap();
+            if let Some((pool, moved)) = during {
+                push::save_subscription(&pool, "sam", &moved, 1)
+                    .await
+                    .unwrap();
             }
             Ok(())
         }
@@ -612,10 +707,10 @@ mod routes {
     }
 
     /// The push loop as `block serve` runs it, until the test ends.
-    fn push_loop(people: &People, fake: &Arc<Fake>) -> JoinSet<()> {
+    fn push_loop(env: &Env, fake: &Arc<Fake>) -> JoinSet<()> {
         let mut tasks = JoinSet::new();
         let every = Duration::from_millis(20);
-        tasks.spawn(push::run(people.pools(), fake.clone(), every));
+        tasks.spawn(push::run(env.pool.clone(), fake.clone(), every));
         tasks
     }
 
@@ -644,32 +739,20 @@ mod routes {
 
     #[tokio::test]
     async fn reminders_reach_only_their_persons_browsers() {
-        let env = env(Some(TWO)).await;
+        let env = env(TWO).await;
         let app = env.app();
         for (header, name) in [(ALEX, "a"), (SAM, "s")] {
             due(&app, header, name).await;
             subscribe(&app, header, name).await;
         }
         let fake = Arc::new(Fake::default());
-        let _loop = push_loop(&env.people, &fake);
+        let _loop = push_loop(&env, &fake);
         assert_eq!(fake.sent(2).await, [pushed("a", "a"), pushed("s", "s")]);
     }
 
     #[tokio::test]
-    async fn one_persons_failure_does_not_stop_the_others_reminders() {
-        let env = env(Some(TWO)).await;
-        let app = env.app();
-        due(&app, SAM, "s").await;
-        subscribe(&app, SAM, "s").await;
-        pool(&env.people, 0).close().await;
-        let fake = Arc::new(Fake::default());
-        let _loop = push_loop(&env.people, &fake);
-        assert_eq!(fake.sent(1).await, [pushed("s", "s")]);
-    }
-
-    #[tokio::test]
     async fn a_hanging_push_service_holds_up_only_its_person() {
-        let env = env(Some(TWO)).await;
+        let env = env(TWO).await;
         let app = env.app();
         for (header, name) in [(ALEX, "a"), (SAM, "s")] {
             due(&app, header, name).await;
@@ -679,7 +762,7 @@ mod routes {
             hangs: Some("/a"),
             ..Fake::default()
         });
-        let _loop = push_loop(&env.people, &fake);
+        let _loop = push_loop(&env, &fake);
         assert_eq!(fake.sent(1).await, [pushed("s", "s")]);
         // And again at a later tick, while the first one still hangs.
         due(&app, SAM, "later").await;
@@ -688,26 +771,34 @@ mod routes {
 
     #[tokio::test]
     async fn a_browser_that_moved_during_a_tick_gets_nothing_more() {
-        let env = env(Some(TWO)).await;
+        let env = env(TWO).await;
         let app = env.app();
         due(&app, ALEX, "a").await;
         subscribe(&app, ALEX, "1").await;
         subscribe(&app, ALEX, "2").await;
         let fake = Fake::default();
-        *fake.during.lock().unwrap() = Some((pool(&env.people, 0).clone(), endpoint("2")));
-        push::tick(pool(&env.people, 0), &fake, push::now_ms())
+        *fake.during.lock().unwrap() = Some((env.pool.clone(), subscription("2")));
+        push::tick(&env.pool, &fake, "alex", push::now_ms())
             .await
             .unwrap();
         assert_eq!(*fake.sent.lock().unwrap(), [pushed("1", "a")]);
     }
 
-    /// Which of the two people hold the endpoint.
-    async fn holders(people: &People, name: &str) -> Vec<usize> {
+    fn subscription(name: &str) -> push::Subscription {
+        push::Subscription {
+            endpoint: endpoint(name),
+            p256dh: "k".into(),
+            auth: "a".into(),
+        }
+    }
+
+    /// Who holds the endpoint.
+    async fn holders(env: &Env, name: &str) -> Vec<&'static str> {
         let mut found = Vec::new();
-        for at in 0..2 {
-            let subscriptions = push::subscriptions(pool(people, at)).await.unwrap();
+        for person in ["alex", "sam"] {
+            let subscriptions = push::subscriptions(&env.pool, person).await.unwrap();
             if subscriptions.iter().any(|s| s.endpoint == endpoint(name)) {
-                found.push(at);
+                found.push(person);
             }
         }
         found
@@ -715,140 +806,13 @@ mod routes {
 
     #[tokio::test]
     async fn two_people_taking_one_browser_at_once_leave_it_with_one() {
-        let env = env(Some(TWO)).await;
+        let env = env(TWO).await;
         let app = env.app();
         for turn in 0..20 {
             let name = turn.to_string();
             tokio::join!(subscribe(&app, ALEX, &name), subscribe(&app, SAM, &name));
-            assert_eq!(holders(&env.people, &name).await.len(), 1, "turn {turn}");
+            assert_eq!(holders(&env, &name).await.len(), 1, "turn {turn}");
         }
-    }
-
-    async fn saved(people: &People, at: usize, name: &str, when: i64) {
-        let subscription = push::Subscription {
-            endpoint: endpoint(name),
-            p256dh: "k".into(),
-            auth: "a".into(),
-        };
-        push::save_subscription(pool(people, at), &subscription, when)
-            .await
-            .unwrap();
-    }
-
-    #[tokio::test]
-    async fn a_person_who_returns_does_not_take_a_moved_browser_back() {
-        let env = env(Some(TWO)).await;
-        saved(&env.people, 1, "moved", 1).await;
-        saved(&env.people, 0, "kept", 1).await;
-        saved(&env.people, 1, "kept", 2).await;
-        // Sam is away while alex takes one browser and confirms the other.
-        let alone = open(&env.dir, Some("alex:Alex")).await;
-        saved(&alone, 0, "moved", 3).await;
-        saved(&alone, 0, "kept", 4).await;
-        let back = open(&env.dir, Some(TWO)).await;
-        assert_eq!(holders(&back, "moved").await, [0]);
-        assert_eq!(holders(&back, "kept").await, [0]);
-    }
-
-    #[tokio::test]
-    async fn a_database_failing_later_does_not_stop_others_subscribing() {
-        let env = env(Some(TWO)).await;
-        let app = env.app();
-        assert_eq!(subscribe(&app, SAM, "moved").await.status, StatusCode::OK);
-        pool(&env.people, 1).close().await;
-        let reply = subscribe(&app, ALEX, "moved").await;
-        assert_eq!(reply.status, StatusCode::OK, "{}", reply.body);
-        // Sam's file still holds it, so the next start must leave it with alex, who came last.
-        let back = open(&env.dir, Some(TWO)).await;
-        assert_eq!(holders(&back, "moved").await, [0]);
-    }
-
-    const THREE: &str = "alex:Alex,sam:Sam,kim:Kim";
-
-    #[tokio::test]
-    async fn a_damaged_file_takes_only_its_person_offline() {
-        let dir = tempfile::tempdir().unwrap();
-        std::fs::create_dir_all(dir.path().join("people")).unwrap();
-        let damaged = dir.path().join("people/sam.db");
-        std::fs::write(&damaged, "no database".repeat(200)).unwrap();
-        let people = open(&dir, Some(THREE)).await;
-        let app = block::server::router_people(people.clone(), None, 0, None, None);
-        for (verb, url) in DATA {
-            let reply = send(&app, verb, url, &[SAM], "{}").await;
-            assert_eq!(reply.status, StatusCode::SERVICE_UNAVAILABLE, "{url}");
-            assert_eq!(reply.body, json!({"error": "unavailable"}), "{url}");
-        }
-        let kim = ("x-block-person", "kim");
-        assert_eq!(write(&app, &[kim], "k").await.status, StatusCode::OK);
-        assert_eq!(subscribe(&app, ALEX, "a").await.status, StatusCode::OK);
-        let session = send(&app, Method::GET, "/api/auth/session", &[SAM], "").await;
-        assert_eq!(session.body["people"].as_array().unwrap().len(), 3);
-        assert_eq!(session.body["person"], person("sam", "Sam", false));
-        due(&app, kim, "k").await;
-        subscribe(&app, kim, "k").await;
-        let fake = Arc::new(Fake::default());
-        let _loop = push_loop(&people, &fake);
-        assert_eq!(fake.sent(1).await, [pushed("k", "k")]);
-    }
-
-    async fn refusal(dir: &tempfile::TempDir, list: &str) -> String {
-        let specs = people::parse(Some(list), None).unwrap();
-        match People::open(&dir.path().join("block.db"), specs).await {
-            Ok(_) => panic!("{list} was accepted"),
-            Err(error) => format!("{error:#}"),
-        }
-    }
-
-    #[tokio::test]
-    async fn the_owners_file_is_never_given_to_someone_else() {
-        let env = env(Some(TWO)).await;
-        for (list, other) in [("sam:Sam,alex:Alex", "sam"), ("kim:Kim", "kim")] {
-            let error = refusal(&env.dir, list).await;
-            for part in ["alex", other, "block.db"] {
-                assert!(error.contains(part), "{list}: {error}");
-            }
-        }
-        assert!(!env.dir.path().join("people/alex.db").exists());
-        // Without the list the marked file is served as ever.
-        open(&env.dir, None).await;
-    }
-
-    #[tokio::test]
-    async fn another_persons_file_takes_that_person_offline() {
-        let env = env(Some(THREE)).await;
-        for at in 0..3 {
-            pool(&env.people, at).close().await;
-        }
-        let folder = env.dir.path().join("people");
-        for left in ["kim.db-wal", "kim.db-shm"] {
-            let _ = std::fs::remove_file(folder.join(left));
-        }
-        std::fs::copy(folder.join("sam.db"), folder.join("kim.db")).unwrap();
-        let people = open(&env.dir, Some(THREE)).await;
-        let available: Vec<bool> = people.members().iter().map(|m| m.pool.is_some()).collect();
-        assert_eq!(available, [true, true, false]);
-    }
-
-    #[tokio::test]
-    async fn marking_a_file_again_renames_its_person() {
-        let env = env(Some(TWO)).await;
-        pool(&env.people, 0).close().await;
-        let args = ["mark-person", "--db", "block.db", "lex"];
-        let output = super::block(env.dir.path(), &args, &[]);
-        assert!(output.status.success(), "{output:?}");
-        open(&env.dir, Some("lex:Alex,sam:Sam")).await;
-        let missing = ["mark-person", "--db", "gone.db", "lex"];
-        assert!(!super::block(env.dir.path(), &missing, &[]).status.success());
-        assert!(!env.dir.path().join("gone.db").exists());
-    }
-
-    #[test]
-    fn emails_without_sign_in_are_worth_a_warning() {
-        let with = people::parse(Some(TWO), None).unwrap();
-        let without = people::parse(Some("alex:Alex"), None).unwrap();
-        assert!(people::emails_unused(&with, false));
-        assert!(!people::emails_unused(&with, true));
-        assert!(!people::emails_unused(&without, false));
     }
 }
 
@@ -864,123 +828,203 @@ fn block(dir: &std::path::Path, args: &[&str], vars: &[(&str, &str)]) -> std::pr
 }
 
 #[test]
-fn serve_refuses_a_bad_list_before_opening_a_database() {
+fn people_are_managed_from_the_shell() {
     let dir = tempfile::tempdir().unwrap();
-    let serve = ["serve", "--addr", "127.0.0.1:0", "--db", "data/block.db"];
-    let cases: [&[(&str, &str)]; 2] = [
-        &[("BLOCK_PEOPLE", "alex:Alex,alex:Sam")],
-        &[
-            ("BLOCK_PEOPLE", "alex:Alex:alex@example.com"),
-            ("BLOCK_LOGIN_EMAIL", "sam@example.com"),
-        ],
-    ];
-    for vars in cases {
-        let output = block(dir.path(), &serve, vars);
+    let env = [("BLOCK_DB", "block.db")];
+    new_database(dir.path());
+    let people = |args: &[&str]| {
+        let output = block(dir.path(), &[&["people"], args].concat(), &env);
+        let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
+        match output.status.success() {
+            true => Ok(text(&output.stdout)),
+            false => Err(text(&output.stderr)),
+        }
+    };
+    let refused = |args: &[&str], why: &str| {
+        let error = people(args).unwrap_err();
+        assert!(error.contains(why), "{args:?}: {error}");
+    };
+    // The one person there has no name yet: naming them comes first.
+    let list = people(&["list"]).unwrap();
+    let owner = list.split_whitespace().next().unwrap().to_string();
+    assert_eq!(list, format!("{owner}  (no name)  (no email)  owner\n"));
+    refused(&["add", "Sam"], &format!("block people rename {owner}"));
+    people(&["rename", &owner, " Alex "]).unwrap();
+
+    people(&["add", "Sam", "--email", "Sam@example.com"]).unwrap();
+    let list = people(&["add", "Kim", "--id", "kim"]).unwrap();
+    let lines: Vec<&str> = list.lines().collect();
+    assert_eq!(lines[0], format!("{owner}  Alex  (no email)  owner"));
+    assert!(lines[1].ends_with("  Sam  sam@example.com"), "{list}");
+    assert_eq!(lines[2], "kim  Kim  (no email)");
+    assert_eq!(lines.len(), 3);
+
+    refused(&["add", "Kim", "--id", "kim"], "already");
+    refused(&["add", "Lee", "--id", "Lee!"], "a-z");
+    refused(&["add", "Lee", "--email", "SAM@example.com"], "already");
+    refused(&["add", "Lee", "--email", "nobody"], "no @");
+    refused(&["add", " "], "empty");
+    // Two people of one name could not tell which of them to choose.
+    refused(&["add", " sAM "], "already");
+    refused(&["rename", "kim", "alex"], "already");
+    people(&["rename", "kim", "KIM"]).unwrap();
+    people(&["rename", "kim", "Kim"]).unwrap();
+    refused(&["rename", "lee", "Lee"], "no person");
+    refused(&["email", "lee", "lee@example.com"], "no person");
+
+    people(&["email", "kim", "kim@example.com"]).unwrap();
+    // Their own email again is no change.
+    let list = people(&["email", "kim", "KIM@example.com"]).unwrap();
+    assert!(list.contains("kim  Kim  kim@example.com"), "{list}");
+    let list = people(&["email", "kim"]).unwrap();
+    assert!(list.contains("kim  Kim  (no email)"), "{list}");
+}
+
+fn new_database(dir: &std::path::Path) {
+    tokio::runtime::Runtime::new().unwrap().block_on(async {
+        let pool = block::db::open(&dir.join("block.db")).await.unwrap();
+        pool.close().await;
+    });
+}
+
+/// Looking at a file, such as the database a restore put aside, leaves it as it is.
+#[tokio::test]
+async fn listing_the_people_of_a_file_changes_nothing_about_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let list = |file: &str| {
+        let output = block(dir.path(), &["people", "list", "--db", file], &[]);
+        let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
+        match output.status.success() {
+            true => Ok(text(&output.stdout)),
+            false => Err(text(&output.stderr)),
+        }
+    };
+    let look = || {
+        let mut files: Vec<_> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .map(|path| (std::fs::read(&path).unwrap(), path))
+            .collect();
+        files.sort();
+        files
+    };
+    let error = list("missing.db").unwrap_err();
+    assert!(error.contains("no file at missing.db"), "{error}");
+
+    let live = block::db::open(&dir.path().join("live.db")).await.unwrap();
+    People::new(live.clone(), None)
+        .rename(&common::owner(&live).await, "Alex")
+        .await
+        .unwrap();
+    // While a server has it open, and as a copy.
+    assert!(list("live.db").unwrap().contains("  Alex  "));
+    sqlx::query("VACUUM INTO ?")
+        .bind(dir.path().join("replaced.db").to_str().unwrap())
+        .execute(&live)
+        .await
+        .unwrap();
+    live.close().await;
+    // A copy from before the upgrade that brought people.
+    let old = dir.path().join("before.db");
+    let mut conn = sqlx::SqliteConnection::connect_with(
+        &sqlx::sqlite::SqliteConnectOptions::new()
+            .filename(&old)
+            .create_if_missing(true),
+    )
+    .await
+    .unwrap();
+    sqlx::query("CREATE TABLE containers (id TEXT)")
+        .execute(&mut conn)
+        .await
+        .unwrap();
+    conn.close().await.unwrap();
+
+    let before = look();
+    assert!(list("replaced.db").unwrap().contains("  Alex  "));
+    let error = list("before.db").unwrap_err();
+    assert!(error.contains("from before Block had people"), "{error}");
+    assert!(before == look(), "a file changed or appeared");
+}
+
+/// `BLOCK_LOGIN_EMAIL` hides an address the owner was given before. It is still theirs.
+#[test]
+fn an_email_hidden_by_the_login_email_is_explained_and_can_be_removed() {
+    let dir = tempfile::tempdir().unwrap();
+    new_database(dir.path());
+    let without = |args: &[&str]| {
+        let args = [&["people"], args].concat();
+        block(dir.path(), &args, &[("BLOCK_DB", "block.db")])
+    };
+    let with = |args: &[&str]| {
+        let args = [&["people"], args].concat();
+        let env = [
+            ("BLOCK_DB", "block.db"),
+            ("BLOCK_LOGIN_EMAIL", "new@example.com"),
+        ];
+        block(dir.path(), &args, &env)
+    };
+    let list = String::from_utf8(without(&["list"]).stdout).unwrap();
+    let owner = list.split_whitespace().next().unwrap();
+    assert!(without(&["rename", owner, "Alex"]).status.success());
+    assert!(
+        without(&["email", owner, "old@example.com"])
+            .status
+            .success()
+    );
+    assert!(with(&["add", "Sam", "--id", "sam"]).status.success());
+
+    for args in [
+        &["add", "Kim", "--email", "Old@example.com"][..],
+        &["email", "sam", "old@example.com"],
+    ] {
+        let output = with(args);
         assert!(!output.status.success());
         let error = String::from_utf8_lossy(&output.stderr);
-        assert!(error.contains("BLOCK_PEOPLE"), "{error}");
+        assert!(!error.contains("UNIQUE"), "{error}");
+        assert!(error.contains("Alex"), "{error}");
+        assert!(
+            error.contains(&format!("block people email {owner}")),
+            "{error}"
+        );
     }
-    assert!(!dir.path().join("data").exists());
+    let cleared = with(&["email", owner]);
+    assert!(cleared.status.success());
+    let list = String::from_utf8(cleared.stdout).unwrap();
+    assert!(list.contains("  Alex  new@example.com  owner"), "{list}");
+    assert!(with(&["email", "sam", "old@example.com"]).status.success());
 }
 
-async fn database(path: &std::path::Path, tag: &str) {
-    let pool = block::db::open(path).await.unwrap();
-    sqlx::query("INSERT INTO tags (id, name, created_at, updated_at) VALUES (?, ?, 1, 1)")
-        .bind(tag)
-        .bind(tag)
-        .execute(&pool)
-        .await
-        .unwrap();
-    pool.close().await;
-}
-
-/// The names of the backups in `dir`, oldest first.
-fn backups(dir: &std::path::Path) -> Vec<String> {
-    let mut names: Vec<String> = std::fs::read_dir(dir)
-        .unwrap()
-        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
-        .filter(|name| name.ends_with(".db"))
-        .collect();
-    names.sort();
-    names
-}
-
-async fn tag_of(dir: &std::path::Path) -> String {
-    let newest = dir.join(backups(dir).pop().unwrap());
-    let pool = block::db::open(&newest).await.unwrap();
-    sqlx::query_scalar("SELECT id FROM tags")
-        .fetch_one(&pool)
-        .await
-        .unwrap()
-}
-
-#[tokio::test]
-async fn backup_covers_everyone_found_and_prunes_each_on_their_own() {
+#[test]
+fn the_owners_login_email_is_respected_from_the_shell() {
     let dir = tempfile::tempdir().unwrap();
-    database(&dir.path().join("data/block.db"), "alex").await;
-    database(&dir.path().join("data/people/sam.db"), "sam").await;
-    let to = dir.path().join("backups");
-    let sam = to.join("people/sam");
-    std::fs::create_dir_all(&sam).unwrap();
-    // The first of a month stays, the second of the month goes.
-    for (folder, day) in [(&to, "01"), (&to, "02"), (&sam, "03"), (&sam, "04")] {
-        std::fs::write(folder.join(format!("block-202001{day}-030000.db")), "old").unwrap();
-    }
-    let args = [
-        "backup",
-        "--db",
-        "data/block.db",
-        "--dir",
-        "backups",
-        "--keep-days",
-        "1",
+    let env = [
+        ("BLOCK_DB", "block.db"),
+        ("BLOCK_LOGIN_EMAIL", "alex@example.com"),
     ];
-    // No BLOCK_PEOPLE: an older compose file does not pass it to the backup.
-    let output = block(dir.path(), &args, &[]);
-    assert!(output.status.success(), "{output:?}");
-    for (folder, first, tag) in [(&to, "01", "alex"), (&sam, "03", "sam")] {
-        let names = backups(folder);
-        assert_eq!(names.len(), 2, "{names:?}");
-        assert_eq!(names[0], format!("block-202001{first}-030000.db"));
-        assert_eq!(tag_of(folder).await, tag);
-    }
-    assert!(!to.join("people/alex").exists());
+    new_database(dir.path());
+    let people = |args: &[&str]| block(dir.path(), &[&["people"], args].concat(), &env);
+    let list = String::from_utf8(people(&["list"]).stdout).unwrap();
+    let owner = list.split_whitespace().next().unwrap();
+    assert!(list.contains("alex@example.com"), "{list}");
+    assert!(people(&["rename", owner, "Alex"]).status.success());
+    let taken = people(&["add", "Sam", "--email", "Alex@example.com"]);
+    assert!(!taken.status.success());
+    let output = people(&["email", owner, "other@example.com"]);
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("BLOCK_LOGIN_EMAIL"));
 }
 
-#[tokio::test]
-async fn a_damaged_database_fails_the_backup_without_stopping_the_others() {
+#[test]
+fn serve_needs_someone_who_can_sign_in() {
     let dir = tempfile::tempdir().unwrap();
-    database(&dir.path().join("data/block.db"), "alex").await;
-    database(&dir.path().join("data/people/sam.db"), "sam").await;
-    std::fs::write(
-        dir.path().join("data/people/kim.db"),
-        "no database".repeat(200),
-    )
-    .unwrap();
-    let args = ["backup", "--db", "data/block.db", "--dir", "backups"];
-    let output = block(dir.path(), &args, &[]);
+    let serve = ["serve", "--addr", "127.0.0.1:0", "--db", "block.db"];
+    let vars = [
+        ("BLOCK_PUBLIC_URL", "https://block.example.com"),
+        ("BLOCK_GOOGLE_CLIENT_ID", "fake-client-id"),
+        ("BLOCK_GOOGLE_CLIENT_SECRET", "fake-client-secret"),
+    ];
+    let output = block(dir.path(), &serve, &vars);
     assert!(!output.status.success());
-    assert!(String::from_utf8_lossy(&output.stderr).contains("kim"));
-    assert_eq!(tag_of(&dir.path().join("backups")).await, "alex");
-    assert_eq!(tag_of(&dir.path().join("backups/people/sam")).await, "sam");
-}
-
-#[tokio::test]
-async fn a_file_of_someone_else_is_not_backed_up_into_a_persons_folder() {
-    let dir = tempfile::tempdir().unwrap();
-    database(&dir.path().join("data/block.db"), "alex").await;
-    let wrong = dir.path().join("data/people/sam.db");
-    database(&wrong, "kim").await;
-    let pool = block::db::open(&wrong).await.unwrap();
-    sqlx::query("INSERT INTO db_meta (key, value) VALUES ('person', 'kim')")
-        .execute(&pool)
-        .await
-        .unwrap();
-    pool.close().await;
-    let args = ["backup", "--db", "data/block.db", "--dir", "backups"];
-    let output = block(dir.path(), &args, &[]);
-    assert!(!output.status.success());
-    assert!(String::from_utf8_lossy(&output.stderr).contains("sam"));
-    assert!(!dir.path().join("backups/people/sam").exists());
-    assert_eq!(tag_of(&dir.path().join("backups")).await, "alex");
+    let error = String::from_utf8_lossy(&output.stderr);
+    assert!(error.contains("BLOCK_LOGIN_EMAIL"), "{error}");
 }

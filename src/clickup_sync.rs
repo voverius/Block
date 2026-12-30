@@ -96,7 +96,7 @@ pub async fn handler(
     Extension(config): Extension<ClickupSync>,
 ) -> Response {
     // The token and its workspace are the owner's.
-    if current.at != 0 {
+    if !current.person.owner {
         return reply(StatusCode::FORBIDDEN, "ClickUp sync is for the owner");
     }
     let pool = current.pool;

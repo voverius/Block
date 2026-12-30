@@ -73,12 +73,12 @@ pub fn router_with_clickup(
     static_dir: Option<PathBuf>,
     clickup: Option<ClickupSync>,
 ) -> Router {
-    router_serve(People::solo(pool), static_dir, clickup, None)
+    router_serve(pool, static_dir, clickup, None)
 }
 
-/// What `block serve` runs: the people, ClickUp and Google sign-in as configured.
+/// What `block serve` runs: ClickUp and Google sign-in as configured.
 pub fn router_serve(
-    people: People,
+    pool: SqlitePool,
     static_dir: Option<PathBuf>,
     clickup: Option<ClickupSync>,
     login: Option<Login>,
@@ -87,7 +87,7 @@ pub fn router_serve(
         static_dir.as_deref(),
         std::env::var("BLOCK_MIN_BUILD").ok().as_deref(),
     );
-    router_people(people, static_dir, min, clickup, login)
+    router_login(pool, static_dir, min, clickup, login)
 }
 
 /// `router` with an explicit minimum web build for writes.
@@ -105,7 +105,8 @@ pub fn router_full(
     router_login(pool, static_dir, min_build, clickup, None)
 }
 
-/// `router_full` with sign-in, for an install with one unnamed owner.
+/// Everything explicit. Every data route works on the rows of one person (see `login::guard`).
+/// With `login`, the whole API needs a session, except at the listed home addresses.
 pub fn router_login(
     pool: SqlitePool,
     static_dir: Option<PathBuf>,
@@ -113,19 +114,7 @@ pub fn router_login(
     clickup: Option<ClickupSync>,
     login: Option<Login>,
 ) -> Router {
-    router_people(People::solo(pool), static_dir, min_build, clickup, login)
-}
-
-/// Everything explicit. Every data route works on the database of one person (see
-/// `login::guard`). With `login`, the whole API needs a session, except at the listed home
-/// addresses.
-pub fn router_people(
-    people: People,
-    static_dir: Option<PathBuf>,
-    min_build: u64,
-    clickup: Option<ClickupSync>,
-    login: Option<Login>,
-) -> Router {
+    let people = People::new(pool, login.as_ref().and_then(Login::email));
     let clickup =
         clickup.unwrap_or_else(|| ClickupSync::new(None, clickup_sync::DEFAULT_BASE_URL, None));
     let api = Router::new()
@@ -209,7 +198,7 @@ async fn not_found() -> ApiError {
 }
 
 async fn pull(
-    Extension(Current { pool, .. }): Extension<Current>,
+    Extension(Current { pool, person }): Extension<Current>,
     Query(params): Query<HashMap<String, String>>,
 ) -> Result<Json<Value>, ApiError> {
     let since = params
@@ -221,7 +210,7 @@ async fn pull(
                 "since must be an integer rev".into(),
             )
         })?;
-    Ok(Json(sync::pull(&pool, since).await?))
+    Ok(Json(sync::pull(&pool, &person.id, since).await?))
 }
 
 #[derive(Deserialize)]
@@ -230,7 +219,7 @@ struct PushBody {
 }
 
 async fn push(
-    Extension(Current { pool, .. }): Extension<Current>,
+    Extension(Current { pool, person }): Extension<Current>,
     headers: HeaderMap,
     body: Bytes,
 ) -> Result<Json<Value>, ApiError> {
@@ -240,6 +229,6 @@ async fn push(
         .map(|value| value.to_str().unwrap_or_default());
     let body: PushBody = serde_json::from_slice(&body)
         .map_err(|error| ApiError(StatusCode::BAD_REQUEST, format!("invalid body: {error}")))?;
-    let (rev, db_id) = sync::push(&pool, expected, body.changes).await?;
+    let (rev, db_id) = sync::push(&pool, &person.id, expected, body.changes).await?;
     Ok(Json(json!({"rev": rev, "db_id": db_id})))
 }

@@ -38,7 +38,7 @@ work=$(mktemp -d "${TMPDIR:-/tmp}/block-smoke.XXXXXX")
 unset COMPOSE_FILE COMPOSE_PROFILES COMPOSE_PROJECT_NAME BLOCK_LAN_PORT BLOCK_IMAGE \
   BLOCK_DATA_DIR BLOCK_BACKUP_DIR BLOCK_BACKUP_TIME BLOCK_BACKUP_KEEP_DAYS PUID PGID TZ \
   CLICKUP_TOKEN CLICKUP_TEAM BLOCK_PUBLIC_URL BLOCK_GOOGLE_CLIENT_ID BLOCK_GOOGLE_CLIENT_SECRET \
-  BLOCK_LOGIN_EMAIL BLOCK_LOGIN_REQUIRED BLOCK_OPEN_HOSTS BLOCK_PEOPLE
+  BLOCK_LOGIN_EMAIL BLOCK_LOGIN_REQUIRED BLOCK_OPEN_HOSTS
 
 step() { printf '\n== %s\n' "$*"; }
 fail() { printf 'FAILED: %s\n' "$*" >&2; exit 1; }
@@ -75,7 +75,24 @@ wait_healthy() {
   fail "block is $state after 90 seconds"
 }
 
-# The person is for BLOCK_PEOPLE with several of them.
+people() { compose exec -T block block people "$@"; }
+# Names the person who is already there and prints their id.
+name_owner() {
+  local id
+  id=$(people list | sed -n '1s/ .*//p')
+  people rename "$id" "$1" >/dev/null
+  echo "$id"
+}
+# Puts the newest backup in the place of the database and starts again.
+restore_newest() {
+  compose down
+  compose run --rm --no-deps -T --entrypoint sh backup -ec \
+    'block restore "$(ls -t /backups/block-*.db | head -n 1)"'
+  compose up -d
+  wait_healthy
+}
+
+# The person is an id, needed once there are several.
 pull() { curl -fsS ${1:+-H "X-Block-Person: $1"} "$url/api/sync?since=0"; }
 # push <build> <json> [person]: prints the HTTP status.
 push() {
@@ -137,37 +154,37 @@ if has_part install; then
   step "Backup and restore"
   compose exec -T backup block backup --dir /backups
   [ "$(push "$build" "$(space smoke-2 'After the backup')")" = 200 ] || fail "push was refused"
-  compose down
-  folders 'rm -f /data/block.db*; cp "$(ls -t /backups/block-*.db | head -n 1)" /data/block.db'
-  compose up -d
-  wait_healthy
+  restore_newest
   has smoke-1 || fail "row missing from the restored backup"
   ! has smoke-2 || fail "the old database is still served"
   [ "$(push "$build" "$(space smoke-3 'After the restore')")" = 200 ] ||
     fail "the restored database is not writable"
 
   step "Several people, and copies on another machine"
-  cp "$work/.env" "$work/.env.one"
-  printf '%s\n' 'BLOCK_PEOPLE=alex:Alex,sam:Sam' >>"$work/.env"
-  compose up -d
-  wait_healthy
-  for person in alex sam; do
+  sleep 1 # backups are named by the second
+  compose exec -T backup block backup --dir /backups
+  "$work/deploy/pull-backup.sh" "$work/backups" "$work/copies"
+  compgen -G "$work/copies/block-*.db" >/dev/null || fail "no copy in $work/copies"
+  alex=$(name_owner Alex)
+  has smoke-1 || fail "naming the owner changed something for their devices"
+  people add Sam --id sam >/dev/null
+  for person in "$alex" sam; do
     [ "$(push "$build" "$(space "smoke-$person" "$person")" "$person")" = 200 ] ||
       fail "push as $person was refused"
   done
-  pull alex | jq -e 'any(.changes.containers[]; .id == "smoke-1")' >/dev/null ||
-    fail "the owner lost the data there was"
-  ! has smoke-alex sam || fail "one person sees another's row"
-  compose exec -T backup block backup --dir /backups
-  "$work/deploy/pull-backup.sh" "$work/backups" "$work/copies"
-  for folder in "$work/copies" "$work/copies/people/sam"; do
-    compgen -G "$folder/block-*.db" >/dev/null || fail "no copy in $folder"
-  done
-  # Back to one unnamed owner, whose file is now marked, for what follows.
-  mv "$work/.env.one" "$work/.env"
-  compose up -d
-  wait_healthy
-  has smoke-alex || fail "the owner's data is gone without BLOCK_PEOPLE"
+  [ "$(push "$build" "$(space smoke-nobody Nobody)")" = 409 ] || fail "nobody could write"
+  has smoke-1 "$alex" || fail "the owner lost the data there was"
+  ! has "smoke-$alex" sam || fail "one person sees another's row"
+  # The commands for a stopped server (docs/hosting.md).
+  compose down
+  compose run --rm --no-deps -T --entrypoint block backup \
+    people email sam sam@example.com >/dev/null || fail "no email could be given while stopped"
+  # Back to one unnamed owner, for what follows.
+  restore_newest
+  replaced=$(folders 'ls /data/replaced-*.db | tail -n 1')
+  people list --db "$replaced" | grep -qx 'sam  Sam  sam@example.com' ||
+    fail "the replaced database does not tell who was there"
+  has smoke-1 || fail "the owner's data is not in the backup"
 fi
 
 for part in desktop phone; do
@@ -182,9 +199,9 @@ done
 if has_part people; then
   step "Browser tests, people"
   # Kim is never seeded: the test of a person with no data.
-  printf '%s\n' 'BLOCK_PEOPLE=alex:Alex,sam:Sam,kim:Kim' >>"$work/.env"
-  compose up -d
-  wait_healthy
+  name_owner Alex >/dev/null
+  people add Sam >/dev/null
+  people add Kim >/dev/null
   (cd "$repo/web" && BLOCK_URL="$url" npm run test:e2e -- --project=people)
 fi
 

@@ -44,6 +44,15 @@ export const dbName = isOwner ? 'block' : `block-${person!.id}`
 /** A localStorage key (or lock name) of this person. */
 export const scopedKey = (key: string) => (isOwner ? key : `${person!.id}:${key}`)
 
+let served = isOwner
+/**
+ * Whether anything of this person may go to the server or be taken from it. A server older than
+ * people has only the owner's data and would mix it with anyone else's, so everyone but the owner
+ * waits until the server has said that it serves them.
+ */
+export const isServed = () => served
+export const setServed = (yes: boolean) => void (served = isOwner || yes)
+
 export const personHeaders = (id: string | undefined = person?.id): Record<string, string> =>
   id ? { 'X-Block-Person': id } : {}
 

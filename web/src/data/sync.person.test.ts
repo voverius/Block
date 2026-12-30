@@ -200,22 +200,3 @@ describe('queued rows whose parent the server has lost', () => {
     expect(names(s.state.rows)).toEqual(['leaf', 'top'])
   })
 })
-
-describe("a person's server copy that cannot be opened (503)", () => {
-  it('keeps the queue and the person, and sends it later', async () => {
-    const s = server('sam')
-    let damaged = true
-    const fetchFn: typeof fetch = async (url, init) =>
-      damaged
-        ? new Response(JSON.stringify({ error: 'unavailable' }), { status: 503 })
-        : s.fetchFn(url, init)
-    const onWrongPerson = vi.fn()
-    const sync = createSync({ db, fetch: fetchFn, person: 'sam', onWrongPerson })
-    await add('a')
-    expect(await sync.sync()).toMatchObject({ state: 'error', pending: 1 })
-    expect(onWrongPerson).not.toHaveBeenCalled()
-    damaged = false
-    expect(await sync.sync()).toMatchObject({ state: 'synced', pending: 0 })
-    expect(names(s.state.rows)).toEqual(['a'])
-  })
-})

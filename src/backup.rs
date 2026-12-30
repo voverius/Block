@@ -1,15 +1,14 @@
 //! Nightly SQLite backups with simple retention: the newest backup of each of the latest days,
 //! plus the first backup of every month forever. Only files named by `file_name` are touched.
-//! Each person's database has a folder of backups, and so a retention, of its own.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-use anyhow::Context;
+use anyhow::{Context, ensure};
 use sqlx::SqlitePool;
 use time::OffsetDateTime;
 
-use crate::{db, people};
+use crate::db;
 
 const PREFIX: &str = "block-";
 const SUFFIX: &str = ".db";
@@ -94,70 +93,55 @@ pub async fn run(
     Ok(Outcome { path, removed })
 }
 
-/// The ids and files of the people beside the owner's database. They are found on disk, so a
-/// backup needs no `BLOCK_PEOPLE` and also covers someone taken out of it.
-fn people_files(owner_db: &Path) -> anyhow::Result<Vec<(String, PathBuf)>> {
-    let folder = people::folder(owner_db);
-    let reading = || format!("reading {}", folder.display());
-    let entries = match std::fs::read_dir(&folder) {
-        Ok(entries) => entries,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(error) => return Err(error).with_context(reading),
-    };
-    let mut found = Vec::new();
-    for entry in entries {
-        let path = entry.with_context(reading)?.path();
-        let id = path
-            .file_name()
-            .and_then(|name| name.to_str()?.strip_suffix(SUFFIX))
-            .filter(|id| people::valid_id(id));
-        if let Some(id) = id.filter(|_| path.is_file()) {
-            found.push((id.to_string(), path.clone()));
+/// Puts the backup `from` in the place of the database `db`, which nobody may be using, and
+/// gives the path the database there before was moved to, if there was one. The result counts
+/// as another database (a new `db_id`), so every device downloads it whole and keeps its unsent
+/// edits. Nothing is upgraded here: a copy made before an upgrade still fits the older version.
+pub async fn restore(from: &Path, db: &Path, now_ms: i64) -> anyhow::Result<Option<PathBuf>> {
+    db::check(from).await?;
+    let folder = db::folder(db);
+    std::fs::create_dir_all(folder).with_context(|| format!("creating {}", folder.display()))?;
+    let there = db.exists();
+    if there && let Err(error) = db::into_one_file(db).await {
+        ensure!(
+            !db::is_busy(&error),
+            "{} is in use: stop the server first",
+            db.display()
+        );
+        // Damaged, which may be why it is replaced: it is kept as it is, with its log.
+        tracing::warn!("{} cannot be read: {error}", db.display());
+    }
+    let part = db::beside(db, ".restoring");
+    db::renewed_copy(from, &part)
+        .await
+        .with_context(|| format!("copying {}", from.display()))?;
+
+    let kept = folder.join(format!("replaced-{}", file_name(now_ms)));
+    ensure!(!kept.exists(), "{} is there already", kept.display());
+    // Stopped at any point there is a database in place: the old one gets its second name first,
+    // and the new one then takes over the first in one step. The old log, still there only if
+    // the database is damaged, has to be gone by then: it belongs to no other database.
+    for suffix in ["", "-wal"] {
+        let (old, new) = (db::beside(db, suffix), db::beside(&kept, suffix));
+        if old.exists() {
+            second_name(&old, &new).with_context(|| format!("keeping {}", old.display()))?;
         }
     }
-    found.sort();
-    Ok(found)
+    for suffix in ["-wal", "-shm"] {
+        let old = db::beside(db, suffix);
+        if old.exists() {
+            std::fs::remove_file(&old).with_context(|| format!("removing {}", old.display()))?;
+        }
+    }
+    std::fs::rename(&part, db).with_context(|| format!("putting {} in place", db.display()))?;
+    Ok(there.then_some(kept))
 }
 
-/// `run` for a database file. One of `person` must not be marked as someone else's: its copies
-/// would push that person's own out of their folder.
-async fn of_file(
-    db: &Path,
-    person: Option<&str>,
-    dir: &Path,
-    now_ms: i64,
-    keep_days: u32,
-) -> anyhow::Result<Outcome> {
-    let pool = db::open(db).await?;
-    let outcome = async {
-        if let Some(id) = person {
-            people::check_mark(&pool, id, db).await?;
-        }
-        run(&pool, dir, now_ms, keep_days).await
+/// Gives a file another name as well, or a copy where the file system has no hard links.
+fn second_name(file: &Path, name: &Path) -> std::io::Result<()> {
+    if std::fs::hard_link(file, name).is_ok() {
+        return Ok(());
     }
-    .await;
-    pool.close().await;
-    outcome
-}
-
-/// `run` for the owner's database into `dir`, and for everyone else's into `dir/people/<id>`.
-/// Each gives its own result, so one failure does not stop the others.
-pub async fn run_all(
-    owner_db: &Path,
-    dir: &Path,
-    now_ms: i64,
-    keep_days: u32,
-) -> Vec<anyhow::Result<Outcome>> {
-    let mut results = vec![of_file(owner_db, None, dir, now_ms, keep_days).await];
-    match people_files(owner_db) {
-        Ok(found) => {
-            for (id, db) in found {
-                let dir = dir.join("people").join(&id);
-                let result = of_file(&db, Some(&id), &dir, now_ms, keep_days).await;
-                results.push(result.with_context(|| format!("backing up {id}")));
-            }
-        }
-        Err(error) => results.push(Err(error)),
-    }
-    results
+    std::fs::copy(file, name)?;
+    std::fs::File::open(name)?.sync_all()
 }

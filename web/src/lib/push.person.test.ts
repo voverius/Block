@@ -38,9 +38,22 @@ const ids = (sent: [string, Record<string, string>][]) => sent.map(([, h]) => h[
 
 afterEach(() => vi.unstubAllGlobals())
 
+/** The server has said that it serves the person of this page. */
+const served = async () => (await import('./person')).setServed(true)
+
 describe('push routes', () => {
+  it('registers nobody but the owner with a server that has not confirmed them', async () => {
+    const p = await page(sam)
+    const { ensurePush } = await import('./push')
+    expect(await ensurePush(p.fetcher)).toBe(false)
+    expect(p.sent.map(([u]) => u)).toEqual(['/api/auth/session'])
+    await served()
+    expect(await ensurePush(p.fetcher)).toBe(true)
+  })
+
   it('registers an existing subscription for the person of the page', async () => {
     const p = await page(sam)
+    await served()
     const { ensurePush, dropPush } = await import('./push')
     expect(await ensurePush(p.fetcher)).toBe(true)
     await dropPush(p.fetcher)
@@ -50,6 +63,7 @@ describe('push routes', () => {
 
   it('names the person when asking for the key', async () => {
     const p = await page(sam, false)
+    await served()
     await (await import('./push')).ensurePush(p.fetcher)
     expect(ids(p.sent)).toEqual(['sam', 'sam'])
   })
@@ -73,6 +87,7 @@ describe('registering after a switch', () => {
   /** A page whose server is unreachable until `server.up`. */
   async function unreachable() {
     const p = await page(sam)
+    await served()
     const server = { up: false }
     const calls = vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
       if (!server.up) throw new TypeError('offline')

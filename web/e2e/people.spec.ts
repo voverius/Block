@@ -1,15 +1,24 @@
+import type { APIRequestContext } from '@playwright/test'
 import { expect, test, unique } from './block'
 
-/** Several people, one install (BLOCK_PEOPLE=alex:Alex,sam:Sam,kim:Kim), each with own data. */
+/** The ids of Alex (the owner), Sam and Kim, whom `block people` put on this install. */
+async function ids(request: APIRequestContext): Promise<Record<string, string>> {
+  const session = await (await request.get('/api/auth/session')).json()
+  const { people } = session as { people: { id: string; name: string }[] }
+  expect(
+    people.map((p) => p.name),
+    'needs a stack for these people, see scripts/smoke.sh',
+  ).toEqual(['Alex', 'Sam', 'Kim'])
+  return Object.fromEntries(people.map((p) => [p.name, p.id]))
+}
+
+/** Several people, one install, each with own data. */
 test('each person has data of their own, chosen on the device', async ({ page, server }) => {
-  const { people } = (await (await page.request.get('/api/auth/session')).json()) as {
-    people?: unknown[]
-  }
-  expect(people, 'needs a stack with BLOCK_PEOPLE=alex:Alex,sam:Sam,kim:Kim').toHaveLength(3)
+  const id = await ids(page.request)
   const alexSpace = unique('Alex')
   const samSpace = unique('Sam')
-  await server.as('alex').list(alexSpace)
-  await server.as('sam').list(samSpace)
+  await server.as(id.Alex!).list(alexSpace)
+  await server.as(id.Sam!).list(samSpace)
   const tree = page.getByRole('navigation', { name: 'Folders' })
   const choice = page.getByRole('heading', { name: 'Who is using Block?' })
   const sees = async (mine: string, theirs: string) => {
@@ -40,7 +49,7 @@ test('each person has data of their own, chosen on the device', async ({ page, s
 /** Kim is seeded by no test, so starts like a new person: every step leads to the next. */
 test('a new person gets from nothing to a first task', async ({ page, server }) => {
   // A retry finds what the attempt before made: take it away again.
-  const kim = server.as('kim')
+  const kim = server.as((await ids(page.request)).Kim!)
   for (const table of ['items', 'containers']) {
     const now = Date.now()
     const rows = (await kim.rows(table)).map((row) => ({

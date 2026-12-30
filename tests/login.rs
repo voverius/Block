@@ -19,7 +19,7 @@ const SESSION: &str = "__Host-block_session";
 const FLOW: &str = "__Host-block_login";
 const DAY_MS: i64 = 86_400_000;
 
-/// The session answer where nothing needs a sign-in, without `BLOCK_PEOPLE`.
+/// The session answer where nothing needs a sign-in, while the owner has no name.
 fn no_login() -> Value {
     json!({"login": false, "signed_in": false, "person": null, "people": []})
 }

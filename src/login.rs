@@ -21,7 +21,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use sqlx::SqlitePool;
 
-use crate::people::{People, Spec};
+use crate::people::{People, Person};
 use crate::push::now_ms;
 
 pub const GOOGLE_AUTH_URL: &str = "https://accounts.google.com/o/oauth2/v2/auth";
@@ -82,8 +82,8 @@ struct Config {
     origin: String,
     client_id: String,
     client_secret: String,
-    /// The accounts that may sign in, in lower case.
-    emails: Vec<String>,
+    /// `BLOCK_LOGIN_EMAIL`, when set.
+    email: Option<String>,
     /// Home addresses that need no session, in the normal form of `Host`.
     open_hosts: Vec<String>,
     auth_url: Url,
@@ -93,18 +93,9 @@ struct Config {
 
 impl Login {
     /// `None` when nothing is set. A partial configuration is an error, and so is a required
-    /// login that is off.
+    /// login that is off. Only the email may be missing: `people` can hold it instead, which is
+    /// for the caller to check.
     pub fn configure(values: Values, endpoints: Endpoints) -> anyhow::Result<Option<Self>> {
-        Self::configure_for(values, &[], endpoints)
-    }
-
-    /// `configure` for the people of `BLOCK_PEOPLE`: each of their emails may sign in, and they
-    /// stand in for `BLOCK_LOGIN_EMAIL`. Emails alone do not turn sign-in on.
-    pub fn configure_for(
-        values: Values,
-        people: &[Spec],
-        endpoints: Endpoints,
-    ) -> anyhow::Result<Option<Self>> {
         let set = |value: Option<String>| {
             value
                 .map(|v| v.trim().to_string())
@@ -115,7 +106,7 @@ impl Login {
             Some("true") => true,
             Some(_) => bail!("BLOCK_LOGIN_REQUIRED must be true or false"),
         };
-        let mut all = [
+        let all = [
             ("BLOCK_PUBLIC_URL", set(values.public_url)),
             ("BLOCK_GOOGLE_CLIENT_ID", set(values.client_id)),
             ("BLOCK_GOOGLE_CLIENT_SECRET", set(values.client_secret)),
@@ -130,23 +121,20 @@ impl Login {
             }
             return Ok(None);
         }
-        let emails: Vec<String> = if people.is_empty() {
-            all[3].1.iter().map(|email| email.to_lowercase()).collect()
-        } else {
-            people.iter().filter_map(|p| p.email.clone()).collect()
-        };
-        all[3].1 = emails.first().cloned();
-        let missing = all
+        let missing: Vec<&str> = all
             .iter()
             .filter(|(_, value)| value.is_none())
             .map(|(name, _)| *name)
-            .collect::<Vec<_>>()
-            .join(", ");
-        if !missing.is_empty() {
-            bail!("Google sign-in is only partly configured, missing: {missing}");
+            .collect();
+        if !matches!(missing[..], [] | ["BLOCK_LOGIN_EMAIL"]) {
+            bail!(
+                "Google sign-in is only partly configured, missing: {}",
+                missing.join(", ")
+            );
         }
-        let [public_url, client_id, client_secret, _] =
-            all.map(|(_, value)| value.unwrap_or_default());
+        let [public_url, client_id, client_secret, email] = all.map(|(_, value)| value);
+        let [public_url, client_id, client_secret] =
+            [public_url, client_id, client_secret].map(Option::unwrap_or_default);
         let auth_url = Url::parse(&endpoints.auth)
             .map_err(|_| anyhow!("the Google authorization URL is invalid"))?;
         let http = reqwest::Client::builder()
@@ -157,12 +145,17 @@ impl Login {
             origin: origin(&public_url)?,
             client_id,
             client_secret,
-            emails,
+            email,
             open_hosts: open_hosts(&set(values.open_hosts).unwrap_or_default())?,
             auth_url,
             token_url: endpoints.token,
             http,
         }))))
+    }
+
+    /// `BLOCK_LOGIN_EMAIL`, when set: the owner's email.
+    pub fn email(&self) -> Option<&str> {
+        self.0.email.as_deref()
     }
 
     fn redirect_uri(&self) -> String {
@@ -297,7 +290,7 @@ pub fn routes(login: Option<Login>) -> Router<People> {
             "/api/auth/session",
             get(
                 |State(people): State<People>, headers: HeaderMap| async move {
-                    no_login(&people, &headers)
+                    no_login(&people, &headers).await
                 },
             ),
         ),
@@ -305,27 +298,33 @@ pub fn routes(login: Option<Login>) -> Router<People> {
     routes.layer(middleware::map_response(no_store))
 }
 
-/// A person as the session answer shows them; `null` for the unnamed owner.
-fn shown(people: &People, at: usize) -> Value {
-    match &people.members()[at].spec {
-        Some(spec) => json!({"id": spec.id, "name": spec.name, "owner": at == 0}),
-        None => Value::Null,
+/// A person as the session answer shows them; `null` while the owner has no name, which is an
+/// install that one person uses and that never asks who is there.
+fn shown(person: &Person) -> Value {
+    match person.name.as_str() {
+        "" => Value::Null,
+        name => json!({"id": person.id, "name": name, "owner": person.owner}),
     }
 }
 
 /// What the session route says where nothing needs a sign-in: everyone, and the one named.
-fn no_login(people: &People, headers: &HeaderMap) -> Json<Value> {
-    let person = match named(headers) {
-        Ok(Some(id)) => people
-            .position(id)
-            .map_or(Value::Null, |at| shown(people, at)),
-        _ => Value::Null,
+async fn no_login(people: &People, headers: &HeaderMap) -> Response {
+    let everyone = match people.all().await {
+        Ok(everyone) => everyone,
+        Err(error) => return internal(error),
     };
-    let everyone: Vec<Value> = (0..people.members().len())
-        .map(|at| shown(people, at))
+    let person = named(headers)
+        .ok()
+        .flatten()
+        .and_then(|id| everyone.iter().find(|person| person.id == id))
+        .map_or(Value::Null, shown);
+    let everyone: Vec<Value> = everyone
+        .iter()
+        .map(shown)
         .filter(|person| !person.is_null())
         .collect();
-    Json(json!({"login": false, "signed_in": false, "person": person, "people": everyone}))
+    let body = json!({"login": false, "signed_in": false, "person": person, "people": everyone});
+    Json(body).into_response()
 }
 
 /// The id in the person header: `Err` when there is more than one or it is unreadable.
@@ -340,21 +339,26 @@ fn named(headers: &HeaderMap) -> Result<Option<&str>, ()> {
 
 /// The person a data request is for. With a session that is the signed-in one and the header can
 /// only agree; without, the header names them. `None` when it is not certain.
-fn chosen(people: &People, signed_in: Option<usize>, headers: &HeaderMap) -> Option<usize> {
+fn chosen(
+    mut everyone: Vec<Person>,
+    signed_in: Option<&Person>,
+    headers: &HeaderMap,
+) -> Option<Person> {
     match named(headers).ok()? {
-        None => (people.members().len() == 1).then_some(signed_in.unwrap_or(0)),
-        Some(id) => people
-            .position(id)
-            .filter(|at| signed_in.is_none_or(|own| own == *at)),
+        None if everyone.len() == 1 => everyone.pop(),
+        None => None,
+        Some(id) => everyone
+            .into_iter()
+            .find(|person| person.id == id)
+            .filter(|person| signed_in.is_none_or(|own| own == person)),
     }
 }
 
-/// The person of a data request, for its handler: the only way to a database there.
+/// The person of a data request, for its handler, which only touches rows of theirs.
 #[derive(Clone)]
 pub struct Current {
-    /// Position in `People::members`; 0 is the owner.
-    pub at: usize,
     pub pool: SqlitePool,
+    pub person: Person,
 }
 
 /// Marks a request that the guard let in because of its host.
@@ -380,14 +384,21 @@ pub async fn guard(
 ) -> Response {
     let path = request.uri().path();
     let public = path == "/api/health" || path.starts_with("/api/auth/");
+    let mut everyone = Vec::new();
+    if !public {
+        everyone = match people.all().await {
+            Ok(everyone) => everyone,
+            Err(error) => return internal(error),
+        };
+    }
     let mut signed_in = None;
     let mut renewal = None;
     if let Some(login) = &login {
         let open_origin = login.open_origin(&request);
         if !public && open_origin.is_none() {
-            match authenticate(login, &people, request.headers()).await {
+            match authenticate(&people.pool, &everyone, request.headers()).await {
                 Ok(Some(session)) => {
-                    signed_in = Some(session.at);
+                    signed_in = Some(session.person);
                     renewal = session.renewal;
                 }
                 Ok(None) => {
@@ -412,19 +423,14 @@ pub async fn guard(
             request.extensions_mut().insert(OpenHost);
         }
     }
-    let mut response = match chosen(&people, signed_in, request.headers()) {
-        _ if public => next.run(request).await,
-        Some(at) => match people.members()[at].pool.clone() {
-            Some(pool) => {
-                request.extensions_mut().insert(Current { at, pool });
-                next.run(request).await
-            }
-            None => {
-                let body = json!({"error": "unavailable"});
-                (StatusCode::SERVICE_UNAVAILABLE, Json(body)).into_response()
-            }
-        },
-        None => (StatusCode::CONFLICT, Json(json!({"error": "person"}))).into_response(),
+    let mut response = if public {
+        next.run(request).await
+    } else if let Some(person) = chosen(everyone, signed_in.as_ref(), request.headers()) {
+        let pool = people.pool.clone();
+        request.extensions_mut().insert(Current { pool, person });
+        next.run(request).await
+    } else {
+        (StatusCode::CONFLICT, Json(json!({"error": "person"}))).into_response()
     };
     if let Some(cookie) = renewal {
         response.headers_mut().append(header::SET_COOKIE, cookie);
@@ -439,17 +445,17 @@ fn internal(error: sqlx::Error) -> Response {
 }
 
 struct Session {
-    /// Whose it is: a position in `People::members`, and the email that signed in.
-    at: usize,
+    person: Person,
     email: String,
     /// A fresh cookie, when the session's expiry was just pushed back.
     renewal: Option<HeaderValue>,
 }
 
-/// The live session of this request, renewing it at most once a day.
+/// The live session of this request, renewing it at most once a day. It ends when its email is
+/// nobody's any more.
 async fn authenticate(
-    login: &Login,
-    people: &People,
+    pool: &SqlitePool,
+    everyone: &[Person],
     headers: &HeaderMap,
 ) -> Result<Option<Session>, sqlx::Error> {
     let Some(token) = read_cookie(headers, SESSION_COOKIE) else {
@@ -457,7 +463,6 @@ async fn authenticate(
     };
     let hash = Sha256::digest(token.as_bytes()).to_vec();
     let now = now_ms();
-    let pool = people.owner();
     let found: Option<(String, i64)> =
         sqlx::query_as("SELECT email, expires_at FROM login_sessions WHERE token_hash = ?")
             .bind(&hash)
@@ -466,10 +471,8 @@ async fn authenticate(
     let Some((email, expires_at)) = found else {
         return Ok(None);
     };
-    let at = people
-        .signed_in(&email)
-        .filter(|_| login.0.emails.contains(&email));
-    let Some(at) = at.filter(|_| expires_at > now) else {
+    let person = with_email(everyone, &email).filter(|_| expires_at > now);
+    let Some(person) = person.cloned() else {
         return Ok(None);
     };
     let mut renewal = None;
@@ -481,7 +484,18 @@ async fn authenticate(
             .await?;
         renewal = Some(session_cookie(token));
     }
-    Ok(Some(Session { at, email, renewal }))
+    Ok(Some(Session {
+        person,
+        email,
+        renewal,
+    }))
+}
+
+/// Whose email this is, in lower case.
+fn with_email<'a>(everyone: &'a [Person], email: &str) -> Option<&'a Person> {
+    everyone
+        .iter()
+        .find(|person| person.email.as_deref() == Some(email))
 }
 
 fn read_cookie<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
@@ -586,7 +600,7 @@ async fn callback(
     Query(params): Query<HashMap<String, String>>,
     headers: HeaderMap,
 ) -> Response {
-    let mut response = match finish(&login, people.owner(), &params, &headers).await {
+    let mut response = match finish(&login, &people, &params, &headers).await {
         Ok(token) => {
             let mut response = Redirect::to("/").into_response();
             response
@@ -609,7 +623,7 @@ async fn callback(
 /// touched after Google has answered: the pool holds a single connection.
 async fn finish(
     login: &Login,
-    pool: &SqlitePool,
+    people: &People,
     params: &HashMap<String, String>,
     headers: &HeaderMap,
 ) -> Result<String, Refusal> {
@@ -626,7 +640,14 @@ async fn finish(
     let code = params.get("code").ok_or(Refusal::Expired)?;
     let claims = exchange(login, code, verifier).await?;
     let email = check(login, &claims, nonce)?;
+    let internal = |error: sqlx::Error| {
+        tracing::error!("database error: {error}");
+        Refusal::Internal
+    };
+    let everyone = people.all().await.map_err(internal)?;
+    with_email(&everyone, &email).ok_or(Refusal::WrongAccount)?;
 
+    let pool = &people.pool;
     let token = random()?;
     let hash = Sha256::digest(token.as_bytes()).to_vec();
     let now = now_ms();
@@ -646,10 +667,7 @@ async fn finish(
         .execute(pool)
         .await
     };
-    stored.await.map_err(|error| {
-        tracing::error!("database error: {error}");
-        Refusal::Internal
-    })?;
+    stored.await.map_err(internal)?;
     Ok(token)
 }
 
@@ -692,7 +710,7 @@ async fn exchange(login: &Login, code: &str, verifier: &str) -> Result<Value, Re
     serde_json::from_slice(&bytes).map_err(|_| Refusal::Google)
 }
 
-/// The email of claims that may sign in.
+/// The verified email of Google's claims, in lower case.
 fn check(login: &Login, claims: &Value, nonce: &str) -> Result<String, Refusal> {
     let text = |name: &str| claims[name].as_str().unwrap_or_default();
     let email = text("email").to_lowercase();
@@ -704,8 +722,7 @@ fn check(login: &Login, claims: &Value, nonce: &str) -> Result<String, Refusal> 
             .as_i64()
             .is_some_and(|exp| exp > now_ms() / 1000)
         && text("nonce") == nonce
-        && claims["email_verified"] == Value::Bool(true)
-        && login.0.emails.contains(&email);
+        && claims["email_verified"] == Value::Bool(true);
     if valid {
         Ok(email)
     } else {
@@ -714,17 +731,20 @@ fn check(login: &Login, claims: &Value, nonce: &str) -> Result<String, Refusal> 
 }
 
 async fn session(
-    Extension(login): Extension<Login>,
     State(people): State<People>,
     open: Option<Extension<OpenHost>>,
     headers: HeaderMap,
 ) -> Response {
     if open.is_some() {
-        return no_login(&people, &headers).into_response();
+        return no_login(&people, &headers).await;
     }
-    match authenticate(&login, &people, &headers).await {
+    let session = match people.all().await {
+        Ok(everyone) => authenticate(&people.pool, &everyone, &headers).await,
+        Err(error) => Err(error),
+    };
+    match session {
         Ok(Some(session)) => {
-            let person = shown(&people, session.at);
+            let person = shown(&session.person);
             let own: Vec<&Value> = Some(&person).filter(|p| !p.is_null()).into_iter().collect();
             let body = json!({"login": true, "signed_in": true, "email": session.email,
                 "person": person, "people": own});
@@ -746,7 +766,7 @@ async fn logout(State(people): State<People>, headers: HeaderMap) -> Response {
     if let Some(token) = read_cookie(&headers, SESSION_COOKIE) {
         let deleted = sqlx::query("DELETE FROM login_sessions WHERE token_hash = ?")
             .bind(Sha256::digest(token.as_bytes()).to_vec())
-            .execute(people.owner())
+            .execute(&people.pool)
             .await;
         if let Err(error) = deleted {
             return internal(error);

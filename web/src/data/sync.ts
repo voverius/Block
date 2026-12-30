@@ -21,6 +21,11 @@ export async function loginUrlOf(res: Response): Promise<string> {
   return typeof url === 'string' && /^https?:\/\//.test(url) ? url : '/api/auth/login'
 }
 
+/** Why nothing syncs for now, as the status to show. */
+export type Hold = Pick<SyncStatus, 'error' | 'loginUrl'> & {
+  state: 'offline' | 'error' | 'signed-out'
+}
+
 interface Opts {
   db: BlockDB
   fetch?: typeof fetch
@@ -38,6 +43,8 @@ interface Opts {
   person?: string
   /** The server refused that person. Queued edits stay queued. */
   onWrongPerson?: () => void
+  /** Asked before every run; nothing is sent or fetched until it gives null. */
+  confirm?: () => Promise<Hold | null>
 }
 
 type Changes = Record<string, Record<string, unknown>[]>
@@ -55,6 +62,7 @@ export function createSync({
   onStale,
   person = loaded?.id,
   onWrongPerson,
+  confirm,
 }: Opts) {
   const doFetch: typeof fetch = (...a) => (fetchFn ?? fetch)(...a)
   let running: Promise<SyncStatus> | null = null
@@ -66,6 +74,8 @@ export function createSync({
   let locked: string | null = null
   /** Set while the server refuses the person: the page-hide send stays quiet. */
   let refusedPerson = false
+  /** The last answer of `confirm`: the page-hide send has no time to ask. */
+  let confirmed = !confirm
   /** The database the queued rows were written for, as last pulled. */
   let dbId: string | undefined
   let status: SyncStatus = { state: 'idle', pending: 0, lastSync: null }
@@ -203,7 +213,7 @@ export function createSync({
    * bodies at 64 KB). The rows stay queued: the next sync sends them again, which is harmless.
    */
   function beacon(): void {
-    if (locked || refusedPerson) return
+    if (locked || refusedPerson || !confirmed) return
     const send = (body: string) => {
       if (body.length >= 60_000) return
       void doFetch('/api/sync', {
@@ -336,8 +346,19 @@ export function createSync({
   const signedOut = () =>
     set({ state: 'signed-out', error: undefined, loginUrl: locked ?? undefined })
 
+  /** The status to stay in when `confirm` holds everything back; null to go ahead. */
+  async function held(): Promise<SyncStatus | null> {
+    const hold = confirm ? await confirm() : null
+    confirmed = !hold
+    if (!hold) return null
+    locked = hold.state === 'signed-out' ? (hold.loginUrl ?? '/api/auth/login') : null
+    return locked ? signedOut() : set({ error: undefined, loginUrl: undefined, ...hold })
+  }
+
   async function cycle(): Promise<SyncStatus> {
     await busy()
+    const hold = await held()
+    if (hold) return hold
     try {
       try {
         await push()
@@ -406,6 +427,8 @@ export function createSync({
    */
   async function fullResync(): Promise<SyncStatus> {
     await busy()
+    const hold = await held()
+    if (hold) return hold
     try {
       let refusedRows = false
       try {
@@ -423,8 +446,11 @@ export function createSync({
   }
 
   let debounce: ReturnType<typeof setTimeout> | undefined
+  /** Set once the page is about to change person: a run that ends later plans no other. */
+  let halted = false
   function schedule(ms = 1500) {
     clearTimeout(debounce)
+    if (halted) return
     debounce = setTimeout(() => void sync(), ms)
   }
 
@@ -460,8 +486,10 @@ export function createSync({
       void prepare()
       if (!locked) schedule()
     })
+    halted = false
     tick()
     return () => {
+      halted = true
       clearInterval(timer)
       clearTimeout(debounce)
       window.removeEventListener('online', onOnline)

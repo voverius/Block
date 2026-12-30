@@ -1,6 +1,6 @@
 # Architecture
-Block is one Rust server with a SQLite file per person and a web app that keeps its own full copy
-of the data.
+Block is one Rust server with one SQLite database and a web app that keeps its own full copy of the
+data.
 This page explains how the parts fit together and why, for whoever changes them.
 
 ## Parts
@@ -12,11 +12,11 @@ why the app works without a connection.
 | Server | `src/server.rs`, `src/sync.rs` | JSON API, sync and the static web app (Axum) |
 | Database | `src/db.rs`, `migrations/` | opens the SQLite file and brings its schema up to date |
 | Sign-in | `src/login.rs` | Google sign-in, sessions, the guard over `/api` and whose request |
-| People | `src/people.rs` | `BLOCK_PEOPLE` and each person's database |
+| People | `src/people.rs` | who this install is for, and the commands that change it |
 | Reminders | `src/push.rs` | sends due reminders to subscribed browsers through Web Push |
-| Backup | `src/backup.rs` | consistent copy with `VACUUM INTO`, and which copies to keep |
+| Backup | `src/backup.rs` | consistent copy with `VACUUM INTO`, which copies to keep, and restore |
 | ClickUp | `src/clickup/`, `src/clickup_sync.rs` | the importer and the Sync button |
-| Commands | `src/cli.rs` | `block serve`, `backup` and `import clickup` |
+| Commands | `src/cli.rs` | `block serve`, `backup`, `restore`, `people` and `import clickup` |
 | Web data | `web/src/data/` | the browser's database (Dexie), local writes and the sync client |
 | Web logic | `web/src/lib/` | pure functions with their unit tests: dates, recurrence, reports |
 | Web screens | `web/src/ui/` | React components |
@@ -34,29 +34,32 @@ Imported rows carry a `clickup_id`, which is NULL for rows made in Block, and ev
 is kept verbatim in `clickup_raw`. That table never leaves the server.
 
 The schema lives in `migrations/` and is applied when a command opens the database. An applied file
-is never edited: a change is a new file. A new synced table needs a `rev` column with the triggers
-of migration 0002 and an entry in `sync::TABLES`.
+is never edited: a change is a new file. When a database that is in use needs one, `db::open` first
+copies it to `before-<version>.db` beside it, and stops when that fails.
+
+A new synced table needs a `person_id`, a `rev` column with the triggers of migration 0025 and an
+entry in `sync::TABLES`. `tests/schema.rs` fails for a table that is neither somebody's nor on its
+list of the server's own.
 
 ## People
-`BLOCK_PEOPLE` ([Hosting](hosting.md#several-people)) names the people of one install. Each has a
-SQLite file of their own with the whole schema, its own revision counter and `db_id`: the first,
-the owner, keeps `BLOCK_DB`, the others are `people/<id>.db` beside it, opened and migrated at
-start. No row or query knows about people. Unset, there is one unnamed owner.
+Everyone who uses an install is a row of `people`, one of them the owner. The row is there from the
+start, without a name, so an install for one person has the same shape as one for ten.
+`block people` ([Hosting](hosting.md#several-people)) is the only way to change the table, and the
+server reads it on every request.
 
-Each file carries its person's id in `db_meta` (key `person`), set when it is first opened with
-`BLOCK_PEOPLE`; `block mark-person` changes it. The owner's file marked for someone else stops the
-server before any other file is touched. Any other file that cannot be opened or is marked for
-someone else leaves that person listed, with their data routes answering 503
-`{"error": "unavailable"}`. `block backup` refuses to put a wrongly marked file into a person's
-folder.
+Every synced table is keyed by `(person_id, <its key>)`, and its foreign keys include the person, so
+a row cannot point at someone else's. Two people may therefore hold the same id. `person_id` has no
+default and never travels: a push is stamped with the person of the request, and a pull gives only
+their rows. **Every statement on such a table names the person**, updates and lookups by id
+included.
 
-Only the owner's file is used for what belongs to the install: login sessions and the VAPID key.
-ClickUp is the owner's alone (403 for others).
+The rest belongs to the server: `people`, `login_sessions`, `push_vapid`, `rev_counter`, `db_meta`
+and `clickup_raw`. All people share one revision counter and one `db_id`.
 
-The guard of `src/login.rs` picks the person of every data route and hands their database to the
-handler:
+The guard of `src/login.rs` picks the person of every data route:
 
-- With a session, it is the person of the signed-in email
+- With a session, it is the person of the signed-in email. An email that is nobody's any more ends
+  the session at its next request
 - At a home address or with login off, it is the one in the `X-Block-Person: <id>` header
 - With several people the header is required everywhere, session or not. A missing or unknown id,
   or one other than the session's, answers 409 `{"error": "person"}` with nothing read or written.
@@ -65,12 +68,19 @@ handler:
 So a session can never read or write another person, while at a home address the header is only a
 choice, not a protection.
 
-The reminder push runs for each person on its own, with a 10 second limit on each request, and each
-one's reminders reach only the subscriptions in their file. Subscribing removes the endpoint from
-every other file under one lock, a tick checks before each send that the endpoint is still there,
-and at start each endpoint stays only in the file where it was subscribed last (a restored file can
-hold one that moved since, as can one that failed while it was being removed). `block backup` finds
-`people/*.db` on disk and keeps each one's copies apart.
+On a device each person has a browser database of their own, `block` for the owner and `block-<id>`
+for anyone else. When the person a device knew is gone, it asks who is using it and opens nobody's
+data by itself.
+
+A server from before people ignores the header and would mix the owner's data with anyone else's.
+So a page of someone who is not the owner asks `/api/auth/session` before every sync, and pushes,
+pulls and registers for reminders only while the answer names them (`isServed` in
+`web/src/lib/person.ts`). Without that answer it works like offline, and goes on by itself later.
+
+ClickUp is imported for the owner (403 for others). The reminder push runs for each person on its
+own, with a 10 second limit on each request, and joins their reminders with their own
+subscriptions only. A browser has one row, which goes to whoever subscribed last, and a tick checks
+before each send that it is still there.
 
 ## Sync
 Each device writes to its own database first and queues the row in an outbox. The sync then runs in
@@ -97,8 +107,8 @@ and sends them again. `BLOCK_MIN_BUILD` overrides that minimum.
 This number is not the version: two builds of one version differ in it.
 
 ## Login
-Login is off unless the four values of [Hosting](hosting.md#google-sign-in) are set (emails in
-`BLOCK_PEOPLE` can stand in for `BLOCK_LOGIN_EMAIL`), and then nothing asks to sign in. With it
+Login is off unless the values of [Hosting](hosting.md#google-sign-in) are set, and then nothing
+asks to sign in. An email in the table `people` can stand in for `BLOCK_LOGIN_EMAIL`. With login
 on, a guard denies the whole `/api` router by default: only
 `/api/health` and `/api/auth/*` are open, so a new route is covered without doing anything. The
 static app stays open, as it holds no data. A state-changing request whose `Origin` is not
@@ -132,14 +142,14 @@ The web app is the only client, so the API is small.
 - `GET /api/auth/login` and `/api/auth/callback` run the sign-in, `GET /api/auth/session` says
   whether login is on (never at a home address) and who is signed in, and `POST /api/auth/logout`
   ends the session. The session answer also has `person` (`{id, name, owner}` or null) and `people`:
-  everyone where no sign-in is needed, else only the signed-in person, none when signed out. Without
-  `BLOCK_PEOPLE` they are null and empty
+  everyone where no sign-in is needed, else only the signed-in person, none when signed out. While
+  the owner has no name they are null and empty
 - `GET /api/health` returns `ok`, the `version` and `min_build`, the oldest build allowed to write
 - `GET /api/sync?since=<rev>` returns `{"rev", "db_id", "changes": {table: [rows]}}` with deleted
   rows included
 - `POST /api/sync` takes `{"changes": {table: [rows]}}` and ignores `clickup_id` and `rev`. With
-  an `X-Block-Db` header other than the file's `db_id` it answers 409 `{"error": "database"}` and
-  writes nothing
+  an `X-Block-Db` header other than the database's `db_id` it answers 409
+  `{"error": "database"}` and writes nothing
 - `POST /api/clickup/sync` takes in what is new in ClickUp (503 without a token)
 - `/api/push/key`, `/api/push/subscribe` and `/api/push/unsubscribe` manage Web Push
 - Every other path serves the web app, with `index.html` as the fallback

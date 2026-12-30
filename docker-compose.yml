@@ -27,11 +27,6 @@ services:
         done
         find /data -maxdepth 1 -name 'block.db*' ! -user "$$OWNER" \
           -exec chown "$$OWNER:$$GROUP" {} +
-        # The other people's databases and backups (BLOCK_PEOPLE), once there are any.
-        [ ! -d /data/people ] ||
-          find /data/people ! -user "$$OWNER" -exec chown "$$OWNER:$$GROUP" {} +
-        [ ! -d /backups/people ] ||
-          find /backups/people -type d ! -user "$$OWNER" -exec chown "$$OWNER:$$GROUP" {} +
     restart: "no"
 
   block:
@@ -48,7 +43,7 @@ services:
       CLICKUP_TOKEN: ${CLICKUP_TOKEN:-}
       CLICKUP_TEAM: ${CLICKUP_TEAM:-}
       BLOCK_PUSH_SUBJECT: ${BLOCK_PUSH_SUBJECT:-mailto:block@localhost}
-      # Google sign-in: all four or none. Empty counts as unset.
+      # Google sign-in (docs/hosting.md). Empty counts as unset.
       BLOCK_PUBLIC_URL: ${BLOCK_PUBLIC_URL:-}
       BLOCK_GOOGLE_CLIENT_ID: ${BLOCK_GOOGLE_CLIENT_ID:-}
       BLOCK_GOOGLE_CLIENT_SECRET: ${BLOCK_GOOGLE_CLIENT_SECRET:-}
@@ -56,8 +51,6 @@ services:
       BLOCK_LOGIN_REQUIRED: ${BLOCK_LOGIN_REQUIRED:-}
       # Home addresses that never ask to sign in (docs/hosting.md)
       BLOCK_OPEN_HOSTS: ${BLOCK_OPEN_HOSTS:-}
-      # Several people, each with data of their own (docs/hosting.md)
-      BLOCK_PEOPLE: ${BLOCK_PEOPLE:-}
     volumes:
       - ${BLOCK_DATA_DIR:-./data}:/data
     ports:
