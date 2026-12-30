@@ -1,6 +1,6 @@
 import { BUILD_ID } from './lib/build'
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react'
-import { useTable, warmTables } from './lib/sharedLive'
+import { useTable, warmTables, isRead } from './lib/sharedLive'
 import { warmSettings } from './data/settings'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db } from './data/db'
@@ -198,6 +198,13 @@ export function usePersisted<T>(key: string, initial: T): [T, (v: T) => void] {
 export const useContainers = () => useTable('containers')
 export const useItems = () => useTable('items')
 export const useEntries = () => useTable('time_entries')
+
+/** The containers once this device has its data, else null: nothing is yet known to be empty. */
+export function useKnownContainers() {
+  const containers = useContainers()
+  const ready = useDataState() === 'ready'
+  return ready && isRead(containers) ? containers : null
+}
 
 /** Status colours of the synced `statuses` table: `colorOf(item)` and `paletteOf(containerId)`. */
 export function useStatusColors() {

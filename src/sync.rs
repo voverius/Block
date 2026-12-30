@@ -187,12 +187,117 @@ pub async fn push(
         };
         let known = columns(&mut tx, table.name).await?;
         for row in rows {
-            upsert(&mut tx, table, &known, row).await?;
+            write(&mut tx, table, &known, row).await?;
         }
     }
     let rev = current_rev(&mut tx).await?;
     tx.commit().await?;
     Ok((rev, db_id))
+}
+
+/// Starts the name of a row that lost it, as `\x1f<id that kept it>\x1f<own id>`. The row is
+/// deleted, the name stays unique, and later rows that point at its id can be led on.
+const RETIRED: char = '\u{1f}';
+
+/// The columns that make a row's name unique beyond its id.
+fn unique_name(table: &str) -> &'static [&'static str] {
+    match table {
+        "tags" => &["name"],
+        "statuses" => &["container_id", "name"],
+        _ => &[],
+    }
+}
+
+/// Writes one pushed row. Two devices can each make a tag or status of the same name before
+/// they sync, so the row already there keeps the name: a live newcomer is applied to it, the
+/// newcomer's own id is stored as deleted, and links to that id go to the one that stayed.
+/// The pull that follows brings the device in line.
+async fn write(
+    conn: &mut SqliteConnection,
+    table: &Table,
+    known: &[Column],
+    row: &Value,
+) -> Result<(), SyncError> {
+    let Some(fields) = row.as_object() else {
+        return upsert(conn, table, known, row).await;
+    };
+    let (column, kept) = if matches!(table.name, "item_tags" | "time_entry_tags") {
+        ("tag_id", tag_that_kept(conn, fields).await?)
+    } else {
+        ("id", holder_of_name(conn, table.name, fields).await?)
+    };
+    let Some(kept) = kept else {
+        return upsert(conn, table, known, row).await;
+    };
+    let is_link = column == "tag_id";
+    let deleted = fields.get("deleted_at").is_some_and(|at| !at.is_null());
+    // Removing a link is meant for the tag; deleting one's own duplicate is not.
+    if is_link || !deleted {
+        let mut moved = fields.clone();
+        // An empty colour of the newcomer does not clear the one there.
+        moved.retain(|name, value| name == "deleted_at" || !value.is_null());
+        moved.insert(column.into(), kept.clone().into());
+        upsert(conn, table, known, &Value::Object(moved)).await?;
+    }
+    let mut retired = fields.clone();
+    if !deleted {
+        let at = fields.get("updated_at").cloned().unwrap_or_default();
+        retired.insert("deleted_at".into(), at);
+    }
+    if !is_link {
+        let own = fields.get("id").and_then(Value::as_str).unwrap_or_default();
+        let name = format!("{RETIRED}{kept}{RETIRED}{own}");
+        retired.insert("name".into(), name.into());
+    }
+    upsert(conn, table, known, &Value::Object(retired)).await
+}
+
+/// The id of another row that already has this row's name.
+async fn holder_of_name(
+    conn: &mut SqliteConnection,
+    table: &str,
+    row: &Map<String, Value>,
+) -> Result<Option<String>, SyncError> {
+    let columns = unique_name(table);
+    let values: Vec<&str> = columns
+        .iter()
+        .filter_map(|column| row.get(*column).and_then(Value::as_str))
+        .collect();
+    let Some(id) = row.get("id").and_then(Value::as_str) else {
+        return Ok(None);
+    };
+    if columns.is_empty() || values.len() < columns.len() {
+        return Ok(None);
+    }
+    let same: Vec<String> = columns.iter().map(|c| format!("{c} = ?")).collect();
+    let sql = format!(
+        "SELECT id FROM {table} WHERE {} AND id <> ?",
+        same.join(" AND ")
+    );
+    let mut query = sqlx::query_scalar(AssertSqlSafe(sql));
+    for value in values.into_iter().chain([id]) {
+        query = query.bind(value.to_string());
+    }
+    Ok(query.fetch_optional(conn).await?)
+}
+
+/// For a link to a tag that lost its name: the id of the tag that kept it.
+async fn tag_that_kept(
+    conn: &mut SqliteConnection,
+    link: &Map<String, Value>,
+) -> Result<Option<String>, SyncError> {
+    let Some(id) = link.get("tag_id").and_then(Value::as_str) else {
+        return Ok(None);
+    };
+    let name: Option<String> = sqlx::query_scalar("SELECT name FROM tags WHERE id = ?")
+        .bind(id)
+        .fetch_optional(conn)
+        .await?;
+    Ok(name
+        .as_deref()
+        .and_then(|name| name.strip_prefix(RETIRED))
+        .and_then(|rest| rest.split_once(RETIRED))
+        .map(|(kept, _)| kept.to_string()))
 }
 
 async fn upsert(

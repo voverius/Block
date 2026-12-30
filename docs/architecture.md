@@ -65,12 +65,12 @@ handler:
 So a session can never read or write another person, while at a home address the header is only a
 choice, not a protection.
 
-The reminder push runs for each person on its own, with a 10 second limit on each request, and
-each one's reminders reach only the subscriptions in their file. Subscribing removes the endpoint
-from every other file under one lock, a tick checks before each send that the endpoint is still
-there, and at start each endpoint stays only in the file where it was subscribed last (a restored
-file can hold one that moved since). `block backup` finds `people/*.db` on disk and keeps each
-one's copies apart.
+The reminder push runs for each person on its own, with a 10 second limit on each request, and each
+one's reminders reach only the subscriptions in their file. Subscribing removes the endpoint from
+every other file under one lock, a tick checks before each send that the endpoint is still there,
+and at start each endpoint stays only in the file where it was subscribed last (a restored file can
+hold one that moved since, as can one that failed while it was being removed). `block backup` finds
+`people/*.db` on disk and keeps each one's copies apart.
 
 ## Sync
 Each device writes to its own database first and queues the row in an outbox. The sync then runs in
@@ -79,6 +79,14 @@ two steps:
 1. **Push:** queued rows go up in one transaction. Per row the newer `updated_at` wins.
 2. **Pull:** the server returns every row whose `rev` is above the last one the device saw. The
    database raises `rev` on each write, so a change made by the importer travels the same way.
+
+### Same name from two devices
+Tag names, and status names within a list, are unique, yet two devices can each make the same one
+before they sync. The row the server already has keeps the name, and a live newcomer is applied to
+it as an ordinary write: the newer one wins and its empty values are ignored. The newcomer's id is
+stored as a deleted row under a reserved name (`sync::RETIRED`), and links to that tag id, then or
+later, go to the one that stayed. The pull brings the device in line. A push refused with any 409
+but `person` still pulls.
 
 ### Outdated clients
 A tab left open for days could overwrite new data with an old idea of it. Each web build therefore

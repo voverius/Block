@@ -750,6 +750,19 @@ mod routes {
         assert_eq!(holders(&back, "kept").await, [0]);
     }
 
+    #[tokio::test]
+    async fn a_database_failing_later_does_not_stop_others_subscribing() {
+        let env = env(Some(TWO)).await;
+        let app = env.app();
+        assert_eq!(subscribe(&app, SAM, "moved").await.status, StatusCode::OK);
+        pool(&env.people, 1).close().await;
+        let reply = subscribe(&app, ALEX, "moved").await;
+        assert_eq!(reply.status, StatusCode::OK, "{}", reply.body);
+        // Sam's file still holds it, so the next start must leave it with alex, who came last.
+        let back = open(&env.dir, Some(TWO)).await;
+        assert_eq!(holders(&back, "moved").await, [0]);
+    }
+
     const THREE: &str = "alex:Alex,sam:Sam,kim:Kim";
 
     #[tokio::test]

@@ -20,7 +20,7 @@ export async function signedInEmail(fetcher: typeof fetch = fetch): Promise<stri
 
 /**
  * Stops this browser's reminders (which needs the session) and ends the session. Local data
- * stays. Throws when the server cannot be told, so the caller can say it did not happen.
+ * stays. Throws when the session cannot be ended, so the caller can say it did not happen.
  */
 export async function signOut(fetcher: typeof fetch = fetch): Promise<void> {
   await dropPush(fetcher)

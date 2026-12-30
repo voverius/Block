@@ -181,7 +181,8 @@ done
 # Last: from here on every request has to name a person.
 if has_part people; then
   step "Browser tests, people"
-  printf '%s\n' 'BLOCK_PEOPLE=alex:Alex,sam:Sam' >>"$work/.env"
+  # Kim is never seeded: the test of a person with no data.
+  printf '%s\n' 'BLOCK_PEOPLE=alex:Alex,sam:Sam,kim:Kim' >>"$work/.env"
   compose up -d
   wait_healthy
   (cd "$repo/web" && BLOCK_URL="$url" npm run test:e2e -- --project=people)

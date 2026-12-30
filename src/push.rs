@@ -377,14 +377,18 @@ async fn subscribe(
         p256dh: body.keys.p256dh,
         auth: body.keys.auth,
     };
-    // A browser gets one person's reminders. Removing it from the others comes first, so a
-    // failure cannot leave it with two. Someone unavailable is tidied at the next start.
+    // A browser gets one person's reminders, so it is removed from the others first. Someone
+    // unavailable or failing is tidied at the next start, where the newest subscription wins.
     let _moving = people.moving().lock().await;
     for (at, member) in people.members().iter().enumerate() {
-        if let Some(pool) = member.pool.as_ref().filter(|_| at != current.at) {
-            delete_subscription(pool, &sub.endpoint)
-                .await
-                .map_err(internal)?;
+        if let Some(pool) = member.pool.as_ref().filter(|_| at != current.at)
+            && let Err(error) = delete_subscription(pool, &sub.endpoint).await
+        {
+            let id = member
+                .spec
+                .as_ref()
+                .map_or("owner", |spec| spec.id.as_str());
+            tracing::error!("push api: browser not removed for {id}: {error}");
         }
     }
     save_subscription(&current.pool, &sub, now_ms())

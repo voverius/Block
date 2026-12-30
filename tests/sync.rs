@@ -612,3 +612,155 @@ async fn a_check_in_with_an_unknown_state_or_bad_date_is_rejected() {
         assert_eq!(status, StatusCode::BAD_REQUEST, "{state} {date}");
     }
 }
+
+fn entry(id: &str) -> Value {
+    json!({"id": id, "start_at": 1, "updated_at": 10})
+}
+
+fn tag(id: &str, updated_at: i64) -> Value {
+    json!({"id": id, "name": "deep", "color_fg": null, "color_bg": null,
+        "updated_at": updated_at, "deleted_at": null})
+}
+
+fn entry_tag(entry: &str, tag: &str, updated_at: i64) -> Value {
+    json!({"time_entry_id": entry, "tag_id": tag, "updated_at": updated_at, "deleted_at": null})
+}
+
+/// The rows of a table that are not deleted, as the given columns joined by a space.
+async fn live(app: &App, table: &str, columns: &[&str]) -> Vec<String> {
+    let body = app.pull(0).await;
+    let mut rows: Vec<String> = body["changes"][table]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|row| row["deleted_at"].is_null())
+        .map(|row| {
+            let values: Vec<String> = columns
+                .iter()
+                .map(|column| match &row[*column] {
+                    Value::String(text) => text.clone(),
+                    other => other.to_string(),
+                })
+                .collect();
+            values.join(" ")
+        })
+        .collect();
+    rows.sort();
+    rows
+}
+
+const LINK: [&str; 2] = ["time_entry_id", "tag_id"];
+
+/// Two devices that each made the tag "deep" for an entry of their own before syncing.
+async fn two_devices_one_tag_name() -> App {
+    let app = app().await;
+    for (device, at) in [("a", 10), ("b", 20)] {
+        let entry_id = format!("entry-{device}");
+        let tag_id = format!("tag-{device}");
+        let (status, body) = app
+            .push(json!({
+                "time_entries": [entry(&entry_id)],
+                "tags": [tag(&tag_id, at)],
+                "time_entry_tags": [entry_tag(&entry_id, &tag_id, at)],
+            }))
+            .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+    }
+    app
+}
+
+#[tokio::test]
+async fn the_same_new_tag_from_two_devices_becomes_one_and_stays_on_both_entries() {
+    let app = two_devices_one_tag_name().await;
+    assert_eq!(live(&app, "tags", &["id", "name"]).await, ["tag-a deep"]);
+    assert_eq!(
+        live(&app, "time_entry_tags", &LINK).await,
+        ["entry-a tag-a", "entry-b tag-a"]
+    );
+    // The second device learns to drop its own: both of its rows come back deleted, with a
+    // time it takes over its own.
+    let changes = app.pull(0).await["changes"].clone();
+    for (table, column) in [("tags", "id"), ("time_entry_tags", "tag_id")] {
+        let rows = changes[table].as_array().unwrap();
+        let lost = rows.iter().find(|row| row[column] == "tag-b").unwrap();
+        assert_eq!(lost["deleted_at"], 20, "{table}");
+        assert_eq!(lost["updated_at"], 20, "{table}");
+    }
+}
+
+#[tokio::test]
+async fn a_tag_id_that_lost_its_name_still_leads_to_the_tag_that_kept_it() {
+    let app = two_devices_one_tag_name().await;
+    // Queued before the second device heard of it, and sent without the tag.
+    let (status, body) = app
+        .push(json!({
+            "time_entries": [entry("later")],
+            "time_entry_tags": [entry_tag("later", "tag-b", 30)],
+        }))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    // The page-hide send and the next sync carry the same rows twice.
+    let (status, body) = app.push(json!({"tags": [tag("tag-b", 20)]})).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(live(&app, "tags", &["id", "name"]).await, ["tag-a deep"]);
+    assert_eq!(
+        live(&app, "time_entry_tags", &LINK).await,
+        ["entry-a tag-a", "entry-b tag-a", "later tag-a"]
+    );
+}
+
+#[tokio::test]
+async fn a_new_tag_revives_the_deleted_one_of_its_name_and_keeps_its_colour() {
+    let app = app().await;
+    let mut old = tag("old", 5);
+    old["color_bg"] = json!("#123456");
+    old["deleted_at"] = json!(5);
+    let item = json!({"id": "i", "container_id": "c", "name": "T", "updated_at": 1});
+    let (status, body) = app
+        .push(json!({"containers": [container("c", "C", 1)], "items": [item], "tags": [old]}))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let link = json!({"item_id": "i", "tag_id": "new", "updated_at": 10, "deleted_at": null});
+    let (status, body) = app
+        .push(json!({"tags": [tag("new", 10)], "item_tags": [link]}))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        live(&app, "tags", &["id", "name", "color_bg"]).await,
+        ["old deep #123456"]
+    );
+    assert_eq!(
+        live(&app, "item_tags", &["item_id", "tag_id"]).await,
+        ["i old"]
+    );
+}
+
+fn status_row(id: &str, color: &str, updated_at: i64) -> Value {
+    json!({"id": id, "container_id": "c", "name": "Doing", "color": color,
+        "updated_at": updated_at, "deleted_at": null})
+}
+
+#[tokio::test]
+async fn the_same_status_from_two_devices_becomes_one_with_the_newer_values() {
+    let app = app().await;
+    let columns = ["id", "name", "color"];
+    let (status, body) = app
+        .push(json!({"containers": [container("c", "C", 1)],
+            "statuses": [status_row("a", "red", 20)]}))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    for (row, expected) in [
+        (status_row("older", "grey", 10), "a Doing red"),
+        (status_row("newer", "blue", 30), "a Doing blue"),
+    ] {
+        let (status, body) = app.push(json!({"statuses": [row]})).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(live(&app, "statuses", &columns).await, [expected]);
+    }
+    // Made and removed again on one device: the other one's status stays.
+    let mut gone = status_row("undone", "green", 40);
+    gone["deleted_at"] = json!(40);
+    let (status, body) = app.push(json!({"statuses": [gone]})).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(live(&app, "statuses", &columns).await, ["a Doing blue"]);
+}

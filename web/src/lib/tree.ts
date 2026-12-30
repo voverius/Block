@@ -73,6 +73,26 @@ export function descendantIds(containers: Container[], id: string): Set<string> 
   return out
 }
 
+/** Whether the person has a space at all, an archived one too. */
+export function hasSpaces(containers: Container[]): boolean {
+  return containers.some((c) => c.parent_id === null && live(c))
+}
+
+/**
+ * A space or folder without a list anywhere below, so no task can be added in it. Archived
+ * lists count: their tasks still show there.
+ */
+export function lacksLists(containers: Container[], id: string): boolean {
+  const alive = liveContainerIds(containers)
+  const here = containers.find((c) => c.id === id)
+  if (!here || !alive.has(id) || here.archived) return false
+  const parents = new Set(containers.filter(live).map((c) => c.parent_id))
+  const kindOf = (c: Container) => containerKind(c, parents.has(c.id))
+  if (kindOf(here) === 'list') return false
+  const below = descendantIds(containers, id)
+  return !containers.some((c) => below.has(c.id) && alive.has(c.id) && kindOf(c) === 'list')
+}
+
 /** Ids from the top level space down to the container. */
 export function containerPath(containers: Container[], id: string): string[] {
   const byId = new Map(containers.map((c) => [c.id, c]))

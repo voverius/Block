@@ -82,6 +82,11 @@ nightly backup fails for them while saving everyone else.
 the app there can pick either person and read and change everything of theirs.
 
 ### Rename a person
+First open Block on every device of that person and check that Settings, Sync shows 0 pending
+changes. A device keeps the data of anyone but the owner under their id, so edits not yet sent
+would stay behind in the old copy. After the rename the device asks again who is using it. With
+sign-in, or with only one person left to choose, it moves to the new id by itself instead.
+
 Changing an id needs the file and its mark renamed too. Make a backup, then stop the server. For
 the owner, here from `alex` to `lex`, only the mark changes:
 ```bash
@@ -100,7 +105,9 @@ docker compose run --rm --no-deps --entrypoint sh init -ec '
 ```
 Then change the id in `BLOCK_PEOPLE`, run `docker compose up -d`, and rename `people/sam/` among
 the [copies on another machine](#copies-on-another-machine). A backup made before the rename still
-carries the old mark: after restoring one, run `mark-person` again.
+carries the old mark: after restoring one, run `mark-person` again. A backup of the owner from
+before `BLOCK_PEOPLE` carries no mark at all, so whoever's file it is copied to would claim it:
+never copy it to `people/<id>.db`.
 
 ### Remove a person
 Taking someone out of `BLOCK_PEOPLE` keeps their data. To delete it for good, here `sam`, take

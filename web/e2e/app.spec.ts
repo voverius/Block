@@ -31,7 +31,8 @@ test('a first space, list and task made in the app survive a reload', async ({ p
   const task = unique('Task')
   await page.goto('/#/folders')
   const tree = page.getByRole('navigation', { name: 'Folders' })
-  await tree.getByRole('button', { name: 'New space' }).click()
+  // The header's "+": an empty tree offers a second button of the same name.
+  await tree.locator('header').getByRole('button', { name: 'New space' }).click()
   await tree.getByLabel('New space name').fill(space)
   await tree.getByLabel('New space name').press('Enter')
   await server.waitFor('containers', (row) => row.name === space)

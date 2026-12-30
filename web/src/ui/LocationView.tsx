@@ -1,5 +1,5 @@
 import { useTable } from '../lib/sharedLive'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { db } from '../data/db'
 import { store } from '../data/store'
 import { makeActions } from '../data/actions'
@@ -7,13 +7,21 @@ import { useContainers, useItems, usePersisted } from '../app'
 import { createOnce } from '../lib/createOnce'
 import { locationKey, readStored, writeStored } from '../lib/persist'
 import { rowsForPath } from '../lib/status'
-import { containerKind, containerPath, descendantIds, liveContainerIds } from '../lib/tree'
+import {
+  containerKind,
+  containerPath,
+  descendantIds,
+  lacksLists,
+  liveContainerIds,
+} from '../lib/tree'
 import type { Item } from '../lib/types'
 import { parseView, pickView, viewsOf, type ParsedView } from '../lib/views'
 import { ListView } from './ListView'
 import { YearBar, YearPrompt, isYearView, useYearView, yearViewId } from './YearBar'
 import { ViewTabs } from './ViewTabs'
 import { PageHeader } from './PageHeader'
+import { AddLine } from './AddLine'
+import { Button } from './controls'
 import { defaultRaw, localViewKey } from './viewSettings'
 
 const actions = makeActions(store)
@@ -69,11 +77,14 @@ const fallback = (selected: string | null): ParsedView =>
 export function LocationView({
   selected,
   onOpen,
+  onSelect,
   viewId = null,
   onViewChange,
 }: {
   selected: string | null
   onOpen: (id: string) => void
+  /** Opens another location: the list just made in an empty space or folder. */
+  onSelect: (id: string) => void
   /** The view named by the address, if any; it wins over the remembered one. */
   viewId?: string | null
   onViewChange?: (id: string, replace: boolean) => void
@@ -279,7 +290,45 @@ export function LocationView({
       {/* View tabs and + View lead the page toolbar (design-r8 B). */}
       {tabBar && <PageHeader filters={tabBar} />}
       {yearWanted && <YearBar view={yv} listName={container?.name ?? ''} onOpen={onOpen} />}
-      <ListView key={shown.key} {...props} />
+      {selected && rows.length === 0 && lacksLists(containers, selected) ? (
+        <NoLists key={selected} parentId={selected} onCreated={onSelect} />
+      ) : (
+        <ListView key={shown.key} {...props} />
+      )}
+    </div>
+  )
+}
+
+/** A space or folder without any list: tasks live in lists, so the next step is the first one. */
+function NoLists({ parentId, onCreated }: { parentId: string; onCreated: (id: string) => void }) {
+  const [naming, setNaming] = useState(false)
+  // A second Enter while the list is being made must not make another one.
+  const busy = useRef(false)
+  const create = async (name: string) => {
+    if (busy.current) return
+    busy.current = true
+    try {
+      onCreated((await actions.createChild(parentId, name, 'list')).id)
+    } finally {
+      busy.current = false
+    }
+  }
+  return (
+    <div className="lv-empty">
+      <p>No lists yet</p>
+      {naming ? (
+        <AddLine
+          label="List name"
+          button="Create"
+          autoFocus
+          onAdd={create}
+          onDone={() => setNaming(false)}
+        />
+      ) : (
+        <Button variant="primary" onClick={() => setNaming(true)}>
+          New list
+        </Button>
+      )}
     </div>
   )
 }

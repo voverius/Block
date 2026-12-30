@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { BlockDB } from './db'
 import { makeStore, type Store } from './store'
 import { createSync, type Sync } from './sync'
+import { makeTracking } from './tracking'
 
 type Rows = Record<string, Record<string, unknown>[]>
 
@@ -460,5 +461,50 @@ describe('build id and the update-required refusal', () => {
     expect(out).toMatchObject({ state: 'error', error: 'HTTP 426', pending: 1 })
     expect((await db.outbox.toArray()).map((o) => o.k)).toEqual([`containers|${c.id}`])
     expect(server.state.rows.size).toBe(0)
+  })
+})
+
+describe('a push refused over a unique name', () => {
+  const refusing = async (url: string | URL | Request, init?: RequestInit) =>
+    init?.method === 'POST'
+      ? new Response('{"error":"UNIQUE constraint failed: tags.name"}', { status: 409 })
+      : server.fetchFn(url, init)
+  const remote = { id: 'theirs', name: 'Theirs', updated_at: 10, deleted_at: null }
+
+  it.each(['sync', 'fullResync'] as const)('still downloads on %s', async (run) => {
+    await space()
+    server.seed('containers', remote)
+    const refused = createSync({ db, fetch: refusing as typeof fetch })
+    await expect(refused[run]()).resolves.toMatchObject({ state: 'error', pending: 1 })
+    expect(await db.containers.get('theirs')).toMatchObject({ name: 'Theirs' })
+  })
+})
+
+describe('the same new tag from two devices', () => {
+  it('ends as the one the server kept, still on the entry', async () => {
+    const tracking = makeTracking(store, () => 'tag-mine')
+    await tracking.setEntryTags('entry', ['deep'])
+    const [link] = await db.time_entry_tags.toArray()
+    const theirs = { id: 'tag-theirs', name: 'deep', updated_at: clock, deleted_at: null }
+    const gone = { deleted_at: clock, updated_at: clock }
+    // What the server answers after such a push: see tests/sync.rs.
+    server.seed('tags', theirs)
+    const answering = async (url: string | URL | Request, init?: RequestInit) => {
+      const res = await server.fetchFn(url, init)
+      if (init?.method !== 'POST') return res
+      server.seed('tags', { id: 'tag-mine', name: '\u001ftag-theirs\u001ftag-mine', ...gone })
+      server.seed('time_entry_tags', { ...link, ...gone })
+      server.seed('time_entry_tags', { ...link, tag_id: 'tag-theirs' })
+      return res
+    }
+    const s = createSync({ db, fetch: answering as typeof fetch, now: () => clock })
+    await expect(s.sync()).resolves.toMatchObject({ state: 'synced', pending: 0 })
+    expect(await tracking.entryTags('entry')).toEqual(['deep'])
+    expect((await db.tags.where('name').equals('deep').toArray()).map((t) => t.id)).toEqual([
+      'tag-theirs',
+    ])
+    await tracking.setEntryTags('entry', ['deep'])
+    expect(await db.tags.count()).toBe(2)
+    expect(await db.outbox.count()).toBe(0)
   })
 })

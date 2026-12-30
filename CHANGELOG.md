@@ -16,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `people` - at home a device asks once who is using it, elsewhere the Google account decides
 - `settings` - the signed in account and Sign out, or who is using this device and Switch
 - `settings` - expense categories and the year view list are settings of each person
+- `folders` - empty spaces and a new Block show the next step: a first space, then a first list
 
 ### Changed
 - `hosting` - the tunnel and cloud overlays refuse to start until Google sign-in is set up
@@ -24,6 +25,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - `reminders` - one unreachable device no longer holds up the reminders of the others
+- `sync` - the same new tag or status on two devices no longer stops a device from syncing
 
 ## [v0.3.0] - 2026-12-30
 ### Added

@@ -1,15 +1,17 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { signOut, signedInEmail } from './auth'
-import { dropPush } from '../lib/push'
 
 const answer = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status })
 
 /** A browser with a push subscription, recording what happens in order. */
-function browser() {
+function browser(broken?: Error) {
   const log: string[] = []
   const sub = {
     endpoint: 'https://push.example.com/1',
-    unsubscribe: async () => log.push('browser unsubscribe') > 0,
+    unsubscribe: async () => {
+      if (broken) throw broken
+      return log.push('browser unsubscribe') > 0
+    },
   }
   vi.stubGlobal('window', { PushManager: class {} })
   vi.stubGlobal('navigator', {
@@ -33,10 +35,24 @@ describe('signing out', () => {
     await signOut(b.fetcher(200))
     expect(b.log).toEqual(['/api/push/unsubscribe', 'browser unsubscribe', '/api/auth/logout'])
   })
-  it('changes nothing in the browser when the server cannot be told', async () => {
+  it.each([
+    ['answers that it cannot', 503],
+    ['cannot be reached', 0],
+  ])('still signs out when the server %s about the reminders', async (_, status) => {
     const b = browser()
-    await expect(dropPush(b.fetcher(500))).rejects.toThrow()
-    expect(b.log).toEqual(['/api/push/unsubscribe'])
+    const fetcher = (async (url: string | URL | Request, init?: RequestInit) => {
+      const res = await b.fetcher(status || 200)(url, init)
+      if (String(url) !== '/api/push/unsubscribe') return answer({ ok: true })
+      if (!status) throw new TypeError('offline')
+      return res
+    }) as typeof fetch
+    await signOut(fetcher)
+    expect(b.log).toEqual(['/api/push/unsubscribe', 'browser unsubscribe', '/api/auth/logout'])
+  })
+  it('still signs out when the browser cannot drop its subscription', async () => {
+    const b = browser(new Error('broken'))
+    await signOut(b.fetcher(200))
+    expect(b.log).toEqual(['/api/push/unsubscribe', '/api/auth/logout'])
   })
 })
 

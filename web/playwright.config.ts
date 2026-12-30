@@ -37,7 +37,7 @@ export default defineConfig({
       testIgnore: 'people.spec.ts',
       use: { viewport: { width: 375, height: 812 }, hasTouch: true, isMobile: true },
     },
-    // Needs a stack of its own, started with BLOCK_PEOPLE=alex:Alex,sam:Sam.
+    // Needs a stack of its own, started with BLOCK_PEOPLE=alex:Alex,sam:Sam,kim:Kim.
     {
       name: 'people',
       testMatch: 'people.spec.ts',

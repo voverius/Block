@@ -35,27 +35,32 @@ function checked(res: Response): Response {
   return res
 }
 
+/** A stalled request must not keep the next attempt or a sign-out waiting. */
+const PUSH_TIMEOUT_MS = 10_000
+
 /**
- * Removes this browser's subscription, from the server first and then from the browser. Throws,
- * leaving the browser subscribed, when the server cannot be told.
+ * Removes this browser's subscription, from the server and from the browser. Neither failing
+ * stops the sign-out this is part of: a server that was not told learns it from the push service,
+ * which answers the next reminder with "gone".
  */
 export async function dropPush(fetcher: typeof fetch = fetch): Promise<void> {
   if (!pushSupported()) return
-  const reg = await navigator.serviceWorker.getRegistration()
-  const sub = await reg?.pushManager.getSubscription()
-  if (!sub) return
-  const res = await fetcher('/api/push/unsubscribe', {
-    method: 'POST',
-    headers: { 'content-type': 'application/json', ...personHeaders() },
-    body: JSON.stringify({ endpoint: sub.endpoint }),
-  })
-  if (!res.ok) throw new Error(`HTTP ${res.status}`)
-  await sub.unsubscribe()
-  active = false
+  try {
+    const reg = await navigator.serviceWorker.getRegistration()
+    const sub = await reg?.pushManager.getSubscription()
+    if (!sub) return
+    await fetcher('/api/push/unsubscribe', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', ...personHeaders() },
+      body: JSON.stringify({ endpoint: sub.endpoint }),
+      signal: AbortSignal.timeout(PUSH_TIMEOUT_MS),
+    }).catch(() => undefined)
+    await sub.unsubscribe()
+    active = false
+  } catch {
+    // The browser keeps its subscription; signing out matters more.
+  }
 }
-
-/** A stalled request must not keep the next attempt waiting. */
-const PUSH_TIMEOUT_MS = 10_000
 
 /**
  * Subscribes (or re-registers the existing subscription) with the server. Needs granted

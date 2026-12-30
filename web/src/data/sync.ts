@@ -93,10 +93,10 @@ export function createSync({
 
   /**
    * A push that wrote nothing and that sending again will not mend: meant for another database,
-   * or holding a row the server cannot take. The pull must still run.
+   * or holding a row the server cannot take or whose name is taken. The pull must still run.
    */
   const isRefusedPush = (e: unknown) =>
-    e instanceof HttpError && (e.reason === 'database' || e.status === 400)
+    e instanceof HttpError && (e.status === 400 || (e.status === 409 && e.reason !== 'person'))
 
   /** Every request carries the build number (also the beacon, which has no other chance). */
   const withBuild = (headers: Record<string, string> = {}) => ({

@@ -8,6 +8,8 @@ import {
   containerLabel,
   containerPath,
   descendantIds,
+  hasSpaces,
+  lacksLists,
   liveContainerIds,
   moveTargets,
   listColor,
@@ -223,5 +225,37 @@ describe('listColor', () => {
   })
   it('is null for an unknown list', () => {
     expect(listColor(rows, 'x')).toBeNull()
+  })
+})
+
+describe('hasSpaces', () => {
+  it('is false for a new person and after the last space is deleted', () => {
+    expect(hasSpaces([])).toBe(false)
+    expect(hasSpaces([c('s', null, { deleted_at: 2 })])).toBe(false)
+  })
+  it('counts an archived space', () => {
+    expect(hasSpaces([c('s', null, { archived: 1 })])).toBe(true)
+  })
+})
+
+describe('lacksLists', () => {
+  const space = c('s', null)
+  const folder = c('f', 's', { source_kind: 'folder' })
+  const list = c('l', 'f', { source_kind: 'list' })
+  it('is true for a space or folder with no list anywhere below', () => {
+    expect(lacksLists([space], 's')).toBe(true)
+    expect(lacksLists([space, folder], 's')).toBe(true)
+    expect(lacksLists([space, folder], 'f')).toBe(true)
+    expect(lacksLists([space, { ...list, parent_id: 's', deleted_at: 2 }], 's')).toBe(true)
+  })
+  it('is false when a list is below, also an archived one', () => {
+    expect(lacksLists([space, folder, list], 's')).toBe(false)
+    expect(lacksLists([space, folder, { ...list, archived: 1 }], 'f')).toBe(false)
+  })
+  it('is false for a list, and for a location that is gone, deleted or archived', () => {
+    expect(lacksLists([space, folder, list], 'l')).toBe(false)
+    expect(lacksLists([space], 'gone')).toBe(false)
+    expect(lacksLists([{ ...space, deleted_at: 2 }, folder], 'f')).toBe(false)
+    expect(lacksLists([{ ...space, archived: 1 }], 's')).toBe(false)
   })
 })
