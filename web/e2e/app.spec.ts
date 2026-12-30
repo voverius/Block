@@ -11,7 +11,16 @@ test('every page opens without errors or sideways scrolling', async ({ page, ser
   await server.task(list, unique('A task with a rather long name that has to fit the page'), {
     start_at: Date.now(),
   })
-  const pages = ['today', 'calendar', 'folders', 'timer', 'budget', 'reports', 'settings']
+  const pages = [
+    'today',
+    'calendar',
+    'folders',
+    'timer',
+    'budget',
+    'reports',
+    'library',
+    'settings',
+  ]
   const hashes = [...pages.map((name) => `#/${name}`), hash]
   for (const at of hashes) {
     await page.goto('about:blank')
@@ -183,6 +192,7 @@ test('the phone bottom bar and menu reach every page', async ({ page }) => {
     'Timer',
     'Budget',
     'Reports',
+    'Library',
     'Routines',
     'Settings',
   ])
@@ -197,6 +207,7 @@ test('the phone bottom bar and menu reach every page', async ({ page }) => {
     Settings: 'settings',
     Overview: 'today',
     Reports: 'reports',
+    Library: 'library',
   }
   for (const [label, dest] of Object.entries(places)) {
     await menu.tap()

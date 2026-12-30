@@ -37,7 +37,7 @@ work=$(mktemp -d "${TMPDIR:-/tmp}/block-smoke.XXXXXX")
 # Settings of the caller's shell must not reach the stack under test.
 unset COMPOSE_FILE COMPOSE_PROFILES COMPOSE_PROJECT_NAME BLOCK_LAN_PORT BLOCK_IMAGE \
   BLOCK_DATA_DIR BLOCK_BACKUP_DIR BLOCK_BACKUP_TIME BLOCK_BACKUP_KEEP_DAYS PUID PGID TZ \
-  CLICKUP_TOKEN CLICKUP_TEAM
+  CLICKUP_TOKEN CLICKUP_TEAM BLOCK_AGENT_TOKEN
 
 step() { printf '\n== %s\n' "$*"; }
 fail() { printf 'FAILED: %s\n' "$*" >&2; exit 1; }

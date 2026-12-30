@@ -12,6 +12,7 @@ import { Globals, openPalette } from './ui/Globals'
 import { LocationView } from './ui/LocationView'
 import { Reports } from './ui/Reports'
 import { Budget } from './ui/Budget'
+import { Library } from './ui/library/Library'
 import { DataGate } from './ui/DataGate'
 import { Settings } from './ui/Settings'
 import { isTouchDevice } from './lib/touch'
@@ -42,6 +43,7 @@ import {
   Folder,
   FolderTree,
   House,
+  LibraryBig,
   ListChecks,
   Menu,
   Repeat,
@@ -57,6 +59,7 @@ const TITLES: Partial<Record<View, string>> = {
   calendar: 'Calendar',
   reports: 'Reports',
   budget: 'Budget',
+  library: 'Library',
   settings: 'Settings',
 }
 
@@ -67,6 +70,7 @@ const VIEW_OF: Record<Dest, View> = {
   folders: 'list',
   budget: 'budget',
   reports: 'reports',
+  library: 'library',
   settings: 'settings',
 }
 const DEST_OF: Record<View, Dest> = {
@@ -76,19 +80,21 @@ const DEST_OF: Record<View, Dest> = {
   list: 'folders',
   budget: 'budget',
   reports: 'reports',
+  library: 'library',
   settings: 'settings',
 }
 
 /** 'list' is the selected location with its imported views; the rest open from the rail. */
-type View = 'home' | 'calendar' | 'timer' | 'list' | 'reports' | 'budget' | 'settings'
+type View = 'home' | 'calendar' | 'timer' | 'list' | 'reports' | 'budget' | 'library' | 'settings'
 
-/** The rail's five destinations, in its order; the phone menu follows it. */
+/** The rail's destinations, in its order; the phone menu follows it. */
 const NAV: { view: View; label: string; Icon: typeof CalendarDays }[] = [
   { view: 'home', label: 'Overview', Icon: House },
   { view: 'calendar', label: 'Calendar', Icon: CalendarDays },
   { view: 'list', label: 'Folders', Icon: FolderTree },
   { view: 'budget', label: 'Budget', Icon: Wallet },
   { view: 'reports', label: 'Reports', Icon: ChartColumn },
+  { view: 'library', label: 'Library', Icon: LibraryBig },
 ]
 
 /**
@@ -286,6 +292,7 @@ export function App() {
     if (v === 'calendar') return <CalendarView onOpen={setOpenId} onNotice={setNotice} />
     if (v === 'reports') return <Reports />
     if (v === 'budget') return <Budget />
+    if (v === 'library') return <Library page={route.libraryAt ?? 'home'} />
     if (v === 'timer') return <TrackTimePanel page onOpen={setOpenId} />
     if (holding) return null
     if (treePage)
@@ -523,7 +530,7 @@ function BottomNav({
   home: { label: string; on: boolean; go: () => void }
 }) {
   // A home that has its own place in the bar is lit there, never twice.
-  const homeOn = home.on && (view === 'home' || view === 'reports')
+  const homeOn = home.on && ['home', 'reports', 'library'].includes(view)
   const item = (v: View, label: string, Icon: typeof CalendarDays, go = () => onView(v)) => (
     <button
       className={`bn-btn${view === v ? ' on' : ''}`}
@@ -586,7 +593,7 @@ function HeaderMenu({
     <>
       <button
         ref={btn}
-        className={`loc-btn${view === 'reports' || overviewAway ? ' on' : ''}`}
+        className={`loc-btn${view === 'reports' || view === 'library' || overviewAway ? ' on' : ''}`}
         aria-label="Menu"
         title="Menu"
         aria-haspopup="menu"

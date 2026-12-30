@@ -13,7 +13,8 @@ why the app works without a connection.
 | Reminders | `src/push.rs` | sends due reminders to subscribed browsers through Web Push |
 | Backup | `src/backup.rs` | consistent copy with `VACUUM INTO`, and which copies to keep |
 | ClickUp | `src/clickup/`, `src/clickup_sync.rs` | the importer and the Sync button |
-| Commands | `src/cli.rs` | `block serve`, `backup` and `import clickup` |
+| Library | `src/library/` | what agents write and read, and the import of the old page |
+| Commands | `src/cli.rs` | `block serve`, `backup`, `import clickup` and `import reading` |
 | Web data | `web/src/data/` | the browser's database (Dexie), local writes and the sync client |
 | Web logic | `web/src/lib/` | pure functions with their unit tests: dates, recurrence, reports |
 | Web screens | `web/src/ui/` | React components |
@@ -34,6 +35,19 @@ The schema lives in `migrations/` and is applied when a command opens the databa
 is never edited: a change is a new file. A new synced table needs a `rev` column with the triggers
 of migration 0002 and an entry in `sync::TABLES`.
 
+### Library
+Books, movies and shows sync like everything else, in three tables with one writer each:
+
+| Table | Written by | Holds |
+| --- | --- | --- |
+| `titles` | the agent's daily run | facts: name, rating, state, genres, about |
+| `title_marks` | the app | the owner's queue, snoozes and answers to recommendations |
+| `library_state` | both, a row each | `settings` of the owner, `run` of the agent |
+
+So a run can never undo a choice, and a choice never waits for a run. A run sends its whole file; the
+server writes only the rows that differ, so a device pulls just those. The ranking is computed in the
+browser (`web/src/lib/library/`), which is why a changed setting shows at once and offline.
+
 ## Sync
 Each device writes to its own database first and queues the row in an outbox. The sync then runs in
 two steps:
@@ -51,13 +65,16 @@ and sends them again. `BLOCK_MIN_BUILD` overrides that minimum.
 This number is not the version: two builds of one version differ in it.
 
 ## API
-The web app is the only client, so the API is small and has no login of its own.
+The web app and the owner's agents are the only clients, so the API is small and has no login of its
+own.
 
 - `GET /api/health` returns `ok`, the `version` and `min_build`, the oldest build allowed to write
 - `GET /api/sync?since=<rev>` returns `{"rev", "db_id", "changes": {table: [rows]}}` with deleted
   rows included
 - `POST /api/sync` takes `{"changes": {table: [rows]}}` and ignores `clickup_id` and `rev`
 - `POST /api/clickup/sync` takes in what is new in ClickUp (503 without a token)
+- `/api/agent` is for agents; [Block for agents](agents.md) describes it. With `BLOCK_AGENT_TOKEN`
+  set, it needs that token
 - `/api/push/key`, `/api/push/subscribe` and `/api/push/unsubscribe` manage Web Push
 - Every other path serves the web app, with `index.html` as the fallback
 

@@ -24,7 +24,7 @@ import { showToast, toaster } from './controls/toastStore'
 
 interface Props {
   view: string
-  onView: (v: 'home' | 'calendar' | 'list' | 'reports' | 'budget' | 'settings') => void
+  onView: (v: 'home' | 'calendar' | 'list' | 'reports' | 'budget' | 'library' | 'settings') => void
   selected: string | null
   onSelect: (id: string) => void
   onOpen: (itemId: string) => void
@@ -201,6 +201,7 @@ function Palette({
       { label: 'Go to Folders', hint: 'L', run: () => onView('list') },
       { label: 'Go to Budget', run: () => onView('budget') },
       { label: 'Go to Reports', run: () => onView('reports') },
+      { label: 'Go to Library', run: () => onView('library') },
       { label: 'Go to Settings', run: () => onView('settings') },
       { label: 'Keyboard shortcuts', hint: '?', run: onHelp },
     ],

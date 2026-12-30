@@ -8,6 +8,7 @@ desktop and an installable app for the phone.
 
 ## Linked Documents
 - [Hosting](docs/hosting.md): remote access, backups, moving to another server, ClickUp import
+- [Block for agents](docs/agents.md): how a daily agent run fills and reads the Library
 - [Architecture](docs/architecture.md): the parts, the sync, the API and the checks
 - [Base Commands](docs/baseCommands.md): commands for development, testing and versions
 - [Changelog](CHANGELOG.md): what each version changed

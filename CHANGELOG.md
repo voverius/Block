@@ -6,6 +6,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 
+## [Unreleased]
+### Added
+- `library` - a page for books, movies and shows: what to read next, your queue, what is worth
+  getting, new releases, what you watched, and every number of the ranking
+- `agents` - `/api/agent` lets a daily run send its files, see what is missing and look up titles,
+  and explains itself at that address
+- `agents` - `BLOCK_AGENT_TOKEN` closes that address to anyone without the token
+- `import` - `block import reading` takes over the Recommendations page with its marks and settings
+
 ## [v0.3.0] - 2026-12-30
 ### Added
 - `calendar` - blocks that come from ClickUp carry a small ClickUp mark in the top right corner

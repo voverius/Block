@@ -275,6 +275,84 @@ export interface RoutineCheckIn extends Stamped {
   source: 'task' | 'manual' | 'import'
 }
 
+export type TitleKind = 'book' | 'movie' | 'show'
+/** `found` came from the search for new titles or from similar ones, and is not the owner's yet. */
+export type TitleState =
+  'owned' | 'reading' | 'want' | 'unavailable' | 'found' | 'finished' | 'dropped'
+
+/** Facts of one kind only; unknown ones are left out. */
+export interface TitleFacts {
+  // Books
+  /** The owner's genre shelf, 101 to 209 (`lib/library/genres.ts`). */
+  shelf?: number
+  audio?: boolean
+  ebook?: boolean
+  series?: {
+    name: string
+    position: number | null
+    /** The books after the first one, given with the first. */
+    later: { count: number; rating: number | null; lowest: number | null } | null
+  }
+  /** Why the search found it: "Similar to ...". */
+  source?: string
+  pages?: number
+  hours?: number
+  // Movies and shows
+  on_drive?: boolean
+  minutes?: number
+  last_year?: number
+  /** How far the owner's rating is expected to be from IMDb's. */
+  taste?: number
+  similar_to?: string[]
+  released_on?: string
+  new_episodes_on?: string
+  /** Episodes on the drive by season number. */
+  seasons_on_drive?: Record<string, number>
+  seasons?: number
+  episodes?: number
+  quality?: string
+}
+
+/** A book, movie or show. Only the agent's daily run writes these rows. */
+export interface Title extends Stamped {
+  /** The Goodreads book id or the IMDb title id. */
+  id: string
+  kind: TitleKind
+  state: TitleState
+  name: string
+  /** Authors, or directors and creators. */
+  creators: string[]
+  genres: string[]
+  year: number | null
+  about: string | null
+  rating: number | null
+  votes: number
+  /** Out of 5 for a book, out of 10 for a movie or show. */
+  my_rating: number | null
+  /** YYYY-MM-DD, as is `finished_on`. */
+  added_on: string | null
+  finished_on: string | null
+  facts: TitleFacts
+}
+
+/** What the owner decided about a title. Only the app writes these rows. */
+export interface TitleMark extends Stamped {
+  title_id: string
+  queue_pos: number | null
+  /** The number of finished books when it was snoozed. */
+  snoozed_at: number | null
+  dismissed_at: number | null
+  got_at: number | null
+  /** A half star that refines the whole one of Goodreads. */
+  my_rating: number | null
+}
+
+/** `settings`: the owner's ranking and search. `run`: how the agent's last run went. */
+export interface LibraryState extends Stamped {
+  id: string
+  value: unknown
+}
+
 export interface TableMap {
   containers: Container
   items: Item
@@ -301,6 +379,9 @@ export interface TableMap {
   routines: Routine
   routine_targets: RoutineTarget
   routine_checkins: RoutineCheckIn
+  titles: Title
+  title_marks: TitleMark
+  library_state: LibraryState
 }
 export type TableName = keyof TableMap
 
@@ -330,6 +411,9 @@ export const TABLES: TableName[] = [
   'routines',
   'routine_targets',
   'routine_checkins',
+  'titles',
+  'title_marks',
+  'library_state',
 ]
 
 // Primary key columns per table; junction tables use a composite key.
@@ -359,6 +443,9 @@ export const KEY_COLUMNS: Record<TableName, string[]> = {
   routines: ['id'],
   routine_targets: ['routine_id', 'effective_from'],
   routine_checkins: ['routine_id', 'date'],
+  titles: ['id'],
+  title_marks: ['title_id'],
+  library_state: ['id'],
 }
 
 export type AnyRow = Stamped & Record<string, unknown>

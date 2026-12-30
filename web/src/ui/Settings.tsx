@@ -18,7 +18,16 @@ import { LabourSettings } from './LabourSettings'
 import { Button, ConfirmDialog, Select, TimeInput, showToast } from './controls'
 import { hoursPatch, toggleDay } from './settingsHours'
 import { SpaceAvatar } from './Sidebar'
-import { CalendarDays, ChartColumn, ChevronRight, Folder, House, ListChecks, Wallet } from './icons'
+import {
+  CalendarDays,
+  ChartColumn,
+  ChevronRight,
+  Folder,
+  House,
+  LibraryBig,
+  ListChecks,
+  Wallet,
+} from './icons'
 
 export type { SettingsSection }
 
@@ -87,7 +96,13 @@ function Row({
   )
 }
 
-const PAGE_ICONS = { overview: House, calendar: CalendarDays, budget: Wallet, reports: ChartColumn }
+const PAGE_ICONS = {
+  overview: House,
+  calendar: CalendarDays,
+  budget: Wallet,
+  reports: ChartColumn,
+  library: LibraryBig,
+}
 
 /** Where the logo and the bare address lead: a page, or any space, folder or list. */
 function HomeRow() {
