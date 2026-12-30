@@ -227,10 +227,17 @@ test('the pinned budget summary keeps its gap under the toolbar', async ({ page 
   await page.goto('/#/budget')
   const summary = page.locator('.bd-top > :first-child')
   await expect(summary).toBeVisible()
-  const top = async () => Math.round((await summary.boundingBox())!.y)
-  const atRest = await top()
+  // Against the toolbar: on phones the app header above it slides away while scrolling.
+  const gap = () =>
+    page.locator('.bd-top').evaluate((el) => {
+      const bar = el.closest('.content')!.querySelector('.page-bar')!
+      const top = el.firstElementChild!.getBoundingClientRect().top
+      return Math.round(top - bar.getBoundingClientRect().bottom)
+    })
+  const atRest = await gap()
+  expect(atRest).toBeGreaterThan(0)
   await summary.hover()
   await page.mouse.wheel(0, 600)
   await expect(page.locator('.bd-top')).toHaveClass(/stuck/)
-  expect(await top()).toBe(atRest)
+  await expect.poll(gap).toBe(atRest)
 })

@@ -419,6 +419,9 @@ export function markerTimes(
   return { start: t, end: '', full: `${point === 'due' ? 'Due' : 'Starts'} ${t}` }
 }
 
+/** The hours a day opens on, in minutes: 6:00 to 20:00. The working hours only shade the grid. */
+export const DAY_VIEW = { from: 6 * 60, to: 20 * 60 }
+
 /** The Fit hour height: the window fills the scroller exactly; below 20px an hour it scrolls. */
 export const fitHourPx = (clientHeight: number, from: number, to: number) =>
   Math.max(20, clientHeight / (Math.max(30, to - from) / 60))

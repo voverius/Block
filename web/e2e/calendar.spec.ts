@@ -96,6 +96,30 @@ test.describe('desktop', () => {
     expect(day.top).toBe(0)
   })
 
+  test('opens on 6:00 to 20:00 whatever the working hours', async ({ page, server }) => {
+    const app = (await server.rows('budget_settings')).find((row) => row.id === 'app')
+    const value = app?.value as object | undefined
+    const hours = (workStart: number, workEnd: number) =>
+      server.push({ budget_settings: [{ id: 'app', value: { ...value, workStart, workEnd } }] })
+    try {
+      for (const [from, to] of [
+        [540, 1020],
+        [420, 1080],
+      ] as const) {
+        expect((await hours(from, to)).status()).toBe(200)
+        await page.goto('about:blank')
+        await page.goto('/#/calendar')
+        const edges = main(page).locator('.fc-timegrid-slot-label.wk-edge')
+        await expect(edges).toHaveText([`${from / 60}:00`, `${to / 60}:00`])
+        const { top, client, height } = await settled(page)
+        expect(Math.abs(top - (height * 6) / 24)).toBeLessThan(4)
+        expect(Math.abs(client - (height * 14) / 24)).toBeLessThan(4)
+      }
+    } finally {
+      await hours(420, 1080)
+    }
+  })
+
   test('Fit goes back to the window after scrolling away', async ({ page }) => {
     await page.goto('/#/calendar')
     const fit = await settled(page)
