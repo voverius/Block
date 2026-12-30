@@ -1,4 +1,4 @@
-/** What the owner read or watched, added up by year, and what stood out in one, for the overview. */
+/** What the owner read or watched by year, and what stood out in one, for the overview. */
 import type { Title } from '../types'
 
 export interface Sum {

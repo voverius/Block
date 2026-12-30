@@ -440,7 +440,10 @@ async fn how_a_book_was_read_stays() {
     let app = app().await;
     let file = books(json!([{"id": "1", "t": "Done", "st": "read", "my": 4}]));
     app.ok("PUT", "/books", Some(file.clone())).await;
-    let send = |day: &str, how: &str| json!({"facts": [{"id": "1", "started_on": day, "read_as": how, "price": 12.5}]});
+    let send = |day: &str, how: &str| {
+        let facts = json!({"id": "1", "started_on": day, "read_as": how, "price": 12.5});
+        json!({"facts": [facts]})
+    };
     let facts = Some(send("2026-03-04", "audio"));
     app.ok("PATCH", "/facts", facts).await;
     let report = app.ok("PUT", "/books", Some(file)).await;
