@@ -45,7 +45,7 @@ Books, movies and shows sync like everything else, in three tables with one writ
 | `library_state` | both, a row each | `settings` of the owner, `run` of the agent |
 
 So a run can never undo a choice, and a choice never waits for a run. A run sends its whole file;
-the server writes only the rows that differ, so a device pulls just those. The ranking is computed in
+the server writes only the rows that differ, so a device pulls only those. Ranking is computed in
 the browser (`web/src/lib/library/`), which is why a changed setting shows at once and offline.
 
 ## Look
