@@ -23,7 +23,7 @@ const fn table(
 }
 
 /// Synced tables in foreign-key order. `clickup_raw` is deliberately absent.
-pub const TABLES: [Table; 25] = [
+pub const TABLES: [Table; 28] = [
     table("containers", &["id"], &[]),
     table("items", &["id"], &[]),
     table("time_entries", &["id"], &[]),
@@ -49,6 +49,9 @@ pub const TABLES: [Table; 25] = [
     table("routines", &["id"], &["pauses"]),
     table("routine_targets", &["routine_id", "effective_from"], &[]),
     table("routine_checkins", &["routine_id", "date"], &[]),
+    table("titles", &["id"], &["creators", "genres", "facts"]),
+    table("title_marks", &["title_id"], &[]),
+    table("library_state", &["id"], &["value"]),
 ];
 
 /// Columns a client never writes: ClickUp identity and the server-assigned revision.
@@ -113,6 +116,46 @@ async fn db_id(conn: &mut SqliteConnection) -> Result<String, SyncError> {
     )
 }
 
+/// The rows of one synced table with `rev > since` as JSON objects, oldest change first.
+async fn select(
+    conn: &mut SqliteConnection,
+    table: &Table,
+    since: i64,
+) -> Result<Vec<Value>, SyncError> {
+    let pairs: Vec<String> = columns(conn, table.name)
+        .await?
+        .iter()
+        .map(|column| {
+            let name = &column.name;
+            if table.json.contains(&name.as_str()) {
+                format!("'{name}', json(\"{name}\")")
+            } else {
+                format!("'{name}', \"{name}\"")
+            }
+        })
+        .collect();
+    let sql = format!(
+        "SELECT json_object({}) FROM {} WHERE rev > ? ORDER BY rev",
+        pairs.join(", "),
+        table.name
+    );
+    let rows: Vec<String> = sqlx::query_scalar(AssertSqlSafe(sql))
+        .bind(since)
+        .fetch_all(conn)
+        .await?;
+    rows.iter()
+        .map(|row| serde_json::from_str(row).map_err(|e| SyncError::BadRequest(e.to_string())))
+        .collect()
+}
+
+/// Every row of one synced table, soft-deleted rows included.
+pub async fn table_rows(pool: &SqlitePool, name: &str) -> Result<Vec<Value>, SyncError> {
+    let Some(table) = TABLES.iter().find(|table| table.name == name) else {
+        return bad(format!("table {name:?} is not syncable"));
+    };
+    select(&mut *pool.acquire().await?, table, 0).await
+}
+
 /// Every row of every synced table with `rev > since`, soft-deleted rows included.
 pub async fn pull(pool: &SqlitePool, since: i64) -> Result<Value, SyncError> {
     let mut tx = pool.begin().await?;
@@ -120,35 +163,10 @@ pub async fn pull(pool: &SqlitePool, since: i64) -> Result<Value, SyncError> {
     let db_id = db_id(&mut tx).await?;
     let mut changes = Map::new();
     for table in &TABLES {
-        let pairs: Vec<String> = columns(&mut tx, table.name)
-            .await?
-            .iter()
-            .map(|column| {
-                let name = &column.name;
-                if table.json.contains(&name.as_str()) {
-                    format!("'{name}', json(\"{name}\")")
-                } else {
-                    format!("'{name}', \"{name}\"")
-                }
-            })
-            .collect();
-        let sql = format!(
-            "SELECT json_object({}) FROM {} WHERE rev > ? ORDER BY rev",
-            pairs.join(", "),
-            table.name
-        );
-        let rows: Vec<String> = sqlx::query_scalar(AssertSqlSafe(sql))
-            .bind(since)
-            .fetch_all(&mut *tx)
-            .await?;
-        if rows.is_empty() {
-            continue;
+        let rows = select(&mut tx, table, since).await?;
+        if !rows.is_empty() {
+            changes.insert(table.name.to_string(), Value::Array(rows));
         }
-        let parsed = rows
-            .iter()
-            .map(|row| serde_json::from_str(row).map_err(|e| SyncError::BadRequest(e.to_string())))
-            .collect::<Result<Vec<Value>, _>>()?;
-        changes.insert(table.name.to_string(), Value::Array(parsed));
     }
     tx.commit().await?;
     Ok(serde_json::json!({"rev": rev, "db_id": db_id, "changes": changes}))

@@ -25,6 +25,8 @@ RUN mkdir src \
 COPY Cargo.toml Cargo.lock ./
 COPY migrations ./migrations
 COPY src ./src
+# The guide the server hands to agents.
+COPY docs/agents.md ./docs/
 # Cargo compares timestamps, and copied files can be older than the empty crate.
 RUN touch src/main.rs src/lib.rs && cargo build --release --locked
 

@@ -15,6 +15,7 @@ use tower_http::compression::CompressionLayer;
 use tower_http::services::{ServeDir, ServeFile};
 
 use crate::clickup_sync::{self, ClickupSync};
+use crate::library;
 use crate::push;
 use crate::sync::{self, SyncError};
 
@@ -73,20 +74,23 @@ pub fn router_with_clickup(
         static_dir.as_deref(),
         std::env::var("BLOCK_MIN_BUILD").ok().as_deref(),
     );
-    router_full(pool, static_dir, min, clickup)
+    let token = std::env::var("BLOCK_AGENT_TOKEN").ok();
+    router_full(pool, static_dir, min, clickup, token)
 }
 
 /// `router` with an explicit minimum web build for writes.
 pub fn router_with(pool: SqlitePool, static_dir: Option<PathBuf>, min_build: u64) -> Router {
-    router_full(pool, static_dir, min_build, None)
+    router_full(pool, static_dir, min_build, None, None)
 }
 
-/// Everything explicit: the minimum web build for writes and the ClickUp sync configuration.
+/// Everything explicit: the minimum web build for writes, the ClickUp sync configuration and the
+/// token agents must send (none leaves `/api/agent` as open as the rest of the API).
 pub fn router_full(
     pool: SqlitePool,
     static_dir: Option<PathBuf>,
     min_build: u64,
     clickup: Option<ClickupSync>,
+    agent_token: Option<String>,
 ) -> Router {
     let clickup =
         clickup.unwrap_or_else(|| ClickupSync::new(None, clickup_sync::DEFAULT_BASE_URL, None));
@@ -104,6 +108,7 @@ pub fn router_full(
             post(clickup_sync::handler).layer(Extension(clickup)),
         )
         .merge(push::routes())
+        .merge(library::api::routes(agent_token))
         .route("/api/{*rest}", any(not_found))
         .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
         .layer(middleware::from_fn_with_state(min_build, require_build))
