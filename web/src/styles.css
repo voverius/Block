@@ -12078,7 +12078,7 @@ body.dnd-active * {
   color: var(--text-2);
   font-weight: var(--fw-bold);
 }
-.lb-list > li:first-child .lb-divider {
+.lb-list > .lb-divider:first-child {
   margin-top: 0;
 }
 .lb-count {
@@ -12437,6 +12437,42 @@ body.dnd-active * {
   justify-content: space-between;
   gap: var(--s-3);
   padding: var(--s-1) 0;
+}
+/* a desktop shows the sections, cards and settings side by side; the queue keeps one column
+   so it can be dragged */
+@media (min-width: 1240px) {
+  .lb-page {
+    max-width: 2480px;
+  }
+  .lb-home {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(500px, 1fr));
+    gap: 0 var(--s-5);
+  }
+  .lb-home h2 {
+    display: flex;
+    align-items: center;
+    gap: var(--s-2);
+    min-height: 32px;
+    margin-top: 0;
+  }
+  .lb-home section {
+    margin-bottom: var(--s-5);
+  }
+  .lb-page > .lb-list,
+  .lb-page > .lb-fold .lb-list,
+  .lb-ranking {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(560px, 1fr));
+    align-items: start;
+    gap: var(--s-2) var(--s-4);
+  }
+  .lb-page .lb-divider {
+    grid-column: 1 / -1;
+  }
+  .lb-ranking > .btn {
+    justify-self: start;
+  }
 }
 @media (max-width: 767px) {
   .lb-page {

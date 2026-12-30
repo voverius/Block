@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState, type ReactNode } from 'react'
+import { Fragment, useMemo, useRef, useState, type ReactNode } from 'react'
 import { usePersisted } from '../../app'
 import { library, withUndo, type LibraryData } from '../../data/library'
 import { NO_FILTER, type BookFilter, type BookSort, type Format } from '../../lib/library/books'
@@ -85,7 +85,7 @@ export function BooksHome({
     </section>
   )
   return (
-    <>
+    <div className="lb-home">
       <section>
         <h2>Reading now</h2>
         {books.reading.length ? (
@@ -97,7 +97,7 @@ export function BooksHome({
       {books.queue.length > 0 && <Queue data={data} card={card} />}
       {picks('audio', 'Audiobooks for you')}
       {picks('ebook', 'Ebooks for you')}
-    </>
+    </div>
   )
 }
 
@@ -113,7 +113,7 @@ function Queue({ data, card }: { data: LibraryData; card: ReturnType<typeof useO
       <h2>
         Your queue <span className="muted">{queue.length}</span>
       </h2>
-      <ul className="lb-list" ref={reorder.list}>
+      <ul className="lb-list lb-queue" ref={reorder.list}>
         {queue.map((b, i) => (
           <li key={b.id} {...reorder.row(i)}>
             {card(b, {
@@ -300,10 +300,10 @@ export function BookShelves({
             ? 'Older'
             : null
     return (
-      <li key={b.id}>
-        {divider && <p className="lb-divider">{divider}</p>}
-        {card(b, i < next.length ? { pos: i + 1 } : {})}
-      </li>
+      <Fragment key={b.id}>
+        {divider && <li className="lb-divider">{divider}</li>}
+        <li>{card(b, i < next.length ? { pos: i + 1 } : {})}</li>
+      </Fragment>
     )
   }
   const pool = books.shelved(format, NO_FILTER).list
