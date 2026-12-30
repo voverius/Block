@@ -6,6 +6,23 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 
+## [Unreleased]
+### Added
+- `calendar` - blocks that come from ClickUp carry a small ClickUp mark in the top right corner
+- `navigation` - the phone menu lists every page, in the order of the desktop sidebar
+
+### Changed
+- `lists` - completing a task also completes its open subtasks, and one Undo brings all back
+- `calendar` - zoom moves in steps of 10%
+- `calendar` - the day runs from 6:00 to 20:00 unless set otherwise
+- `calendar` - on phones the week number stands left of the arrows
+- `overview` - zoom and display options line up with the right edge of the calendar
+- `lists` - group headings take less height
+- `lists` - on phones the row of view options leaves while scrolling down
+
+### Fixed
+- `budget` - the frozen totals keep their distance from the toolbar while scrolling
+
 ## [v0.2.0] - 2026-12-30
 ### Added
 - `settings` - choose what Home is: Overview, Calendar, Budget, Reports or any space, folder or
