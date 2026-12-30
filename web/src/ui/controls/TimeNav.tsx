@@ -10,6 +10,8 @@ export interface TimeNavProps {
   label: string
   /** The phone's shorter label: `Sun 27 Dec`, `21 – 27 Dec`. */
   shortLabel?: string
+  /** The phone's week number, `WK 53`, before the arrows. */
+  week?: string
   /** The middle button: `Today` (default), `This year`... */
   todayLabel?: string
   /** The current period is showing: the middle button is tinted. */
@@ -39,6 +41,7 @@ export interface TimeNavProps {
 export function TimeNav({
   label,
   shortLabel,
+  week,
   todayLabel = 'Today',
   isCurrent,
   onPrev,
@@ -107,6 +110,7 @@ export function TimeNav({
     <div className="time-nav">
       {phone ? (
         <>
+          {week && <span className="tn-week">{week}</span>}
           {arrow('prev')}
           {date}
           {arrow('next')}

@@ -2507,6 +2507,37 @@ textarea,
     display: none;
   }
 }
+/* synced from ClickUp: a quiet mark in the top right corner, under the hover menu button */
+.blk-synced {
+  position: absolute;
+  top: 8px;
+  right: 7px;
+  color: var(--time);
+  opacity: 0.75;
+}
+.blk-body.one .blk-synced {
+  top: calc(50% - 5px);
+}
+.blk.synced .blk-body:not(.one) .blk-name {
+  padding-right: 14px;
+}
+.blk.synced .blk-body.one {
+  padding-right: 22px;
+}
+.under-pill .blk-synced {
+  display: none;
+}
+@container (max-width: 103.98px) {
+  .blk-synced {
+    display: none;
+  }
+  .blk.synced .blk-body.one {
+    padding-right: 8px;
+  }
+  .blk.synced .blk-body:not(.one) .blk-name {
+    padding-right: 0;
+  }
+}
 .blk-more {
   position: absolute;
   top: 4px;
@@ -6592,7 +6623,7 @@ input.lv-pick {
   text-overflow: ellipsis;
 }
 .lv-group td {
-  padding: 18px 0 6px 0;
+  padding: 10px 0 4px;
   border: 0;
   background: var(--bg);
   position: sticky;
@@ -7367,14 +7398,14 @@ body.dnd-active .lv-grip {
   .lv-subcount {
     margin-left: 6px;
   }
+  /* a slim row: its 44px touch targets and nothing around them */
   .lv-group td {
-    padding-bottom: 10px;
+    padding: 0;
     top: var(--touch-min);
   }
   .lv-gadd {
     width: 44px;
     height: 44px;
-    margin: -10px 0;
   }
   .lv-sortrow {
     min-height: 44px;
@@ -7509,6 +7540,23 @@ body.dnd-active * {
   .app-head.away > * {
     opacity: 0;
     pointer-events: none;
+  }
+  /* the page's second row leaves with the header, clipped as it goes under the page bar */
+  .page-sub {
+    clip-path: inset(0 0 0 0);
+    transition:
+      margin-top 0.18s ease,
+      clip-path 0.18s ease,
+      visibility 0s;
+  }
+  .app-head.away ~ .shell .page-sub:not(.held) {
+    margin-top: calc(-1 * var(--sub-h, 0px));
+    clip-path: inset(var(--sub-h, 0px) 0 0 0);
+    visibility: hidden;
+    transition:
+      margin-top 0.18s ease,
+      clip-path 0.18s ease,
+      visibility 0s 0.18s;
   }
   .ah-left,
   .ah-right {
@@ -8880,7 +8928,8 @@ body.dnd-active * {
   width: 100%;
   max-width: 1920px;
   margin: 0 auto;
-  padding: var(--s-5) var(--s-5) var(--s-6);
+  /* no top padding: the sticky summary carries the gap, so it stays when stuck */
+  padding: 0 var(--s-5) var(--s-6);
   font-size: 14px;
   line-height: 20px;
 }
@@ -8898,7 +8947,7 @@ body.dnd-active * {
   flex-direction: column;
   gap: var(--s-3);
   margin: 0 calc(-1 * var(--s-5));
-  padding: 0 var(--s-5) var(--s-3);
+  padding: var(--s-5) var(--s-5) var(--s-3);
   background: var(--bg);
   border-bottom: 1px solid transparent;
 }
@@ -9662,12 +9711,12 @@ body.dnd-active * {
 @media (max-width: 767px) {
   .bd {
     gap: var(--s-3);
-    padding: var(--s-1) var(--s-4) calc(var(--bottom-bar-h) + var(--s-7));
+    padding: 0 var(--s-4) calc(var(--bottom-bar-h) + var(--s-7));
   }
   .bd-top {
     gap: var(--s-2);
     margin: 0 calc(-1 * var(--s-4));
-    padding: 0 var(--s-4) var(--s-2);
+    padding: var(--s-1) var(--s-4) var(--s-2);
   }
   .bd-catsel {
     flex: 1;
@@ -11449,6 +11498,16 @@ body.dnd-active * {
   font-weight: var(--fw-bold);
   white-space: nowrap;
 }
+.tn-week {
+  flex: none;
+  /* room for two digits, so the arrows stay put from one week to the next */
+  min-width: 52px;
+  padding-left: var(--s-3);
+  color: var(--muted);
+  font-size: var(--fs-secondary);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
 .tn-date:hover {
   background: var(--hover);
 }
@@ -11838,6 +11897,24 @@ body.dnd-active * {
   }
 }
 
+/* Overview: the zoom and display options end at the calendar's right edge (7 of 12 columns),
+   where the date and the space chips leave room for them */
+@media (min-width: 1000px) {
+  .view-home .page-bar:not(:has(.hm-chips)) {
+    padding-right: var(--s-5);
+  }
+  .view-home .page-bar:not(:has(.hm-chips)) .pb-actions {
+    margin-right: calc((100% + var(--s-4)) * 5 / 12);
+  }
+}
+@media (min-width: 1800px) {
+  .view-home .page-bar {
+    padding-right: var(--s-5);
+  }
+  .view-home .page-bar .pb-actions {
+    margin-right: calc((100% + var(--s-4)) * 5 / 12);
+  }
+}
 /* the toolbar's zoom matches the other toolbar controls */
 .pb-actions .zoom-bar {
   height: var(--btn-h, 32px);

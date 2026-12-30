@@ -5,7 +5,7 @@ import { createPortal } from 'react-dom'
  * The page frame's slots (design-r8 B). The view title sits in the app header; under it one
  * 48px toolbar (52px on phones) has time navigation and filters on the left and view mode,
  * display options and actions on the right; an optional second row holds a list's filters;
- * a time grid puts its `ZoomBar` in the toolbar's right side. A row without content is not shown.
+ * a time grid puts its `ZoomBar` over its own right-hand corner. A row without content is not shown.
  */
 export interface PageSlots {
   time: HTMLElement | null

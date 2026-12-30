@@ -3,7 +3,7 @@ import type { BlockMode } from '../lib/calendar'
 import type { BlockLook } from '../lib/colors'
 import type { Status } from '../lib/types'
 import { statusPillColor } from '../lib/status'
-import { Check, Repeat, StatusIcon } from './icons'
+import { Check, ClickUpMark, Repeat, StatusIcon } from './icons'
 
 export interface BlockFaceProps {
   look: BlockLook
@@ -18,6 +18,8 @@ export interface BlockFaceProps {
   t: { start: string; end: string; full: string } | null
   /** A not yet created occurrence of a series. */
   ghost?: boolean
+  /** The task is synced from ClickUp: a small mark at the top right. */
+  synced?: boolean
   flat?: boolean
   selected?: boolean
   /** Tooltip text (also kept in `data-tip`). */
@@ -59,11 +61,12 @@ export function BlockFace(p: BlockFaceProps) {
       {p.ghost && <Repeat size={11} className="blk-rep" aria-label="Repeats" />}
     </span>
   )
+  const mark = p.synced && <ClickUpMark size={10} className="blk-synced" />
   return (
     <div
       className={`blk look-${p.look} mode-${p.mode}${p.flat ? ' flat' : ''}${
-        p.selected ? ' selected' : ''
-      }`}
+        p.synced ? ' synced' : ''
+      }${p.selected ? ' selected' : ''}`}
       style={
         {
           ...(p.hue ? { '--h': p.hue } : {}),
@@ -86,11 +89,13 @@ export function BlockFace(p: BlockFaceProps) {
               {p.t.end}
             </span>
           )}
+          {mark}
         </div>
       ) : (
         <div className="blk-body one">
           {name}
           {p.t && <span className="blk-time">{p.t.start}</span>}
+          {mark}
         </div>
       )}
       {p.more}

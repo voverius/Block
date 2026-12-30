@@ -280,21 +280,30 @@ export function hourHeight(px: number, windowMin: number, min = 40, max = 64): n
 }
 
 /**
- * A zoom level: the whole day in the grid, or a multiple of the Fit height (`fit` is 1). All
- * are relative to the screen, so the order holds on any screen.
+ * A zoom level: the whole day in the grid, Fit (100%), or another percentage of the Fit height
+ * in steps of 10. All are relative to the screen, so the order holds on any screen.
  */
-export type CalZoom = 'day' | 0.75 | 'fit' | 1.25 | 1.5 | 2 | 3
-const CAL_ZOOMS: readonly CalZoom[] = ['day', 0.75, 'fit', 1.25, 1.5, 2, 3]
-/** The fixed half hour heights (px) stored before levels were relative. */
+export type CalZoom = 'day' | 'fit' | number
+const ZOOM_STEP = 10
+const ZOOM_MAX = 300
+/** The levels stored before the 10% steps: multiples of Fit, and older half hour heights (px). */
 const OLD_ZOOMS = new Map<unknown, CalZoom>([
-  [48, 1.25],
-  [64, 1.5],
-  [96, 2],
+  [0.75, 80],
+  [1.25, 130],
+  [1.5, 150],
+  [2, 200],
+  [3, 300],
+  [48, 130],
+  [64, 150],
+  [96, 200],
 ])
 
 /** A stored value as a zoom level; anything unknown is `fit`. */
-export const parseZoom = (v: unknown): CalZoom =>
-  CAL_ZOOMS.find((z) => z === v) ?? OLD_ZOOMS.get(v) ?? 'fit'
+export function parseZoom(v: unknown): CalZoom {
+  if (v === 'day') return v
+  const step = typeof v === 'number' && v > 0 && v <= ZOOM_MAX && v !== 100 && v % ZOOM_STEP === 0
+  return step ? v : (OLD_ZOOMS.get(v) ?? 'fit')
+}
 
 export interface ZoomLevel {
   zoom: CalZoom
@@ -306,23 +315,23 @@ const layoutHour = (px: number) => Math.floor(px * 32) / 32
 
 /**
  * The levels of this screen, smallest first. `dayPx` is the hour that puts all 24 in the grid:
- * the whole day shows only under Fit, and 0.75 only when clearly above the whole day.
+ * the whole day shows only under Fit, and the steps start above the percentage it reads.
  */
 export function zoomLevels(fitPx: number, dayPx: number): ZoomLevel[] {
   const fit = layoutHour(fitPx)
   const day = layoutHour(dayPx)
-  return CAL_ZOOMS.flatMap<ZoomLevel>((zoom) => {
-    if (zoom === 'day') return day < fit ? [{ zoom, px: day }] : []
-    const k = zoom === 'fit' ? 1 : zoom
-    if (zoom === 0.75 && k * fit <= day * 1.1) return []
-    return [{ zoom, px: layoutHour(k * fit) }]
-  })
+  const below = day < fit
+  const levels: ZoomLevel[] = below ? [{ zoom: 'day', px: day }] : []
+  for (let p = below ? zoomPercent(day, fit) + ZOOM_STEP : 100; p <= ZOOM_MAX; p += ZOOM_STEP)
+    levels.push(p === 100 ? { zoom: 'fit', px: fit } : { zoom: p, px: layoutHour((p * fit) / 100) })
+  return levels
 }
 
 /** The level shown for a stored one: a level this screen lacks gives way to its neighbour. */
 export function zoomLevel(zoom: CalZoom, levels: ZoomLevel[]): ZoomLevel {
   const find = (z: CalZoom) => levels.find((l) => l.zoom === z)
-  return find(zoom) ?? (zoom === 0.75 ? find('day') : undefined) ?? find('fit')!
+  const small = typeof zoom === 'number' && zoom < 100
+  return find(zoom) ?? (small ? find('day') : undefined) ?? find('fit')!
 }
 
 /** The next zoom level in (+1) or out (-1); the ends stay put. */
@@ -371,10 +380,11 @@ export function slotRange(
 
 /**
  * The zoom as a percentage of the Fit height on this screen (`hourPx` is the zoomed hour,
- * `fitPx` the Fit hour), rounded to 5%.
+ * `fitPx` the Fit hour), rounded to 10%; only Fit itself reads 100%.
  */
 export function zoomPercent(hourPx: number, fitPx: number): number {
-  return Math.max(5, Math.round(((hourPx / Math.max(1, fitPx)) * 100) / 5) * 5)
+  const pct = Math.round(((hourPx / Math.max(1, fitPx)) * 100) / ZOOM_STEP) * ZOOM_STEP
+  return hourPx < fitPx ? Math.max(ZOOM_STEP, Math.min(100 - ZOOM_STEP, pct)) : pct
 }
 
 /**
@@ -407,15 +417,6 @@ export function markerTimes(
 ): { start: string; end: string; full: string } {
   const t = fmtTime(at, h24)
   return { start: t, end: '', full: `${point === 'due' ? 'Due' : 'Starts'} ${t}` }
-}
-
-/**
- * The Fit window (B.1): the working hours with the same pad on both sides, an hour unless the
- * day's edge leaves less room on either side.
- */
-export function fitWindow(workStart: number, workEnd: number): { from: number; to: number } {
-  const pad = Math.max(0, Math.min(60, workStart, 1440 - workEnd))
-  return { from: workStart - pad, to: workEnd + pad }
 }
 
 /** The Fit hour height: the window fills the scroller exactly; below 20px an hour it scrolls. */

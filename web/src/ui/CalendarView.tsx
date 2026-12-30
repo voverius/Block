@@ -47,7 +47,6 @@ import {
   defaultCalendarView,
   fmtRange,
   fitHourPx,
-  fitWindow,
   fmtTime,
   foldOf,
   foldTarget,
@@ -135,6 +134,8 @@ interface Ext {
   ghost?: Ghost
   /** A single timed date drawn as a marker at its time (see `itemSpan`). */
   point?: 'start' | 'due'
+  /** Synced from ClickUp. */
+  synced?: boolean
   /** A bundled public holiday drawn as a chip in the All day band; never a task. */
   holiday?: Holiday
   /** Sort key: holidays come first in the All day band. */
@@ -316,10 +317,10 @@ export function CalendarView({ onOpen, onNotice, embed }: Props) {
     return m
   }, [containers])
 
-  // One uniform hour height. Fit (B.1): the working hours with an equal pad above and below
-  // fill the grid exactly; under 20px an hour the grid scrolls and opens at the window. The
-  // other levels are multiples of it, or the whole day. The Overview keeps its own level.
-  const win = fitWindow(cfg.workStart, cfg.workEnd)
+  // One uniform hour height. Fit (B.1): the working hours fill the grid exactly; under 20px
+  // an hour the grid scrolls and opens at the window. The other levels are percentages of it,
+  // or the whole day. The Overview keeps its own level.
+  const win = { from: cfg.workStart, to: cfg.workEnd }
   const [storedZoom, storeZoom] = usePersisted<CalZoom>(
     embed ? 'block.home.zoom' : 'block.cal.zoom',
     'fit',
@@ -387,6 +388,7 @@ export function CalendarView({ onOpen, onNotice, embed }: Props) {
             ? markerTimes(span.start, span.point, h24).full
             : fmtRange(span.start, span.end, h24),
         ...(span.point ? { point: span.point } : {}),
+        ...(i.clickup_id ? { synced: true } : {}),
       }
       out.push({
         id: i.id,
@@ -1081,7 +1083,12 @@ export function CalendarView({ onOpen, onNotice, embed }: Props) {
         onOpen={pending || x.ghost ? null : (px, py) => statusMenu.open(x.itemId!, px, py)}
       />
     )
-    const tip = [title, t?.full, status === 'cancelled' ? 'Cancelled' : '']
+    const tip = [
+      title,
+      t?.full,
+      status === 'cancelled' ? 'Cancelled' : '',
+      x.synced && 'from ClickUp',
+    ]
       .filter(Boolean)
       .join(', ')
     const selected = !pending && openTask !== null && openTask === x.itemId && !x.ghost
@@ -1095,6 +1102,7 @@ export function CalendarView({ onOpen, onNotice, embed }: Props) {
         status={status}
         t={t}
         ghost={!!x.ghost}
+        synced={x.synced}
         flat={flat}
         selected={selected}
         tip={tip}
@@ -1135,17 +1143,12 @@ export function CalendarView({ onOpen, onNotice, embed }: Props) {
   }
 
   const unit = view === 'dayGridMonth' ? 'month' : view === 'timeGridDay' ? 'day' : 'week'
-  // The frame (design-r8 B): time left, view and display options right, zoom at the bottom.
+  // The frame (design-r8 B): time left, view and display options right.
   const timeNav = (
     <TimeNav
       label={periodLabel(view, period.start, period.end)}
-      shortLabel={`${cfg.showWeekNumbers ? `WK ${weekNumber(new Date(period.start))} · ` : ''}${periodLabel(
-        view,
-        period.start,
-        period.end,
-        Date.now(),
-        true,
-      )}`}
+      shortLabel={periodLabel(view, period.start, period.end, Date.now(), true)}
+      week={cfg.showWeekNumbers ? `WK ${weekNumber(new Date(period.start))}` : undefined}
       isCurrent={period.here}
       onPrev={() => api()?.prev()}
       onNext={() => api()?.next()}

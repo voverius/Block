@@ -17,8 +17,8 @@ export interface ZoomBarProps {
 }
 
 /**
- * `− Fit +` (design-r8 B): the zoom of a time grid, at the right of its 36px bottom bar
- * (`PageHeader bottom`) or inside a card. `Fit` is tinted while it is active.
+ * `− Fit +` (design-r8 B): the zoom of a time grid, in the toolbar over the grid's right-hand
+ * corner, or in the phone's display sheet. `Fit` is tinted while it is active.
  */
 export function ZoomBar({
   fit,
