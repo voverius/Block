@@ -105,3 +105,19 @@ Check that it is ready to merge
 ```bash
 scripts/release.sh check
 ```
+
+Copy the template outside the repository and fill in every line. CI refuses a description without
+its headings
+```bash
+cp .github/pull_request_template.md /tmp/pr.md
+```
+
+Check the title and the description
+```bash
+PR_TITLE='<title>' PR_BODY=$(cat /tmp/pr.md) scripts/release.sh check
+```
+
+Open the pull request
+```bash
+gh pr create --base master --title '<title>' --body-file /tmp/pr.md
+```

@@ -16,7 +16,8 @@ project knowledge outside this repository.
   the latest `master`, and each one reaches `master` through a pull request with green CI.
 - Pull requests land as one merge commit, never squashed or rebased.
 - Agents never merge pull requests and never push to `master`.
-- The description follows `.github/pull_request_template.md`.
+- Open one only as [Base Commands](docs/baseCommands.md#pull-requests) shows. The description is a
+  filled in copy of `.github/pull_request_template.md`, headings included, and is kept up to date.
 
 ## Versions
 - Every pull request into `master` is one version, prepared with `scripts/release.sh` as

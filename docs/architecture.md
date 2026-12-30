@@ -77,7 +77,7 @@ version. Neither a source change nor a new version compiles them again.
 run side by side, and `ci` passes only when all of them did.
 
 ```text
-hygiene   secrets, file checks, version and changelog ─┐
+hygiene   secrets, file checks, version, description  ─┐
 web       lint, types, format, unit tests             ─┤
 rust      format, clippy, tests                       ─┤
 audit     known vulnerabilities in dependencies       ─┼─ ci ── release (master only)
