@@ -1,21 +1,24 @@
-import { useState, useEffect, type CSSProperties, type ReactNode } from 'react'
+import { useState, useEffect, useMemo, type CSSProperties, type ReactNode } from 'react'
 import { ACCENTS, applyAccent } from '../lib/accent'
-import { syncer, useSyncStatus } from '../app'
+import { syncer, useContainers, useSyncStatus } from '../app'
 import { saveSettings, useSettings } from '../data/settings'
 import {
   DATE_FORMATS,
   dateTimeText,
   focusSection,
+  HOME_PAGES,
   weekOrder,
   type Settings as S,
   type SettingsSection,
 } from '../lib/settings'
+import { homePlaces } from '../lib/route'
 import { zoneNames } from '../lib/zone'
 import { VERSION } from '../lib/build'
 import { LabourSettings } from './LabourSettings'
 import { Button, ConfirmDialog, Select, TimeInput, showToast } from './controls'
 import { hoursPatch, toggleDay } from './settingsHours'
-import { ChevronRight } from './icons'
+import { SpaceAvatar } from './Sidebar'
+import { CalendarDays, ChartColumn, ChevronRight, Folder, House, ListChecks, Wallet } from './icons'
 
 export type { SettingsSection }
 
@@ -84,11 +87,60 @@ function Row({
   )
 }
 
+const PAGE_ICONS = { overview: House, calendar: CalendarDays, budget: Wallet, reports: ChartColumn }
+
+/** Where the logo and the bare address lead: a page, or any space, folder or list. */
+function HomeRow() {
+  const { home } = useSettings()
+  const containers = useContainers()
+  const options = useMemo(
+    () => [
+      ...HOME_PAGES.map(({ value, label }) => {
+        const Icon = PAGE_ICONS[value]
+        return { value: value as string, label, icon: <Icon size={14} aria-hidden /> }
+      }),
+      ...homePlaces(containers).map(({ id, path, kind, container }) => ({
+        value: `loc:${id}`,
+        label: path,
+        icon:
+          kind === 'space' ? (
+            <SpaceAvatar space={container} size={14} />
+          ) : kind === 'folder' ? (
+            <Folder size={14} aria-hidden />
+          ) : (
+            <ListChecks size={14} aria-hidden />
+          ),
+      })),
+    ],
+    [containers],
+  )
+  // A home that no longer exists opens Overview, so that is what the row says.
+  const gone = containers.length > 0 && !options.some((o) => o.value === home)
+  return (
+    <Row label="Home" hint="Opened by the logo and when Block starts." named>
+      <Select
+        label="Home"
+        hideLabel
+        searchable
+        className="st-zone"
+        value={gone ? 'overview' : home}
+        options={options}
+        onChange={(v) => void saveSettings({ home: v })}
+      />
+    </Row>
+  )
+}
+
 /** Appearance › Accent (design-r8 C4): six labelled swatches; a change applies at once. */
 function AppearanceSection() {
   const s = useSettings()
   return (
-    <Section id="appearance" title="Appearance" hint="The colour of current and selected things.">
+    <Section
+      id="appearance"
+      title="Appearance"
+      hint="Where Block starts, and the colour of current and selected things."
+    >
+      <HomeRow />
       <Row label="Accent" stack>
         <div className="st-accents" role="group" aria-label="Accent">
           {ACCENTS.map((a) => (

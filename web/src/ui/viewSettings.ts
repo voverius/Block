@@ -62,6 +62,8 @@ export function useViewSettings(
       const cols = Array.isArray(next.columns) && next.columns.length
       const full = cols ? next : { ...next, columns: effective.columns }
       setLocalRaw(full)
+      // Kept for the saved view this turns into, until its row holds the same.
+      setSent({ raw: full, at: store.now() })
       void materialize(full)
     } else if (isDefault) setLocalRaw(next)
     // Not loaded yet: writing now would replace the saved settings with defaults.

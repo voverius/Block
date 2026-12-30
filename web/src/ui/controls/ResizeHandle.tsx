@@ -32,7 +32,9 @@ export function ColumnResizeHandle({
   onAutoFit,
   lineHeight,
 }: Props) {
-  const start = useRef<{ x: number; w: number } | null>(null)
+  const start = useRef<{ x: number; w: number; moved?: boolean } | null>(null)
+  // The width the arrow keys reached: `width` lags while earlier steps are still saving.
+  const keyed = useRef<number | null>(null)
   const [dragging, setDragging] = useState(false)
   return (
     <div
@@ -49,18 +51,23 @@ export function ColumnResizeHandle({
         e.preventDefault()
         e.stopPropagation()
         e.currentTarget.setPointerCapture?.(e.pointerId)
+        keyed.current = null
         start.current = { x: e.clientX, w: width }
         setDragging(true)
       }}
       onPointerMove={(e) => {
         const s = start.current
-        if (s) onResize(dragWidth(s.w, s.x, e.clientX, min, max))
+        if (!s) return
+        const w = dragWidth(s.w, s.x, e.clientX, min, max)
+        // A click without a drag must not pin an automatic width.
+        if (!(s.moved ||= w !== s.w)) return
+        onResize(w)
       }}
       onPointerUp={(e) => {
         const s = start.current
         start.current = null
         setDragging(false)
-        if (s) onCommit?.(dragWidth(s.w, s.x, e.clientX, min, max))
+        if (s?.moved) onCommit?.(dragWidth(s.w, s.x, e.clientX, min, max))
       }}
       onPointerCancel={() => {
         start.current = null
@@ -71,10 +78,12 @@ export function ColumnResizeHandle({
         e.stopPropagation()
         onAutoFit?.()
       }}
+      onBlur={() => (keyed.current = null)}
       onKeyDown={(e) => {
-        const w = keyWidth(width, e.key, e.shiftKey, min, max)
+        const w = keyWidth(keyed.current ?? width, e.key, e.shiftKey, min, max)
         if (w === null) return
         e.preventDefault()
+        keyed.current = w
         onResize(w)
         onCommit?.(w)
       }}

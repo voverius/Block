@@ -9,11 +9,15 @@ import {
   calculate,
   comparator,
   dateGroup,
+  headerSort,
   isCollapsed,
   locationStatuses,
+  nameLimit,
+  nameWidth,
   parseView,
   pickView,
   rowValue,
+  savedNameWidth,
   shownColumns,
   statusNameOf,
   viewsOf,
@@ -123,6 +127,23 @@ describe('buildGroups on Release - Current', () => {
     expect(hide.find((g) => g.key === 'in progress')!.roots[0]!.children).toHaveLength(0)
     const show = buildGroups(rows, opts())
     expect(show.find((g) => g.key === 'in progress')!.roots[0]!.children).toHaveLength(1)
+  })
+  it('shows the closed subtasks of every task while closed tasks are shown', () => {
+    const s = settings({}, { show_closed_subtasks: false })
+    const groups = buildGroups(rows, opts(s, { showClosed: true }))
+    const done = groups.find((g) => g.key === 'complete')!
+    expect(done.roots[0]!.children.map((c) => c.item.id)).toEqual(['dynamic'])
+    const open = groups.find((g) => g.key === 'in progress')!
+    expect(open.roots[0]!.children.map((c) => c.item.id)).toEqual(['m4'])
+  })
+  it('keeps that rule for subtasks listed as separate tasks', () => {
+    const names = (more: Parameters<typeof settings>[1], showClosed = false) =>
+      JSON.stringify(
+        buildGroups(rows, opts(settings({}, { show_subtasks: 3, ...more }), { showClosed })),
+      )
+    expect(names({ show_closed_subtasks: true })).toContain('"id":"m4"')
+    expect(names({ show_closed_subtasks: false })).not.toContain('"id":"m4"')
+    expect(names({ show_closed_subtasks: false }, true)).toContain('"id":"m4"')
   })
   it('keeps the first open status as an empty group and hides the empty closed ones', () => {
     const groups = buildGroups(rows, opts())
@@ -768,5 +789,52 @@ describe('date groups in the Settings time zone', () => {
     expect(dateGroup(Date.UTC(2026, 11, 28, 22, 59), LATE)).toBe('past')
     expect(dateGroup(Date.UTC(2026, 11, 28, 12), EVENING)).toBe('today')
     expect(dateGroup(Date.UTC(2026, 11, 28, 23), EVENING)).toBe('tomorrow')
+  })
+})
+
+describe('sorting from a column header', () => {
+  const asc = [{ field: 'dueDate', dir: 1 }]
+  const desc = [{ field: 'dueDate', dir: -1 }]
+
+  it('sorts ascending first, then flips on each click without ever clearing', () => {
+    expect(headerSort([], 'dueDate')).toEqual(asc)
+    expect(headerSort(asc, 'dueDate')).toEqual(desc)
+    expect(headerSort(desc, 'dueDate')).toEqual(asc)
+  })
+  it('starts ascending on a column that is not the primary sort', () => {
+    expect(headerSort(desc, 'name')).toEqual([{ field: 'name', dir: 1 }])
+    const second = [{ field: 'name', dir: 1 }, ...desc]
+    expect(headerSort(second, 'dueDate')).toEqual(asc)
+  })
+})
+
+describe('the Name column width', () => {
+  const at = (room: number, others: number, own: number | null = null) =>
+    nameWidth({ room, others, own, viewport: 2560 })
+
+  it('takes the room the other columns leave, between 240 and 480', () => {
+    expect(at(2000, 500)).toBe(480)
+    expect(at(1000, 640)).toBe(360)
+    expect(at(1000, 900)).toBe(240)
+  })
+  it('lets a width the owner set pass the automatic limits', () => {
+    expect(at(2400, 500, 900)).toBe(900)
+    expect(at(2400, 500, 100)).toBe(240)
+    expect(at(2400, 500, 5000)).toBe(1600)
+  })
+  it('keeps a strip of the table free of the sticky column', () => {
+    expect(at(1000, 500, 1600)).toBe(800)
+    expect(nameLimit(1000)).toBe(800)
+  })
+  it('ignores the owner width in a narrow table', () => {
+    const phone = { room: 390, others: 500, viewport: 390 }
+    expect(nameWidth({ ...phone, own: 900 })).toBe(nameWidth({ ...phone, own: null }))
+    expect(nameWidth({ ...phone, own: null })).toBe(169)
+  })
+  it('is saved only by a resize: imported name entries do not count', () => {
+    const name = { field: 'name', hidden: true, width: 100, calc: null }
+    expect(savedNameWidth([name])).toBeNull()
+    expect(savedNameWidth([{ ...name, width: 700, fixed: true }])).toBe(700)
+    expect(savedNameWidth([])).toBeNull()
   })
 })

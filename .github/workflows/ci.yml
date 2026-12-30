@@ -20,6 +20,9 @@ jobs:
   hygiene:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read
     steps:
       - uses: actions/checkout@v7
         with:
@@ -38,11 +41,18 @@ jobs:
         run: pipx run pre-commit==4.6.0 run --all-files --show-diff-on-failure
         env:
           SKIP: gitleaks # Only looks at staged changes; the step above scans everything.
-      - name: Version and changelog are ready to merge
+      # Reads the description as it is now, so running the job again is enough after correcting it.
+      - name: Version, changelog and description are ready to merge
         if: github.event_name == 'pull_request'
-        run: scripts/release.sh check
+        run: |
+          pr=$(gh pr view "$NUMBER" --json title,body)
+          export PR_TITLE PR_BODY
+          PR_TITLE=$(jq -r .title <<<"$pr")
+          PR_BODY=$(jq -r .body <<<"$pr")
+          scripts/release.sh check
         env:
-          PR_TITLE: ${{ github.event.pull_request.title }}
+          GH_TOKEN: ${{ github.token }}
+          NUMBER: ${{ github.event.pull_request.number }}
 
   web:
     runs-on: ubuntu-latest

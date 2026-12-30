@@ -39,7 +39,21 @@ export interface Settings {
   accent: Accent
   /** The owner's arrangement of the Reports dashboard. */
   reportLayout: ReportLayout
+  /** Where the logo and the bare address lead: a page of `HOME_PAGES` or `loc:<containerId>`. */
+  home: string
 }
+
+/** The pages that can be home, in the order Settings offers them. */
+export const HOME_PAGES = [
+  { value: 'overview', label: 'Overview' },
+  { value: 'calendar', label: 'Calendar' },
+  { value: 'budget', label: 'Budget' },
+  { value: 'reports', label: 'Reports' },
+] as const
+
+// Shape only: whether a location still exists is decided where the containers are loaded.
+const isHome = (v: unknown): v is string =>
+  typeof v === 'string' && (HOME_PAGES.some((p) => p.value === v) || /^loc:./.test(v))
 
 export const SETTINGS_KEY = 'app'
 
@@ -58,6 +72,7 @@ export const DEFAULT_SETTINGS: Settings = {
   colorBy: 'space',
   accent: DEFAULT_ACCENT,
   reportLayout: NO_LAYOUT,
+  home: 'overview',
 }
 
 const isMin = (v: unknown): v is number =>
@@ -94,6 +109,7 @@ export function normalizeSettings(raw: unknown): Settings {
     colorBy: r.colorBy === 'list' || r.colorBy === 'status' ? r.colorBy : d.colorBy,
     accent: isAccent(r.accent) ? r.accent : d.accent,
     reportLayout: normalizeLayout(r.reportLayout),
+    home: isHome(r.home) ? r.home : d.home,
   }
 }
 

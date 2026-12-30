@@ -196,3 +196,42 @@ fn check_refuses_what_is_not_ready() {
     repo.write("Cargo.lock", "name = \"block\"\nversion = \"0.0.9\"\n");
     repo.refuses(&["check"], "Cargo.lock says v0.0.9");
 }
+
+#[test]
+fn check_refuses_a_description_without_the_headings_of_the_template() {
+    let repo = Repo::new(FIRST);
+    let template = Path::new(env!("CARGO_MANIFEST_DIR")).join(".github/pull_request_template.md");
+    fs::create_dir(repo.path().join(".github")).unwrap();
+    fs::copy(
+        &template,
+        repo.path().join(".github/pull_request_template.md"),
+    )
+    .unwrap();
+    let check = |body: &str| {
+        let out = Command::new("bash")
+            .args(["scripts/release.sh", "check"])
+            .env("PR_TITLE", "Goals & plans")
+            .env("PR_BODY", body)
+            .current_dir(repo.path())
+            .output()
+            .unwrap();
+        (out.status.success(), String::from_utf8(out.stderr).unwrap())
+    };
+    let text = fs::read_to_string(template).unwrap();
+    let (_, sections) = text.split_once('\n').unwrap();
+    let good = format!("# v0.1.0 - Goals & plans\n{sections}");
+    assert_eq!(check(&good), (true, String::new()));
+    // The GitHub editor saves Windows line ends.
+    assert!(check(&good.replace('\n', "\r\n")).0);
+    for (body, missing) in [
+        (sections.to_owned(), "# v0.1.0 - Goals & plans"),
+        (text.clone(), "# v0.1.0 - Goals & plans"),
+        (good.replace("v0.1.0", "v0.2.0"), "# v0.1.0 - Goals & plans"),
+        (good.replace("## Danger zone\n", ""), "## Danger zone"),
+        (String::new(), "# v0.1.0 - Goals & plans"),
+    ] {
+        let (passed, stderr) = check(&body);
+        assert!(!passed, "passed without {missing}");
+        assert!(stderr.contains(missing), "{stderr}");
+    }
+}

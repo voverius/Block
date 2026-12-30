@@ -1,5 +1,8 @@
 import { Activity, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { router } from './lib/route'
+import { formatRoute, homeTarget, router } from './lib/route'
+import { useLiveQuery } from 'dexie-react-hooks'
+import { cachedSettings, useSettings } from './data/settings'
+import { db } from './data/db'
 import { useRoute } from './lib/useRoute'
 import type { Dest } from './lib/route'
 import { useContainers, useDataState, useIsMobile, usePersisted } from './app'
@@ -87,6 +90,20 @@ const NAV: { view: View; label: string; Icon: typeof CalendarDays }[] = [
   { view: 'reports', label: 'Reports', Icon: ChartColumn },
 ]
 
+/**
+ * The bare address opens at home. This runs before the first render, from the cached settings,
+ * so no other page paints first. Returns the home location, still to be checked.
+ */
+function openAtHome(): string | null {
+  const { hash, pathname, search } = window.location
+  // An old `?task=` link has its own way in.
+  if (hash || new URLSearchParams(search).has('task')) return null
+  const { to } = homeTarget(cachedSettings().home, null)
+  history.replaceState(null, '', pathname + search + formatRoute(to))
+  return to.locationId ?? null
+}
+const launchedAt = openAtHome()
+
 export function App() {
   const mobile = useIsMobile()
   const containers = useContainers()
@@ -103,6 +120,9 @@ export function App() {
   const settingsAt = route.settingsAt ?? undefined
   const [remembered, setSelected] = usePersisted<string | null>('block.selected', null)
   const selected = route.locationId ?? remembered
+  // Until the containers can say that the home location still exists, it is not drawn or kept.
+  const [launch, setLaunch] = useState(launchedAt)
+  const holding = launch !== null && route.locationId === launch
   const openId = route.taskId
   const [routines, setRoutines] = useState(false)
   // The spaces explorer is a panel of the explorer view only; its open state is remembered.
@@ -122,6 +142,20 @@ export function App() {
   const [built, setBuilt] = useState<ReadonlySet<View>>(() => new Set([view]))
   const dataReady = useDataState() === 'ready'
   if (!built.has(view)) setBuilt(new Set([...built, view]))
+  const stored = useLiveQuery(
+    async () => (launch ? await db.tbl('containers').toArray() : undefined),
+    [launch],
+  )
+  useEffect(() => {
+    if (launch === null) return
+    if (route.locationId === launch) {
+      if (!stored || !dataReady) return
+      const { to } = homeTarget(`loc:${launch}`, stored)
+      if (to.locationId) router.patch({ kind: to.kind })
+      else router.go(to, true)
+    }
+    setLaunch(null)
+  }, [launch, route.locationId, stored, dataReady])
   useEffect(() => {
     const next = dataReady ? NAV.find((n) => !built.has(n.view)) : undefined
     if (!next) return
@@ -140,19 +174,18 @@ export function App() {
     setNotice(null)
   }, [notice])
   useEffect(() => {
-    // An old `?task=<id>` link, and the bare address, become hash routes (kept in place).
+    // An old `?task=<id>` link becomes a hash route (kept in place).
     const id = new URLSearchParams(window.location.search).get('task')
     if (id) {
       history.replaceState(null, '', window.location.pathname + `#/today`)
       router.openTask(id)
-    } else if (!window.location.hash) {
-      history.replaceState(null, '', window.location.pathname + window.location.search + '#/today')
     }
   }, [])
   useEffect(() => {
     // A folder reached by address is the one remembered next time.
-    if (route.locationId && route.locationId !== remembered) setSelected(route.locationId)
-  }, [route.locationId, remembered, setSelected])
+    if (holding || !route.locationId || route.locationId === remembered) return
+    setSelected(route.locationId)
+  }, [holding, route.locationId, remembered, setSelected])
   useEffect(() => {
     if (!mobile) return
     const go = () => setView('timer')
@@ -189,6 +222,19 @@ export function App() {
         : 'list',
     })
   }
+  const { home } = useSettings()
+  const homeAt = useMemo(
+    () => homeTarget(home, containers.length ? containers : null),
+    [home, containers],
+  )
+  const homeLabel = `Block, open ${homeAt.name || 'home'}`
+  const goHome = () => {
+    if (homeAt.to.locationId) select(homeAt.to.locationId)
+    else router.go(homeAt.to)
+  }
+  const atHome = homeAt.to.locationId
+    ? view === 'list' && route.locationId === homeAt.to.locationId
+    : view === VIEW_OF[homeAt.to.dest]
   const openSettings = (at?: SettingsSection) => {
     router.go({ dest: 'settings', settingsAt: at ?? null })
   }
@@ -213,7 +259,7 @@ export function App() {
     pageTitle ??
     TITLES[view] ??
     (treePage || (showPanel && !selected) || !selected ? 'Folders' : null)
-  const crumbs = view === 'list' && !treePage && selected && pageTitle === null
+  const crumbs = view === 'list' && !treePage && !holding && selected && pageTitle === null
   const header = (
     <AppHeader
       mobile={mobile}
@@ -226,6 +272,7 @@ export function App() {
         )
       }
       view={view}
+      overviewAway={view === 'home' && !atHome}
       onView={setView}
       onRoutines={() => setRoutines(true)}
       onSettings={openSettings}
@@ -238,6 +285,7 @@ export function App() {
     if (v === 'reports') return <Reports />
     if (v === 'budget') return <Budget />
     if (v === 'timer') return <TrackTimePanel page onOpen={setOpenId} />
+    if (holding) return null
     if (treePage)
       return (
         <div className="folders-page">
@@ -290,12 +338,7 @@ export function App() {
     <div className="app">
       {!mobile && (
         <nav className="rail" aria-label="Apps">
-          <button
-            className="rail-mark"
-            aria-label="Block, open Overview"
-            title="Overview"
-            onClick={() => setView('home')}
-          >
+          <button className="rail-mark" aria-label={homeLabel} title={homeLabel} onClick={goHome}>
             <BlockMark />
           </button>
           {NAV.map(({ view: v, label, Icon }) => (
@@ -325,7 +368,14 @@ export function App() {
       <div className="app-col">
         {header}
         {body}
-        {mobile && <BottomNav view={view} onView={setView} onFolders={toggleExplorer} />}
+        {mobile && (
+          <BottomNav
+            view={view}
+            onView={setView}
+            onFolders={toggleExplorer}
+            home={{ label: homeLabel, on: atHome, go: goHome }}
+          />
+        )}
       </div>
       {openId && (
         <TaskPanel
@@ -458,16 +508,20 @@ function Crumbs({
   )
 }
 
-/** Phone navigation: five places with Overview, the logo, in the middle. */
+/** Phone navigation: five places with the logo, which opens Home, in the middle. */
 function BottomNav({
   view,
   onView,
   onFolders,
+  home,
 }: {
   view: View
   onView: (v: View) => void
   onFolders: () => void
+  home: { label: string; on: boolean; go: () => void }
 }) {
+  // A home that has its own place in the bar is lit there, never twice.
+  const homeOn = home.on && (view === 'home' || view === 'reports')
   const item = (v: View, label: string, Icon: typeof CalendarDays, go = () => onView(v)) => (
     <button
       className={`bn-btn${view === v ? ' on' : ''}`}
@@ -483,10 +537,10 @@ function BottomNav({
       {item('list', 'Folders', FolderTree, onFolders)}
       {item('calendar', 'Calendar', CalendarDays)}
       <button
-        className={`bn-btn bn-logo${view === 'home' ? ' on' : ''}`}
-        aria-label="Overview"
-        aria-current={view === 'home' ? 'page' : undefined}
-        onClick={() => onView('home')}
+        className={`bn-btn bn-logo${homeOn ? ' on' : ''}`}
+        aria-label={home.label}
+        aria-current={homeOn ? 'page' : undefined}
+        onClick={home.go}
       >
         <BlockMark />
       </button>
@@ -499,10 +553,13 @@ function BottomNav({
 /** The phone header's menu: the places the bottom bar has no room for. */
 function HeaderMenu({
   view,
+  overviewAway,
   onView,
   onRoutines,
 }: {
   view: View
+  /** Overview is open and is not Home, so no bottom bar item is lit for it. */
+  overviewAway: boolean
   onView: (v: View) => void
   onRoutines: () => void
 }) {
@@ -512,7 +569,7 @@ function HeaderMenu({
     <>
       <button
         ref={btn}
-        className={`loc-btn${view === 'reports' ? ' on' : ''}`}
+        className={`loc-btn${view === 'reports' || overviewAway ? ' on' : ''}`}
         aria-label="Menu"
         title="Menu"
         aria-haspopup="menu"
@@ -527,6 +584,12 @@ function HeaderMenu({
           anchor={btn}
           onClose={() => setOpen(false)}
           items={[
+            {
+              label: 'Overview',
+              icon: <House size={16} />,
+              check: view === 'home',
+              onClick: () => onView('home'),
+            },
             {
               label: 'Reports',
               icon: <ChartColumn size={16} />,
@@ -551,6 +614,7 @@ function AppHeader({
   place,
   title,
   view,
+  overviewAway,
   onView,
   onRoutines,
   onSettings,
@@ -561,6 +625,7 @@ function AppHeader({
   place: string
   title: ReactNode
   view: View
+  overviewAway: boolean
   onView: (v: View) => void
   onRoutines: () => void
   onSettings: (at?: SettingsSection) => void
@@ -576,7 +641,12 @@ function AppHeader({
     <header className={`app-head${away ? ' away' : ''}`}>
       <div className="ah-side ah-left">
         {mobile ? (
-          <HeaderMenu view={view} onView={onView} onRoutines={onRoutines} />
+          <HeaderMenu
+            view={view}
+            overviewAway={overviewAway}
+            onView={onView}
+            onRoutines={onRoutines}
+          />
         ) : (
           <div className="ah-title">{title}</div>
         )}

@@ -236,6 +236,52 @@ export const sortChoices = (cols: Col[]): { field: string; label: string }[] => 
   ...cols.map((c) => ({ field: c.field, label: c.label })),
 ]
 
+/** Name absorbs the room the other columns leave, between these widths (design-system 7). */
+export const NAME_MIN = 240
+const NAME_MAX = 480
+/** The widest the owner can drag Name. */
+const NAME_LIMIT = 1600
+/** Room kept beside a wide Name: it is sticky, so the other columns scroll into view here. */
+const NAME_STRIP = 200
+/** Below this table width (phones) Name stays narrow and cannot be resized. */
+export const NAME_NARROW = 768
+
+/** The widest Name may be in a table `room` pixels wide. */
+export const nameLimit = (room: number): number =>
+  Math.min(NAME_LIMIT, Math.max(NAME_MIN, room - NAME_STRIP))
+
+/** The width the owner gave Name. Imported views carry a name entry whose width means nothing. */
+export const savedNameWidth = (columns: ViewCol[]): number | null =>
+  columns.find((c) => c.field === 'name' && c.fixed)?.width ?? null
+
+/**
+ * The Name column of a table `room` wide whose other columns take `others`: the owner's width
+ * (`own`), else what is left up to 480px. Narrow tables keep it sticky at 140–169px unless the
+ * other columns leave more.
+ */
+export function nameWidth({
+  room,
+  others,
+  viewport,
+  own,
+}: {
+  room: number
+  others: number
+  viewport: number
+  own: number | null
+}): number {
+  if (room < NAME_NARROW) {
+    return Math.max(Math.round(Math.max(140, Math.min(169, viewport * 0.45))), room - others)
+  }
+  if (own !== null) return Math.min(Math.max(own, NAME_MIN), nameLimit(room))
+  return Math.max(NAME_MIN, Math.min(NAME_MAX, room - others))
+}
+
+/** A click on a column header: that column alone, ascending first, then the other way round. */
+export const headerSort = (sorting: Sort[], field: string): Sort[] => [
+  { field, dir: sorting[0]?.field === field && sorting[0].dir === 1 ? -1 : 1 },
+]
+
 // ---------------------------------------------------------------------------------------------
 // Values, roll-ups, sorting
 
@@ -565,9 +611,9 @@ export function locationStatuses(rows: StatusRow[]): StatusRow[] {
 }
 
 /**
- * The groups and rows of a list view. A task shows only if every ancestor shows; top level
- * tasks follow "show closed" and subtasks "show closed subtasks". Filters promote matching
- * subtasks of a filtered out parent.
+ * The groups and rows of a list view. A task shows only if every ancestor shows. Closed top
+ * level tasks follow "show closed"; closed subtasks show with it or with "show closed
+ * subtasks". Filters promote matching subtasks of a filtered out parent.
  */
 export function buildGroups(items: Item[], o: BuildOptions): Group[] {
   const { view, data } = o
@@ -587,7 +633,9 @@ export function buildGroups(items: Item[], o: BuildOptions): Group[] {
   const filtered = (i: Item) => matchesAll(i, fs, view.filters.op, data, o)
   const build = (i: Item, top: boolean, depth: number): RowNode[] => {
     const closed = isClosed(i.status)
-    if (closed && !(top || separate ? o.showClosed : view.showClosedSubtasks)) return []
+    const subtasks = o.showClosed || view.showClosedSubtasks
+    const isSubtask = separate ? !!i.parent_item_id : !top
+    if (closed && !(isSubtask ? subtasks : o.showClosed)) return []
     const below =
       depth > 12
         ? []

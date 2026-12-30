@@ -191,25 +191,6 @@ export function planMove(
   return out
 }
 
-/** Open (not closed, archived or deleted) task count per container, direct children only. */
-export function openCounts(
-  items: { container_id: string; status: string; archived: number; deleted_at: number | null }[],
-): Map<string, number> {
-  const m = new Map<string, number>()
-  for (const i of items) {
-    if (
-      i.deleted_at !== null ||
-      i.archived ||
-      i.status === 'complete' ||
-      i.status === 'cancelled'
-    ) {
-      continue
-    }
-    m.set(i.container_id, (m.get(i.container_id) ?? 0) + 1)
-  }
-  return m
-}
-
 /** Containers that are not deleted and have no deleted ancestor. */
 export function liveContainerIds(containers: Container[]): Set<string> {
   const dead = new Set<string>()

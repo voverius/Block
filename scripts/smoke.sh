@@ -148,7 +148,9 @@ fi
 for part in desktop phone; do
   has_part "$part" || continue
   step "Browser tests, $part"
-  (cd "$repo/web" && BLOCK_URL="$url" npm run test:e2e -- --project="$part")
+  # Folders of its own, since a run empties them while another part may still be writing.
+  (cd "$repo/web" && BLOCK_URL="$url" PLAYWRIGHT_HTML_OUTPUT_DIR="playwright-report/$part" \
+    npm run test:e2e -- --project="$part" --output="test-results/$part")
 done
 
 step "All checks passed"

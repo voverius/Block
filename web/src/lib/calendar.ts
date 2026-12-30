@@ -279,12 +279,84 @@ export function hourHeight(px: number, windowMin: number, min = 40, max = 64): n
   return Math.max(min, Math.min(max, Math.floor(px / hours)))
 }
 
-/** Calendar zoom: the height of a 30-minute slot (px), or `fit` to size it from the window. */
-export type CalZoom = 'fit' | 48 | 64 | 96
-export const CAL_ZOOMS: readonly CalZoom[] = ['fit', 48, 64, 96]
+/**
+ * A zoom level: the whole day in the grid, or a multiple of the Fit height (`fit` is 1). All
+ * are relative to the screen, so the order holds on any screen.
+ */
+export type CalZoom = 'day' | 0.75 | 'fit' | 1.25 | 1.5 | 2 | 3
+const CAL_ZOOMS: readonly CalZoom[] = ['day', 0.75, 'fit', 1.25, 1.5, 2, 3]
+/** The fixed half hour heights (px) stored before levels were relative. */
+const OLD_ZOOMS = new Map<unknown, CalZoom>([
+  [48, 1.25],
+  [64, 1.5],
+  [96, 2],
+])
 
 /** A stored value as a zoom level; anything unknown is `fit`. */
-export const parseZoom = (v: unknown): CalZoom => CAL_ZOOMS.find((z) => z === v) ?? 'fit'
+export const parseZoom = (v: unknown): CalZoom =>
+  CAL_ZOOMS.find((z) => z === v) ?? OLD_ZOOMS.get(v) ?? 'fit'
+
+export interface ZoomLevel {
+  zoom: CalZoom
+  /** The hour height, a half hour in whole layout units (1/64px) so rows do not drift. */
+  px: number
+}
+
+const layoutHour = (px: number) => Math.floor(px * 32) / 32
+
+/**
+ * The levels of this screen, smallest first. `dayPx` is the hour that puts all 24 in the grid:
+ * the whole day shows only under Fit, and 0.75 only when clearly above the whole day.
+ */
+export function zoomLevels(fitPx: number, dayPx: number): ZoomLevel[] {
+  const fit = layoutHour(fitPx)
+  const day = layoutHour(dayPx)
+  return CAL_ZOOMS.flatMap<ZoomLevel>((zoom) => {
+    if (zoom === 'day') return day < fit ? [{ zoom, px: day }] : []
+    const k = zoom === 'fit' ? 1 : zoom
+    if (zoom === 0.75 && k * fit <= day * 1.1) return []
+    return [{ zoom, px: layoutHour(k * fit) }]
+  })
+}
+
+/** The level shown for a stored one: a level this screen lacks gives way to its neighbour. */
+export function zoomLevel(zoom: CalZoom, levels: ZoomLevel[]): ZoomLevel {
+  const find = (z: CalZoom) => levels.find((l) => l.zoom === z)
+  return find(zoom) ?? (zoom === 0.75 ? find('day') : undefined) ?? find('fit')!
+}
+
+/** The next zoom level in (+1) or out (-1); the ends stay put. */
+export function stepZoom(zoom: CalZoom, dir: 1 | -1, levels: ZoomLevel[]): CalZoom {
+  const i = levels.indexOf(zoomLevel(zoom, levels)) + dir
+  return levels[Math.max(0, Math.min(levels.length - 1, i))]!.zoom
+}
+
+export interface Shown {
+  /** The calendar's own date: a picked day, or today, not the start of its period. */
+  date: number
+  /** The period held today. */
+  here: boolean
+  /** Midnight of that today. */
+  today: number
+}
+/** A new day has started under a period that held the old one. */
+export const dayTurned = (s: Shown, now: number): boolean => s.here && s.today !== dayStart(now)
+/** The date to open again; undefined is today: a new day never keeps showing the old one. */
+export const reopenDate = (s: Shown, now: number): number | undefined =>
+  dayTurned(s, now) ? undefined : s.date
+
+/** A day picked on the Overview, and the today it was picked on. */
+export interface Picked {
+  day: number
+  on: number
+}
+/** The picked day; null is today. A day picked ahead is today's once today reaches it. */
+export const pickedDay = (p: Picked | null, today: number): number | null =>
+  !p || (p.day > p.on && today >= p.day) ? null : p.day
+
+/** A day header's colour: a public holiday is red like Sunday, on a Saturday too. */
+export const dayKind = (weekday: number, holiday: boolean): 'holiday' | 'sat' | 'sun' | '' =>
+  holiday ? 'holiday' : weekday === 6 ? 'sat' : weekday === 0 ? 'sun' : ''
 
 /**
  * The range a click on the grid creates: the 30-minute slot under the pointer, exactly what the
@@ -297,23 +369,12 @@ export function slotRange(
   return { start, end: start + (allDay ? 86_400_000 : 1_800_000), allDay }
 }
 
-/** Px from a block's top where the now line crosses it, or null when now is outside it. */
-export function nowIn(start: number, end: number, now: number, hourPx: number): number | null {
-  return now >= start && now < end ? ((now - start) / 3_600_000) * hourPx : null
-}
-
 /**
  * The zoom as a percentage of the Fit height on this screen (`hourPx` is the zoomed hour,
  * `fitPx` the Fit hour), rounded to 5%.
  */
 export function zoomPercent(hourPx: number, fitPx: number): number {
   return Math.max(5, Math.round(((hourPx / Math.max(1, fitPx)) * 100) / 5) * 5)
-}
-
-/** The next zoom level in (+1) or out (-1); the ends stay put. */
-export function stepZoom(zoom: CalZoom, dir: 1 | -1): CalZoom {
-  const i = CAL_ZOOMS.indexOf(zoom) + dir
-  return CAL_ZOOMS[Math.max(0, Math.min(CAL_ZOOMS.length - 1, i))]!
 }
 
 /**

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { formatRoute, makeRouter, parseRoute, type Env } from './route'
+import { formatRoute, homePlaces, homeTarget, makeRouter, parseRoute, type Env } from './route'
+import type { Container } from './types'
 
 /** A tiny history: entries with state, a cursor, and Back that moves it. */
 function fakeEnv(start = '') {
@@ -145,5 +146,67 @@ describe('Back button', () => {
     r.patch({ dest: 'folders', locationId: 'X', kind: 'list' })
     expect(env.location.hash).toBe('#/folders/list/X')
     expect(depth()).toBe(0)
+  })
+})
+
+const box = (id: string, parent_id: string | null, more: Partial<Container> = {}): Container => ({
+  id,
+  parent_id,
+  name: id,
+  color: null,
+  position: 1,
+  archived: 0,
+  source_kind: parent_id ? 'list' : 'space',
+  created_at: 0,
+  updated_at: 0,
+  deleted_at: null,
+  ...more,
+})
+
+describe('home', () => {
+  const tree = [
+    box('Studio', null),
+    box('Drafts', 'Studio', { source_kind: 'folder' }),
+    box('Ideas', 'Drafts'),
+    box('Old', 'Studio', { archived: 1 }),
+    box('Inside', 'Old'),
+    box('Gone', 'Studio', { deleted_at: 1 }),
+  ]
+
+  it('opens the four pages', () => {
+    expect(homeTarget('overview', tree)).toEqual({ to: { dest: 'today' }, name: 'Overview' })
+    expect(homeTarget('calendar', tree)).toEqual({ to: { dest: 'calendar' }, name: 'Calendar' })
+    expect(homeTarget('budget', null)).toEqual({ to: { dest: 'budget' }, name: 'Budget' })
+    expect(homeTarget('reports', [])).toEqual({ to: { dest: 'reports' }, name: 'Reports' })
+  })
+
+  it('opens a space, folder or list with its kind', () => {
+    expect(homeTarget('loc:Ideas', tree)).toEqual({
+      to: { dest: 'folders', locationId: 'Ideas', kind: 'list' },
+      name: 'Ideas',
+    })
+    expect(homeTarget('loc:Studio', tree).to).toMatchObject({ kind: 'space' })
+    expect(homeTarget('loc:Drafts', tree).to).toMatchObject({ kind: 'folder' })
+  })
+
+  it('is Overview for a location that is gone or archived, also through its parent', () => {
+    for (const id of ['nowhere', 'Gone', 'Old', 'Inside']) {
+      expect(homeTarget(`loc:${id}`, tree).to).toEqual({ dest: 'today' })
+    }
+  })
+
+  it('keeps the location while the containers are not loaded yet', () => {
+    expect(homeTarget('loc:Ideas', null).to).toMatchObject({
+      dest: 'folders',
+      locationId: 'Ideas',
+    })
+  })
+
+  it('lists the places that can be chosen, named by their path', () => {
+    expect(homePlaces(tree).map((p) => [p.id, p.path, p.kind])).toEqual([
+      ['Studio', 'Studio', 'space'],
+      ['Drafts', 'Studio / Drafts', 'folder'],
+      ['Ideas', 'Studio / Drafts / Ideas', 'list'],
+    ])
   })
 })

@@ -1,10 +1,13 @@
 import { useState } from 'react'
-import { monthLabel, shortDay, whenLabel, type LedgerGroup, type Renewal } from '../lib/budget'
+import { shortDay, whenLabel, type LedgerGroup, type Renewal } from '../lib/budget'
 import {
   headerPeriod,
   isExtra,
   isVirtual,
+  paymentName,
+  payState,
   priceFor,
+  shownDate,
   type Series,
   type SeriesUpcoming,
 } from '../lib/budgetSeries'
@@ -13,9 +16,6 @@ import { dayText, type DateFormat } from '../lib/settings'
 import type { Expense } from '../lib/types'
 import { Button, IconButton, StatusPill } from './controls'
 import { Caret, Ellipsis } from './icons'
-
-/** An extra charge is named by its note; its date is shown beside it. */
-const extraLabel = (e: Expense) => (e.notes ? `Extra · ${e.notes}` : 'Extra')
 
 /** What the Budget page does with one monthly payment or subscription. */
 export interface SeriesActions {
@@ -31,19 +31,113 @@ export interface SeriesActions {
 const Money = ({ cents, currency = 'EUR' }: { cents: number; currency?: string }) => (
   <>{formatMoneyExact(cents, currency)}</>
 )
-const monthOf = (e: Expense) => monthLabel((e.period ?? e.date).slice(0, 7))
+const PILL = {
+  Skipped: { status: 'todo', color: '#6b7280' },
+  Paid: { status: 'complete' },
+  Overdue: { status: 'in_progress', color: '#d4922a' },
+  Planned: { status: 'todo' },
+} as const
 
 /** The payment's state as a pill: Paid, Planned, Overdue (planned and past) or Skipped. */
 export function PayStatus({ e, today }: { e: Expense; today: string }) {
-  if (e.state === 'skipped') return <StatusPill status="todo" color="#6b7280" label="Skipped" />
-  if (e.status === 'paid') return <StatusPill status="complete" label="Paid" />
-  if (e.date < today) return <StatusPill status="in_progress" color="#d4922a" label="Overdue" />
-  return <StatusPill status="todo" label="Planned" />
+  const state = payState(e, today)
+  return <StatusPill {...PILL[state]} label={state} />
+}
+
+/** One month (or extra charge) of an opened subscription: a ledger row like a build's part. */
+function PaymentRow({
+  e,
+  series,
+  today,
+  format,
+  compact,
+  actions,
+}: {
+  e: Expense
+  series: Series
+  today: string
+  format: DateFormat
+  compact: boolean
+  actions: SeriesActions
+}) {
+  const state = payState(e, today)
+  const name = paymentName(e)
+  return (
+    <tr
+      className={`bd-row bd-part bd-pay${state === 'Skipped' ? ' skipped' : ''}`}
+      onClick={() => actions.edit(series, e)}
+    >
+      <td>
+        <div className="bd-cell">
+          <button
+            type="button"
+            className={`bd-open${compact ? ' bd-stack2' : ''}`}
+            onClick={(ev) => {
+              ev.stopPropagation()
+              actions.edit(series, e)
+            }}
+          >
+            {compact ? (
+              <>
+                <span className="bd-trunc">{name}</span>
+                <span className="bd-sub">
+                  {dayText(shownDate(e), format)} ·{' '}
+                  <span className={state === 'Overdue' ? 'bd-overdue' : undefined}>{state}</span>
+                </span>
+              </>
+            ) : (
+              name
+            )}
+          </button>
+        </div>
+      </td>
+      {!compact && <td className="bd-num">{dayText(shownDate(e), format)}</td>}
+      {!compact && (
+        <td className="c bd-state">
+          <PayStatus e={e} today={today} />
+          {e.status === 'planned' && state !== 'Skipped' && (
+            <Button
+              variant="ghost"
+              className="bd-pay-btn"
+              onClick={(ev) => {
+                ev.stopPropagation()
+                actions.pay(series, e)
+              }}
+            >
+              Mark paid
+            </Button>
+          )}
+        </td>
+      )}
+      <td className="r bd-num">
+        {state === 'Skipped' ? (
+          <span title={`Skipped: counts €0, intended ${formatMoneyExact(e.amount)}`}>
+            {/* phones say Skipped under the name, so the figure stands alone */}
+            €0 {!compact && <span className="bd-sub">counted</span>}
+          </span>
+        ) : (
+          <Money cents={e.amount} currency={e.currency} />
+        )}
+      </td>
+      <td className="bd-act">
+        <IconButton
+          label={`Actions for ${isExtra(e) ? `extra ${e.date}` : name}`}
+          icon={<Ellipsis size={16} />}
+          className="bd-more"
+          aria-haspopup="menu"
+          onClick={(ev) => {
+            ev.stopPropagation()
+            actions.menu(series, e, ev.currentTarget)
+          }}
+        />
+      </td>
+    </tr>
+  )
 }
 
 /**
  * A subscription in the ledger: collapsed `ChatGPT  €20/month  12 payments  €240`, expanded
- * into its months (Month / Due date, Status, Amount, Paid date, Actions).
+ * into its months, rows of the same table.
  */
 export function SeriesRows({
   g,
@@ -121,102 +215,45 @@ export function SeriesRows({
           />
         </td>
       </tr>
-      {open && (
-        <tr className="bd-occ-row">
+      {open && g.rows.length === 0 && (
+        <tr className="bd-row bd-part" onClick={() => actions.add(series)}>
           <td colSpan={compact ? 3 : 5}>
-            <table className="bd-occ" aria-label={`${series.name} payments`}>
-              <thead>
-                <tr>
-                  <th scope="col">Month / Due date</th>
-                  <th scope="col">Status</th>
-                  <th scope="col" className="r">
-                    Amount
-                  </th>
-                  {!compact && <th scope="col">Paid date</th>}
-                  <th scope="col">
-                    <span className="sr-only">Actions</span>
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                {g.rows.length === 0 && (
-                  <tr className="bd-empty-pay">
-                    <td colSpan={compact ? 3 : 5}>
-                      <span className="bd-sub">No payments this year.</span>{' '}
-                      <Button variant="ghost" onClick={() => actions.add(series)}>
-                        Add payment
-                      </Button>
-                    </td>
-                  </tr>
-                )}
-                {g.rows.map((e) => (
-                  <tr
-                    key={e.id}
-                    className={`bd-row bd-pay${e.state === 'skipped' ? ' skipped' : ''}`}
-                    onClick={() => actions.edit(series, e)}
-                  >
-                    <td>
-                      <span>{isExtra(e) ? extraLabel(e) : monthOf(e)}</span>
-                      <span className="bd-sub">
-                        <span className="bd-sep"> · </span>due {dayText(e.date, format)}
-                      </span>
-                    </td>
-                    <td>
-                      <PayStatus e={e} today={today} />
-                    </td>
-                    <td className="r bd-num">
-                      {e.state === 'skipped' ? (
-                        <span title={`Skipped: counts €0, intended ${formatMoneyExact(e.amount)}`}>
-                          €0 <span className="bd-sub">counted</span>
-                        </span>
-                      ) : (
-                        <Money cents={e.amount} currency={e.currency} />
-                      )}
-                    </td>
-                    {!compact && (
-                      <td className="bd-num">{e.paid_on ? dayText(e.paid_on, format) : '–'}</td>
-                    )}
-                    <td className="bd-act">
-                      <div className="bd-acts">
-                        {e.status === 'planned' && e.state !== 'skipped' && (
-                          <Button
-                            variant="ghost"
-                            className="bd-pay-btn"
-                            onClick={(ev) => {
-                              ev.stopPropagation()
-                              actions.pay(series, e)
-                            }}
-                          >
-                            Mark paid
-                          </Button>
-                        )}
-                        <IconButton
-                          label={`Actions for ${isExtra(e) ? `extra ${e.date}` : monthOf(e)}`}
-                          icon={<Ellipsis size={16} />}
-                          className="bd-more"
-                          aria-haspopup="menu"
-                          onClick={(ev) => {
-                            ev.stopPropagation()
-                            actions.menu(series, e, ev.currentTarget)
-                          }}
-                        />
-                      </div>
-                    </td>
-                  </tr>
-                ))}
-                {evidence.map((a) => (
-                  <tr key={a.id} className="bd-evidence">
-                    <td colSpan={compact ? 3 : 5}>
-                      Annual total {formatMoneyExact(a.amount)} ({a.date.slice(0, 4)}) replaced by
-                      these payments: kept as evidence, not counted.
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+            <div className="bd-cell">
+              <span className="bd-sub">No payments this year.</span>
+              <Button
+                variant="ghost"
+                onClick={(ev) => {
+                  ev.stopPropagation()
+                  actions.add(series)
+                }}
+              >
+                Add payment
+              </Button>
+            </div>
           </td>
         </tr>
       )}
+      {open &&
+        g.rows.map((e) => (
+          <PaymentRow
+            key={e.id}
+            e={e}
+            series={series}
+            today={today}
+            format={format}
+            compact={compact}
+            actions={actions}
+          />
+        ))}
+      {open &&
+        evidence.map((a) => (
+          <tr key={a.id} className="bd-part bd-evidence">
+            <td colSpan={compact ? 3 : 5}>
+              Annual total {formatMoneyExact(a.amount)} ({a.date.slice(0, 4)}) replaced by these
+              payments: kept as evidence, not counted.
+            </td>
+          </tr>
+        ))}
     </>
   )
 }
@@ -342,11 +379,7 @@ export function UpcomingRows({
                   onClick={() => actions.edit(row.up.series, e)}
                 >
                   <td>
-                    <span className="bd-trunc">
-                      {isExtra(e)
-                        ? extraLabel(e)
-                        : `${monthOf(e)} ${(e.period ?? e.date).slice(0, 4)}`}
-                    </span>
+                    <span className="bd-trunc">{paymentName(e)}</span>
                   </td>
                   {dueCell(e.date)}
                   {!compact && whenCell(e.date)}

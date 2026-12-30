@@ -8,7 +8,8 @@
 #        scripts/release.sh version                    print the version as its tag
 #        scripts/release.sh notes                      print the top section without its heading
 # `final` picks patch when the section only has fixes, else minor. The first version ever is the
-# one in Cargo.toml. `check` also refuses a version in PR_TITLE when that is set.
+# one in Cargo.toml. `check` also refuses a version in PR_TITLE, and a PR_BODY without the headings
+# of the pull request template, when those are set.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -113,6 +114,12 @@ check() {
   [ -z "$found" ] || fail "changelog lines read \"- \`<subject>\` - <what changed>\", not: $found"
   found=$(section | awk 'length > 100')
   [ -z "$found" ] || fail "changelog lines over 100 characters: $found"
+  if [ -n "${PR_BODY+set}" ]; then
+    while IFS= read -r line; do
+      grep -qFx -- "$line" <<<"${PR_BODY//$'\r'/}" ||
+        fail "the pull request description has no line \"$line\""
+    done < <(echo "# v$version - ${PR_TITLE:-}"; grep '^## ' .github/pull_request_template.md)
+  fi
   echo "v$version is ready"
 }
 
@@ -133,5 +140,5 @@ case ${1:-} in
     $0 == "" && seen { print "" }
     $0 != "" { seen = 1 }
     END { if (text != "") print text }' ;;
-  *) sed -n '2,12s/^# \{0,1\}//p' "$0" >&2; exit 2 ;;
+  *) sed -n '2,13s/^# \{0,1\}//p' "$0" >&2; exit 2 ;;
 esac

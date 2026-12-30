@@ -30,7 +30,6 @@ import {
   containerKind,
   containerPath,
   liveContainerIds,
-  openCounts,
   planMove,
   type ContainerNode,
   type DropPlace,
@@ -184,7 +183,6 @@ export function Sidebar({ selected, onSelect, onCollapse }: Props) {
       50,
     )
   }, [selected, containers, expanded, setExpanded])
-  const counts = useMemo(() => openCounts(items), [items])
   const live = useMemo(() => {
     const ok = liveContainerIds(containers)
     return containers.filter((c) => ok.has(c.id))
@@ -352,7 +350,6 @@ export function Sidebar({ selected, onSelect, onCollapse }: Props) {
   const renderRow = (c: Container, kids: number, depth: number, fav = false) => {
     const kind = containerKind(c, kids > 0)
     const open = expanded.includes(c.id)
-    const count = counts.get(c.id)
     const canOpen = kids > 0 && !fav
     const space = kind === 'space' ? c : live.find((x) => x.id === spaceIdOf(c))
     const cls =
@@ -427,7 +424,6 @@ export function Sidebar({ selected, onSelect, onCollapse }: Props) {
         ) : (
           <button className="row-main" onClick={() => activate(c, kids)}>
             <span className="name">{c.name}</span>
-            {count !== undefined && <span className="count">{count}</span>}
           </button>
         )}
         <span className="row-actions">

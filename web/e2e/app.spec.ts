@@ -160,7 +160,7 @@ test('the phone bottom bar and menu reach every page', async ({ page }) => {
   test.skip(!isPhone(page), 'phones only')
   await page.goto('/#/today')
   const bar = page.getByRole('navigation', { name: 'Apps' })
-  const labels = ['Folders', 'Calendar', 'Overview', 'Timer', 'Budget']
+  const labels = ['Folders', 'Calendar', 'Block, open Overview', 'Timer', 'Budget']
   await expect(bar.getByRole('button')).toHaveCount(labels.length)
   for (const [i, label] of labels.entries()) {
     await expect(bar.getByRole('button').nth(i)).toHaveAccessibleName(label)
