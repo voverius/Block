@@ -17,8 +17,6 @@ export const DATE_FORMATS: { value: DateFormat; label: string }[] = [
 ]
 
 export interface Settings {
-  /** The shape of the stored value; one without it dates from the 07:00 to 18:00 default. */
-  v: 2
   /** 1 = Monday, 0 = Sunday. */
   weekStart: 0 | 1
   timeFormat: TimeFormat
@@ -60,14 +58,13 @@ const isHome = (v: unknown): v is string =>
 export const SETTINGS_KEY = 'app'
 
 export const DEFAULT_SETTINGS: Settings = {
-  v: 2,
   weekStart: 1,
   timeFormat: '24h',
   dateFormat: 'iso',
   timeZone: DEFAULT_ZONE,
   workDays: [1, 2, 3, 4, 5],
-  workStart: 6 * 60,
-  workEnd: 20 * 60,
+  workStart: 7 * 60,
+  workEnd: 18 * 60,
   showWeekends: true,
   showWeekNumbers: true,
   fadePast: true,
@@ -90,11 +87,8 @@ export function normalizeSettings(raw: unknown): Settings {
     : d.workDays
   let start = isMin(r.workStart) ? r.workStart : d.workStart
   let end = isMin(r.workEnd) ? r.workEnd : d.workEnd
-  // Every save stores all fields, so the first default hours are in the value unasked.
-  const unasked = r.v !== 2 && start === 7 * 60 && end === 18 * 60
-  if (end <= start || unasked) [start, end] = [d.workStart, d.workEnd]
+  if (end <= start) [start, end] = [d.workStart, d.workEnd]
   return {
-    v: 2,
     weekStart: r.weekStart === 0 ? 0 : 1,
     timeFormat: r.timeFormat === '12h' ? '12h' : '24h',
     // A stored mm/dd/yyyy (the removed American option) reads as day first.

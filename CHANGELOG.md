@@ -6,6 +6,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 
+## [Unreleased]
+### Added
+- <entry>
+
+### Changed
+- <entry>
+
+### Fixed
+- `calendar` - the calendar opens on 6:00 to 20:00 whatever the working hours, which start at 7:00 to
+  18:00 again and only shade the grid
+
+### Removed
+- <entry>
+
+
 ## [v0.3.0] - 2026-12-30
 ### Added
 - `calendar` - blocks that come from ClickUp carry a small ClickUp mark in the top right corner
