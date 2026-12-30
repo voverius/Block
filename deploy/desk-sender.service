@@ -1,0 +1,12 @@
+# Runs desk-sender.py on the computer with the desk, as a user service. docs/hosting.md, Desk
+[Unit]
+Description=Connects the desk on this computer with Block
+
+[Service]
+EnvironmentFile=%h/.config/block/desk.env
+ExecStart=/usr/bin/python3 -I %h/.local/share/block/desk-sender.py
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=default.target

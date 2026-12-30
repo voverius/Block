@@ -106,3 +106,62 @@ docker compose exec -T block block import reading - < reading.json
 
 `reading.json` holds the books, films, marks and settings of that page. Running it again is safe:
 marks and settings that Block already has always win.
+
+## Desk
+The Desk shows what your coding agents do and which of their questions wait for you. The agents run
+on your computer beside a small server of their own, and `deploy/desk-sender.py` connects that
+server with Block. It only makes calls to Block, so nothing on your computer has to be reachable.
+
+Anyone who can open Block can read the Desk and answer for you. Turn it on only where that is you.
+
+1. In Block's `.env`, set `BLOCK_DESK=true` and `BLOCK_AGENT_TOKEN` to a long random text, for
+   example from `openssl rand -hex 32`. Then run `docker compose up -d`
+2. On the computer with the agents, install the sender
+   ```bash
+   install -D deploy/desk-sender.py ~/.local/share/block/desk-sender.py
+   install -D deploy/desk-sender.service ~/.config/systemd/user/desk-sender.service
+   install -D -m 600 /dev/null ~/.config/block/desk.env
+   ```
+3. Fill in `~/.config/block/desk.env`
+   ```bash
+   DESK_URL=http://127.0.0.1:9000/desk
+   BLOCK_URL=http://<block address>:8080
+   BLOCK_AGENT_TOKEN=<the same text>
+   DESK_NAME=<what the page is called>
+   DESK_LOGO=<path of a small PNG with a transparent background>
+   ```
+   The last two are optional. Without them the page is called Desk
+4. Start it
+   ```bash
+   systemctl --user enable --now desk-sender
+   ```
+
+While the computer is off, the page says that it is old and from when. `journalctl --user -u
+desk-sender` tells what the sender cannot reach.
+
+### Notifications
+
+Press "Notify me" on the Desk, once on each device. Each question that starts to wait then sends one
+notification, within a minute, and it goes away once the question is answered. A tap opens the
+question. Block must be opened over https for this.
+
+On a computer the installed app shows the number of questions on its icon. Android counts the app's
+notifications instead, so there a reminder of a task counts too. Samsung shows that as a number
+under Settings, Notifications, App icon badges.
+
+### Threads of a Claude project
+
+Threads run in the cloud, so they report to Block themselves. For that Block must be reachable from
+the internet over https, behind a sign-in.
+
+1. In the settings of the project's cloud environment, allow Block's host under network access and
+   set `BLOCK_URL` and `BLOCK_AGENT_TOKEN`. Every session in that environment can read the token
+2. Add this to the project's instructions, with the project's name and address filled in
+   ```text
+   Report this thread to my desk: at the start of a turn, when what you do changes, and as the last
+   step before a turn ends. GET $BLOCK_URL/api/agent/desk with the header "Authorization:
+   Bearer $BLOCK_AGENT_TOKEN" says how, under Threads. The project is <name>, and the
+   url is <project address>?thread=<thread id>. If a report fails, carry on without it.
+   ```
+
+Reports are kept in the database until the thread is done, so they are part of a backup.

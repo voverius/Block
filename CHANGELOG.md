@@ -6,10 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 
-## [v0.4.0] - 2026-12-30
+## [v0.5.0] - 2026-12-30
 ### Added
-- `library` - a page for books, movies and shows: what to read next, your queue, what is worth
-  getting, new releases, what you watched, and every number of the ranking
+- `library` - a page for books, movies and shows: what to read next, your queue, what to get,
+  what is new, what you read and watched, and every number of the ranking
 - `library` - Read and Watched list what you finished, with your rating, the date and an overview by
   year that shows what you read most, liked most and rated best; books also say their price, how
   long they took and what your rating changed in your taste
@@ -25,6 +25,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 - `design` - what is selected has a clearer shade, always mixed from your accent, on every page
+
+## [v0.4.0] - 2026-12-30
+### Added
+- `desk` - a page with what your coding agents do and which of their questions wait for you: open a
+  question to approve it, pick an answer or write one
+- `desk` - every agent stands under the thread and project it works for, with counts of what is for
+  you and who is busy
+- `desk` - threads of a Claude project report themselves, and Open chat leads to them
+- `desk` - a phone or computer that you allow gets a notification for each new question, which goes
+  away once it is answered
+- `desk` - your own name and logo on the page
+- `hosting` - `BLOCK_DESK` turns the Desk on, `BLOCK_AGENT_TOKEN` keeps the agents' side closed, and
+  without them nothing of it shows
+
+### Changed
+- `design` - a page that grows past the window no longer moves sideways when its scroll bar appears
 
 ## [v0.3.1] - 2026-12-30
 ### Fixed

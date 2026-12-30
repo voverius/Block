@@ -1,6 +1,7 @@
 //! Web Push: a VAPID key persisted in the database, browser subscriptions, and a scheduler that
 //! pushes due reminders (read from the synced `reminders` table) even when the app is closed.
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use axum::extract::State;
@@ -155,15 +156,30 @@ pub async fn due(pool: &SqlitePool, now: i64) -> Result<Vec<Due>, sqlx::Error> {
         .collect())
 }
 
+/// Sends a message to every subscription and drops those that are gone. True when one took it.
+pub async fn deliver<S: Sender>(
+    pool: &SqlitePool,
+    sender: &S,
+    payload: &str,
+) -> Result<bool, sqlx::Error> {
+    let mut delivered = false;
+    for sub in &subscriptions(pool).await? {
+        match sender.send(sub, payload).await {
+            Ok(()) => delivered = true,
+            Err(SendError::Gone) => delete_subscription(pool, &sub.endpoint).await?,
+            Err(SendError::Failed(error)) => {
+                tracing::warn!("push to {} failed: {error}", sub.endpoint);
+            }
+        }
+    }
+    Ok(delivered)
+}
+
 /// Pushes every due reminder to every subscription and marks it fired (which syncs to the
 /// clients, so they do not notify again). With no subscription nothing is marked: the open app
 /// shows its own notification. Returns how many reminders were marked fired.
 pub async fn tick<S: Sender>(pool: &SqlitePool, sender: &S, now: i64) -> anyhow::Result<usize> {
     let due = due(pool, now).await?;
-    let mut subs = subscriptions(pool).await?;
-    if due.is_empty() || subs.is_empty() {
-        return Ok(0);
-    }
     let mut fired = 0;
     for reminder in due {
         let payload = json!({
@@ -172,31 +188,13 @@ pub async fn tick<S: Sender>(pool: &SqlitePool, sender: &S, now: i64) -> anyhow:
             "tag": reminder.id,
         })
         .to_string();
-        let mut delivered = false;
-        let mut dead = Vec::new();
-        for sub in &subs {
-            match sender.send(sub, &payload).await {
-                Ok(()) => delivered = true,
-                Err(SendError::Gone) => dead.push(sub.endpoint.clone()),
-                Err(SendError::Failed(error)) => {
-                    tracing::warn!("push to {} failed: {error}", sub.endpoint);
-                }
-            }
-        }
-        for endpoint in &dead {
-            delete_subscription(pool, endpoint).await?;
-        }
-        subs.retain(|sub| !dead.contains(&sub.endpoint));
-        if delivered {
+        if deliver(pool, sender, &payload).await? {
             sqlx::query("UPDATE reminders SET fired_at = ?1, updated_at = ?1 WHERE id = ?2")
                 .bind(now)
                 .bind(&reminder.id)
                 .execute(pool)
                 .await?;
             fired += 1;
-        }
-        if subs.is_empty() {
-            break;
         }
     }
     Ok(fired)
@@ -223,9 +221,10 @@ pub fn now_ms() -> i64 {
 
 // --- Real sender ---------------------------------------------------------------------------
 
+#[derive(Clone)]
 pub struct WebPushSender {
     client: reqwest::Client,
-    key: ES256KeyPair,
+    key: Arc<ES256KeyPair>,
     subject: String,
 }
 
@@ -233,7 +232,7 @@ impl WebPushSender {
     pub fn new(key: ES256KeyPair, subject: String) -> Self {
         Self {
             client: reqwest::Client::new(),
-            key,
+            key: Arc::new(key),
             subject,
         }
     }

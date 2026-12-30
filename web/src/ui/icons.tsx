@@ -10,6 +10,8 @@ export {
   Headphones,
   LibraryBig,
   ListPlus,
+  LampDesk,
+  OctagonAlert,
   ChartColumn,
   Check,
   ChevronDown,

@@ -4,6 +4,7 @@
  *
  *   #/calendar  #/today  #/timer (phones)  #/budget  #/reports  #/settings[/calendar|labour|sync]
  *   #/library[/<page>]
+ *   #/desk[/<questionId>]
  *   #/folders[/<kind>/<containerId>[/view/<viewId>]]
  *   any of them followed by /task/<itemId> for the task panel opened over it
  */
@@ -12,7 +13,15 @@ import { buildContainerTree, containerKind, type ContainerKind, type ContainerNo
 import type { Container } from './types'
 
 export type Dest =
-  'calendar' | 'today' | 'timer' | 'folders' | 'budget' | 'reports' | 'library' | 'settings'
+  | 'calendar'
+  | 'today'
+  | 'timer'
+  | 'folders'
+  | 'budget'
+  | 'reports'
+  | 'library'
+  | 'desk'
+  | 'settings'
 export type SettingsAt = 'calendar' | 'labour' | 'sync'
 
 /** The Library's pages; `home` has no name in the address. */
@@ -38,6 +47,8 @@ export interface Route {
   viewId: string | null
   settingsAt: SettingsAt | null
   libraryAt: LibraryPage | null
+  /** The question a link to the Desk names. */
+  deskAt: string | null
   taskId: string | null
 }
 
@@ -49,6 +60,7 @@ const DESTS: Dest[] = [
   'budget',
   'reports',
   'library',
+  'desk',
   'settings',
 ]
 const SECTIONS: SettingsAt[] = ['calendar', 'labour', 'sync']
@@ -61,6 +73,7 @@ export const ROOT: Route = {
   viewId: null,
   settingsAt: null,
   libraryAt: null,
+  deskAt: null,
   taskId: null,
 }
 
@@ -86,6 +99,7 @@ export function parseRoute(hash: string): Route {
   r.dest = dest
   if (dest === 'settings') r.settingsAt = SECTIONS.find((s) => s === parts[1]) ?? null
   if (dest === 'library') r.libraryAt = LIBRARY_PAGES.find((p) => p === parts[1]) ?? null
+  if (dest === 'desk') r.deskAt = parts[1] ?? null
   if (dest === 'folders') {
     let i = 1
     if (KINDS.includes(parts[i] ?? '')) r.kind = parts[i++]!
@@ -101,6 +115,7 @@ export function formatRoute(r: Partial<Route> & { dest: Dest }): string {
   let path = `/${r.dest}`
   if (r.dest === 'settings' && r.settingsAt) path += `/${r.settingsAt}`
   if (r.dest === 'library' && r.libraryAt && r.libraryAt !== 'home') path += `/${r.libraryAt}`
+  if (r.dest === 'desk' && r.deskAt) path += `/${e(r.deskAt)}`
   if (r.dest === 'folders' && r.locationId) {
     path += `/${r.kind ?? 'list'}/${e(r.locationId)}`
     if (r.viewId) path += `/view/${e(r.viewId)}`
@@ -130,6 +145,7 @@ const PAGE_DEST = {
   budget: 'budget',
   reports: 'reports',
   library: 'library',
+  desk: 'desk',
 }
 
 /**

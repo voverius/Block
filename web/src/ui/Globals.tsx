@@ -20,11 +20,14 @@ import { isTouch } from '../lib/touch'
 import { undoStack } from '../lib/undo'
 import { useEscape } from './ContextMenu'
 import { QuickCreate } from './QuickCreate'
+import { useDesk } from '../data/useDesk'
 import { showToast, toaster } from './controls/toastStore'
 
 interface Props {
   view: string
-  onView: (v: 'home' | 'calendar' | 'list' | 'reports' | 'budget' | 'library' | 'settings') => void
+  onView: (
+    v: 'home' | 'calendar' | 'list' | 'reports' | 'budget' | 'library' | 'desk' | 'settings',
+  ) => void
   selected: string | null
   onSelect: (id: string) => void
   onOpen: (itemId: string) => void
@@ -188,6 +191,7 @@ function Palette({
   const containers = useContainers()
   const statusColors = useStatusColors()
   const cfg = useSettings()
+  const { on: hasDesk } = useDesk()
   const [recent, setRecent] = usePersisted<RecentRef[]>('block.recent', [])
   const [q, setQ] = useState('')
   const [sel, setSel] = useState(0)
@@ -202,10 +206,11 @@ function Palette({
       { label: 'Go to Budget', run: () => onView('budget') },
       { label: 'Go to Reports', run: () => onView('reports') },
       { label: 'Go to Library', run: () => onView('library') },
+      ...(hasDesk ? [{ label: 'Go to Desk', run: () => onView('desk') }] : []),
       { label: 'Go to Settings', run: () => onView('settings') },
       { label: 'Keyboard shortcuts', hint: '?', run: onHelp },
     ],
-    [onView, onHelp],
+    [onView, onHelp, hasDesk],
   )
 
   const rows = useMemo<Row[]>(() => {

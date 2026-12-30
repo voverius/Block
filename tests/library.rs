@@ -20,7 +20,7 @@ async fn app_with(token: Option<&str>) -> App {
     let dir = tempfile::tempdir().unwrap();
     let pool = block::db::open(&dir.path().join("block.db")).await.unwrap();
     let token = token.map(str::to_string);
-    let router = block::server::router_full(pool.clone(), None, 0, None, token);
+    let router = block::server::router_full(pool.clone(), None, 0, None, None, token);
     App {
         _dir: dir,
         pool,

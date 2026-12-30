@@ -50,6 +50,7 @@ export const HOME_PAGES = [
   { value: 'budget', label: 'Budget' },
   { value: 'reports', label: 'Reports' },
   { value: 'library', label: 'Library' },
+  { value: 'desk', label: 'Desk' },
 ] as const
 
 // Shape only: whether a location still exists is decided where the containers are loaded.

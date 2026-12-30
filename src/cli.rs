@@ -2,13 +2,14 @@ use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use anyhow::{Context, bail};
+use anyhow::{Context, bail, ensure};
 use clap::{Args, Parser, Subcommand};
 
 use crate::clickup::client::{Client, ClientConfig};
 use crate::clickup::import::{self, ImportOptions, Summary};
 use crate::clickup::parse::parse_date;
 use crate::clickup_sync::ClickupSync;
+use crate::desk::{Desk, notify};
 use crate::{backup, db, library, push, server};
 
 #[derive(Debug, Parser)]
@@ -67,6 +68,9 @@ pub struct ServeArgs {
     /// Workspace id for `POST /api/clickup/sync`, required when the token sees several
     #[arg(long, env = "CLICKUP_TEAM")]
     pub clickup_team: Option<String>,
+    /// Show the Desk page: what the owner's coding agents do and ask. Needs `BLOCK_AGENT_TOKEN`
+    #[arg(long, env = "BLOCK_DESK", value_parser = clap::builder::FalseyValueParser::new())]
+    pub desk: bool,
 }
 
 #[derive(Debug, Args)]
@@ -165,13 +169,20 @@ pub async fn run(cli: Cli) -> anyhow::Result<()> {
             let (key, _) = push::vapid(&pool, push::now_ms()).await?;
             let sender = push::WebPushSender::new(key, args.push_subject);
             let every = std::time::Duration::from_secs(args.push_interval.max(1));
-            tokio::spawn(push::run(pool.clone(), sender, every));
+            tokio::spawn(push::run(pool.clone(), sender.clone(), every));
             let clickup = ClickupSync::new(
                 args.clickup_token,
                 &args.clickup_base_url,
                 args.clickup_team.filter(|team| !team.is_empty()),
             );
-            let app = server::router_with_clickup(pool, Some(args.static_dir), Some(clickup));
+            let desk = desk(
+                args.desk,
+                std::env::var("BLOCK_AGENT_TOKEN").ok().as_deref(),
+            )?;
+            if let Some(desk) = &desk {
+                tokio::spawn(notify::run(desk.clone(), pool.clone(), sender));
+            }
+            let app = server::router_with_clickup(pool, Some(args.static_dir), Some(clickup), desk);
             let listener = tokio::net::TcpListener::bind(args.addr).await?;
             tracing::info!("listening on {}", listener.local_addr()?);
             axum::serve(listener, app).await?;
@@ -188,6 +199,16 @@ pub async fn run(cli: Cli) -> anyhow::Result<()> {
         Command::Health(args) => health(args).await?,
     }
     Ok(())
+}
+
+/// The Desk when it is `on`, which takes a token.
+pub fn desk(on: bool, token: Option<&str>) -> anyhow::Result<Option<Desk>> {
+    let desk = Desk::new(token, std::time::Duration::from_secs(8)).filter(|_| on);
+    ensure!(
+        !on || desk.is_some(),
+        "BLOCK_DESK needs BLOCK_AGENT_TOKEN (docs/hosting.md, Desk)"
+    );
+    Ok(desk)
 }
 
 pub async fn import(args: ClickupArgs) -> anyhow::Result<Summary> {

@@ -14,6 +14,8 @@ import {
 import { homePlaces } from '../lib/route'
 import { zoneNames } from '../lib/zone'
 import { VERSION } from '../lib/build'
+import { useDesk } from '../data/useDesk'
+import { DeskIcon } from './desk/DeskTitle'
 import { LabourSettings } from './LabourSettings'
 import { Button, ConfirmDialog, Select, TimeInput, showToast } from './controls'
 import { hoursPatch, toggleDay } from './settingsHours'
@@ -102,15 +104,17 @@ const PAGE_ICONS = {
   budget: Wallet,
   reports: ChartColumn,
   library: LibraryBig,
+  desk: DeskIcon,
 }
 
 /** Where the logo and the bare address lead: a page, or any space, folder or list. */
 function HomeRow() {
+  const { on: hasDesk } = useDesk()
   const { home } = useSettings()
   const containers = useContainers()
   const options = useMemo(
     () => [
-      ...HOME_PAGES.map(({ value, label }) => {
+      ...HOME_PAGES.filter((p) => hasDesk || p.value !== 'desk').map(({ value, label }) => {
         const Icon = PAGE_ICONS[value]
         return { value: value as string, label, icon: <Icon size={14} aria-hidden /> }
       }),
@@ -127,7 +131,7 @@ function HomeRow() {
           ),
       })),
     ],
-    [containers],
+    [containers, hasDesk],
   )
   // A home that no longer exists opens Overview, so that is what the row says.
   const gone = containers.length > 0 && !options.some((o) => o.value === home)

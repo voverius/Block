@@ -14,6 +14,7 @@ why the app works without a connection.
 | Backup | `src/backup.rs` | consistent copy with `VACUUM INTO`, and which copies to keep |
 | ClickUp | `src/clickup/`, `src/clickup_sync.rs` | the importer and the Sync button |
 | Library | `src/library/` | what agents write and read, and the import of the old page |
+| Desk | `src/desk/`, `deploy/desk-sender.py` | what the owner's coding agents do and ask |
 | Commands | `src/cli.rs` | `block serve`, `backup`, `import clickup` and `import reading` |
 | Web data | `web/src/data/` | the browser's database (Dexie), local writes and the sync client |
 | Web logic | `web/src/lib/` | pure functions with their unit tests: dates, recurrence, reports |
@@ -47,6 +48,24 @@ Books, movies and shows sync like everything else, in three tables with one writ
 So a run can never undo a choice, and a choice never waits for a run. A run sends its whole file;
 the server writes only the rows that differ, so a device pulls only those. Ranking is computed in
 the browser (`web/src/lib/library/`), which is why a changed setting shows at once and offline.
+
+### Desk
+The Desk shows agents that run on the owner's computer, which Block cannot reach. So the sender on
+that computer makes every call: it sends the state, and waits in a long request for presses.
+
+- The state lives in the server's memory only. It is never in the database, a backup or `/api/sync`,
+  and the sender fills it again within seconds of a restart
+- A press waits for the computer's own answer before the page calls it saved. One that nobody took
+  in time is dropped, never delivered late
+- Someone looking at the page makes the sender report every 2 seconds instead of every 30. The
+  server calls a state old after 10 and 45 seconds, and the page then says from when it is
+- The browser inside the Claude desktop app drops links into the app. There a chat's link is a press
+  too, and the sender opens it. It accepts only addresses of chats and project threads
+- Every 10 seconds the server compares the open questions with those it sent a notification for
+  (`src/desk/notify.rs`). Each message also names all questions that still wait, so the service
+  worker takes the others back
+- Threads of Claude projects run in the cloud and report themselves (`src/desk/threads.rs`). They
+  speak only when something changes, so these reports are kept in the database until they are done
 
 ## Look
 Every page uses the tokens at the top of `web/src/styles.css`, and these rules:
@@ -84,6 +103,10 @@ own.
 - `POST /api/clickup/sync` takes in what is new in ClickUp (503 without a token)
 - `/api/agent` is for agents; [Block for agents](agents.md) describes it. With `BLOCK_AGENT_TOKEN`
   set, it needs that token
+- `GET /api/desk` returns the Desk's state, `POST /api/desk/press` an answer of the owner. Without
+  `BLOCK_DESK` the first says `{"on": false}` and the app shows no Desk
+- `/api/agent/desk` is for the agents and their computer, with `BLOCK_AGENT_TOKEN`. Its
+  [guide](../src/desk/guide.md) is what `GET /api/agent/desk` answers
 - `/api/push/key`, `/api/push/subscribe` and `/api/push/unsubscribe` manage Web Push
 - Every other path serves the web app, with `index.html` as the fallback
 

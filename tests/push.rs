@@ -1,7 +1,10 @@
 use std::sync::Mutex;
+use std::time::Duration;
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
+use block::desk::Desk;
+use block::desk::notify::Notifier;
 use block::push::{self, SendError, Sender, Subscription};
 use http_body_util::BodyExt;
 use serde_json::{Value, json};
@@ -240,6 +243,66 @@ async fn one_working_subscription_is_enough_to_mark_fired() {
     let fake = Fake::failing("https://push/dead", SendError::Gone);
     assert_eq!(push::tick(&pool, &fake, NOW).await.unwrap(), 1);
     assert_eq!(push::subscriptions(&pool).await.unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn a_question_on_the_desk_is_told_once_and_taken_back_when_answered() {
+    let (pool, _dir) = pool().await;
+    let desk = Desk::new(Some("t"), Duration::from_secs(1)).unwrap();
+    let router = block::server::router_full(pool.clone(), None, 0, None, Some(desk.clone()), None);
+    let put = async |path: &str, body: Value| {
+        let request = Request::put(format!("/api/agent/desk{path}"))
+            .header("authorization", "Bearer t")
+            .header("content-type", "application/json")
+            .body(Body::from(body.to_string()));
+        let answer = router.clone().oneshot(request.unwrap()).await.unwrap();
+        assert_eq!(answer.status(), StatusCode::NO_CONTENT);
+    };
+    let ask = |status: &str| {
+        json!({"agents": [], "asks": [{"id": "D-1", "topic": "Colour", "question": "Red?",
+            "since": "2026-03-10T12:00:00Z", "status": status, "decision": null}]})
+    };
+    let thread =
+        json!({"project": "App", "title": "Beds", "state": "blocked", "question": "Which?"});
+    put("", ask("queued")).await;
+    let fake = Fake::default();
+    let mut notifier = Notifier::default();
+    let sent = async |notifier: &mut Notifier| {
+        notifier.look(&desk, &pool, &fake).await.unwrap();
+        std::mem::take(&mut *fake.sent.lock().unwrap())
+            .into_iter()
+            .map(|(_, message)| message)
+            .collect::<Vec<Value>>()
+    };
+
+    // Nobody to tell yet, so it is kept for the first device.
+    assert_eq!(sent(&mut notifier).await.len(), 0);
+    assert_eq!(sent(&mut notifier).await.len(), 0);
+    subscribe(&pool, "https://push/phone").await;
+    let told = json!({"title": "Colour", "body": "Red?", "url": "/#/desk/D-1",
+        "tag": "desk-D-1", "desk": ["desk-D-1"]});
+    assert_eq!(sent(&mut notifier).await, [told]);
+    assert_eq!(sent(&mut notifier).await.len(), 0);
+    // A restarted server knows what it told.
+    let mut notifier = Notifier::default();
+    put("/threads/t", thread).await;
+    assert_eq!(sent(&mut notifier).await.len(), 0);
+    let second = sent(&mut notifier).await;
+    assert_eq!(second[0]["tag"], "desk-thread-t");
+    assert_eq!(second[0]["desk"], json!(["desk-D-1", "desk-thread-t"]));
+
+    put("", ask("settled")).await;
+    assert_eq!(
+        sent(&mut notifier).await,
+        [json!({"desk": ["desk-thread-t"]})]
+    );
+    put(
+        "/threads/t",
+        json!({"project": "App", "title": "Beds", "state": "working"}),
+    )
+    .await;
+    assert_eq!(sent(&mut notifier).await, [json!({"desk": []})]);
+    assert_eq!(sent(&mut notifier).await.len(), 0);
 }
 
 async fn call(pool: &SqlitePool, request: Request<Body>) -> (StatusCode, Value) {
