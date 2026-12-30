@@ -25,4 +25,13 @@ describe('headStep', () => {
     expect(end.away).toBe(true)
     expect(headStep(end, 952, 952).away).toBe(true)
   })
+  it('needs room for the row that leaves with the header', () => {
+    const down = (max: number, gives: number) =>
+      headStep({ top: 20, turn: 0, away: false }, 60, max, gives).away
+    expect(down(111, 52 + 48)).toBe(false)
+    expect(down(112, 52 + 48)).toBe(true)
+    // A tall row, such as the sessions by period.
+    expect(down(163, 52 + 100)).toBe(false)
+    expect(down(164, 52 + 100)).toBe(true)
+  })
 })
