@@ -5,7 +5,7 @@ import { count, filmGenre, lengthText, seasonsText, yearsText } from '../../lib/
 import type { Title } from '../../lib/types'
 import { Chip, DayChip } from './BookCard'
 import { Facts, Line, RatedList, Tags, TasteValue, TitleCard } from './TitleCard'
-import { Verdict } from './Verdict'
+import { NotForMe } from './Verdict'
 
 function chips(f: Title, { films, marks }: LibraryData, showState: boolean) {
   const genre = filmGenre(f)
@@ -119,7 +119,7 @@ export function FilmCard({
             }
           : undefined
       }
-      actions={offered && <Verdict id={f.id} name={f.name} />}
+      actions={offered && <NotForMe id={f.id} name={f.name} />}
       open={open}
       onToggle={onToggle}
       detail={() => <Detail f={f} data={data} onTag={onTag} />}

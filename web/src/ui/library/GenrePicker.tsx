@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react'
-import { usePersisted } from '../../app'
+import { useIsMobile, usePersisted } from '../../app'
 import { rankMatches } from '../../lib/match'
 import { Button, OptionList, Popover, type SelectOption } from '../controls'
 import { ChevronDown, Tag } from '../icons'
@@ -38,6 +38,10 @@ export function GenrePicker({
   const list = source === 'mine' ? mine : goodreads!
   const cut = source === 'goodreads' && !every && list.length > COMMON
   const current = [all, ...mine, ...(goodreads ?? [])].find((o) => o.value === value) ?? all
+  const phone = useIsMobile()
+  const swap = goodreads && (
+    <Segments label="Whose genres" options={SOURCES} value={source} onChange={setSource} />
+  )
   const close = () => {
     setOpen(false)
     setEvery(false)
@@ -58,26 +62,31 @@ export function GenrePicker({
         <ChevronDown size={14} className="ui-select-caret" aria-hidden />
       </button>
       {open && (
-        <Popover label="Genre" anchor={btn} className="lb-genres" onClose={close}>
-          {goodreads && (
-            <Segments label="Whose genres" options={SOURCES} value={source} onChange={setSource} />
+        <Popover label="Genre" anchor={btn} className="lb-genres" aside={swap} onClose={close}>
+          {swap && !phone && (
+            <div className="lb-genre-head">
+              <b>Genre</b>
+              {swap}
+            </div>
           )}
-          <OptionList
-            key={`${source}/${every}`}
-            label="Genre"
-            searchable={false}
-            options={[all, ...(cut ? list.slice(0, COMMON) : list)]}
-            value={value}
-            onPick={(v) => {
-              close()
-              onChange(v)
-            }}
-          />
-          {cut && (
-            <Button variant="ghost" onClick={() => setEvery(true)}>
-              Show all {list.length}
-            </Button>
-          )}
+          <div className={swap ? 'lb-genre-list' : undefined}>
+            <OptionList
+              key={`${source}/${every}`}
+              label="Genre"
+              searchable={false}
+              options={[all, ...(cut ? list.slice(0, COMMON) : list)]}
+              value={value}
+              onPick={(v) => {
+                close()
+                onChange(v)
+              }}
+            />
+            {cut && (
+              <Button variant="ghost" onClick={() => setEvery(true)}>
+                Show all {list.length}
+              </Button>
+            )}
+          </div>
         </Popover>
       )}
     </>

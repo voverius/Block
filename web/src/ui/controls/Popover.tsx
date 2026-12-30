@@ -34,6 +34,8 @@ export interface PopoverProps {
   phone?: 'sheet' | 'popover'
   /** Sheet title on phones; the label by default. */
   title?: string
+  /** A control in the sheet's title row on phones; the floating box has no such row. */
+  aside?: ReactNode
   /** Focus the first text field when opened (desktop); off for fields that keep focus. */
   autoFocus?: boolean
   role?: 'dialog' | 'listbox' | 'menu'
@@ -56,6 +58,7 @@ export function Popover(props: PopoverProps) {
       <Sheet
         label={props.label}
         title={props.title ?? props.label}
+        aside={props.aside}
         onClose={props.onClose}
         onBack={props.onBack}
       >

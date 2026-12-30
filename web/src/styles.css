@@ -12350,7 +12350,7 @@ body.dnd-active * {
   width: 220px;
 }
 /* three buttons fit beside three lines of text */
-.lb-side:has(> .lb-yes) .btn {
+.lb-side:has(> .lb-no) .btn {
   height: 28px;
   min-height: 0;
 }
@@ -12620,12 +12620,27 @@ body.dnd-active * {
 .lb-genres {
   width: 260px;
 }
-.lb-genres .seg-tabs,
-.ui-sheet .seg-tabs {
+.lb-genre-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 0 var(--s-2) var(--s-2);
+}
+/* one height, whichever genres are listed */
+.lb-genre-list {
+  display: flex;
+  flex-direction: column;
+  height: min(60vh, 360px);
+}
+.lb-genre-list > .ui-option-list {
+  flex: 1;
+  max-height: none;
+}
+.ui-sheet-body .seg-tabs {
   display: flex;
   margin-bottom: var(--s-2);
 }
-:is(.lb-genres, .ui-sheet) .seg-tabs > .tbtn {
+.ui-sheet-body .seg-tabs > .tbtn {
   flex: 1;
   justify-content: center;
 }
@@ -12878,13 +12893,7 @@ body.dnd-active * {
   .lb-side {
     padding: 0;
   }
-  .lb-side:has(> .lb-yes) .btn {
+  .lb-side:has(> .lb-no) .btn {
     height: 36px;
-  }
-  .lb-side:has(> a + a + .lb-yes) {
-    gap: 0;
-  }
-  .lb-side:has(> a + a + .lb-yes) .btn {
-    height: 32px;
   }
 }
