@@ -3,7 +3,6 @@ import {
   blockTimes,
   blockLayout,
   fitHourPx,
-  fitWindow,
   foldOf,
   foldTarget,
   hourHeight,
@@ -369,47 +368,51 @@ describe('calendar zoom', () => {
   const px = (fit: number, day: number) => zoomLevels(fit, day).map((l) => l.px)
   const names = (fit: number, day: number) => zoomLevels(fit, day).map((l) => l.zoom)
 
-  it('offers the whole day, then steps relative to Fit, always growing', () => {
-    // A tall desktop grid, a short one and a phone: 13h window.
+  it('offers the whole day, then steps of 10% of Fit up to 300%, always growing', () => {
+    // A tall desktop grid, a short one and a phone: 14h window.
     for (const h of [2000, 1150, 600]) {
-      const levels = px(h / 13, h / 24)
+      const levels = px(h / 14, h / 24)
       expect(levels).toEqual([...levels].sort((a, b) => a - b))
       expect(new Set(levels).size).toBe(levels.length)
     }
-    expect(names(100, 50)).toEqual(['day', 0.75, 'fit', 1.25, 1.5, 2, 3])
-    expect(px(64, 36)).toEqual([36, 48, 64, 80, 96, 128, 192])
+    const l = names(100, 50)
+    expect(l.slice(0, 9)).toEqual(['day', 60, 70, 80, 90, 'fit', 110, 120, 130])
+    expect(l.at(-1)).toBe(300)
+    expect(px(64, 32).slice(0, 7)).toEqual([32, 38.375, 44.78125, 51.1875, 57.59375, 64, 70.375])
   })
   it('keeps half hours in whole 1/64px units, the day never over the grid', () => {
-    for (const p of px(1150 / 13, 1150 / 24)) expect(Number.isInteger(p * 32)).toBe(true)
-    expect(px(1150 / 13, 1150 / 24)[0]! * 24).toBeLessThanOrEqual(1150)
+    for (const p of px(1150 / 14, 1150 / 24)) expect(Number.isInteger(p * 32)).toBe(true)
+    expect(px(1150 / 14, 1150 / 24)[0]! * 24).toBeLessThanOrEqual(1150)
   })
-  it('has 0.75 only when clearly above the whole day', () => {
-    expect(names(100, 70)).not.toContain(0.75)
-    expect(names(100, 68)).toContain(0.75)
+  it('starts above the percentage the whole day shows', () => {
+    // 14 of 24 hours: the day is 58% and reads 60%.
+    expect(names(100, 58.3).slice(0, 3)).toEqual(['day', 70, 80])
+    expect(names(100, 64).slice(0, 2)).toEqual(['day', 70])
+    expect(names(100, 97).slice(0, 2)).toEqual(['day', 'fit'])
   })
   it('has nothing below Fit when Fit already covers the whole day', () => {
-    expect(names(48, 48)).toEqual(['fit', 1.25, 1.5, 2, 3])
+    expect(names(48, 48).slice(0, 2)).toEqual(['fit', 110])
     expect(stepZoom('fit', -1, zoomLevels(48, 48))).toBe('fit')
   })
   it('steps both ways and stops at the ends', () => {
-    const l = zoomLevels(100, 50)
-    expect(stepZoom('fit', 1, l)).toBe(1.25)
-    expect(stepZoom('fit', -1, l)).toBe(0.75)
-    expect(stepZoom(0.75, -1, l)).toBe('day')
+    const l = zoomLevels(100, 58.3)
+    expect(stepZoom('fit', 1, l)).toBe(110)
+    expect(stepZoom('fit', -1, l)).toBe(90)
+    expect(stepZoom(70, -1, l)).toBe('day')
     expect(stepZoom('day', -1, l)).toBe('day')
-    expect(stepZoom(3, 1, l)).toBe(3)
+    expect(stepZoom(300, 1, l)).toBe(300)
   })
   it('shows a level this screen lacks as the nearest one it has', () => {
-    expect(zoomLevel(0.75, zoomLevels(100, 70)).zoom).toBe('day')
+    expect(zoomLevel(60, zoomLevels(100, 70)).zoom).toBe('day')
     expect(zoomLevel('day', zoomLevels(48, 48)).zoom).toBe('fit')
-    expect(zoomLevel(0.75, zoomLevels(48, 48)).zoom).toBe('fit')
-    expect(stepZoom(0.75, 1, zoomLevels(100, 70))).toBe('fit')
+    expect(zoomLevel(80, zoomLevels(48, 48)).zoom).toBe('fit')
+    expect(stepZoom(60, 1, zoomLevels(100, 70))).toBe(80)
   })
-  it('reads the old fixed levels, and an unknown one as fit', () => {
-    expect([48, 64, 96].map(parseZoom)).toEqual([1.25, 1.5, 2])
-    expect(['day', 0.75, 'fit', 3].map(parseZoom)).toEqual(['day', 0.75, 'fit', 3])
-    expect(parseZoom(50)).toBe('fit')
-    expect(parseZoom(null)).toBe('fit')
+  it('reads the levels stored before the 10% steps, and an unknown one as fit', () => {
+    expect([48, 64, 96].map(parseZoom)).toEqual([130, 150, 200])
+    expect([0.75, 1.25, 1.5, 2, 3].map(parseZoom)).toEqual([80, 130, 150, 200, 300])
+    expect(['day', 70, 'fit', 300].map(parseZoom)).toEqual(['day', 70, 'fit', 300])
+    for (const v of [55, 100, 310, 0, -10, null, '80']) expect(parseZoom(v)).toBe('fit')
   })
 })
 
@@ -462,10 +465,13 @@ describe('a day picked on the Overview', () => {
 })
 
 describe('zoom percentage', () => {
-  it('is the hour against the Fit hour, rounded to 5%', () => {
-    expect(zoomPercent(96, 58)).toBe(165)
-    expect(zoomPercent(128, 58)).toBe(220)
+  it('is the hour against the Fit hour, rounded to 10%', () => {
+    expect(zoomPercent(90, 60)).toBe(150)
+    expect(zoomPercent(35, 60)).toBe(60)
     expect(zoomPercent(60, 60)).toBe(100)
+  })
+  it('never reads 100% for a whole day just under Fit', () => {
+    expect(zoomPercent(58, 60)).toBe(90)
   })
 })
 
@@ -479,15 +485,7 @@ describe('block times', () => {
   })
 })
 
-describe('fit window (B.1)', () => {
-  it('pads both sides by the same hour', () => {
-    expect(fitWindow(7 * 60, 18 * 60)).toEqual({ from: 6 * 60, to: 19 * 60 })
-  })
-  it('shrinks both pads to the smaller room at the day edges', () => {
-    expect(fitWindow(30, 18 * 60)).toEqual({ from: 0, to: 18 * 60 + 30 })
-    expect(fitWindow(8 * 60, 1440 - 20)).toEqual({ from: 8 * 60 - 20, to: 1440 })
-    expect(fitWindow(0, 1440)).toEqual({ from: 0, to: 1440 })
-  })
+describe('fit hour height (B.1)', () => {
   it('fills the scroller exactly, fractional, with a 20px floor', () => {
     expect(fitHourPx(806, 6 * 60, 19 * 60)).toBeCloseTo(62)
     expect(fitHourPx(800, 6 * 60, 19 * 60)).toBeCloseTo(800 / 13)

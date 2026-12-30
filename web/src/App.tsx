@@ -47,6 +47,7 @@ import {
   Repeat,
   Search,
   Settings as Gear,
+  Timer,
   Wallet,
 } from './ui/icons'
 
@@ -81,7 +82,7 @@ const DEST_OF: Record<View, Dest> = {
 /** 'list' is the selected location with its imported views; the rest open from the rail. */
 type View = 'home' | 'calendar' | 'timer' | 'list' | 'reports' | 'budget' | 'settings'
 
-/** The five destinations, in the order of the rail. */
+/** The rail's five destinations, in its order; the phone menu follows it. */
 const NAV: { view: View; label: string; Icon: typeof CalendarDays }[] = [
   { view: 'home', label: 'Overview', Icon: House },
   { view: 'calendar', label: 'Calendar', Icon: CalendarDays },
@@ -274,6 +275,7 @@ export function App() {
       view={view}
       overviewAway={view === 'home' && !atHome}
       onView={setView}
+      onFolders={toggleExplorer}
       onRoutines={() => setRoutines(true)}
       onSettings={openSettings}
       onOpen={setOpenId}
@@ -550,21 +552,36 @@ function BottomNav({
   )
 }
 
-/** The phone header's menu: the places the bottom bar has no room for. */
+/** The phone header's menu: every place, in the rail's order, with Timer after Folders. */
 function HeaderMenu({
   view,
   overviewAway,
   onView,
+  onFolders,
   onRoutines,
+  onSettings,
 }: {
   view: View
   /** Overview is open and is not Home, so no bottom bar item is lit for it. */
   overviewAway: boolean
   onView: (v: View) => void
+  onFolders: () => void
   onRoutines: () => void
+  onSettings: () => void
 }) {
   const [open, setOpen] = useState(false)
   const btn = useRef<HTMLButtonElement>(null)
+  const place = (v: View, label: string, Icon: typeof CalendarDays, go = () => onView(v)) => ({
+    label,
+    icon: <Icon size={16} />,
+    check: view === v,
+    onClick: go,
+  })
+  const places = NAV.flatMap(({ view: v, label, Icon }) =>
+    v === 'list'
+      ? [place(v, label, Icon, onFolders), place('timer', 'Timer', Timer)]
+      : [place(v, label, Icon)],
+  )
   return (
     <>
       <button
@@ -584,19 +601,9 @@ function HeaderMenu({
           anchor={btn}
           onClose={() => setOpen(false)}
           items={[
-            {
-              label: 'Overview',
-              icon: <House size={16} />,
-              check: view === 'home',
-              onClick: () => onView('home'),
-            },
-            {
-              label: 'Reports',
-              icon: <ChartColumn size={16} />,
-              check: view === 'reports',
-              onClick: () => onView('reports'),
-            },
+            ...places,
             { label: 'Routines', icon: <Repeat size={16} />, onClick: onRoutines },
+            { ...place('settings', 'Settings', Gear, onSettings), sep: true },
           ]}
         />
       )}
@@ -616,6 +623,7 @@ function AppHeader({
   view,
   overviewAway,
   onView,
+  onFolders,
   onRoutines,
   onSettings,
   onOpen,
@@ -627,6 +635,7 @@ function AppHeader({
   view: View
   overviewAway: boolean
   onView: (v: View) => void
+  onFolders: () => void
   onRoutines: () => void
   onSettings: (at?: SettingsSection) => void
   onOpen: (id: string) => void
@@ -645,7 +654,9 @@ function AppHeader({
             view={view}
             overviewAway={overviewAway}
             onView={onView}
+            onFolders={onFolders}
             onRoutines={onRoutines}
+            onSettings={() => onSettings()}
           />
         ) : (
           <div className="ah-title">{title}</div>

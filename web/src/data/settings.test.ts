@@ -24,7 +24,7 @@ describe('settings persistence', () => {
     const { store, s } = fresh()
     await s.save({ weekStart: 0 })
     const next = await s.save({ timeFormat: '12h', workEnd: 1140 })
-    expect(next).toMatchObject({ weekStart: 0, timeFormat: '12h', workEnd: 1140, workStart: 420 })
+    expect(next).toMatchObject({ weekStart: 0, timeFormat: '12h', workEnd: 1140, workStart: 360 })
     expect(await s.load()).toEqual(next)
     const rows = await store.db.budget_settings.toArray()
     expect(rows).toHaveLength(1)

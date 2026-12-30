@@ -1,6 +1,9 @@
 import { useEffect, useState } from 'react'
 
-/** The phone's app header slides away while scrolling down and returns on scrolling up. */
+/**
+ * The phone's app header slides away while scrolling down and returns on scrolling up. A page's
+ * second toolbar row (`.page-sub`) leaves and returns with it, unless it is in use.
+ */
 export interface HeadState {
   top: number
   /** Where the current direction started. */
@@ -10,10 +13,22 @@ export interface HeadState {
 
 /** A direction counts once the page moved this far in it. */
 const MOVE = 12
-/** The header's height (52) is given to the page: one that then barely scrolls keeps it. */
-const LEAST = 64
+/** The phone header's height. */
+const HEADER = 52
+/** In use: focused by keys or typing, an open menu or sheet, or a search with text. */
+const HELD =
+  ':has(:focus-visible, [aria-expanded="true"], input[placeholder]:not(:placeholder-shown))'
 
-export function headStep(s: HeadState, top: number, max: number): HeadState {
+/**
+ * `gives` is the height handed to the page when the header leaves: a page that would then
+ * barely scroll keeps it, or it would come and go by itself.
+ */
+export function headStep(
+  s: HeadState,
+  top: number,
+  max: number,
+  gives: number = HEADER,
+): HeadState {
   if (top <= 0) return { top: 0, turn: 0, away: false }
   // The taller page clamps the scroll at its end; that is not the user scrolling up.
   if (top < s.top && top >= max - 1) return { ...s, top, turn: top }
@@ -21,7 +36,8 @@ export function headStep(s: HeadState, top: number, max: number): HeadState {
   const turned = down ? s.turn > s.top : s.turn < s.top
   const turn = turned ? s.top : s.turn
   const moved = top - turn
-  const away = moved >= MOVE && (s.away || max >= LEAST) ? true : moved <= -MOVE ? false : s.away
+  const room = max >= gives + MOVE
+  const away = moved >= MOVE && (s.away || room) ? true : moved <= -MOVE ? false : s.away
   return { top, turn, away }
 }
 
@@ -56,7 +72,14 @@ export function useHeadAway(on: boolean, place: string): boolean {
         return
       }
       input = performance.now()
-      const next = headStep({ ...was, away: !shown }, top, max)
+      const row = el.closest('.shell > .content')?.querySelector<HTMLElement>(':scope > .page-sub')
+      // Settled while the header is here, then kept until it is back.
+      if (row && shown) {
+        row.classList.toggle('held', row.matches(HELD))
+        row.style.setProperty('--sub-h', `${row.offsetHeight}px`)
+      }
+      const gives = HEADER + (row && !row.classList.contains('held') ? row.offsetHeight : 0)
+      const next = headStep({ ...was, away: !shown }, top, max, gives)
       seen.set(el, next)
       if (next.away === !shown) return
       shown = !next.away

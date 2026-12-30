@@ -5,7 +5,7 @@ import { makeStore, type Store } from './store'
 import { makeActions } from './actions'
 import { createUndo } from '../lib/undo'
 import { makeTracking } from './tracking'
-import { DEFAULT_RULE } from '../lib/recurrence'
+import { DEFAULT_COPY, DEFAULT_RULE } from '../lib/recurrence'
 import { dropStatus } from '../lib/listDnd'
 import { setZone } from '../lib/zone'
 
@@ -765,5 +765,271 @@ describe('saving a status set', () => {
       deleted_at: null,
       name: 'in progress',
     })
+  })
+})
+
+describe('completing a parent completes its subtasks', () => {
+  const list = async (name = 'W') => (await store.createContainer({ name, parent_id: null })).id
+  const add = (container_id: string, name: string, parent?: { id: string }) =>
+    store.createItem({ container_id, name, parent_item_id: parent?.id ?? null })
+  const done = { status: 'complete' as const, source_status: 'COMPLETE' }
+  const statusOf = async (...of: { id: string }[]) =>
+    Promise.all(of.map(async (i) => (await item(i.id))?.status))
+  const label = async () => (await undo.undo())?.label
+
+  async function family() {
+    const l = await list()
+    const p = await add(l, 'P')
+    const a = await add(l, 'A', p)
+    const b = await add(l, 'B', a)
+    const c = await add(l, 'C', b)
+    return { l, p, a, b, c }
+  }
+
+  it('completes every level, and one undo restores them all', async () => {
+    const { p, a, b, c } = await family()
+    await store.update('items', b.id, { status: 'in_progress', source_status: 'doing' })
+    const before = await store.db.items.bulkGet([p.id, a.id, b.id, c.id])
+    await act.setStatus(p.id, 'complete')
+    expect(await statusOf(p, a, b, c)).toEqual(Array(4).fill('complete'))
+    expect((await item(c.id))?.done_at).not.toBeNull()
+    expect(await label()).toBe('Status changed, with 3 subtasks')
+    const after = await store.db.items.bulkGet([p.id, a.id, b.id, c.id])
+    const state = (rows: typeof after) =>
+      rows.map((r) => [r?.status, r?.source_status, r?.closed_at, r?.done_at])
+    expect(state(after)).toEqual(state(before))
+    expect(undo.size()).toBe(0)
+  })
+
+  it('leaves cancelled, complete, archived and deleted subtasks as they are', async () => {
+    const l = await list()
+    const p = await add(l, 'P')
+    const open = await add(l, 'open', p)
+    const cancelled = await add(l, 'cancelled', p)
+    const complete = await add(l, 'complete', p)
+    const archived = await add(l, 'archived', p)
+    const deleted = await add(l, 'deleted', p)
+    const below = await add(l, 'below cancelled', cancelled)
+    const hidden = await add(l, 'below archived', archived)
+    const orphan = await add(l, 'below deleted', deleted)
+    await store.setStatus(cancelled.id, 'cancelled')
+    await store.setStatus(complete.id, 'complete')
+    await store.update('items', archived.id, { archived: 1 })
+    await store.remove('items', deleted.id)
+    const was = (await item(complete.id))?.closed_at
+    await act.setStatus(p.id, 'complete')
+    expect(await statusOf(open, cancelled, archived, deleted, below)).toEqual([
+      'complete',
+      'cancelled',
+      'todo',
+      'todo',
+      'complete',
+    ])
+    expect(await statusOf(hidden, orphan)).toEqual(['complete', 'complete'])
+    expect((await item(complete.id))?.closed_at).toBe(was)
+    expect(await label()).toBe('Status changed, with 4 subtasks')
+  })
+
+  it('says subtask for one, and cascades nothing on cancel or reopen', async () => {
+    const l = await list()
+    const p = await add(l, 'P')
+    const a = await add(l, 'A', p)
+    await act.setStatus(p.id, 'cancelled')
+    expect(await statusOf(a)).toEqual(['todo'])
+    await act.setStatus(p.id, 'complete')
+    expect((await undo.undo())?.label).toBe('Status changed, with 1 subtask')
+    await act.setStatus(p.id, 'complete')
+    await act.setStatus(p.id, 'todo')
+    expect(await statusOf(p, a)).toEqual(['todo', 'complete'])
+  })
+
+  it('completes subtasks once when the parent and a child are both picked', async () => {
+    const { p, a, b, c } = await family()
+    await act.setNamedStatus([p.id, b.id], done)
+    expect(await statusOf(p, a, b, c)).toEqual(Array(4).fill('complete'))
+    expect(await label()).toBe('Status changed on 2 tasks')
+    expect(await statusOf(p, a, b, c)).toEqual(Array(4).fill('todo'))
+  })
+
+  it('leaves subtasks open when the parent reopens for its next date', async () => {
+    const tr = makeTracking(
+      store,
+      () => `r${++n}`,
+      { push: () => {} },
+      () => {},
+    )
+    tr.register()
+    const l = await list()
+    const p = await store.createItem({ container_id: l, name: 'P', due_at: 5000 })
+    const a = await add(l, 'A', p)
+    const x = await add(l, 'X')
+    const y = await add(l, 'Y', x)
+    await tr.setRecurrence(p.id, { ...DEFAULT_RULE, action: 'reopen' })
+    await act.setStatus(p.id, 'complete')
+    expect(await statusOf(p, a)).toEqual(['todo', 'todo'])
+    expect((await undo.undo())?.label).toContain('Status changed, next on')
+    // A picked subtask of the reopened parent still takes its own subtasks along.
+    const b = await add(l, 'B', a)
+    await act.setNamedStatus([p.id, a.id, x.id], done)
+    expect(await statusOf(p, a, b, x, y)).toEqual([
+      'todo',
+      'complete',
+      'complete',
+      'complete',
+      'complete',
+    ])
+  })
+
+  it('completes old subtasks when the rule makes a new task, whose copies stay open', async () => {
+    const tr = makeTracking(
+      store,
+      () => `r${++n}`,
+      { push: () => {} },
+      () => {},
+    )
+    tr.register()
+    const l = await list()
+    const p = await store.createItem({ container_id: l, name: 'P', due_at: 5000 })
+    const a = await add(l, 'A', p)
+    const b = await add(l, 'B', a)
+    await tr.setRecurrence(p.id, {
+      ...DEFAULT_RULE,
+      action: 'create',
+      copy: { ...DEFAULT_COPY, subtasks: true },
+    })
+    await act.setStatus(p.id, 'complete')
+    expect(await statusOf(p, a, b)).toEqual(Array(3).fill('complete'))
+    const copies = (await store.db.items.toArray()).filter(
+      (i) => ![p.id, a.id, b.id].includes(i.id),
+    )
+    expect(copies.map((i) => i.status)).toEqual(['todo', 'todo', 'todo'])
+    expect((await undo.undo())?.label).toContain('Status changed, next task created for')
+    expect(await statusOf(p, a, b)).toEqual(Array(3).fill('todo'))
+    const gone = await store.db.items.bulkGet(copies.map((i) => i.id))
+    expect(gone.every((i) => i?.deleted_at !== null)).toBe(true)
+  })
+
+  it('restores a subtask with its own repeat, and removes the task it made', async () => {
+    const tr = makeTracking(
+      store,
+      () => `r${++n}`,
+      { push: () => {} },
+      () => {},
+    )
+    tr.register()
+    const l = await list()
+    const p = await add(l, 'P')
+    const a = await store.createItem({
+      container_id: l,
+      name: 'A',
+      parent_item_id: p.id,
+      due_at: 5000,
+    })
+    await tr.setRecurrence(a.id, { ...DEFAULT_RULE, action: 'create' })
+    await act.setStatus(p.id, 'complete')
+    expect(await statusOf(a)).toEqual(['complete'])
+    const made = (await store.db.recurrences.toArray())[0]!.item_id
+    expect(made).not.toBe(a.id)
+    await undo.undo()
+    expect(await item(a.id)).toMatchObject({ status: 'todo', due_at: 5000, closed_at: null })
+    expect((await tr.recurrenceOf(a.id))?.deleted_at).toBeNull()
+    expect((await item(made))?.deleted_at).not.toBeNull()
+  })
+
+  async function closing(container: string, names: [string, string][]) {
+    await store.put(
+      'statuses',
+      names.map(([name, type], position) => ({
+        id: `${container}-${position}`,
+        container_id: container,
+        name,
+        color: null,
+        type,
+        position,
+        created_at: 1,
+        updated_at: 1,
+        deleted_at: null,
+      })),
+    )
+  }
+
+  it('names a subtask in another list by that list, and the same set by the pick', async () => {
+    const l = await list()
+    const twin = await list('Twin')
+    const other = await list('Other')
+    const set: [string, string][] = [
+      ['open', 'open'],
+      ['done', 'done'],
+      ['Closed', 'closed'],
+    ]
+    await closing(l, set)
+    await closing(twin, set)
+    await closing(other, [
+      ['open', 'open'],
+      ['shipped', 'closed'],
+    ])
+    const p = await add(l, 'P')
+    const same = await add(l, 'same', p)
+    const copy = await add(twin, 'twin', p)
+    const far = await add(other, 'far', p)
+    await act.setNamedStatus([p.id], { status: 'complete', source_status: 'done' })
+    const names = await Promise.all([same, copy, far].map(async (i) => item(i.id)))
+    expect(names.map((i) => i?.source_status)).toEqual(['done', 'done', 'shipped'])
+  })
+
+  it('completes subtasks of a task dropped into a complete group, and undo restores', async () => {
+    const { l, p, a, b, c } = await family()
+    const to = await list('Dest')
+    await act.dropTask(p.id, { parent_item_id: null, container_id: to, position: 1 }, done)
+    expect(await statusOf(p, a, b, c)).toEqual(Array(4).fill('complete'))
+    expect((await item(c.id))?.container_id).toBe(to)
+    expect(await label()).toBe('Status changed, with 3 subtasks')
+    expect(await statusOf(p, a, b, c)).toEqual(Array(4).fill('todo'))
+    expect((await item(c.id))?.container_id).toBe(l)
+  })
+
+  it('leaves an open subtask open when a complete parent is only reordered', async () => {
+    const l = await list()
+    const p = await add(l, 'P')
+    await store.setStatus(p.id, 'complete')
+    const a = await add(l, 'A', p)
+    await act.dropTask(p.id, { parent_item_id: null, container_id: l, position: 7 }, done)
+    expect(await statusOf(a)).toEqual(['todo'])
+  })
+
+  it('saves a parent of 250 subtasks as one change, and its undo too', async () => {
+    const tr = makeTracking(
+      store,
+      () => `r${++n}`,
+      { push: () => {} },
+      () => {},
+    )
+    tr.register()
+    const l = await list()
+    const p = await add(l, 'P')
+    const base = (await item(p.id))!
+    await store.db.items.bulkPut(
+      Array.from({ length: 250 }, (_, i) => ({ ...base, id: `k${i}`, parent_item_id: p.id })),
+    )
+    const saved: number[] = []
+    store.subscribe((rows) => saved.push(new Set(rows.map((r) => r.key)).size))
+    await act.setStatus(p.id, 'complete')
+    expect(saved).toEqual([251])
+    expect(await label()).toBe('Status changed, with 250 subtasks')
+    expect(saved).toEqual([251, 251])
+    expect((await item('k9'))?.status).toBe(base.status)
+  }, 60_000)
+
+  it('changes nothing when one of the writes fails', async () => {
+    const p = await add(await list(), 'P')
+    await add(p.container_id, 'A', p)
+    const saved: unknown[] = []
+    store.subscribe((rows) => saved.push(rows))
+    store.hooks.complete.push(async (i) => {
+      if (i.name === 'A') throw new Error('no')
+    })
+    await expect(act.setStatus(p.id, 'complete')).rejects.toThrow('no')
+    expect((await item(p.id))?.status).toBe(p.status)
+    expect(saved).toEqual([])
   })
 })

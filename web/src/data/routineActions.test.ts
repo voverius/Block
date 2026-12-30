@@ -6,7 +6,7 @@ import { makeTracking } from './tracking'
 import { makeActions } from './actions'
 import { makeRoutineActions } from './routineActions'
 import { createUndo } from '../lib/undo'
-import { DEFAULT_RULE, type RecurrenceRule } from '../lib/recurrence'
+import { DEFAULT_COPY, DEFAULT_RULE, type RecurrenceRule } from '../lib/recurrence'
 
 ;(globalThis as unknown as { process: { env: Record<string, string> } }).process.env.TZ =
   'Europe/Madrid'
@@ -311,6 +311,37 @@ describe('done today', () => {
     await undo.undo()
     expect((await items()).map((i) => i.id)).toEqual([item.id])
     expect(await checkins()).toHaveLength(0)
+  })
+})
+
+describe('done today with subtasks', () => {
+  const sub = (parent: string, name: string) =>
+    store.createItem({ container_id: listId, name, parent_item_id: parent })
+  const statusOf = async (id: string) => (await store.db.items.get(id))?.status
+
+  it('completes the subtasks of the task it completes, and undo restores them', async () => {
+    const item = await gym({ action: 'create', copy: { ...DEFAULT_COPY, subtasks: true } })
+    const a = await sub(item.id, 'A')
+    const b = await sub(a.id, 'B')
+    const r = (await ra.createRoutine(item.id, weekly3))!
+    expect(await ra.doneToday(r.id)).toBe('completed')
+    expect([await statusOf(a.id), await statusOf(b.id)]).toEqual(['complete', 'complete'])
+    expect((await items('A')).filter((i) => i.status === 'todo')).toHaveLength(1)
+    await undo.undo()
+    expect([await statusOf(item.id), await statusOf(a.id), await statusOf(b.id)]).toEqual([
+      'todo',
+      'todo',
+      'todo',
+    ])
+    expect(await checkins()).toHaveLength(0)
+  })
+
+  it('leaves subtasks open when the task reopens for its next date', async () => {
+    const item = await gym({ action: 'reopen' })
+    const a = await sub(item.id, 'A')
+    const r = (await ra.createRoutine(item.id, weekly3))!
+    await ra.doneToday(r.id)
+    expect(await statusOf(a.id)).toBe('todo')
   })
 })
 

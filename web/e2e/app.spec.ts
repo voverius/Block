@@ -175,12 +175,51 @@ test('the phone bottom bar and menu reach every page', async ({ page }) => {
 
   const menu = page.getByRole('banner').getByRole('button', { name: 'Menu' })
   await menu.tap()
+  const entries = page.getByRole('menu', { name: 'Menu' }).locator('.cm-item')
+  await expect(entries).toHaveText([
+    'Overview',
+    'Calendar',
+    'Folders',
+    'Timer',
+    'Budget',
+    'Reports',
+    'Routines',
+    'Settings',
+  ])
   await page.getByRole('menuitem', { name: 'Routines' }).tap()
   await expect(page.getByRole('dialog', { name: 'Routines' })).toBeVisible()
   await page.keyboard.press('Escape')
-  await menu.tap()
-  await page.getByRole('menuitemradio', { name: 'Reports' }).tap()
-  await expect(page).toHaveURL(/#\/reports$/)
+  const places = {
+    Calendar: 'calendar',
+    Folders: 'folders',
+    Timer: 'timer',
+    Budget: 'budget',
+    Settings: 'settings',
+    Overview: 'today',
+    Reports: 'reports',
+  }
+  for (const [label, dest] of Object.entries(places)) {
+    await menu.tap()
+    await page.getByRole('menuitemradio', { name: label }).tap()
+    await expect(page).toHaveURL(new RegExp(`#/${dest}`))
+    await menu.tap()
+    await expect(page.getByRole('menuitemradio', { name: label })).toBeChecked()
+    await page.keyboard.press('Escape')
+    await expect(page.getByRole('menu')).toHaveCount(0)
+  }
   await page.getByRole('banner').getByRole('button', { name: 'Settings' }).tap()
   await expect(page).toHaveURL(/#\/settings/)
+})
+
+test('the pinned budget summary keeps its gap under the toolbar', async ({ page }) => {
+  await page.setViewportSize({ width: page.viewportSize()!.width, height: 500 })
+  await page.goto('/#/budget')
+  const summary = page.locator('.bd-top > :first-child')
+  await expect(summary).toBeVisible()
+  const top = async () => Math.round((await summary.boundingBox())!.y)
+  const atRest = await top()
+  await summary.hover()
+  await page.mouse.wheel(0, 600)
+  await expect(page.locator('.bd-top')).toHaveClass(/stuck/)
+  expect(await top()).toBe(atRest)
 })

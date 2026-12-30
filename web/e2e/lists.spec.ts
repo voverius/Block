@@ -173,3 +173,47 @@ test('the Name column keeps the width it was given', async ({ page, server }) =>
   await page.reload()
   await expect.poll(width).toBe(given)
 })
+
+/** A finger dragging by `dy`: the header only follows the user's own scrolling. */
+async function swipe(page: Page, dy: number) {
+  const touch = await page.context().newCDPSession(page)
+  const from = dy < 0 ? 600 : 300
+  const send = (type: 'touchStart' | 'touchMove' | 'touchEnd', y?: number) =>
+    touch.send('Input.dispatchTouchEvent', {
+      type,
+      touchPoints: y === undefined ? [] : [{ x: 200, y }],
+    })
+  await send('touchStart', from)
+  for (let i = 1; i <= 10; i++) await send('touchMove', from + (dy * i) / 10)
+  // A finger that rests before it lifts does not fling, so the next tap is a tap.
+  await page.waitForTimeout(150)
+  await send('touchEnd')
+  await touch.detach()
+}
+
+test('the toolbar row leaves with the phone header, unless it is in use', async ({
+  page,
+  server,
+}) => {
+  test.skip(!isPhone(page), 'phones only')
+  const { list, hash } = await server.list(unique('Away'))
+  for (let i = 0; i < 40; i++) await server.task(list, `Task ${i}`, { position: i })
+  await page.goto(`/${hash}`)
+  await expect(titles(page)).toHaveCount(40)
+  const header = page.getByRole('banner')
+  const row = main(page).locator('.page-sub')
+
+  await swipe(page, -300)
+  await expect(header).toHaveClass(/away/)
+  await expect(row).toBeHidden()
+  await swipe(page, 150)
+  await expect(header).not.toHaveClass(/away/)
+  await expect(row).toBeVisible()
+
+  // A search with text in it stays on screen.
+  await main(page).getByRole('button', { name: 'Search tasks' }).tap()
+  await main(page).getByRole('textbox', { name: 'Search tasks' }).fill('Task')
+  await swipe(page, -300)
+  await expect(header).toHaveClass(/away/)
+  await expect(row).toBeVisible()
+})

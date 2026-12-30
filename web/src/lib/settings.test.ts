@@ -13,15 +13,15 @@ import {
 } from './settings'
 
 describe('settings defaults', () => {
-  it('uses Monday, 24h, ISO dates and 07:00-18:00 on weekdays', () => {
+  it('uses Monday, 24h, ISO dates and 06:00-20:00 on weekdays', () => {
     expect(normalizeSettings(undefined)).toEqual(DEFAULT_SETTINGS)
     expect(DEFAULT_SETTINGS).toMatchObject({
       weekStart: 1,
       timeFormat: '24h',
       dateFormat: 'iso',
       workDays: [1, 2, 3, 4, 5],
-      workStart: 420,
-      workEnd: 1080,
+      workStart: 360,
+      workEnd: 1200,
     })
   })
 
@@ -39,7 +39,16 @@ describe('settings defaults', () => {
     expect(s.workDays).toEqual([1, 3])
     expect([s.workStart, s.workEnd]).toEqual([480, 1020])
     const bad = normalizeSettings({ weekStart: 7, timeFormat: 'x', workStart: 900, workEnd: 600 })
-    expect(bad).toMatchObject({ weekStart: 1, timeFormat: '24h', workStart: 420, workEnd: 1080 })
+    expect(bad).toMatchObject({ weekStart: 1, timeFormat: '24h', workStart: 360, workEnd: 1200 })
+  })
+
+  it('reads the first default hours, saved with any other setting, as the default', () => {
+    const old = normalizeSettings({ workStart: 420, workEnd: 1080 })
+    expect([old.workStart, old.workEnd]).toEqual([360, 1200])
+    const other = normalizeSettings({ workStart: 420, workEnd: 1140 })
+    expect([other.workStart, other.workEnd]).toEqual([420, 1140])
+    const chosen = normalizeSettings({ ...old, workStart: 420, workEnd: 1080 })
+    expect([chosen.workStart, chosen.workEnd]).toEqual([420, 1080])
   })
 })
 
@@ -47,8 +56,8 @@ describe('working hours', () => {
   it('feeds FullCalendar businessHours', () => {
     expect(businessHours(DEFAULT_SETTINGS)).toEqual({
       daysOfWeek: [1, 2, 3, 4, 5],
-      startTime: '07:00',
-      endTime: '18:00',
+      startTime: '06:00',
+      endTime: '20:00',
     })
   })
   it('parses clock strings', () => {

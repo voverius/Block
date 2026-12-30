@@ -290,10 +290,12 @@ export function makeRoutineActions(
         undo.push('Done today', () => revert(routineId, day, w))
         return 'recorded'
       }
+      const cascade = await actions.planSubtasks([item.id])
       const restore = await actions.statusSnapshot(item.id)
       const w = await write(routineId, day, 'done', 'task', item.id)
+      let to: Awaited<ReturnType<typeof actions.statusTarget>>
       try {
-        const to = await actions.statusTarget(item.id, 'complete')
+        to = await actions.statusTarget(item.id, 'complete')
         if (to) {
           await store.update('items', item.id, { source_status: to.source_status })
           await store.setStatus(item.id, to.status)
@@ -302,7 +304,9 @@ export function makeRoutineActions(
         await revert(routineId, day, w)
         throw e
       }
+      const subtasks = to ? await cascade(item.id, to) : []
       undo.push('Done today', async () => {
+        await actions.rewind(subtasks)
         await restore()
         await revert(routineId, day, w)
       })
