@@ -14,7 +14,9 @@ async function shown(people: (typeof alex)[]) {
   vi.resetModules()
   const { Chooser } = await import('./Chooser')
   const html = renderToStaticMarkup(createElement(Chooser, { people }))
-  const buttons = [...html.matchAll(/<button[^>]*>(.*?)<\/button>/g)]
+  // The letter of an avatar is not read out.
+  const read = html.replace(/<span class="who-av[^>]*aria-hidden.*?<\/span>/g, '')
+  const buttons = [...read.matchAll(/<button[^>]*>(.*?)<\/button>/g)]
   return { html, buttons: buttons.map((m) => m[1]!.replace(/<[^>]*>/g, '')) }
 }
 

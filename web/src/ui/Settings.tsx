@@ -1,12 +1,12 @@
-import { useState, useEffect, useMemo, type CSSProperties, type ReactNode } from 'react'
-import { ACCENTS, applyAccent } from '../lib/accent'
-import { syncer, useContainers, useSyncStatus } from '../app'
+import { useState, useEffect, useMemo, type ReactNode } from 'react'
+import { applyAccent } from '../lib/accent'
+import { syncer, useContainers, useDataState, useSyncStatus } from '../app'
 import { signIn } from '../data/auth'
 import { AccountSection } from './AccountSection'
+import { DataGate } from './DataGate'
 import { saveSettings, useSettings } from '../data/settings'
 import { budget } from '../data/budget'
 import { useTable } from '../lib/sharedLive'
-import { YEAR_LIST_KEY, yearListName } from '../lib/year'
 import { CATEGORY_KEY, categoriesOf } from '../lib/budget'
 import {
   DATE_FORMATS,
@@ -21,6 +21,7 @@ import { homePlaces } from '../lib/route'
 import { zoneNames } from '../lib/zone'
 import { VERSION } from '../lib/build'
 import { LabourSettings } from './LabourSettings'
+import { Swatches } from './Swatches'
 import { Button, ConfirmDialog, Select, TimeInput, showToast } from './controls'
 import { hoursPatch, toggleDay } from './settingsHours'
 import { SpaceAvatar } from './Sidebar'
@@ -29,24 +30,34 @@ import { CalendarDays, ChartColumn, ChevronRight, Folder, House, ListChecks, Wal
 export type { SettingsSection }
 
 const DAY = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
-const ZONES = zoneNames().map((z) => ({ value: z, label: z.replace(/_/g, ' ') }))
 
-export function Settings({ focus }: { focus?: SettingsSection }) {
+export function Settings({
+  focus,
+  onSwitch,
+}: {
+  focus?: SettingsSection
+  /** Asks who is using Block. */
+  onSwitch: () => void
+}) {
+  // The sections in between come once the settings are here: go there again.
+  const ready = useDataState(true) === 'ready'
   useEffect(() => {
     focusSection(document, focus)
-  }, [focus])
+  }, [focus, ready])
   return (
     <div className="settings">
-      <AppearanceSection />
-      <CalendarSection />
-      <Section id="labour" title="Labour" hint="What your time is worth and which lists count.">
-        <LabourSettings />
-      </Section>
-      <Section id="budget" title="Budget" hint="How your expenses are filed.">
-        <CategoriesRow />
-      </Section>
+      <AccountSection onSwitch={onSwitch} />
+      <DataGate full>
+        <AppearanceSection />
+        <CalendarSection />
+        <Section id="labour" title="Labour" hint="What your time is worth and which lists count.">
+          <LabourSettings />
+        </Section>
+        <Section id="budget" title="Budget" hint="How your expenses are filed.">
+          <CategoriesRow />
+        </Section>
+      </DataGate>
       <SyncSection />
-      <AccountSection />
     </div>
   )
 }
@@ -152,24 +163,14 @@ function AppearanceSection() {
     >
       <HomeRow />
       <Row label="Accent" stack>
-        <div className="st-accents" role="group" aria-label="Accent">
-          {ACCENTS.map((a) => (
-            <button
-              key={a.id}
-              type="button"
-              aria-pressed={s.accent === a.id}
-              className="st-accent"
-              style={{ '--sw': a.swatch } as CSSProperties}
-              onClick={() => {
-                applyAccent(a.id)
-                void saveSettings({ accent: a.id })
-              }}
-            >
-              <i aria-hidden />
-              {a.label}
-            </button>
-          ))}
-        </div>
+        <Swatches
+          label="Accent"
+          value={s.accent}
+          onPick={(accent) => {
+            applyAccent(accent)
+            void saveSettings({ accent })
+          }}
+        />
       </Row>
     </Section>
   )
@@ -196,8 +197,7 @@ function CategoriesRow() {
 
 /** The list whose year views are on without being asked for. */
 function YearListRow() {
-  const rows = useTable('budget_settings')
-  const name = yearListName(rows.find((r) => r.id === YEAR_LIST_KEY))
+  const { yearList: name } = useSettings()
   return (
     <Row label="Year view list" hint="A list of this name opens with month and year views." named>
       <input
@@ -206,7 +206,7 @@ function YearListRow() {
         aria-label="Year view list"
         placeholder="None"
         defaultValue={name}
-        onBlur={(e) => e.target.value.trim() !== name && void budget.saveYearList(e.target.value)}
+        onBlur={(e) => void saveSettings({ yearList: e.target.value.trim() })}
       />
     </Row>
   )
@@ -215,6 +215,10 @@ function YearListRow() {
 function CalendarSection() {
   const s = useSettings()
   const save = (p: Partial<S>) => void saveSettings(p)
+  const zones = useMemo(
+    () => zoneNames(s.timeZone).map((z) => ({ value: z, label: z.replace(/_/g, ' ') })),
+    [s.timeZone],
+  )
   return (
     <Section
       id="calendar"
@@ -258,7 +262,7 @@ function CalendarSection() {
           searchable
           className="st-zone"
           value={s.timeZone}
-          options={ZONES}
+          options={zones}
           onChange={(v) => save({ timeZone: v })}
         />
       </Row>
@@ -293,6 +297,17 @@ function CalendarSection() {
             onChange={(m) => m !== null && save(hoursPatch(s, { workEnd: m }))}
           />
         </div>
+      </Row>
+      <Row label="Public holidays" stack>
+        <SegBtn
+          label="Public holidays"
+          value={s.holidays}
+          options={[
+            { value: 'none', text: 'None' },
+            { value: 'malaga', text: 'Málaga' },
+          ]}
+          onChange={(v) => save({ holidays: v })}
+        />
       </Row>
       <YearListRow />
     </Section>

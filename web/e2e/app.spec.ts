@@ -97,7 +97,9 @@ test('a planned block shows on the calendar', async ({ page, server }) => {
 test('an expense added in Budget survives a reload', async ({ page, server }) => {
   const name = unique('Expense')
   await page.goto('/#/budget')
-  await main(page).getByRole('button', { name: 'Add expense or hardware build' }).click()
+  await main(page)
+    .getByRole('button', { name: /^Add expense/ })
+    .click()
   await page.getByRole('menuitem', { name: 'Expense', exact: true }).click()
   const dialog = page.getByRole('dialog', { name: 'Add expense' })
   await dialog.getByLabel('Name').fill(name)

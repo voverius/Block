@@ -8,8 +8,6 @@ import { formatTracked } from '../lib/format'
 import { findYearlyParents, type OrganiseRecord } from '../lib/organise'
 import {
   matchesStatus,
-  YEAR_LIST_KEY,
-  yearListName,
   normalizePrefs,
   rangeOf,
   sessionsIn,
@@ -47,7 +45,8 @@ const STATUS_LABELS: Record<StatusFilter, string> = {
 /**
  * A list's year views: the saved choice (month, year or all time, per list and device), the
  * sessions it keeps, and everything the bar above them shows. `enabled` is false for lists
- * that have not got year views (everything but the Gym until saved), which then change nothing.
+ * that have not got year views (all but the one named in Settings until saved), which then
+ * change nothing.
  */
 export function useYearView(listId: string | null, listName: string, rows: Item[]) {
   const allItems = useItems()
@@ -65,12 +64,12 @@ export function useYearView(listId: string | null, listName: string, rows: Item[
     () => organiseRecords(settings).filter((r) => r.listId === listId),
     [settings, listId],
   )
-  const chosen = yearListName(settings.find((s) => s.id === YEAR_LIST_KEY))
   const parents = useMemo(
     () => (listId ? findYearlyParents(allItems, listId) : []),
     [allItems, listId],
   )
-  const enabled = !!listId && (stored !== null || defaultOn(listName, chosen) || records.length > 0)
+  const enabled =
+    !!listId && (stored !== null || defaultOn(listName, cfg.yearList) || records.length > 0)
   const parentIds = useMemo(() => new Set(parents.map((p) => p.id)), [parents])
   const sessions = useMemo(() => rows.filter((i) => !parentIds.has(i.id)), [rows, parentIds])
   const range = useMemo(() => rangeOf(prefs, now, tz), [prefs, now, tz])

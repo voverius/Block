@@ -1,8 +1,8 @@
 import 'fake-indexeddb/auto'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-const alex = { id: 'alex', name: 'Alex', owner: true }
-const sam = { id: 'sam', name: 'Sam', owner: false }
+const alex = { id: 'alex', name: 'Alex', owner: true, color: 'blue' }
+const sam = { id: 'sam', name: 'Sam', owner: false, color: 'violet' }
 
 function memory() {
   const map = new Map<string, string>()
@@ -20,11 +20,13 @@ async function page(stored?: unknown) {
   const reload = vi.fn()
   vi.stubGlobal('location', { reload })
   vi.resetModules()
-  return { storage, reload, session: await import('./session') }
+  const session = await import('./session')
+  return { storage, reload, session, live: await import('../lib/person') }
 }
 
 const answers = (body: unknown, status = 200) =>
   vi.fn(async () => new Response(JSON.stringify(body), { status }))
+const unreachable = () => vi.fn(async () => Promise.reject(new TypeError('offline')))
 const kept = (s: ReturnType<typeof memory>) => JSON.parse(s.map.get('block.person') ?? 'null')
 const home = (people: unknown[]) => ({ login: false, person: null, people })
 
@@ -106,7 +108,7 @@ describe('who is using this', () => {
     expect(kept(p.storage)).toBe('single')
   })
 
-  const offline = vi.fn(async () => Promise.reject(new TypeError('offline')))
+  const offline = unreachable()
   const signedOut = answers({ login: true, signed_in: false })
 
   it.each([
@@ -168,8 +170,11 @@ describe('who is using this', () => {
   it('takes the only person where one person was all there was', async () => {
     for (const stored of [undefined, 'single']) {
       const p = await page(stored)
-      expect(await p.session.recheck(answers(home([alex])))).toBe('reload')
+      expect(await p.session.recheck(answers(home([alex])))).toBe('stay')
       expect(kept(p.storage)).toEqual(alex)
+      expect(p.live.person).toEqual(alex)
+      expect(p.live.personHeaders()).toEqual({ 'X-Block-Person': 'alex' })
+      expect(p.reload).not.toHaveBeenCalled()
     }
   })
 
@@ -247,6 +252,180 @@ describe('who is using this', () => {
     p.storage.setItem('block.person', JSON.stringify(sam))
     listeners.storage!()
     expect(p.reload).toHaveBeenCalled()
+  })
+})
+
+describe('the name and colour of a person', () => {
+  const samB = { ...sam, name: 'Sam B', color: 'teal' }
+  const said = (person: unknown) => answers({ person })
+
+  it('follow every check without a reload', async () => {
+    const p = await page({ id: 'sam', name: 'Sam', owner: false })
+    const heard = vi.fn()
+    p.live.onAccount(heard)
+    expect(await p.session.recheck(answers(home([alex, samB])))).toBe('stay')
+    expect(p.live.person).toEqual(samB)
+    expect(p.live.getAccount()).toEqual({ person: samB, people: [alex, samB], email: null })
+    expect(kept(p.storage)).toEqual(samB)
+    expect(heard).toHaveBeenCalledTimes(1)
+    await p.session.recheck(answers(home([alex, samB])))
+    expect(heard).toHaveBeenCalledTimes(1)
+    expect(p.reload).not.toHaveBeenCalled()
+  })
+
+  it('follow what another tab was told, and only that', async () => {
+    const p = await page(sam)
+    p.storage.setItem('block.person', JSON.stringify(samB))
+    p.storage.setItem('block.people', JSON.stringify([alex, samB]))
+    expect(p.live.changedElsewhere()).toBe(false)
+    expect(p.live.getAccount()).toMatchObject({ person: samB, people: [alex, samB] })
+    p.storage.setItem('block.person', JSON.stringify(alex))
+    expect(p.live.changedElsewhere()).toBe(true)
+    expect(p.live.person).toEqual(samB)
+  })
+
+  it('are changed on the server and then here', async () => {
+    const p = await page(sam)
+    await p.session.recheck(answers(home([alex, sam])))
+    const server = said(samB)
+    expect(await p.session.saveMe({ name: 'Sam B', color: 'teal' }, server)).toBeNull()
+    const [url, init] = server.mock.calls[0] as unknown as [string, RequestInit]
+    expect([url, init.method]).toEqual(['/api/me', 'PATCH'])
+    expect(init.headers).toMatchObject({ 'X-Block-Person': 'sam' })
+    expect(JSON.parse(init.body as string)).toEqual({ name: 'Sam B', color: 'teal' })
+    expect(p.live.getAccount()).toMatchObject({ person: samB, people: [alex, samB] })
+    expect(kept(p.storage)).toEqual(samB)
+    expect(JSON.parse(p.storage.map.get('block.people')!)).toEqual([alex, samB])
+  })
+
+  it('give an owner without a name the state of a device that asks afresh', async () => {
+    const named = await page('single')
+    const { createSync } = await import('./sync')
+    const { db } = await import('./db')
+    expect(await named.session.saveMe({ name: 'Alex' }, said(alex))).toBeNull()
+    const fresh = await page()
+    await fresh.session.recheck(answers(home([alex])))
+    expect(named.storage.map).toEqual(fresh.storage.map)
+    expect(named.live.getAccount()).toEqual(fresh.live.getAccount())
+    expect(named.reload).not.toHaveBeenCalled()
+    // The sync that was already running names them from now on: soon there may be several.
+    const server = answers({ rev: 1, db_id: 'a', changes: {} })
+    await createSync({ db, fetch: server as typeof fetch }).sync()
+    const init = (server.mock.calls[0] as unknown as [string, RequestInit])[1]
+    expect(init.headers).toMatchObject({ 'X-Block-Person': 'alex' })
+    db.close()
+  })
+
+  it.each([
+    ['out of reach', unreachable(), 'Changing this needs a connection'],
+    ['a name that is taken', answers({ error: 'name' }, 409), 'Someone else has that name'],
+    ['signed out', answers({}, 401), 'Sign in first'],
+    ['an older server', answers({ error: 'not found' }, 404), 'Could not save the change'],
+  ])('stay as they are and it is said why: %s', async (_, fetcher, why) => {
+    const p = await page(sam)
+    expect(await p.session.saveMe({ name: 'Alex' }, fetcher as typeof fetch)).toBe(why)
+    expect(p.live.person).toEqual(sam)
+    expect(kept(p.storage)).toEqual(sam)
+  })
+
+  it('are not undone by a check that was already on its way', async () => {
+    const p = await page(sam)
+    let answer: (res: Response) => void = () => undefined
+    const checks = vi
+      .fn()
+      .mockReturnValueOnce(new Promise<Response>((done) => (answer = done)))
+      .mockResolvedValue(new Response(JSON.stringify(home([alex, samB]))))
+    const checking = p.session.recheck(checks)
+    await p.session.saveMe({ name: 'Sam B' }, said(samB))
+    answer(new Response(JSON.stringify(home([alex, sam]))))
+    expect(await checking).toBe('stay')
+    expect(p.live.person).toEqual(samB)
+  })
+
+  it('come with the email while signed in', async () => {
+    const p = await page(sam)
+    const email = 'sam@example.com'
+    await p.session.recheck(answers({ login: true, signed_in: true, email, people: [sam] }))
+    expect(p.live.getAccount().email).toBe(email)
+    await p.session.recheck(unreachable() as typeof fetch)
+    expect(p.live.getAccount().email).toBe(email)
+    await p.session.recheck(answers({ login: true, signed_in: false }))
+    expect(p.live.getAccount().email).toBeNull()
+  })
+})
+
+describe('the account signed in', () => {
+  it('is asked for after opening offline, and again after the session ended', async () => {
+    const p = await page(alex)
+    const { syncer } = await import('../app')
+    const { db } = await import('./db')
+    let server: 'offline' | 'ended' | 'up' = 'offline'
+    const email = 'alex@example.com'
+    const fetcher = vi.fn(async (url: unknown) => {
+      if (server === 'offline') throw new TypeError('offline')
+      const session = String(url) === '/api/auth/session'
+      if (server === 'ended') {
+        return new Response(JSON.stringify({ login: true, signed_in: false }), {
+          status: session ? 200 : 401,
+        })
+      }
+      const body = session
+        ? { login: true, signed_in: true, email, people: [alex] }
+        : { rev: 1, db_id: 'a', changes: {} }
+      return new Response(JSON.stringify(body))
+    })
+    vi.stubGlobal('fetch', fetcher)
+    const shown = () => p.live.getAccount().email
+    await p.session.recheck()
+    for (const state of ['up', 'ended', 'up'] as const) {
+      server = state
+      await syncer.sync()
+      await vi.waitFor(() => expect(shown()).toBe(state === 'up' ? email : null))
+    }
+    // The zone of this browser is stored once, after one more question.
+    await vi.waitFor(async () => expect(await db.settings.get('timeZone')).toBeDefined())
+    const asked = () => fetcher.mock.calls.filter(([u]) => String(u).includes('session')).length
+    const before = asked()
+    await syncer.sync()
+    expect(asked()).toBe(before)
+    db.close()
+  })
+})
+
+describe('a page that stays open', () => {
+  it('hears of a new name or person when shown again, and now and then', async () => {
+    vi.useFakeTimers()
+    const p = await page(alex)
+    const shown = new Map<string, () => void>()
+    const doc = {
+      visibilityState: 'hidden',
+      addEventListener: (type: string, fn: () => void) => shown.set(type, fn),
+    }
+    vi.stubGlobal('document', doc)
+    const alexB = { ...alex, name: 'Alex B' }
+    let people = [alexB]
+    const fetcher = vi.fn(async () => new Response(JSON.stringify(home(people))))
+    vi.stubGlobal('fetch', fetcher)
+    p.session.keepAsking()
+    await vi.advanceTimersByTimeAsync(20 * 60_000)
+    expect(fetcher).not.toHaveBeenCalled()
+    doc.visibilityState = 'visible'
+    shown.get('visibilitychange')!()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(p.live.person).toEqual(alexB)
+    people = [alexB, sam]
+    await vi.advanceTimersByTimeAsync(5 * 60_000)
+    expect(p.live.getAccount().people).toEqual([alexB, sam])
+    expect(fetcher).toHaveBeenCalledTimes(2)
+    vi.useRealTimers()
+  })
+
+  it('tells a server that lists people from an older one', async () => {
+    const p = await page(alex)
+    expect(await p.session.listsPeople(answers(home([])))).toBe(true)
+    expect(await p.session.listsPeople(answers({ error: 'not found' }, 404))).toBe(false)
+    expect(await p.session.listsPeople(answers({ login: true }))).toBe(false)
+    expect(await p.session.listsPeople(unreachable() as typeof fetch)).toBe(false)
   })
 })
 

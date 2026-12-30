@@ -3,7 +3,6 @@
  * totals above them. A session's date is its due date, else its start date, read in the
  * Settings zone (never shifted through UTC); tracked time comes from entry timestamps.
  */
-import { isOwner } from './person'
 import { wall, wallToMs } from './zone'
 import type { FieldDef, Item, TimeEntry } from './types'
 
@@ -163,9 +162,3 @@ export function totalsOf(
     metrics: metricSums(sessions, defs, values),
   }
 }
-
-/** The synced setting naming the list whose year views are on by default; '' for none. */
-export const YEAR_LIST_KEY = 'year_list'
-
-export const yearListName = (setting: { value: unknown } | undefined): string =>
-  typeof setting?.value === 'string' ? setting.value : isOwner ? 'gym' : ''

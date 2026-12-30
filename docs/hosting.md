@@ -35,7 +35,8 @@ With only some of the four set, the server does not start and names the missing 
 `BLOCK_LOGIN_REQUIRED=true` also stops it when none is set; the tunnel and cloud overlays set it,
 so an install that used one before this existed needs the four values before its next start.
 
-A sign-in lasts 400 days and renews itself with use. Sign out is in Settings, under Account.
+A sign-in lasts 400 days and renews itself with use. Sign out is in the menu of the avatar and in
+Settings, under Account.
 Changing or removing an email ends that account's sessions.
 
 ### Home addresses
@@ -65,7 +66,7 @@ See who is there, each with their id
 docker compose exec block block people list
 ```
 
-Name the owner, which has to come first, with the id from that list
+Name the owner, which has to come first, with the id from that list or in Settings, under Account
 ```bash
 docker compose exec block block people rename <id> Alex
 ```
@@ -85,6 +86,8 @@ docker compose exec block block people email <id> sam@example.com
   [home address](#home-addresses). The owner's email is `BLOCK_LOGIN_EMAIL` when that is set
 - At a home address a device asks once who is using it. The devices the owner already uses ask too,
   from the moment there is a second person: choosing the owner keeps their data and unsent changes
+- The avatar under Settings, or in the header of a phone, shows who is using a device and switches
+  to someone else. Everyone changes their own name and colour in Settings, under Account
 - The ClickUp import and Sync button work for the owner
 - A browser that is subscribed to reminders gets those of the person it last subscribed as
 
@@ -181,8 +184,13 @@ docker compose up -d
 ### Go back to the version before an upgrade
 Before a new version changes the database, it copies it to `data/before-<number>.db`, and it does
 not start when it cannot. An older version refuses a changed database, so going back needs that
-copy. What was entered after the upgrade is not in it. Restore it while the newer version is still
-installed, then start the older one:
+copy. What was entered after the upgrade is not in it.
+
+**Sync every device first.** Open Block on each until Settings, under Sync, shows 0 pending
+changes, then close it. A change of a setting that still waits means nothing to an older version, and can
+stop that device from syncing there.
+
+Restore the copy while the newer version is still installed, then start the older one:
 ```bash
 docker compose down
 docker compose run --rm --no-deps --entrypoint block backup restore /data/before-25.db

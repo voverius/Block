@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { signOut, signedInEmail } from './auth'
+import { signOut } from './auth'
 
 const answer = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status })
 
@@ -53,20 +53,5 @@ describe('signing out', () => {
     const b = browser(new Error('broken'))
     await signOut(b.fetcher(200))
     expect(b.log).toEqual(['/api/push/unsubscribe', '/api/auth/logout'])
-  })
-})
-
-describe('signedInEmail', () => {
-  const ask = (res: Response | Error) =>
-    signedInEmail((async () => {
-      if (res instanceof Error) throw res
-      return res
-    }) as typeof fetch)
-  it('is the email only when signed in with login on', async () => {
-    const email = 'owner@example.com'
-    expect(await ask(answer({ login: true, signed_in: true, email }))).toBe(email)
-    expect(await ask(answer({ login: true, signed_in: false }))).toBeNull()
-    expect(await ask(answer({ login: false, signed_in: false }))).toBeNull()
-    expect(await ask(new TypeError('offline'))).toBeNull()
   })
 })

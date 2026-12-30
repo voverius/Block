@@ -6,9 +6,10 @@ use axum::extract::{DefaultBodyLimit, Query, Request, State};
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{any, get, post};
+use axum::routing::{any, get, patch, post};
 use axum::{Extension, Json, Router};
 use serde::Deserialize;
+use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use sqlx::SqlitePool;
 use tower_http::compression::CompressionLayer;
@@ -16,7 +17,7 @@ use tower_http::services::{ServeDir, ServeFile};
 
 use crate::clickup_sync::{self, ClickupSync};
 use crate::login::{self, Current, Login};
-use crate::people::People;
+use crate::people::{People, Refused};
 use crate::push;
 use crate::sync::{self, SyncError};
 
@@ -30,15 +31,30 @@ impl IntoResponse for ApiError {
     }
 }
 
+impl From<sqlx::Error> for ApiError {
+    fn from(error: sqlx::Error) -> Self {
+        tracing::error!("database error: {error}");
+        Self(StatusCode::INTERNAL_SERVER_ERROR, "internal error".into())
+    }
+}
+
 impl From<SyncError> for ApiError {
     fn from(error: SyncError) -> Self {
         match error {
             SyncError::BadRequest(message) => Self(StatusCode::BAD_REQUEST, message),
             SyncError::Conflict(message) => Self(StatusCode::CONFLICT, message),
-            SyncError::Db(error) => {
-                tracing::error!("database error: {error}");
-                Self(StatusCode::INTERNAL_SERVER_ERROR, "internal error".into())
-            }
+            SyncError::Db(error) => error.into(),
+        }
+    }
+}
+
+impl From<Refused> for ApiError {
+    fn from(error: Refused) -> Self {
+        match error {
+            // A code of its own: 409 `person` means that the request is for nobody.
+            Refused::NameTaken(_) => Self(StatusCode::CONFLICT, "name".into()),
+            Refused::Db(error) => error.into(),
+            other => Self(StatusCode::BAD_REQUEST, other.to_string()),
         }
     }
 }
@@ -126,6 +142,7 @@ pub fn router_login(
             }),
         )
         .route("/api/sync", get(pull).post(push))
+        .route("/api/me", patch(change_me))
         .route(
             "/api/clickup/sync",
             post(clickup_sync::handler).layer(Extension(clickup)),
@@ -213,6 +230,32 @@ async fn pull(
     Ok(Json(sync::pull(&pool, &person.id, since).await?))
 }
 
+/// What people change of themselves. Anything else is refused, above all an email: where nobody
+/// signs in, it would let someone in from outside.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Me {
+    name: Option<String>,
+    color: Option<String>,
+}
+
+async fn change_me(
+    State(people): State<People>,
+    Extension(Current { person, .. }): Extension<Current>,
+    body: Bytes,
+) -> Result<Json<Value>, ApiError> {
+    let me: Me = from_json(&body)?;
+    let changed = people
+        .change(&person.id, me.name.as_deref(), me.color.as_deref())
+        .await?;
+    Ok(Json(json!({"person": login::shown(&changed)})))
+}
+
+fn from_json<T: DeserializeOwned>(body: &[u8]) -> Result<T, ApiError> {
+    serde_json::from_slice(body)
+        .map_err(|error| ApiError(StatusCode::BAD_REQUEST, format!("invalid body: {error}")))
+}
+
 #[derive(Deserialize)]
 struct PushBody {
     changes: BTreeMap<String, Value>,
@@ -227,8 +270,7 @@ async fn push(
     let expected = headers
         .get(DB_HEADER)
         .map(|value| value.to_str().unwrap_or_default());
-    let body: PushBody = serde_json::from_slice(&body)
-        .map_err(|error| ApiError(StatusCode::BAD_REQUEST, format!("invalid body: {error}")))?;
+    let body: PushBody = from_json(&body)?;
     let (rev, db_id) = sync::push(&pool, &person.id, expected, body.changes).await?;
     Ok(Json(json!({"rev": rev, "db_id": db_id})))
 }

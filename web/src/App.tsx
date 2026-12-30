@@ -4,6 +4,7 @@ import { useLiveQuery } from 'dexie-react-hooks'
 import { cachedSettings, useSettings } from './data/settings'
 import { db } from './data/db'
 import { useRoute } from './lib/useRoute'
+import { focusSection } from './lib/settings'
 import type { Dest } from './lib/route'
 import { useContainers, useDataState, useIsMobile, usePersisted } from './app'
 import { isOwner } from './lib/person'
@@ -16,6 +17,8 @@ import { Reports } from './ui/Reports'
 import { Budget } from './ui/Budget'
 import { DataGate } from './ui/DataGate'
 import { Settings } from './ui/Settings'
+import { AccountButton } from './ui/AccountButton'
+import { SwitchPerson } from './ui/Chooser'
 import { isTouchDevice } from './lib/touch'
 import { Sidebar, SpaceAvatar } from './ui/Sidebar'
 import { TaskPanel } from './ui/TaskPanel'
@@ -128,6 +131,7 @@ export function App() {
   const holding = launch !== null && route.locationId === launch
   const openId = route.taskId
   const [routines, setRoutines] = useState(false)
+  const [switching, setSwitching] = useState(false)
   // The spaces explorer is a panel of the explorer view only; its open state is remembered.
   const [explorerOpen, setExplorerOpen] = usePersisted('block.explorerOpen', true)
   const [notice, setNotice] = useState<string | null>(null)
@@ -239,8 +243,11 @@ export function App() {
     ? view === 'list' && route.locationId === homeAt.to.locationId
     : view === VIEW_OF[homeAt.to.dest]
   const openSettings = (at?: SettingsSection) => {
+    // Already there by its address, and perhaps scrolled away.
+    if (view === 'settings' && at && at === settingsAt) focusSection(document, at)
     router.go({ dest: 'settings', settingsAt: at ?? null })
   }
+  const askWho = () => setSwitching(true)
   const goFolders = () => (selected ? select(selected) : setView('list'))
   /** The first space, asked for from the Overview: the Folders tree with its name field. */
   const newSpace = () => {
@@ -286,6 +293,7 @@ export function App() {
       onFolders={toggleExplorer}
       onRoutines={() => setRoutines(true)}
       onSettings={openSettings}
+      onSwitch={askWho}
       onOpen={setOpenId}
     />
   )
@@ -345,7 +353,11 @@ export function App() {
           // Phones have no title in the header; a list names itself here.
           lead={mobile && crumbs ? <Crumbs selected={selected} onSelect={select} lastOnly /> : null}
         >
-          {v === 'settings' ? <Settings focus={settingsAt} /> : <DataGate>{page(v)}</DataGate>}
+          {v === 'settings' ? (
+            <Settings focus={settingsAt} onSwitch={askWho} />
+          ) : (
+            <DataGate full={v === 'budget'}>{page(v)}</DataGate>
+          )}
         </ViewFrame>
       ))}
     </div>
@@ -380,6 +392,11 @@ export function App() {
           >
             <Gear size={18} />
           </button>
+          <AccountButton
+            className="rail-btn"
+            onProfile={() => openSettings('account')}
+            onSwitch={askWho}
+          />
         </nav>
       )}
       <div className="app-col">
@@ -416,6 +433,7 @@ export function App() {
         onNotice={setNotice}
       />
       {routines && <RoutineDialogs onClose={() => setRoutines(false)} onOpenTask={setOpenId} />}
+      {switching && <SwitchPerson onClose={() => setSwitching(false)} />}
       <ReminderHost />
       <ToastHost />
       <Tooltips />
@@ -628,8 +646,8 @@ function HeaderMenu({
 
 /**
  * The 56px app header right of the rail (design-r8 B): the view title left, search 480×36
- * centred on the window, the timer button right. Phones: the menu,
- * the search field centred and Settings; the bottom nav names the view.
+ * centred on the window, the timer button right. Phones: the menu, the search field between,
+ * Settings and the account; the bottom nav names the view.
  */
 function AppHeader({
   mobile,
@@ -641,6 +659,7 @@ function AppHeader({
   onFolders,
   onRoutines,
   onSettings,
+  onSwitch,
   onOpen,
 }: {
   mobile: boolean
@@ -653,6 +672,7 @@ function AppHeader({
   onFolders: () => void
   onRoutines: () => void
   onSettings: (at?: SettingsSection) => void
+  onSwitch: () => void
   onOpen: (id: string) => void
 }) {
   const hint = isTouchDevice((q) => window.matchMedia(q))
@@ -685,14 +705,21 @@ function AppHeader({
       <div className="ah-side ah-right">
         <SyncIndicator onClick={() => onSettings('sync')} />
         {mobile ? (
-          <button
-            className="loc-btn"
-            aria-label="Settings"
-            title="Settings"
-            onClick={() => onSettings()}
-          >
-            <Gear size={18} />
-          </button>
+          <>
+            <button
+              className="loc-btn"
+              aria-label="Settings"
+              title="Settings"
+              onClick={() => onSettings()}
+            >
+              <Gear size={18} />
+            </button>
+            <AccountButton
+              className="loc-btn"
+              onProfile={() => onSettings('account')}
+              onSwitch={onSwitch}
+            />
+          </>
         ) : (
           <>
             <TimerControl onOpen={onOpen} />

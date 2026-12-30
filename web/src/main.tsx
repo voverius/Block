@@ -7,7 +7,8 @@ import { readStored } from './lib/persist'
 import { SignInScreen } from './ui/SignInScreen'
 import { Unreachable } from './ui/Unreachable'
 import { signIn } from './data/auth'
-import { firstOpen, loginUrl, onSession, recheck, watchOtherTabs } from './data/session'
+import { firstOpen, keepAsking, loginUrl, onSession } from './data/session'
+import { recheck, watchOtherTabs } from './data/session'
 import { hasChoice, isOwner, type Person } from './lib/person'
 import { Chooser } from './ui/Chooser'
 import { liveUpdater, watchForUpdates } from './lib/pwaUpdate'
@@ -63,6 +64,7 @@ async function open() {
   startSync()
   show(<App />)
   if (known && isOwner) void recheck()
+  if (isOwner) keepAsking()
 }
 let opening = false
 let retry: number | undefined

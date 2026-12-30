@@ -31,6 +31,14 @@ export function writeStored<T>(key: string, value: T, storage: Writer | null = l
   }
 }
 
+export function removeStored(key: string): void {
+  try {
+    localStorage.removeItem(scopedKey(key))
+  } catch {
+    /* nothing can be stored either */
+  }
+}
+
 /** Key for state that belongs to one place: the selected location, or all tasks. */
 export const locationKey = (base: string, selected: string | null): string =>
   `${base}.${selected ?? 'all'}`

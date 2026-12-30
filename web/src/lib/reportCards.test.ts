@@ -218,7 +218,7 @@ describe('card config', () => {
       parseConfig(null),
     )
   })
-  it('seeds ClickUp default card set in order with stable ids', () => {
+  it('seeds the default card set in order with stable ids', () => {
     const cards = defaultCards()
     expect(cards.map((c) => c.title).slice(0, 6)).toEqual([
       'This Month - Overall',
@@ -228,10 +228,9 @@ describe('card config', () => {
       'Last Month - Overall',
       'Last Month - By Project',
     ])
-    expect(cards).toHaveLength(20)
-    expect(cards.at(-1)!.title).toBe('2021 - By Project')
-    expect(cards[8]!.config.date).toEqual({ kind: 'range', from: '2026-01-01', to: '2026-12-31' })
-    expect(new Set(cards.map((c) => c.id)).size).toBe(20)
+    expect(cards).toHaveLength(8)
+    expect(cards.at(-1)!.title).toBe('Last Week - By Project')
+    expect(new Set(cards.map((c) => c.id)).size).toBe(8)
     expect(defaultCards()[0]!.id).toBe(cards[0]!.id)
   })
 })
@@ -247,8 +246,8 @@ describe('sections', () => {
     deleted_at: deleted ? 5 : null,
   })
   const at = (iso: string) => Date.parse(iso)
-  const titles = (cards: ReturnType<typeof card>[], iso: string) =>
-    sectionsOf(cards as never, at(iso), 'Europe/Madrid', 'iso').map((s) => s.title)
+  const titles = (cards: ReturnType<typeof card>[], iso: string, first?: number) =>
+    sectionsOf(cards as never, at(iso), 'Europe/Madrid', 'iso', first).map((s) => s.title)
   const defaults = [
     card('m', preset('month')),
     card('w', preset('week')),
@@ -280,9 +279,9 @@ describe('sections', () => {
     expect(sectionsOf([], at(t), 'Europe/Madrid', 'iso')[0]!.title).toBe('2027')
     expect(sectionsOf([], at(t), 'UTC', 'iso')[0]!.title).toBe('2026')
   })
-  it('always has the current year and every year since 2026, even without cards', () => {
-    expect(titles([], '2028-06-01T00:00:00Z')).toEqual(['2028', '2027', '2026'])
-    expect(titles([], '2026-06-01T00:00:00Z')).toEqual(['2026'])
+  it('has the current year and every one since the first with tracked time, without cards', () => {
+    expect(titles([], '2028-06-01T00:00:00Z', 2026)).toEqual(['2028', '2027', '2026'])
+    expect(titles([], '2028-06-01T00:00:00Z')).toEqual(['2028'])
   })
   it('merges This Year, Last Year and the stored year range, so no year appears twice', () => {
     const cards = [
@@ -299,7 +298,7 @@ describe('sections', () => {
   })
   it('hides an auto year the owner removed, but never the current year', () => {
     const removed = [card('a', year(2027), 'space', true), card('b', year(2028), 'space', true)]
-    expect(titles(removed, '2028-06-01T00:00:00Z')).toEqual(['2028', '2026'])
+    expect(titles(removed, '2028-06-01T00:00:00Z', 2026)).toEqual(['2028', '2026'])
   })
   it('ignores stored years in the future and puts custom ranges last', () => {
     const custom: DateSpec = { kind: 'range', from: '2026-03-05', to: '2026-04-01' }

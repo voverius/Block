@@ -14,6 +14,29 @@ pub struct Person {
     /// In lower case; needed to sign in.
     pub email: Option<String>,
     pub owner: bool,
+    pub color: String,
+}
+
+/// What a person can be drawn in, in the order they are given out. The table checks them, and
+/// `web/src/lib/accent.ts` has their values.
+const COLORS: [&str; 6] = ["blue", "violet", "teal", "rose", "orange", "graphite"];
+const MAX_NAME: usize = 40;
+
+/// Why a person cannot be changed like that.
+#[derive(Debug, thiserror::Error)]
+pub enum Refused {
+    #[error("the name is empty")]
+    NoName,
+    #[error("the name is longer than {MAX_NAME} characters")]
+    LongName,
+    #[error("there is already a person named {0}")]
+    NameTaken(String),
+    #[error("unknown colour")]
+    Color,
+    #[error("there is no person with the id {0} (block people list)")]
+    Nobody(String),
+    #[error(transparent)]
+    Db(#[from] sqlx::Error),
 }
 
 /// The id of the owner, whose data the ClickUp import writes.
@@ -49,11 +72,15 @@ impl People {
 
     /// Everyone, the owner first and then in the order they were added.
     pub async fn all(&self) -> sqlx::Result<Vec<Person>> {
+        self.read(&mut *self.pool.acquire().await?).await
+    }
+
+    async fn read(&self, conn: &mut SqliteConnection) -> sqlx::Result<Vec<Person>> {
         let rows = sqlx::query(
-            "SELECT id, name, lower(email) AS email, is_owner FROM people
+            "SELECT id, name, lower(email) AS email, is_owner, color FROM people
              ORDER BY is_owner DESC, created_at, rowid",
         )
-        .fetch_all(&self.pool)
+        .fetch_all(conn)
         .await?;
         Ok(rows
             .iter()
@@ -70,20 +97,23 @@ impl People {
                     name: row.get("name"),
                     email,
                     owner,
+                    color: row.get("color"),
                 }
             })
             .collect())
     }
 
     /// Adds a person and gives their id: `id`, to bring back someone a restored backup lacks, or
-    /// a random one.
+    /// a random one. Their colour is the first that the fewest people have.
     pub async fn add(
         &self,
         name: &str,
         email: Option<&str>,
         id: Option<&str>,
     ) -> anyhow::Result<String> {
-        let everyone = self.all().await?;
+        // Checked and written in one transaction, so two people cannot take one name.
+        let mut tx = self.pool.begin().await?;
+        let everyone = self.read(&mut tx).await?;
         if let Some(owner) = everyone.iter().find(|p| p.owner && p.name.is_empty()) {
             bail!(
                 "name the person who is already here first: block people rename {} <name>",
@@ -92,7 +122,7 @@ impl People {
         }
         let name = checked_name(&everyone, None, name)?;
         let email = match email {
-            Some(email) => Some(self.checked_email(&everyone, None, email).await?),
+            Some(email) => Some(self.checked_email(&mut tx, &everyone, None, email).await?),
             None => None,
         };
         if let Some(id) = id {
@@ -105,15 +135,17 @@ impl People {
                 "there is already a person with the id {id}"
             );
         }
-        let mut tx = self.pool.begin().await?;
+        let having = |color: &&&str| everyone.iter().filter(|p| p.color == ***color).count();
+        let color = COLORS.iter().min_by_key(having).copied();
         self.end_sessions(&mut tx, email.as_deref()).await?;
         let id = sqlx::query_scalar(
-            "INSERT INTO people (id, name, email, created_at)
-             VALUES (coalesce(?, lower(hex(randomblob(16)))), ?, ?, ?) RETURNING id",
+            "INSERT INTO people (id, name, email, color, created_at)
+             VALUES (coalesce(?, lower(hex(randomblob(16)))), ?, ?, ?, ?) RETURNING id",
         )
         .bind(id)
         .bind(name)
         .bind(email)
+        .bind(color)
         .bind(now_ms())
         .fetch_one(&mut *tx)
         .await?;
@@ -121,37 +153,59 @@ impl People {
         Ok(id)
     }
 
-    pub async fn rename(&self, id: &str, name: &str) -> anyhow::Result<()> {
-        let everyone = self.all().await?;
-        known(&everyone, id)?;
-        sqlx::query("UPDATE people SET name = ? WHERE id = ?")
-            .bind(checked_name(&everyone, Some(id), name)?)
+    /// Changes the name, the colour or both of a person, and gives them as they are then.
+    pub async fn change(
+        &self,
+        id: &str,
+        name: Option<&str>,
+        color: Option<&str>,
+    ) -> Result<Person, Refused> {
+        // Checked and written in one transaction, so two people cannot take one name.
+        let mut tx = self.pool.begin().await?;
+        let everyone = self.read(&mut tx).await?;
+        let mut person = known(&everyone, id)?.clone();
+        if let Some(name) = name {
+            person.name = checked_name(&everyone, Some(id), name)?.into();
+        }
+        if let Some(color) = color {
+            if !COLORS.contains(&color) {
+                return Err(Refused::Color);
+            }
+            person.color = color.into();
+        }
+        sqlx::query("UPDATE people SET name = ?, color = ? WHERE id = ?")
+            .bind(&person.name)
+            .bind(&person.color)
             .bind(id)
-            .execute(&self.pool)
+            .execute(&mut *tx)
             .await?;
-        Ok(())
+        tx.commit().await?;
+        Ok(person)
     }
 
     /// Sets the Google account that signs in as this person, or removes it. The sessions of the
     /// address they had are deleted, so they do not come back with it.
     pub async fn set_email(&self, id: &str, email: Option<&str>) -> anyhow::Result<()> {
-        let everyone = self.all().await?;
+        let mut tx = self.pool.begin().await?;
+        let everyone = self.read(&mut tx).await?;
         // One that BLOCK_LOGIN_EMAIL hides can still be removed.
         ensure!(
             !known(&everyone, id)?.owner || self.owner_email.is_none() || email.is_none(),
             "BLOCK_LOGIN_EMAIL is the owner's email: change it there"
         );
         let email = match email {
-            Some(email) => Some(self.checked_email(&everyone, Some(id), email).await?),
+            Some(email) => Some(
+                self.checked_email(&mut tx, &everyone, Some(id), email)
+                    .await?,
+            ),
             None => None,
         };
-        let stored = self.stored_emails().await?;
+        let stored = stored_emails(&mut tx).await?;
         let had = stored.into_iter().find(|(of, _)| of == id);
         let had = had.map(|(_, email)| email);
         if had == email {
             return Ok(());
         }
-        let mut tx = self.pool.begin().await?;
         for changed in [had.as_deref(), email.as_deref()] {
             self.end_sessions(&mut tx, changed).await?;
         }
@@ -195,17 +249,10 @@ impl People {
         Ok(())
     }
 
-    /// The id and address of everyone who has one in the table, also where `BLOCK_LOGIN_EMAIL`
-    /// hides it.
-    async fn stored_emails(&self) -> sqlx::Result<Vec<(String, String)>> {
-        sqlx::query_as("SELECT id, lower(email) FROM people WHERE email IS NOT NULL")
-            .fetch_all(&self.pool)
-            .await
-    }
-
     /// An email in lower case that is nobody else's than the person `of`.
     async fn checked_email(
         &self,
+        conn: &mut SqliteConnection,
         everyone: &[Person],
         of: Option<&str>,
         email: &str,
@@ -216,7 +263,7 @@ impl People {
             .iter()
             .any(|p| of != Some(p.id.as_str()) && p.email.as_ref() == Some(&email));
         ensure!(!taken, "someone else already has the email {email}");
-        let stored = self.stored_emails().await?;
+        let stored = stored_emails(conn).await?;
         let holder = stored
             .iter()
             .find(|(id, stored)| of != Some(id.as_str()) && *stored == email);
@@ -231,24 +278,39 @@ impl People {
     }
 }
 
+/// The id and address of everyone who has one in the table, also where `BLOCK_LOGIN_EMAIL` hides
+/// it.
+async fn stored_emails(conn: &mut SqliteConnection) -> sqlx::Result<Vec<(String, String)>> {
+    sqlx::query_as("SELECT id, lower(email) FROM people WHERE email IS NOT NULL")
+        .fetch_all(conn)
+        .await
+}
+
 /// A name nobody else than the person `of` has: it is all a device shows to choose from.
 fn checked_name<'a>(
     everyone: &[Person],
     of: Option<&str>,
     name: &'a str,
-) -> anyhow::Result<&'a str> {
+) -> Result<&'a str, Refused> {
     let name = name.trim();
-    ensure!(!name.is_empty(), "the name is empty");
+    if name.is_empty() {
+        return Err(Refused::NoName);
+    }
+    if name.chars().count() > MAX_NAME {
+        return Err(Refused::LongName);
+    }
     let taken = everyone
         .iter()
         .any(|p| of != Some(p.id.as_str()) && p.name.to_lowercase() == name.to_lowercase());
-    ensure!(!taken, "there is already a person named {name}");
+    if taken {
+        return Err(Refused::NameTaken(name.into()));
+    }
     Ok(name)
 }
 
-fn known<'a>(everyone: &'a [Person], id: &str) -> anyhow::Result<&'a Person> {
+fn known<'a>(everyone: &'a [Person], id: &str) -> Result<&'a Person, Refused> {
     everyone
         .iter()
         .find(|person| person.id == id)
-        .ok_or_else(|| anyhow::anyhow!("there is no person with the id {id} (block people list)"))
+        .ok_or_else(|| Refused::Nobody(id.into()))
 }

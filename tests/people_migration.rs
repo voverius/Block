@@ -36,6 +36,8 @@ const SYNCED: [&str; 25] = [
     "routine_targets",
     "routine_checkins",
 ];
+/// The rows of `budget_settings` that 0025 writes for an owner who never set them.
+const MISSING: [&str; 2] = ["budget_categories", "labour_rate"];
 const SERVER: [&str; 5] = [
     "push_subscriptions",
     "push_vapid",
@@ -227,18 +229,20 @@ async fn everything_already_there_becomes_the_owners_and_keeps_its_rev() {
 
     let pool = block::db::open(&path).await.unwrap();
 
-    for ((table, was), (_, is)) in before.iter().zip(contents(&pool).await) {
+    for ((table, was), (_, mut is)) in before.iter().zip(contents(&pool).await) {
+        is.retain(|row| !MISSING.iter().any(|id| row["id"] == *id));
         assert_eq!(*was, is, "{table}");
     }
-    let people: Vec<(String, String, Option<String>, bool)> =
-        sqlx::query_as("SELECT id, name, email, is_owner FROM people")
+    let people: Vec<(String, String, Option<String>, bool, String)> =
+        sqlx::query_as("SELECT id, name, email, is_owner, color FROM people")
             .fetch_all(&pool)
             .await
             .unwrap();
-    let [(owner, name, None, true)] = people.as_slice() else {
+    let [(owner, name, None, true, color)] = people.as_slice() else {
         panic!("not one owner without an email: {people:?}");
     };
     assert_eq!(name, "");
+    assert_eq!(color, "blue");
     assert_eq!(owner.len(), 32);
     for table in SYNCED.iter().chain(&["push_subscriptions"]) {
         let ids: Vec<String> = sqlx::query_scalar(AssertSqlSafe(format!(
@@ -266,13 +270,148 @@ async fn everything_already_there_becomes_the_owners_and_keeps_its_rev() {
     assert_eq!(left, 0, "the temporary tables are gone");
 }
 
+/// A database at 0023 where `sql` ran, upgraded.
+async fn upgraded_from(sql: &str) -> (tempfile::TempDir, SqlitePool) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("block.db");
+    let options = SqliteConnectOptions::new()
+        .filename(&path)
+        .create_if_missing(true);
+    let pool = SqlitePoolOptions::new()
+        .max_connections(1)
+        .connect_with(options)
+        .await
+        .unwrap();
+    migrations_up_to(dir.path(), 23)
+        .await
+        .run(&pool)
+        .await
+        .unwrap();
+    sqlx::raw_sql(AssertSqlSafe(sql.to_string()))
+        .execute(&pool)
+        .await
+        .unwrap();
+    pool.close().await;
+    let pool = block::db::open(&path).await.unwrap();
+    (dir, pool)
+}
+
+/// The rows of `settings` or `budget_settings` as `{id: value}`, and the newest edit of any.
+async fn values(pool: &SqlitePool, table: &str) -> (Value, i64) {
+    let sql = format!(
+        "SELECT json_group_object(id, json(value)), coalesce(max(updated_at), 0) FROM {table}"
+    );
+    let (all, newest): (String, i64) = sqlx::query_as(AssertSqlSafe(sql))
+        .fetch_one(pool)
+        .await
+        .unwrap();
+    (serde_json::from_str(&all).unwrap(), newest)
+}
+
+/// The same literal as in web/src/data/dbUpgrade.test.ts: a device splits its copy like this.
+const APP: &str = r#"{"weekStart":0,"showWeekends":false,"timeZone":"Asia/Tokyo","workDays":[1,2],
+    "workStart":480,"workEnd":1020,"reportLayout":{"order":["p:month"],"size":{}},"later":null}"#;
+
+#[tokio::test]
+async fn the_one_settings_row_becomes_a_row_for_each_setting() {
+    let (_dir, pool) = upgraded_from(&format!(
+        "INSERT INTO budget_settings (id, value, created_at, updated_at) VALUES
+         ('app', '{APP}', 5, 7), ('year_list', '\"Swim\"', 5, 8), ('sub:1', '{{}}', 5, 9)"
+    ))
+    .await;
+    let (settings, newest) = values(&pool, "settings").await;
+    let expected = serde_json::json!({
+        "weekStart": 0,
+        "showWeekends": false,
+        "timeZone": "Asia/Tokyo",
+        "workDays": [1, 2],
+        "workHours": {"start": 480, "end": 1020},
+        "reportLayout": {"order": ["p:month"], "size": {}},
+        "later": null,
+        "yearList": "Swim",
+    });
+    assert_eq!(settings, expected);
+    assert_eq!(
+        newest, 8,
+        "an edit waiting on a device is told from an older one"
+    );
+    let (left, _) = values(&pool, "budget_settings").await;
+    assert_eq!(left, serde_json::json!({"sub:1": {}}));
+}
+
+const SPACES: &str = "INSERT INTO containers (id, parent_id, name, created_at, updated_at) VALUES
+    ('s1', NULL, 'Sabbath', 1, 1), ('w1', NULL, 'Work', 1, 1), ('l1', 'w1', 'Sabbath', 1, 1);";
+
+#[tokio::test]
+async fn an_owner_with_data_keeps_what_was_never_stored() {
+    let (_dir, pool) = upgraded_from(SPACES).await;
+    let (settings, newest) = values(&pool, "settings").await;
+    let expected = serde_json::json!({
+        "timeZone": "Europe/Madrid", "holidays": "malaga", "yearList": "gym",
+    });
+    assert_eq!(settings, expected);
+    assert_eq!(newest, 0, "older than any edit waiting on a device");
+    let (budget, newest) = values(&pool, "budget_settings").await;
+    let expected = serde_json::json!({
+        "labour_rate": [{"valid_from": "2020-01-01", "rate": 5000}],
+        "labour_scope": {"container_ids": ["s1"]},
+        "budget_categories": ["Software", "Hardware"],
+    });
+    assert_eq!(budget, expected);
+    assert_eq!(newest, 0);
+    let ahead: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM settings WHERE rev < 1 OR rev > (SELECT value FROM rev_counter)",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(ahead, 0);
+}
+
+#[tokio::test]
+async fn what_the_owner_stored_is_kept() {
+    let (_dir, pool) = upgraded_from(&format!(
+        "{SPACES} INSERT INTO budget_settings (id, value, created_at, updated_at, deleted_at)
+         VALUES ('labour_rate', '[1]', 1, 2, NULL), ('labour_scope', '[2]', 1, 2, NULL),
+         ('budget_categories', '[3]', 1, 2, 3), ('year_list', '\"\"', 1, 2, NULL),
+         ('app', '{{\"timeZone\":\"UTC\"}}', 1, 2, NULL)"
+    ))
+    .await;
+    let (settings, _) = values(&pool, "settings").await;
+    let expected = serde_json::json!({"timeZone": "UTC", "holidays": "malaga", "yearList": ""});
+    assert_eq!(settings, expected);
+    let (budget, _) = values(&pool, "budget_settings").await;
+    let expected = serde_json::json!({
+        "labour_rate": [1], "labour_scope": [2],
+        // A removed one counted as never set.
+        "budget_categories": ["Software", "Hardware"],
+    });
+    assert_eq!(budget, expected);
+}
+
+#[tokio::test]
+async fn an_empty_database_gets_nobodys_values() {
+    let dir = tempfile::tempdir().unwrap();
+    let new = block::db::open(&dir.path().join("block.db")).await.unwrap();
+    let (_old, old) = upgraded_from("SELECT 1").await;
+    for pool in [new, old] {
+        for table in ["settings", "budget_settings"] {
+            assert_eq!(
+                values(&pool, table).await.0,
+                serde_json::json!({}),
+                "{table}"
+            );
+        }
+    }
+}
+
 /// The triggers are back: a write takes the next rev, as it did before.
 #[tokio::test]
 async fn revs_go_on_from_where_they_were() {
     let dir = tempfile::tempdir().unwrap();
     let (path, _) = at_0023(dir.path()).await;
     let pool = block::db::open(&path).await.unwrap();
-    for table in SYNCED {
+    for table in SYNCED.iter().chain(&["settings"]) {
         let counter: i64 = sqlx::query_scalar("SELECT value FROM rev_counter")
             .fetch_one(&pool)
             .await

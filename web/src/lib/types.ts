@@ -242,6 +242,12 @@ export interface BudgetSetting extends Stamped {
   value: unknown
 }
 
+/** One setting a person chose (migration 0025, lib/settings.ts); `id` is its name. */
+export interface SettingRow extends Stamped {
+  id: string
+  value: unknown
+}
+
 /** A tracked routine (migration 0017); its id is the id of its recurrence series. */
 export interface Routine extends Stamped {
   id: string
@@ -298,6 +304,7 @@ export interface TableMap {
   builds: Build
   expenses: Expense
   budget_settings: BudgetSetting
+  settings: SettingRow
   routines: Routine
   routine_targets: RoutineTarget
   routine_checkins: RoutineCheckIn
@@ -327,6 +334,7 @@ export const TABLES: TableName[] = [
   'builds',
   'expenses',
   'budget_settings',
+  'settings',
   'routines',
   'routine_targets',
   'routine_checkins',
@@ -356,6 +364,7 @@ export const KEY_COLUMNS: Record<TableName, string[]> = {
   builds: ['id'],
   expenses: ['id'],
   budget_settings: ['id'],
+  settings: ['id'],
   routines: ['id'],
   routine_targets: ['routine_id', 'effective_from'],
   routine_checkins: ['routine_id', 'date'],

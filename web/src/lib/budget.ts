@@ -1,11 +1,10 @@
-import { isOwner } from './person'
 import { SHORT_MONTHS } from './dayFormat'
 import { formatMoney } from './format'
 import { descendantIds, unpickableIds } from './tree'
 import type { Series } from './budgetSeries'
+import { getZone } from './zone'
 import type { Build, BudgetSetting, Container, Expense, Item, TimeEntry } from './types'
 
-export const MADRID = 'Europe/Madrid'
 export const MS_HOUR = 3_600_000
 
 /** An hourly labour rate in cents, in force from `valid_from` (YYYY-MM-DD) on. */
@@ -13,14 +12,12 @@ export interface Rate {
   valid_from: string
   rate: number
 }
-export const DEFAULT_RATES: Rate[] = [{ valid_from: '2020-01-01', rate: isOwner ? 5000 : 0 }]
+export const DEFAULT_RATES: Rate[] = [{ valid_from: '2020-01-01', rate: 0 }]
 export const RATE_KEY = 'labour_rate'
 export const SCOPE_KEY = 'labour_scope'
-/** The space whose tracked time counts as labour until the scope is set. */
-export const DEFAULT_SCOPE_NAME = isOwner ? 'Sabbath' : null
 
 export const CATEGORY_KEY = 'budget_categories'
-const DEFAULT_CATEGORIES = isOwner ? ['Software', 'Hardware'] : ['General']
+const DEFAULT_CATEGORIES = ['General']
 /** Names the budget page uses itself; Labour is computed from tracked time. */
 const RESERVED = ['all', 'labour', 'total', 'year']
 
@@ -97,14 +94,7 @@ export interface LabourMonth {
   note: string | null
 }
 
-const fmt = new Intl.DateTimeFormat('en-CA', {
-  timeZone: MADRID,
-  year: 'numeric',
-  month: '2-digit',
-  day: '2-digit',
-})
-
-const fmts = new Map<string, Intl.DateTimeFormat>([[MADRID, fmt]])
+const fmts = new Map<string, Intl.DateTimeFormat>()
 
 /** YYYY-MM-DD of an instant in the time zone `tz`. */
 export function dayIn(ms: number, tz: string): string {
@@ -121,10 +111,6 @@ export function dayIn(ms: number, tz: string): string {
   const p = Object.fromEntries(f.formatToParts(ms).map((x) => [x.type, x.value]))
   return `${p.year}-${p.month}-${p.day}`
 }
-
-/** YYYY-MM-DD of an instant in Madrid. */
-export const madridDay = (ms: number) => dayIn(ms, MADRID)
-export const madridMonth = (ms: number) => madridDay(ms).slice(0, 7)
 
 export const monthKey = (year: number, month: number) => `${year}-${String(month).padStart(2, '0')}`
 export const monthStart = (month: string) => `${month}-01`
@@ -221,23 +207,18 @@ export function rateFor(rates: Rate[], date: string): Rate {
 }
 export const rateAt = (rates: Rate[], date: string): number => rateFor(rates, date).rate
 
-/** Container ids chosen in the settings; null means nothing was chosen yet (the default). */
+/** Container ids chosen in the settings; null means nothing was chosen yet. */
 export function parseScope(setting: BudgetSetting | undefined): string[] | null {
   const v = setting && setting.deleted_at === null ? setting.value : null
   const ids = (v as { container_ids?: unknown } | null)?.container_ids
   return Array.isArray(ids) ? ids.filter((i): i is string => typeof i === 'string') : null
 }
 
-/** Ids of the scope containers and everything below; null chosen is the default space. */
+/** Ids of the scope containers and everything below; nothing chosen is an empty scope. */
 export function scopeContainers(containers: Container[], chosen: string[] | null): Set<string> {
   const known = new Set(containers.filter((c) => c.deleted_at === null).map((c) => c.id))
-  const roots = chosen
-    ? chosen.filter((id) => known.has(id))
-    : containers
-        .filter((c) => c.parent_id === null && c.name === DEFAULT_SCOPE_NAME && known.has(c.id))
-        .map((c) => c.id)
   const out = new Set<string>()
-  for (const id of roots) {
+  for (const id of (chosen ?? []).filter((id) => known.has(id))) {
     out.add(id)
     for (const d of descendantIds(containers, id)) out.add(d)
   }
@@ -313,7 +294,7 @@ export function scopeRoots(tree: ScopeNode[], scope: Set<string>): string[] {
 
 const leaves = (n: ScopeNode): ScopeNode[] => (n.children.length ? n.children.flatMap(leaves) : [n])
 
-/** "Sabbath (all lists)", "Sabbath (3 of 8 lists), Work (all lists)", or "No lists selected". */
+/** "Shop (all lists)", "Shop (3 of 8 lists), Work (all lists)", or "No lists selected". */
 export function scopeSummary(tree: ScopeNode[], scope: Set<string>): string {
   const parts: string[] = []
   for (const n of tree) {
@@ -346,7 +327,7 @@ export function trackedHours(
   scope: Set<string>,
   now: number,
   rates: Rate[] = DEFAULT_RATES,
-  tz = MADRID,
+  tz = getZone(),
 ): Map<string, MonthTracked> {
   const inScope = new Set(items.filter((i) => scope.has(i.container_id)).map((i) => i.id))
   const out = new Map<string, MonthTracked>()
@@ -412,6 +393,9 @@ export interface LabourInput {
   rates: Rate[]
 }
 
+/** The hours an amount stands for; none can be told without a rate. */
+const hoursAt = (amount: number, rate: number) => (rate > 0 ? amount / rate : 0)
+
 /**
  * The 12 months of `year`. An adjustment wins, then the amount recorded in ClickUp (hours and
  * amount exactly as recorded), otherwise the cost is the billed whole hours of the tracked
@@ -436,7 +420,7 @@ export function labourMonths(year: number, input: LabourInput): LabourMonth[] {
       adjustId: adjust?.id ?? null,
     }
     if (adjust) {
-      const hours = adjust.hours ?? adjust.amount / rate
+      const hours = adjust.hours ?? hoursAt(adjust.amount, rate)
       out.push({
         ...base,
         ...ids,
@@ -451,7 +435,8 @@ export function labourMonths(year: number, input: LabourInput): LabourMonth[] {
     } else if (recorded.length) {
       const amount = recorded.reduce((s, e) => s + e.amount, 0)
       const exact = recorded.every((e) => e.hours !== null)
-      const hours = exact ? recorded.reduce((s, e) => s + (e.hours ?? 0), 0) : amount / rate
+      const sum = recorded.reduce((s, e) => s + (e.hours ?? 0), 0)
+      const hours = exact ? sum : hoursAt(amount, rate)
       out.push({
         ...base,
         ...ids,

@@ -1,5 +1,6 @@
 import { dbName } from '../lib/person'
 import Dexie, { type Table } from 'dexie'
+import { splitAppRow } from './oldSettings'
 import { TABLES, type TableMap, type TableName } from '../lib/types'
 
 export interface OutboxEntry {
@@ -41,6 +42,7 @@ export class BlockDB extends Dexie {
   declare builds: Tables['builds']
   declare expenses: Tables['expenses']
   declare budget_settings: Tables['budget_settings']
+  declare settings: Tables['settings']
   declare routines: Tables['routines']
   declare routine_targets: Tables['routine_targets']
   declare routine_checkins: Tables['routine_checkins']
@@ -88,6 +90,7 @@ export class BlockDB extends Dexie {
       })
       // An older cached build advanced `rev` past routine rows it ignored: pull them again.
       .upgrade((tx) => tx.table('meta').put({ key: 'rev', value: 0 }))
+    this.version(25).stores({ settings: 'id' }).upgrade(splitAppRow)
   }
 
   tbl<T extends TableName>(name: T): Table<TableMap[T]> {

@@ -300,10 +300,12 @@ pub fn routes(login: Option<Login>) -> Router<People> {
 
 /// A person as the session answer shows them; `null` while the owner has no name, which is an
 /// install that one person uses and that never asks who is there.
-fn shown(person: &Person) -> Value {
+pub fn shown(person: &Person) -> Value {
     match person.name.as_str() {
         "" => Value::Null,
-        name => json!({"id": person.id, "name": name, "owner": person.owner}),
+        name => json!({
+            "id": person.id, "name": name, "owner": person.owner, "color": person.color,
+        }),
     }
 }
 
@@ -537,6 +539,8 @@ async fn start(Extension(login): Extension<Login>) -> Response {
         .append_pair("client_id", &login.0.client_id)
         .append_pair("redirect_uri", &login.redirect_uri())
         .append_pair("scope", "openid email")
+        // Offers the choice of account also while one is signed in at Google.
+        .append_pair("prompt", "select_account")
         .append_pair("state", &state)
         .append_pair("nonce", &nonce)
         .append_pair("code_challenge", &challenge)

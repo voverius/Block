@@ -1266,6 +1266,21 @@ textarea,
   background: var(--accent-tint);
   color: var(--accent-text);
 }
+/* a person: their first letter on their colour, or a grey figure without a name */
+.who-av {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--r-round);
+  background: var(--surface-3);
+  color: var(--text-2);
+  line-height: 1;
+}
+.who-av.named {
+  color: var(--on-accent);
+  font-weight: var(--fw-bold);
+}
 .shell {
   flex: 1;
   min-height: 0;
@@ -3000,6 +3015,14 @@ table.report tfoot td {
 }
 .st-zone {
   width: 240px;
+}
+/* the name with its avatar: the field gives way, not the label */
+.st-me .st-label {
+  flex: none;
+}
+.st-me .st-ctl,
+.st-me .ui-input {
+  min-width: 0;
 }
 .st-days {
   display: flex;
@@ -5017,6 +5040,18 @@ mark.hl {
   color: var(--text-2);
   font-size: var(--fs-secondary);
   font-weight: var(--fw-medium);
+}
+/* who the account menu is about */
+.cm-who {
+  display: flex;
+  flex-direction: column;
+  max-width: 280px;
+  overflow-wrap: anywhere;
+}
+.cm-who strong {
+  color: var(--text);
+  font-size: var(--fs-body);
+  font-weight: var(--fw-bold);
 }
 .cm.pop {
   width: 280px;
@@ -7521,7 +7556,7 @@ body.dnd-active * {
 
 /* phones: one column, compact chrome */
 @media (max-width: 767px) {
-  /* phone header (overrides-r8 1): menu, the search field centred, Settings; 52px */
+  /* phone header (overrides-r8 1): menu, search, Settings, account; 52px */
   .app {
     flex-direction: column;
   }
@@ -7575,7 +7610,33 @@ body.dnd-active * {
     max-width: 320px;
     height: 40px;
     margin: 0 auto;
+    min-width: 44px;
     font-size: 16px;
+    container-type: inline-size;
+  }
+  /* the sync state takes the room of Search, and shortens before anything leaves the screen */
+  .ah-right {
+    flex-shrink: 1;
+  }
+  .ah-right .sync {
+    min-width: 44px;
+    overflow: hidden;
+  }
+  .ah-right .loc-btn {
+    flex: none;
+  }
+  .sync-text {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  /* squeezed on a narrow phone: the icon alone */
+  @container (max-width: 84px) {
+    .ah-label {
+      display: none;
+    }
+    .ah-search svg {
+      margin-inline: auto;
+    }
   }
   .ah-left .loc-btn,
   .ah-right .loc-btn {
@@ -10849,6 +10910,10 @@ body.dnd-active * {
   max-width: 520px;
   margin: 48px 24px;
 }
+/* Among the sections of Settings: in line with them. */
+.settings > .dg {
+  margin: 0 0 var(--s-6);
+}
 /* Alone on the page, before the app itself: in the middle of the screen. */
 #root > .dg {
   box-sizing: border-box;
@@ -10876,7 +10941,9 @@ body.dnd-active * {
   gap: 12px;
 }
 .dg-people .btn {
-  justify-content: center;
+  justify-content: flex-start;
+  gap: var(--s-3);
+  padding-inline: var(--s-4);
   min-height: 56px;
   font-size: 1.1rem;
 }

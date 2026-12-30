@@ -39,7 +39,8 @@ export function useReportLayout() {
     preview: setDraft,
     save: (l: ReportLayout) => {
       setDraft(l)
-      void saveSettings({ reportLayout: l }).catch(() => setDraft(null))
+      const undo = () => setDraft(null)
+      saveSettings({ reportLayout: l }).then((saved) => saved ?? undo(), undo)
     },
   }
 }

@@ -167,7 +167,7 @@ describe('pull', () => {
     await sync.pull()
     expect((await db.containers.toArray()).map((c) => c.id).sort()).toEqual(['a', 'b'])
     expect((await db.containers.get('b'))?.deleted_at).toBe(11)
-    expect((await db.meta.get('rev'))?.value).toBe(2)
+    expect((await db.meta.get('pulledRev'))?.value).toBe(2)
     await sync.pull()
     expect(server.state.gets).toEqual([0, 2])
   })
@@ -185,13 +185,13 @@ describe('pull', () => {
   it('rebuilds the mirror when the server rev went back (a reset or restored server)', async () => {
     server.seed('containers', remoteContainer('old', 10))
     await sync.pull()
-    await db.setMeta('rev', 500)
+    await db.setMeta('pulledRev', 500)
     server.state.rows.clear()
     server.state.rev = 0
     server.seed('containers', remoteContainer('fresh', 20))
     await sync.pull()
     expect((await db.containers.toArray()).map((c) => c.id)).toEqual(['fresh'])
-    expect((await db.meta.get('rev'))?.value).toBe(1)
+    expect((await db.meta.get('pulledRev'))?.value).toBe(1)
   })
   it('mirrors the read-only ClickUp tables: statuses, links and field locations', async () => {
     const stamp = { created_at: 1, updated_at: 1, deleted_at: null }
@@ -238,15 +238,65 @@ describe('pull', () => {
     expect((await db.containers.toArray()).map((c) => c.id)).toEqual(['fresh'])
     expect(server.state.gets).toEqual([1, 0])
     expect((await db.meta.get('dbId'))?.value).toBe('db-2')
-    expect((await db.meta.get('rev'))?.value).toBe(701)
+    expect((await db.meta.get('pulledRev'))?.value).toBe(701)
   })
   it('resyncs once when a local copy predates the database id', async () => {
     await db.containers.put(remoteContainer('stale', 1) as never)
-    await db.setMeta('rev', 5)
+    await db.setMeta('pulledRev', 5)
     server.seed('containers', remoteContainer('fresh', 20))
     await sync.pull()
     expect((await db.containers.toArray()).map((c) => c.id)).toEqual(['fresh'])
     expect((await db.meta.get('dbId'))?.value).toBe('db-1')
+  })
+  it('is not moved on by a tab of an older version, which skips tables', async () => {
+    server.seed('settings', {
+      id: 'timeZone',
+      value: 'Asia/Tokyo',
+      updated_at: 1,
+      deleted_at: null,
+    })
+    // What that tab leaves after its own pull.
+    await db.setMeta('rev', 1)
+    await db.setMeta('dbId', 'db-1')
+    await db.setMeta('lastSync', 1)
+    await sync.pull()
+    expect(await db.settings.get('timeZone')).toMatchObject({ value: 'Asia/Tokyo' })
+  })
+  it('rebuilds after an upgrade when the server was restored meanwhile', async () => {
+    // The state after the upgrade: no pull of this version yet, a copy of the database before.
+    await db.setMeta('rev', 9)
+    await db.setMeta('dbId', 'db-0')
+    await db.containers.put(remoteContainer('stale', 1) as never)
+    const mine = await space('Unsent')
+    server.seed('containers', remoteContainer('fresh', 20))
+    await sync.pull()
+    expect((await db.containers.toArray()).map((c) => c.id).sort()).toEqual(
+      ['fresh', mine.id].sort(),
+    )
+    expect(await db.outbox.count()).toBe(1)
+  })
+  it('sends the rest past settings that an older server refuses', async () => {
+    const row = { id: 'home', value: 'budget', created_at: 1, updated_at: 1, deleted_at: null }
+    await store.put('settings', [row])
+    const mine = await space('Unsent')
+    let old = true
+    const posts: Rows[] = []
+    const fetchFn = (async (url: string, init?: RequestInit) => {
+      const body = init?.body ? (JSON.parse(String(init.body)) as { changes: Rows }).changes : {}
+      if (old && body.settings) {
+        return new Response('{"error":"table \\"settings\\" is not syncable"}', { status: 400 })
+      }
+      if (init?.body) posts.push(body)
+      return server.fetchFn(url, init)
+    }) as typeof fetch
+    const s = createSync({ db, fetch: fetchFn, now: () => 1 })
+    expect(await s.sync()).toMatchObject({ state: 'synced', pending: 1 })
+    expect(posts.map((p) => Object.keys(p))).toEqual([['containers']])
+    expect(posts[0]!.containers![0]!.id).toBe(mine.id)
+    expect((await db.outbox.toArray()).map((e) => e.k)).toEqual(['settings|home'])
+    old = false
+    expect(await s.sync()).toMatchObject({ state: 'synced', pending: 0 })
+    expect(posts.at(-1)!.settings).toHaveLength(1)
   })
   it('works against a server that sends no database id', async () => {
     server.state.dbId = undefined

@@ -403,6 +403,7 @@ async fn new_tables_are_synced() {
         "report_cards",
         "expenses",
         "budget_settings",
+        "settings",
         "builds",
         "routines",
         "routine_targets",

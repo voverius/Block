@@ -198,7 +198,7 @@ async fn import_clean_up_and_reminders_leave_the_other_persons_rows_alone() {
         exec(&pool, &sql).await;
     }
     let people = People::new(pool.clone(), None);
-    people.rename(&owner, "alex").await.unwrap();
+    people.change(&owner, Some("alex"), None).await.unwrap();
     people.add("sam", None, Some("sam")).await.unwrap();
     copy_to_sam(&pool).await;
     for sql in [

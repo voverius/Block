@@ -4,21 +4,24 @@
 --
 -- SQLite cannot change a primary key in place, so each table is rebuilt: copy to a temporary
 -- table, drop (children first), create, copy back, and only then make the indexes and triggers,
--- so every row keeps its `rev`. All of it is one transaction. `clickup_id` stays unique on its
--- own: ClickUp is the owner's alone.
+-- so every row keeps its `rev`. Only the settings, which were one value, become a row each. All of
+-- it is one transaction. `clickup_id` stays unique on its own: ClickUp is the owner's alone.
 PRAGMA defer_foreign_keys = ON;
 
--- `email` is the address that may sign in. `block people` manages this table.
+-- `email` is the address that may sign in, which only `block people` changes. `color` is what the
+-- app draws the person in.
 CREATE TABLE people (
     id         TEXT PRIMARY KEY,
     name       TEXT NOT NULL DEFAULT '',
     email      TEXT UNIQUE COLLATE NOCASE,
     is_owner   INTEGER NOT NULL DEFAULT 0 CHECK (is_owner IN (0, 1)),
+    color      TEXT NOT NULL
+               CHECK (color IN ('blue', 'violet', 'teal', 'rose', 'orange', 'graphite')),
     created_at INTEGER NOT NULL
 );
 CREATE UNIQUE INDEX people_owner ON people (is_owner) WHERE is_owner = 1;
-INSERT INTO people (id, is_owner, created_at)
-VALUES (lower(hex(randomblob(16))), 1, CAST(strftime('%s', 'now') AS INTEGER) * 1000);
+INSERT INTO people (id, is_owner, color, created_at)
+VALUES (lower(hex(randomblob(16))), 1, 'blue', CAST(strftime('%s', 'now') AS INTEGER) * 1000);
 
 -- What each person's own database file was marked with, in the versions that had such files.
 DELETE FROM db_meta WHERE key = 'person';
@@ -449,6 +452,18 @@ CREATE TABLE budget_settings (
     rev        INTEGER NOT NULL DEFAULT 1,
     PRIMARY KEY (person_id, id)
 );
+-- What a person chose in the app, one row for each choice. A row that is not there means the
+-- app's own default.
+CREATE TABLE settings (
+    person_id  TEXT NOT NULL REFERENCES people (id),
+    id         TEXT NOT NULL,
+    value      TEXT NOT NULL CHECK (json_valid(value)),
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    deleted_at INTEGER,
+    rev        INTEGER NOT NULL DEFAULT 1,
+    PRIMARY KEY (person_id, id)
+);
 CREATE TABLE routines (
     person_id  TEXT NOT NULL REFERENCES people (id),
     id         TEXT NOT NULL,
@@ -668,7 +683,54 @@ INSERT INTO budget_settings (
 )
 SELECT
     p.id, o.id, o.value, o.created_at, o.updated_at, o.deleted_at, o.rev
-FROM temp.old_budget_settings o, people p ORDER BY o.rowid;
+FROM temp.old_budget_settings o, people p WHERE o.id NOT IN ('app', 'year_list') ORDER BY o.rowid;
+
+-- The settings were one value, `app`, which two devices overwrote for each other. Each of its
+-- fields becomes a row, also one this version does not know; the two ends of the working day only
+-- make sense together. All keep the time of the edit, so one still waiting on a device wins or
+-- loses as it would have. The app splits a device's own copy the same way (web/src/data/db.ts).
+INSERT INTO settings (person_id, id, value, created_at, updated_at, rev)
+SELECT p.id, j.key, o.value -> j.fullkey, o.created_at, o.updated_at, o.rev
+FROM temp.old_budget_settings o, people p, json_each(o.value) j
+WHERE o.id = 'app' AND j.key NOT IN ('workStart', 'workEnd');
+INSERT INTO settings (person_id, id, value, created_at, updated_at, rev)
+SELECT
+    p.id, 'workHours',
+    json_object(
+        'start', coalesce(o.value ->> '$.workStart', 420),
+        'end', coalesce(o.value ->> '$.workEnd', 1080)
+    ),
+    o.created_at, o.updated_at, o.rev
+FROM temp.old_budget_settings o, people p
+WHERE o.id = 'app' AND coalesce(o.value ->> '$.workStart', o.value ->> '$.workEnd') IS NOT NULL;
+INSERT INTO settings (person_id, id, value, created_at, updated_at, rev)
+SELECT p.id, 'yearList', o.value, o.created_at, o.updated_at, o.rev
+FROM temp.old_budget_settings o, people p
+WHERE o.id = 'year_list' AND json_type(o.value) = 'text';
+
+-- Earlier versions had these built in. An owner who already uses Block keeps them as choices of
+-- their own, dated before any edit that is still waiting on a device.
+INSERT INTO settings (person_id, id, value, created_at, updated_at, rev)
+SELECT p.id, d.column1, d.column2, 0, 0, (SELECT value FROM rev_counter)
+FROM people p, (
+    VALUES ('timeZone', '"Europe/Madrid"'), ('holidays', '"malaga"'), ('yearList', '"gym"')
+) d
+WHERE EXISTS (SELECT 1 FROM containers)
+    AND NOT EXISTS (SELECT 1 FROM settings s WHERE s.id = d.column1);
+INSERT OR REPLACE INTO budget_settings (person_id, id, value, created_at, updated_at, rev)
+SELECT p.id, d.id, d.value, 0, 0, (SELECT value FROM rev_counter)
+FROM people p, (
+    SELECT 'labour_rate' AS id, '[{"valid_from":"2020-01-01","rate":5000}]' AS value
+    UNION ALL SELECT 'budget_categories', '["Software","Hardware"]'
+    UNION ALL
+    SELECT 'labour_scope', json_object('container_ids', json_group_array(c.id))
+    FROM containers c WHERE c.parent_id IS NULL AND c.name = 'Sabbath' AND c.deleted_at IS NULL
+    HAVING COUNT(*) > 0
+) d
+WHERE EXISTS (SELECT 1 FROM containers)
+    AND NOT EXISTS (
+        SELECT 1 FROM budget_settings b WHERE b.id = d.id AND b.deleted_at IS NULL
+    );
 INSERT INTO routines (
     person_id, id, position, started_on, pauses, archived, created_at, updated_at, deleted_at,
     rev
@@ -769,6 +831,7 @@ CREATE INDEX expenses_build ON expenses (person_id, build_id);
 CREATE INDEX expenses_series ON expenses (person_id, series_id);
 CREATE INDEX expenses_rev ON expenses (person_id, rev);
 CREATE INDEX budget_settings_rev ON budget_settings (person_id, rev);
+CREATE INDEX settings_rev ON settings (person_id, rev);
 CREATE INDEX routines_rev ON routines (person_id, rev);
 CREATE INDEX routine_targets_rev ON routine_targets (person_id, rev);
 CREATE INDEX routine_checkins_rev ON routine_checkins (person_id, rev);
@@ -1050,6 +1113,14 @@ CREATE TRIGGER budget_settings_rev_upd AFTER UPDATE ON budget_settings WHEN NEW.
     UPDATE budget_settings
     SET rev = (SELECT value FROM rev_counter)
     WHERE rowid = NEW.rowid;
+END;
+CREATE TRIGGER settings_rev_ins AFTER INSERT ON settings BEGIN
+    UPDATE rev_counter SET value = value + 1;
+    UPDATE settings SET rev = (SELECT value FROM rev_counter) WHERE rowid = NEW.rowid;
+END;
+CREATE TRIGGER settings_rev_upd AFTER UPDATE ON settings WHEN NEW.rev = OLD.rev BEGIN
+    UPDATE rev_counter SET value = value + 1;
+    UPDATE settings SET rev = (SELECT value FROM rev_counter) WHERE rowid = NEW.rowid;
 END;
 CREATE TRIGGER routines_rev_ins AFTER INSERT ON routines BEGIN
     UPDATE rev_counter SET value = value + 1;

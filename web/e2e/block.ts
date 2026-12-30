@@ -43,6 +43,11 @@ export class Server {
     })
   }
 
+  /** Changes a setting, as another device of the same person does. */
+  async set(id: string, value: unknown): Promise<void> {
+    expect((await this.push({ settings: [{ id, value }] })).status()).toBe(200)
+  }
+
   async rows(table: string): Promise<Row[]> {
     const res = await this.request.get('/api/sync?since=0', { headers: this.headers() })
     const { changes } = (await res.json()) as { changes: Record<string, Row[]> }

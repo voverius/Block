@@ -2,7 +2,7 @@
  * Hash routes: every destination, location and open task has an address, so a reload keeps the
  * place, links work and the browser or Android Back button steps back through the app.
  *
- *   #/calendar  #/today  #/timer (phones)  #/budget  #/reports  #/settings[/calendar|labour|sync]
+ *   #/calendar  #/today  #/timer (phones)  #/budget  #/reports  #/settings[/<section>]
  *   #/folders[/<kind>/<containerId>[/view/<viewId>]]
  *   any of them followed by /task/<itemId> for the task panel opened over it
  */
@@ -11,7 +11,7 @@ import { buildContainerTree, containerKind, type ContainerKind, type ContainerNo
 import type { Container } from './types'
 
 export type Dest = 'calendar' | 'today' | 'timer' | 'folders' | 'budget' | 'reports' | 'settings'
-export type SettingsAt = 'calendar' | 'labour' | 'sync'
+export type SettingsAt = 'calendar' | 'labour' | 'sync' | 'account'
 
 export interface Route {
   dest: Dest
@@ -25,7 +25,7 @@ export interface Route {
 }
 
 const DESTS: Dest[] = ['calendar', 'today', 'timer', 'folders', 'budget', 'reports', 'settings']
-const SECTIONS: SettingsAt[] = ['calendar', 'labour', 'sync']
+const SECTIONS: SettingsAt[] = ['calendar', 'labour', 'sync', 'account']
 const KINDS = ['space', 'folder', 'list']
 
 export const ROOT: Route = {

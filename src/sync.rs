@@ -24,7 +24,7 @@ const fn table(
 
 /// Synced tables in foreign-key order, each keyed by `person_id` and then `key`. `clickup_raw`
 /// is deliberately absent.
-pub const TABLES: [Table; 25] = [
+pub const TABLES: [Table; 26] = [
     table("containers", &["id"], &[]),
     table("items", &["id"], &[]),
     table("time_entries", &["id"], &[]),
@@ -47,6 +47,7 @@ pub const TABLES: [Table; 25] = [
     table("builds", &["id"], &[]),
     table("expenses", &["id"], &[]),
     table("budget_settings", &["id"], &["value"]),
+    table("settings", &["id"], &["value"]),
     table("routines", &["id"], &["pauses"]),
     table("routine_targets", &["routine_id", "effective_from"], &[]),
     table("routine_checkins", &["routine_id", "date"], &[]),

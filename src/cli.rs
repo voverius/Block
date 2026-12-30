@@ -305,7 +305,9 @@ async fn people(args: PeopleArgs) -> anyhow::Result<()> {
         PeopleChange::Add { name, email, id } => {
             people.add(&name, email.as_deref(), id.as_deref()).await?;
         }
-        PeopleChange::Rename { id, name } => people.rename(&id, &name).await?,
+        PeopleChange::Rename { id, name } => {
+            people.change(&id, Some(&name), None).await?;
+        }
         PeopleChange::Email { id, email } => people.set_email(&id, email.as_deref()).await?,
     }
     for person in people.all().await? {

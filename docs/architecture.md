@@ -41,11 +41,37 @@ A new synced table needs a `person_id`, a `rev` column with the triggers of migr
 entry in `sync::TABLES`. `tests/schema.rs` fails for a table that is neither somebody's nor on its
 list of the server's own.
 
+### Settings
+What a person chose in the app is a row of the synced table `settings` for each choice, so two
+devices can change different ones without undoing each other. The id is the name of a field of
+`Settings` in `web/src/lib/settings.ts`; a later part of Block puts its own name before it, as in
+`food.kcal`. Values that only make sense together, such as the two ends of the working day, share a
+row.
+
+Only a changed setting is written. A default never is, so a missing row means the default of
+the version that reads it, and a row that a version does not know or cannot read is left as it is.
+The one value a device adds by itself is the time zone of its browser, once it has everything the
+server holds and no zone is among it.
+
+Until a device has pulled everything once with this version, it does not know what the server
+holds, so Settings and Budget wait and nothing of them can be changed (`web/src/data/pulled.ts`).
+An open tab of an older version shares the browser database: how far the pull has come is kept under
+keys that it does not move, and what it still changes in its own settings row is taken over.
+
+Defaults suit anyone. A value that is right for one person only belongs in their rows, never in the
+code. Labour rates and scope, expense categories, subscriptions and lists organised by year are
+data of their own in `budget_settings`. Zoom, open panels and sorting stay on the device.
+
 ## People
 Everyone who uses an install is a row of `people`, one of them the owner. The row is there from the
-start, without a name, so an install for one person has the same shape as one for ten.
-`block people` ([Hosting](hosting.md#several-people)) is the only way to change the table, and the
-server reads it on every request.
+start, without a name, so an install for one person has the same shape as one for ten. The server
+reads the table on every request. `block people` ([Hosting](hosting.md#several-people)) adds people
+and is the only way to change an email: where nobody signs in, changing it in the app could let
+someone in from outside. Everyone changes their own name and colour in the app, with
+`PATCH /api/me`. Colours are the six of `COLORS` in `src/people.rs`, which are also the accents.
+
+At home the table is told without a sign-in, so it holds only what identifies someone. Anything
+else about them, such as measurements or units, is a setting.
 
 Every synced table is keyed by `(person_id, <its key>)`, and its foreign keys include the person, so
 a row cannot point at someone else's. Two people may therefore hold the same id. `person_id` has no
@@ -69,8 +95,14 @@ So a session can never read or write another person, while at a home address the
 choice, not a protection.
 
 On a device each person has a browser database of their own, `block` for the owner and `block-<id>`
-for anyone else. When the person a device knew is gone, it asks who is using it and opens nobody's
-data by itself.
+for anyone else. A page belongs to one person until it reloads (`web/src/lib/person.ts`), while
+their name and colour follow the server, asked when the page is shown and every few minutes. When
+the person a device knew is gone, it asks who is
+using it and opens nobody's data by itself.
+
+Switch user asks the same over the running app, which goes on syncing until someone else is chosen.
+Then unsent changes are sent and the browser gives up its reminders, for 3 seconds at most, before
+the page loads again as the other person. What could not be sent stays in the copy of who made it.
 
 A server from before people ignores the header and would mix the owner's data with anyone else's.
 So a page of someone who is not the owner asks `/api/auth/session` before every sync, and pushes,
@@ -141,9 +173,13 @@ The web app is the only client, so the API is small.
 
 - `GET /api/auth/login` and `/api/auth/callback` run the sign-in, `GET /api/auth/session` says
   whether login is on (never at a home address) and who is signed in, and `POST /api/auth/logout`
-  ends the session. The session answer also has `person` (`{id, name, owner}` or null) and `people`:
+  ends the session. The session answer also has `person` (`{id, name, owner, color}` or null) and
+  `people`:
   everyone where no sign-in is needed, else only the signed-in person, none when signed out. While
   the owner has no name they are null and empty
+- `PATCH /api/me` takes `{"name", "color"}`, either or both, for the person of the request and
+  returns `{"person"}` as they are then. A name of someone else answers 409 `{"error": "name"}`,
+  and anything else that cannot be, an email above all, 400
 - `GET /api/health` returns `ok`, the `version` and `min_build`, the oldest build allowed to write
 - `GET /api/sync?since=<rev>` returns `{"rev", "db_id", "changes": {table: [rows]}}` with deleted
   rows included

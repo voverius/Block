@@ -3,12 +3,15 @@ import {
   PEOPLE_KEY,
   PERSON_KEY,
   changedElsewhere,
+  getAccount,
   hasChoice,
   isPerson,
+  isSamePerson,
   isServed,
   person,
+  personHeaders,
   setServed,
-  storedPeople,
+  updateAccount,
 } from '../lib/person'
 import type { Person } from '../lib/person'
 import { loginUrlOf, type Hold } from './sync'
@@ -32,6 +35,7 @@ export type Verdict = 'stay' | 'reload' | 'choose' | 'unknown' | 'signed-out'
 interface Answer {
   login?: boolean
   signed_in?: boolean
+  email?: unknown
   people?: unknown
 }
 
@@ -69,9 +73,18 @@ function keep(key: string, value: unknown): boolean {
   }
 }
 
+/** Keeps what the server says about the person of this page and the others, and shows it. */
+function takeOver(found: Person, people: Person[]): boolean {
+  keep(PEOPLE_KEY, people)
+  updateAccount({ person: found, people })
+  return keep(PERSON_KEY, found)
+}
+
 function settle(answer: Answer | null): { verdict: Verdict; people: Person[] } {
   const stay = { verdict: 'stay' as const, people: [] }
   if (!answer) return { verdict: 'unknown', people: [] }
+  const { email } = answer
+  updateAccount({ email: answer.signed_in && typeof email === 'string' ? email : null })
   // Another tab chose while this was on its way: that choice is newer than the answer.
   if (changedElsewhere()) return stay
   // Signed out says nothing about who this is: keep what the device knows.
@@ -89,13 +102,29 @@ function settle(answer: Answer | null): { verdict: Verdict; people: Person[] } {
   }
   const found = people.length === 1 ? people[0] : people.find((p) => p.id === person?.id)
   if (!found) return { verdict: 'choose', people }
-  const moved = found.id !== person?.id || found.owner !== person.owner
-  return keep(PERSON_KEY, found) && moved ? { verdict: 'reload', people } : stay
+  if (isSamePerson(found)) {
+    takeOver(found, people)
+    return stay
+  }
+  return keep(PERSON_KEY, found) ? { verdict: 'reload', people } : stay
 }
 
+/** Counts the changes made here: an answer from before one is too old to go by. */
+let changes = 0
+
+/** Whether a server has said, or is about to say, who is here since the page loaded. */
+let heard = false
+
 async function check(fetcher: typeof fetch, timeoutMs: number) {
-  const asked = await ask(fetcher, timeoutMs)
+  heard = true
+  let at = changes
+  let asked = await ask(fetcher, timeoutMs)
+  while (at !== changes) {
+    at = changes
+    asked = await ask(fetcher, timeoutMs)
+  }
   const answer = asked === 'unreachable' ? null : asked
+  heard = !!answer
   const { verdict, people } = settle(answer)
   setServed(verdict === 'stay' && lists(answer))
   if (verdict === 'reload' || verdict === 'choose') {
@@ -115,6 +144,34 @@ export const recheck = async (
   fetcher: typeof fetch = fetch,
   timeoutMs = 10_000,
 ): Promise<Verdict> => (await check(fetcher, timeoutMs)).verdict
+
+/** Whether the server knows people, and with them the table of settings: older ones do not. */
+export async function listsPeople(fetcher: typeof fetch = fetch): Promise<boolean> {
+  const answer = await ask(fetcher, 10_000)
+  return answer !== 'unreachable' && Array.isArray(answer?.people)
+}
+
+const CALM_MS = 5 * 60_000
+/**
+ * Hears of a new name, colour or person on a page that stays open: when it is shown again, and now
+ * and then while it is. Anyone but the owner asks before every sync anyway.
+ */
+export function keepAsking(): void {
+  const look = () => {
+    if (document.visibilityState === 'visible') void recheck()
+  }
+  document.addEventListener('visibilitychange', look)
+  setInterval(look, CALM_MS)
+}
+
+/** The server wants a sign-in: whoever was signed in no longer is, and is asked for later. */
+export function sessionEnded(): void {
+  heard = false
+  updateAccount({ email: null })
+}
+
+/** Asks who is here after a sync, on a page that has not been told yet. */
+export const catchUp = () => void (heard || recheck())
 
 /**
  * Asks whether the server serves the person of this page, who is not the owner; null when it
@@ -166,16 +223,46 @@ export async function loginUrl(fetcher: typeof fetch = fetch): Promise<string | 
   }
 }
 
-/** Settings › Switch: the choice again. */
-export const askWho = () => hooks.choose(storedPeople())
+/**
+ * Changes the name or colour of the person of this page, which only the server can: null when it
+ * did, else what to say.
+ */
+export async function saveMe(
+  change: { name?: string; color?: string },
+  fetcher: typeof fetch = fetch,
+): Promise<string | null> {
+  let res: Response
+  try {
+    res = await fetcher('/api/me', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', ...personHeaders() },
+      body: JSON.stringify(change),
+      signal: AbortSignal.timeout(10_000),
+    })
+  } catch {
+    return 'Changing this needs a connection'
+  }
+  const body = (await res.json().catch(() => null)) as { error?: unknown; person?: unknown } | null
+  if (res.status === 401) return 'Sign in first'
+  if (res.status === 409 && body?.error === 'name') return 'Someone else has that name'
+  if (res.status === 409) void recheck(fetcher)
+  const me = body?.person
+  if (!res.ok || !isPerson(me) || !isSamePerson(me)) return 'Could not save the change'
+  changes++
+  const { people } = getAccount()
+  const known = people.some((p) => p.id === me.id)
+  takeOver(me, known ? people.map((p) => (p.id === me.id ? me : p)) : [me])
+  return null
+}
 
 /**
  * The person picked on screen; `single`: the owner, who has no name yet. Unsent edits stay in the
  * copy of the person who made them.
  */
 export function switchTo(next: Person | 'single'): void {
+  if (!keep(PERSON_KEY, next)) return
   hooks.stop()
-  if (keep(PERSON_KEY, next)) location.reload()
+  location.reload()
 }
 
 /** Reloads this tab once another one has switched; a frozen tab hears of it when shown. */

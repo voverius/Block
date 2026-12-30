@@ -22,9 +22,6 @@ async function page(storage: ReturnType<typeof memory>, stored?: unknown) {
     person: await import('./person'),
     persist: await import('./persist'),
     db: (await import('../data/db')).db,
-    budget: await import('./budget'),
-    year: await import('./year'),
-    cards: await import('./reportCards'),
   }
 }
 
@@ -79,30 +76,3 @@ describe('local data per person', () => {
     expect(p.person.changedElsewhere()).toBe(false)
   })
 })
-
-describe('defaults that were the owner’s', () => {
-  it('stay for the owner', async () => {
-    const p = await page(memory(), owner)
-    expect(p.budget.parseRates(undefined)[0]?.rate).toBe(5000)
-    expect(p.budget.scopeContainers([space('Sabbath')], null).size).toBe(1)
-    expect(p.year.yearListName(undefined)).toBe('gym')
-    expect(p.cards.defaultCards().some((c) => c.title.startsWith('2021'))).toBe(true)
-  })
-
-  it('are neutral for someone new', async () => {
-    const p = await page(memory(), other)
-    expect(p.budget.parseRates(undefined)[0]?.rate).toBe(0)
-    expect(p.budget.scopeContainers([space('Sabbath')], null).size).toBe(0)
-    expect(p.year.yearListName(undefined)).toBe('')
-    expect(p.cards.defaultCards().map((c) => c.title.split(' - ')[0])).not.toContain('2021')
-  })
-
-  it('give way to the synced choice', async () => {
-    const p = await page(memory(), other)
-    expect(p.year.yearListName({ value: 'Swim' } as never)).toBe('Swim')
-  })
-})
-
-function space(name: string) {
-  return { id: 's', parent_id: null, name, deleted_at: null } as never
-}

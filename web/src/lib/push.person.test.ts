@@ -8,7 +8,8 @@ async function page(stored: unknown, subscribed = true) {
     getSubscription: async () => (subscribed ? sub : null),
     subscribe: async () => sub,
   }
-  const reg = { pushManager: manager }
+  const shown = { close: vi.fn() }
+  const reg = { pushManager: manager, getNotifications: async () => [shown] }
   const listeners = new Map<string, () => void>()
   vi.stubGlobal('window', {
     PushManager: class {},
@@ -30,7 +31,7 @@ async function page(stored: unknown, subscribed = true) {
     return new Response(JSON.stringify({ key: 'AAAA', error: 'person' }))
   })
   vi.stubGlobal('fetch', fetcher)
-  return { sent, listeners, fetcher: fetcher as typeof fetch }
+  return { sent, listeners, fetcher: fetcher as typeof fetch, sub, shown }
 }
 
 const sam = { id: 'sam', name: 'Sam', owner: false }
@@ -80,6 +81,29 @@ describe('push routes', () => {
     await syncClickUp().catch(() => undefined)
     const call = p.sent.find(([u]) => u === '/api/clickup/sync')!
     expect(call[1]['X-Block-Person']).toBe('sam')
+  })
+})
+
+describe('leaving a person', () => {
+  it('ends their reminders here, closes the shown ones and registers them no more', async () => {
+    const p = await page(sam)
+    await served()
+    const { ensurePush, leavePush } = await import('./push')
+    await ensurePush(p.fetcher)
+    await leavePush(p.fetcher)
+    expect(p.sent.at(-1)![0]).toBe('/api/push/unsubscribe')
+    expect(p.sub.unsubscribe).toHaveBeenCalled()
+    expect(p.shown.close).toHaveBeenCalled()
+    // A sync that ends now would otherwise subscribe them again.
+    expect(await ensurePush(p.fetcher)).toBe(false)
+  })
+
+  it('does so in the browser even while the server does not answer', async () => {
+    const p = await page(sam)
+    const { leavePush } = await import('./push')
+    void leavePush((() => new Promise(() => undefined)) as typeof fetch)
+    await vi.waitFor(() => expect(p.sub.unsubscribe).toHaveBeenCalled())
+    expect(p.shown.close).toHaveBeenCalled()
   })
 })
 

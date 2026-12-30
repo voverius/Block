@@ -37,13 +37,14 @@ mod routes {
     const HOME: &str = "192.168.1.10:8080";
     const ALEX: (&str, &str) = ("x-block-person", "alex");
     const SAM: (&str, &str) = ("x-block-person", "sam");
-    const DATA: [(Method, &str); 7] = [
+    const DATA: [(Method, &str); 8] = [
         (Method::GET, "/api/sync?since=0"),
         (Method::POST, "/api/sync"),
         (Method::POST, "/api/clickup/sync"),
         (Method::GET, "/api/push/key"),
         (Method::POST, "/api/push/subscribe"),
         (Method::POST, "/api/push/unsubscribe"),
+        (Method::PATCH, "/api/me"),
         (Method::GET, "/api/not/a/route"),
     ];
     const SUBSCRIPTION: &str =
@@ -241,7 +242,9 @@ mod routes {
     }
 
     fn person(id: &str, owner: bool) -> Value {
-        json!({"id": id, "name": id, "owner": owner})
+        // The colours in the order they are given out.
+        let color = if owner { "blue" } else { "violet" };
+        json!({"id": id, "name": id, "owner": owner, "color": color})
     }
 
     #[tokio::test]
@@ -324,6 +327,136 @@ mod routes {
                 json!({"login": false, "signed_in": false, "person": chosen, "people": everyone})
             );
         }
+    }
+
+    async fn patch(app: &Router, headers: &[(&str, &str)], body: &str) -> (StatusCode, Value) {
+        let reply = send(app, Method::PATCH, "/api/me", headers, body).await;
+        (reply.status, reply.body)
+    }
+
+    /// Everyone as the table has them: id, name, email and colour.
+    async fn everyone(env: &Env) -> Vec<(String, String, Option<String>, String)> {
+        sqlx::query_as("SELECT id, name, email, color FROM people ORDER BY is_owner DESC, id")
+            .fetch_all(&env.pool)
+            .await
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_person_changes_their_own_name_and_colour_and_nothing_else() {
+        let env = env(TWO).await;
+        let app = env.app();
+        let before = everyone(&env).await;
+        let me = |name: &str, color: &str| {
+            let me = json!({"id": "sam", "name": name, "owner": false, "color": color});
+            (StatusCode::OK, json!({ "person": me }))
+        };
+        let changes = [
+            (r#"{"name": "  Sam B "}"#, me("Sam B", "violet")),
+            (r#"{"color": "teal"}"#, me("Sam B", "teal")),
+            (r#"{"name": "sam b", "color": "rose"}"#, me("sam b", "rose")),
+            ("{}", me("sam b", "rose")),
+        ];
+        for (body, answer) in changes {
+            assert_eq!(patch(&app, &[SAM], body).await, answer, "{body}");
+        }
+        let after = everyone(&env).await;
+        assert_eq!(after[0], before[0], "alex is as before");
+        let sam = ("sam", "sam b", Some("sam@example.com"), "rose");
+        let (id, name, email, color) = &after[1];
+        assert_eq!((&**id, &**name, email.as_deref(), &**color), sam);
+        let session = send(&app, Method::GET, "/api/auth/session", &[SAM], "").await;
+        assert_eq!(session.body["person"]["name"], "sam b");
+        assert_eq!(session.body["people"][1]["color"], "rose");
+    }
+
+    #[tokio::test]
+    async fn a_refused_change_of_a_person_changes_nothing() {
+        let env = env(TWO).await;
+        let app = env.app();
+        let before = everyone(&env).await;
+        let long = json!({"name": "x".repeat(41)}).to_string();
+        let refused = [
+            (r#"{"name": "ALEX", "color": "teal"}"#, 409, "name"),
+            (r#"{"name": " "}"#, 400, "the name is empty"),
+            (&long, 400, "the name is longer than 40 characters"),
+            (r#"{"color": "red", "name": "Kim"}"#, 400, "unknown colour"),
+        ];
+        for (body, status, error) in refused {
+            let (got, answer) = patch(&app, &[SAM], body).await;
+            assert_eq!(got.as_u16(), status, "{body}");
+            assert_eq!(answer, json!({ "error": error }), "{body}");
+        }
+        for body in [
+            r#"{"email": "kim@example.com"}"#,
+            r#"{"name": "Kim", "email": "kim@example.com"}"#,
+            r#"{"id": "alex", "name": "Kim"}"#,
+            r#"{"name": 1}"#,
+            "nonsense",
+        ] {
+            let (status, answer) = patch(&app, &[SAM], body).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+            assert!(answer["error"].is_string(), "{body}");
+        }
+        assert_eq!(everyone(&env).await, before);
+        let longest = json!({"name": "é".repeat(40)}).to_string();
+        assert_eq!(patch(&app, &[SAM], &longest).await.0, StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn the_only_person_gives_themselves_a_name() {
+        let env = env(&[]).await;
+        let app = env.app();
+        // A colour alone does not make someone without a name known.
+        let unnamed = (StatusCode::OK, json!({ "person": null }));
+        assert_eq!(patch(&app, &[], r#"{"color": "rose"}"#).await, unnamed);
+        let (status, answer) = patch(&app, &[], r#"{"name": "Alex"}"#).await;
+        assert_eq!(status, StatusCode::OK);
+        let session = send(&app, Method::GET, "/api/auth/session", &[], "").await;
+        assert_eq!(session.body["people"], json!([answer["person"]]));
+        assert_eq!(answer["person"]["name"], "Alex");
+        assert_eq!(answer["person"]["color"], "rose");
+    }
+
+    #[tokio::test]
+    async fn a_session_changes_only_its_own_person() {
+        let env = env(TWO).await;
+        let app = env.login_app(None);
+        let sam = env.sign_in(&app, "sam@example.com").await;
+        let body = r#"{"name": "Kim"}"#;
+        let (status, _) = patch(&app, &[("cookie", &sam), ALEX], body).await;
+        assert_eq!(status, StatusCode::CONFLICT);
+        let foreign = [("cookie", &*sam), SAM, ("origin", "https://example.org")];
+        assert_eq!(patch(&app, &foreign, body).await.0, StatusCode::FORBIDDEN);
+        let own = [("cookie", &*sam), SAM, ("origin", ORIGIN)];
+        assert_eq!(patch(&app, &own, body).await.0, StatusCode::OK);
+        let names: Vec<String> = everyone(&env).await.into_iter().map(|p| p.1).collect();
+        assert_eq!(names, ["alex", "Kim"]);
+    }
+
+    #[tokio::test]
+    async fn two_added_at_once_cannot_take_one_name() {
+        let env = env(&TWO[..1]).await;
+        let people = People::new(env.pool.clone(), None);
+        let (a, b) = tokio::join!(
+            people.add("Sam", None, Some("a")),
+            people.add("sam", None, Some("b"))
+        );
+        assert!(a.is_ok() != b.is_ok(), "{a:?} {b:?}");
+        assert_eq!(count(&env, "people").await, 2);
+    }
+
+    #[tokio::test]
+    async fn everyone_added_gets_the_first_colour_that_is_free() {
+        let env = env(&TWO[..1]).await;
+        let people = People::new(env.pool.clone(), None);
+        for id in ["b", "c", "d", "e", "f", "g", "h"] {
+            people.add(id, None, Some(id)).await.unwrap();
+        }
+        let colors: Vec<String> = everyone(&env).await.into_iter().map(|p| p.3).collect();
+        let once = ["blue", "violet", "teal", "rose", "orange", "graphite"];
+        assert_eq!(colors[..6], once);
+        assert_eq!(colors[6..], once[..2]);
     }
 
     #[tokio::test]
@@ -864,6 +997,7 @@ fn people_are_managed_from_the_shell() {
     refused(&["add", "Lee", "--email", "SAM@example.com"], "already");
     refused(&["add", "Lee", "--email", "nobody"], "no @");
     refused(&["add", " "], "empty");
+    refused(&["add", &"x".repeat(41)], "longer than 40");
     // Two people of one name could not tell which of them to choose.
     refused(&["add", " sAM "], "already");
     refused(&["rename", "kim", "alex"], "already");
@@ -913,7 +1047,7 @@ async fn listing_the_people_of_a_file_changes_nothing_about_it() {
 
     let live = block::db::open(&dir.path().join("live.db")).await.unwrap();
     People::new(live.clone(), None)
-        .rename(&common::owner(&live).await, "Alex")
+        .change(&common::owner(&live).await, Some("Alex"), None)
         .await
         .unwrap();
     // While a server has it open, and as a copy.

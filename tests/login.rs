@@ -217,13 +217,14 @@ async fn sign_in(env: &Env, app: &Router) -> String {
     flow(env, app, |_| {}).await.cookie(SESSION)
 }
 
-const DATA: [(Method, &str); 7] = [
+const DATA: [(Method, &str); 8] = [
     (Method::GET, "/api/sync?since=0"),
     (Method::POST, "/api/sync"),
     (Method::POST, "/api/clickup/sync"),
     (Method::GET, "/api/push/key"),
     (Method::POST, "/api/push/subscribe"),
     (Method::POST, "/api/push/unsubscribe"),
+    (Method::PATCH, "/api/me"),
     (Method::GET, "/api/not/a/route"),
 ];
 
@@ -266,6 +267,7 @@ async fn every_data_route_works_with_a_session() {
             r#"{"endpoint": "https://push.example.com/1"}"#,
             StatusCode::OK,
         ),
+        ("{}", StatusCode::OK),
         ("{}", StatusCode::NOT_FOUND),
     ];
     for ((verb, uri), (body, status)) in DATA.into_iter().zip(expected) {
@@ -312,7 +314,9 @@ async fn login_sends_the_browser_to_google_with_state_nonce_and_pkce() {
         param(&location, "redirect_uri"),
         format!("{ORIGIN}/api/auth/callback")
     );
-    assert!(!location.contains("fake-client-secret") && !location.contains("prompt="));
+    assert!(!location.contains("fake-client-secret"));
+    // Another account can be picked while one is signed in at Google.
+    assert_eq!(param(&location, "prompt"), "select_account");
     let line = reply.set_cookie(FLOW).unwrap();
     for part in [
         "HttpOnly",

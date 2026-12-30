@@ -1,8 +1,10 @@
 import type { BlockDB } from './db'
 import type { Written } from './store'
+import { takeOldSettings } from './oldSettings'
+import { pulledDb, pulledRev, setPulled } from './pulled'
 import { mergeRow, pushPayload, rowKey } from '../lib/merge'
 import { BUILD_ID } from '../lib/build'
-import { person as loaded, personHeaders } from '../lib/person'
+import { personHeaders } from '../lib/person'
 import { KEY_COLUMNS, PARENTS, TABLES, type TableName } from '../lib/types'
 
 export interface SyncStatus {
@@ -39,7 +41,7 @@ interface Opts {
   build?: number
   /** The server answered 426: this build is too old to write. Queued edits stay queued. */
   onStale?: () => void
-  /** Whose database this is, sent with every request; none on a single-person install. */
+  /** Whose database this is, sent with every request: the person of the page unless given. */
   person?: string
   /** The server refused that person. Queued edits stay queued. */
   onWrongPerson?: () => void
@@ -60,7 +62,7 @@ export function createSync({
   retryMs = 8_000,
   build = BUILD_ID,
   onStale,
-  person = loaded?.id,
+  person,
   onWrongPerson,
   confirm,
 }: Opts) {
@@ -94,7 +96,7 @@ export function createSync({
   class HttpError extends Error {
     constructor(
       readonly status: number,
-      /** The `error` of a 409: which check refused. */
+      /** The `error` of a 400 or 409: what was refused. */
       readonly reason?: unknown,
     ) {
       super(`HTTP ${status}`)
@@ -134,7 +136,7 @@ export function createSync({
       if (res.status === 401) locked = await loginUrlOf(res)
       if (!res.ok) {
         const reason =
-          res.status === 409
+          res.status === 409 || res.status === 400
             ? ((await res.json().catch(() => null)) as { error?: unknown } | null)?.error
             : undefined
         if (reason === 'person') {
@@ -153,9 +155,19 @@ export function createSync({
     }
   }
 
+  /**
+   * The server is from before settings had a table, and refuses a push that holds any: they wait
+   * for a newer one, asked about once in every run.
+   */
+  let withheld = false
+  const waiting = async () =>
+    withheld ? db.outbox.filter((e) => e.table !== 'settings').count() : db.outbox.count()
+
   /** The queued rows as a push body, and what was sent (rows gone from the table are dropped). */
   async function payload() {
-    const entries = await db.outbox.toArray()
+    await takeOldSettings(db)
+    const queued = await db.outbox.toArray()
+    const entries = withheld ? queued.filter((e) => e.table !== 'settings') : queued
     const changes: Changes = {}
     const sent: { k: string; updated_at: unknown; table: TableName; key: string }[] = []
     for (const e of entries) {
@@ -174,12 +186,19 @@ export function createSync({
   async function push(): Promise<void> {
     const { body, sent } = await payload()
     if (!body) return
-    dbId = await db.getMeta<string>('dbId')
-    await request('/api/sync', {
-      method: 'POST',
-      headers: pushHeaders(),
-      body,
-    })
+    dbId = await pulledDb(db)
+    try {
+      await request('/api/sync', {
+        method: 'POST',
+        headers: pushHeaders(),
+        body,
+      })
+    } catch (e) {
+      const reason = e instanceof HttpError && e.status === 400 ? String(e.reason) : ''
+      if (withheld || !reason.includes('"settings" is not syncable')) throw e
+      withheld = true
+      return push()
+    }
     await db.transaction('rw', db.allTables(), async () => {
       for (const s of sent) {
         const now = await findRow(s.table, s.key)
@@ -198,7 +217,7 @@ export function createSync({
    */
   let ready: string | null = null
   async function prepare(): Promise<void> {
-    dbId = await db.getMeta<string>('dbId')
+    dbId = await pulledDb(db)
     ready = (await payload()).body
   }
 
@@ -240,14 +259,14 @@ export function createSync({
 
   /** Brings the mirror up to date; true when it was replaced by the server's database. */
   async function pull(): Promise<boolean> {
-    const since = (await db.getMeta<number>('rev')) ?? 0
+    const since = (await pulledRev(db)) ?? 0
     const res = await request(`/api/sync?since=${since}`)
-    const known = await db.getMeta<string>('dbId')
+    const known = await pulledDb(db)
     // A different database id (or a copy from before ids existed) means the mirror may belong to
     // another database, whatever its rev says; the rev check also catches an older server.
-    const replaced = !!res.db_id && since > 0 && res.db_id !== known
+    const replaced = !!res.db_id && res.db_id !== known && (since > 0 || known !== undefined)
     const rewound = res.rev < since
-    if (replaced || rewound) await rebuild()
+    if (replaced || rewound) await rebuild(since === 0 ? res : undefined)
     else await apply(res, since)
     dbId = res.db_id ?? dbId
     return replaced || rewound
@@ -273,8 +292,7 @@ export function createSync({
         const sent = keys.map((k) => `${table}|${k}`).filter((k, i) => won[i] && queued.has(k))
         if (sent.length) await db.outbox.bulkDelete(sent)
       }
-      await db.setMeta('rev', Math.max(since, res.rev))
-      if (res.db_id) await db.setMeta('dbId', res.db_id)
+      await setPulled(db, Math.max(since, res.rev), res.db_id)
       await db.setMeta('lastSync', now())
     })
   }
@@ -325,8 +343,8 @@ export function createSync({
    * transaction, so the old data stays on screen until the new data is there. Queued edits are
    * kept, and go out with the next push.
    */
-  async function rebuild(): Promise<void> {
-    const res = await request('/api/sync?since=0')
+  async function rebuild(all?: Pulled): Promise<void> {
+    const res = all ?? (await request('/api/sync?since=0'))
     await apply(res, 0, async () => {
       const kept = await keptRows(res)
       for (const t of TABLES) await db.table(t).clear()
@@ -400,12 +418,13 @@ export function createSync({
       again = true
       return running
     }
+    withheld = false
     running = (async () => {
       let out = await cycle()
       // Rows edited during a run are still queued: go round again until the outbox is empty,
       // rather than trusting that every edit managed to raise the `again` flag in time.
       for (let pass = 0; pass < 5 && out.state === 'synced'; pass++) {
-        if (!again && !(await db.outbox.count())) break
+        if (!again && !(await waiting())) break
         again = false
         out = await cycle()
       }

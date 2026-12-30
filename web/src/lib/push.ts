@@ -41,8 +41,8 @@ const PUSH_TIMEOUT_MS = 10_000
 
 /**
  * Removes this browser's subscription, from the server and from the browser. Neither failing
- * stops the sign-out this is part of: a server that was not told learns it from the push service,
- * which answers the next reminder with "gone".
+ * stops the sign-out or switch this is part of: a server that was not told learns it from the
+ * push service, which answers the next reminder with "gone".
  */
 export async function dropPush(fetcher: typeof fetch = fetch): Promise<void> {
   if (!pushSupported()) return
@@ -50,16 +50,36 @@ export async function dropPush(fetcher: typeof fetch = fetch): Promise<void> {
     const reg = await navigator.serviceWorker.getRegistration()
     const sub = await reg?.pushManager.getSubscription()
     if (!sub) return
-    await fetcher('/api/push/unsubscribe', {
+    const told = fetcher('/api/push/unsubscribe', {
       method: 'POST',
       headers: { 'content-type': 'application/json', ...personHeaders() },
       body: JSON.stringify({ endpoint: sub.endpoint }),
       signal: AbortSignal.timeout(PUSH_TIMEOUT_MS),
     }).catch(() => undefined)
-    await sub.unsubscribe()
+    await Promise.all([told, sub.unsubscribe()])
     active = false
   } catch {
-    // The browser keeps its subscription; signing out matters more.
+    // The browser keeps its subscription; leaving matters more.
+  }
+}
+
+let left = false
+/**
+ * This browser is about to change person: ends the reminders of this one and closes those shown.
+ * The page registers nobody from here on; the next one does it for its own person.
+ */
+export async function leavePush(fetcher: typeof fetch = fetch): Promise<void> {
+  left = true
+  await Promise.all([dropPush(fetcher), closeShown()])
+}
+
+async function closeShown(): Promise<void> {
+  if (!pushSupported()) return
+  try {
+    const reg = await navigator.serviceWorker.getRegistration()
+    for (const shown of (await reg?.getNotifications()) ?? []) shown.close()
+  } catch {
+    // They stay until they are dismissed.
   }
 }
 
@@ -68,7 +88,7 @@ export async function dropPush(fetcher: typeof fetch = fetch): Promise<void> {
  * notification permission and a reachable server; resolves false otherwise.
  */
 export async function ensurePush(fetcher: typeof fetch = fetch): Promise<boolean> {
-  if (!pushSupported() || Notification.permission !== 'granted') return false
+  if (left || !pushSupported() || Notification.permission !== 'granted') return false
   // An older server would send this browser the owner's reminders.
   if (!isServed() && (await confirmPerson(fetcher))) return false
   try {

@@ -91,6 +91,8 @@ export {
   SquareCheck,
   ArrowLeftRight,
   GripVertical,
+  LogOut,
+  UserRound,
 } from 'lucide-react'
 
 type P = SVGProps<SVGSVGElement> & { size?: number }
