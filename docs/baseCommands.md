@@ -55,7 +55,8 @@ pre-commit run --all-files
 
 ## Smoke test
 `scripts/smoke.sh` installs a clean copy of the tree the way a new user would and removes everything
-afterwards. It needs `curl` and `jq`, and the browser tests need Playwright's browser.
+afterwards. It needs `curl`, `jq`, `rsync` and `python3`, and
+the browser tests need Playwright's browser.
 
 Check installing, sync, restarts, backup and restore
 ```bash

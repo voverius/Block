@@ -1,3 +1,4 @@
+import { dbName } from '../lib/person'
 import Dexie, { type Table } from 'dexie'
 import { TABLES, type TableMap, type TableName } from '../lib/types'
 
@@ -44,7 +45,7 @@ export class BlockDB extends Dexie {
   declare routine_targets: Tables['routine_targets']
   declare routine_checkins: Tables['routine_checkins']
 
-  constructor(name = 'block') {
+  constructor(name = dbName) {
     super(name)
     this.version(1).stores({
       containers: 'id, parent_id',

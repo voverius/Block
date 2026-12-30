@@ -6,6 +6,7 @@ import { db } from './data/db'
 import { useRoute } from './lib/useRoute'
 import type { Dest } from './lib/route'
 import { useContainers, useDataState, useIsMobile, usePersisted } from './app'
+import { isOwner } from './lib/person'
 import { Home } from './ui/Home'
 import { CalendarView } from './ui/CalendarView'
 import { Globals, openPalette } from './ui/Globals'
@@ -295,7 +296,13 @@ export function App() {
         </div>
       )
     if (!selected)
-      return <p className="empty-view">Pick a space, folder or list in the explorer.</p>
+      return (
+        <p className="empty-view">
+          {containers.length
+            ? 'Pick a space, folder or list in the explorer.'
+            : 'Add a space in the explorer to start.'}
+        </p>
+      )
     return (
       <LocationView
         selected={selected}
@@ -681,7 +688,7 @@ function AppHeader({
         ) : (
           <>
             <TimerControl onOpen={onOpen} />
-            <ClickUpSync />
+            {isOwner && <ClickUpSync />}
           </>
         )}
       </div>

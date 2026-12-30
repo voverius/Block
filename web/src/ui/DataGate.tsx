@@ -1,6 +1,8 @@
 import type { ReactNode } from 'react'
 import { syncer, useDataState, useSyncStatus } from '../app'
+import { signIn } from '../data/auth'
 import { Button } from './controls'
+import { SignInScreen } from './SignInScreen'
 
 /**
  * Holds a page back until this device has its data: only on its very first open. That takes well
@@ -11,6 +13,9 @@ export function DataGate({ children }: { children: ReactNode }) {
   const state = useDataState()
   const sync = useSyncStatus()
   if (state === 'ready') return <>{children}</>
+  if (state === 'failed' && sync.state === 'signed-out') {
+    return <SignInScreen onSignIn={() => signIn(sync.loginUrl)} />
+  }
   if (state === 'failed') {
     return (
       <div className="dg" role="alert">

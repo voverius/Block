@@ -1,5 +1,8 @@
+import { YEAR_LIST_KEY } from '../lib/year'
 import {
   DEFAULT_RATES,
+  CATEGORY_KEY,
+  parseCategories,
   RATE_KEY,
   SCOPE_KEY,
   planRenewal,
@@ -143,6 +146,8 @@ export function makeBudget(store: Store = defaultStore, now: () => number = Date
 
   const saveRates = (rates: Rate[]) => saveSetting(RATE_KEY, rates.length ? rates : DEFAULT_RATES)
   const saveScope = (container_ids: string[]) => saveSetting(SCOPE_KEY, { container_ids })
+  const saveCategories = (names: string[]) => saveSetting(CATEGORY_KEY, parseCategories(names))
+  const saveYearList = (name: string) => saveSetting(YEAR_LIST_KEY, name.trim())
 
   /** Sets or replaces the adjustment of a month; `month` is YYYY-MM. */
   async function adjust(
@@ -181,6 +186,8 @@ export function makeBudget(store: Store = defaultStore, now: () => number = Date
     setting,
     saveRates,
     saveScope,
+    saveCategories,
+    saveYearList,
     adjust,
   }
 }

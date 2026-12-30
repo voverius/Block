@@ -137,3 +137,32 @@ async fn health_fails_when_nothing_listens() {
     };
     assert!(health(args).await.is_err());
 }
+
+#[test]
+fn serve_refuses_a_partial_or_missing_required_login_before_opening_the_database() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("block.db");
+    let run = |vars: &[(&str, &str)]| {
+        let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_block"));
+        command.current_dir(dir.path()).env_clear();
+        command
+            .args(["serve", "--addr", "127.0.0.1:0", "--db"])
+            .arg(&db);
+        let output = command.envs(vars.iter().copied()).output().unwrap();
+        assert!(!output.status.success());
+        String::from_utf8_lossy(&output.stderr).into_owned()
+    };
+    let partial = run(&[("BLOCK_LOGIN_EMAIL", "owner@example.com")]);
+    assert!(partial.contains("BLOCK_PUBLIC_URL"), "{partial}");
+    let required = run(&[("BLOCK_LOGIN_REQUIRED", "true"), ("BLOCK_PUBLIC_URL", "")]);
+    assert!(required.contains("BLOCK_LOGIN_REQUIRED"), "{required}");
+    let open = run(&[
+        ("BLOCK_PUBLIC_URL", "https://block.example.com"),
+        ("BLOCK_GOOGLE_CLIENT_ID", "fake-client-id"),
+        ("BLOCK_GOOGLE_CLIENT_SECRET", "fake-client-secret"),
+        ("BLOCK_LOGIN_EMAIL", "owner@example.com"),
+        ("BLOCK_OPEN_HOSTS", "block.example.com"),
+    ]);
+    assert!(open.contains("BLOCK_OPEN_HOSTS"), "{open}");
+    assert!(!db.exists());
+}

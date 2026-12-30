@@ -1,23 +1,31 @@
 //! Web Push: a VAPID key persisted in the database, browser subscriptions, and a scheduler that
 //! pushes due reminders (read from the synced `reminders` table) even when the app is closed.
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum::routing::{get, post};
-use axum::{Json, Router};
+use axum::{Extension, Json, Router};
 use base64ct::{Base64UrlUnpadded, Encoding};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sqlx::{Row, SqlitePool};
+use tokio::task::JoinSet;
+use tokio::time::MissedTickBehavior;
 use web_push_native::jwt_simple::algorithms::{ECDSAP256PublicKeyLike, ES256KeyPair};
 use web_push_native::p256::PublicKey;
 use web_push_native::{Auth, WebPushBuilder};
 
+use crate::login::Current;
+use crate::people::People;
+
 /// Reminders overdue by more than this are not pushed any more.
 const MAX_LATE_MS: i64 = 7 * 86_400_000;
 const TTL: Duration = Duration::from_secs(24 * 60 * 60);
+/// How long one push service request may take.
+const SEND_TIMEOUT: Duration = Duration::from_secs(10);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Subscription {
@@ -83,7 +91,8 @@ pub async fn save_subscription(
 ) -> Result<(), sqlx::Error> {
     sqlx::query(
         "INSERT INTO push_subscriptions (endpoint, p256dh, auth, created_at) VALUES (?, ?, ?, ?)
-         ON CONFLICT (endpoint) DO UPDATE SET p256dh = excluded.p256dh, auth = excluded.auth",
+         ON CONFLICT (endpoint) DO UPDATE SET p256dh = excluded.p256dh, auth = excluded.auth,
+             created_at = excluded.created_at",
     )
     .bind(&sub.endpoint)
     .bind(&sub.p256dh)
@@ -100,6 +109,20 @@ pub async fn delete_subscription(pool: &SqlitePool, endpoint: &str) -> Result<()
         .execute(pool)
         .await?;
     Ok(())
+}
+
+/// Every endpoint with when it was last subscribed here.
+pub async fn subscribed_at(pool: &SqlitePool) -> Result<Vec<(String, i64)>, sqlx::Error> {
+    sqlx::query_as("SELECT endpoint, created_at FROM push_subscriptions")
+        .fetch_all(pool)
+        .await
+}
+
+async fn still_subscribed(pool: &SqlitePool, endpoint: &str) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM push_subscriptions WHERE endpoint = ?)")
+        .bind(endpoint)
+        .fetch_one(pool)
+        .await
 }
 
 pub async fn subscriptions(pool: &SqlitePool) -> Result<Vec<Subscription>, sqlx::Error> {
@@ -174,7 +197,13 @@ pub async fn tick<S: Sender>(pool: &SqlitePool, sender: &S, now: i64) -> anyhow:
         .to_string();
         let mut delivered = false;
         let mut dead = Vec::new();
+        let mut moved = Vec::new();
         for sub in &subs {
+            // A browser can have moved to another person since the list was read.
+            if !still_subscribed(pool, &sub.endpoint).await? {
+                moved.push(sub.endpoint.clone());
+                continue;
+            }
             match sender.send(sub, &payload).await {
                 Ok(()) => delivered = true,
                 Err(SendError::Gone) => dead.push(sub.endpoint.clone()),
@@ -186,7 +215,7 @@ pub async fn tick<S: Sender>(pool: &SqlitePool, sender: &S, now: i64) -> anyhow:
         for endpoint in &dead {
             delete_subscription(pool, endpoint).await?;
         }
-        subs.retain(|sub| !dead.contains(&sub.endpoint));
+        subs.retain(|sub| !dead.contains(&sub.endpoint) && !moved.contains(&sub.endpoint));
         if delivered {
             sqlx::query("UPDATE reminders SET fired_at = ?1, updated_at = ?1 WHERE id = ?2")
                 .bind(now)
@@ -202,16 +231,31 @@ pub async fn tick<S: Sender>(pool: &SqlitePool, sender: &S, now: i64) -> anyhow:
     Ok(fired)
 }
 
-/// Runs `tick` forever, every `every`.
-pub async fn run<S: Sender>(pool: SqlitePool, sender: S, every: Duration) {
-    let mut timer = tokio::time::interval(every);
-    loop {
-        timer.tick().await;
-        match tick(&pool, &sender, now_ms()).await {
-            Ok(0) => {}
-            Ok(count) => tracing::info!("pushed {count} reminders"),
-            Err(error) => tracing::error!("push tick failed: {error}"),
-        }
+/// Runs `tick` forever, every `every`, for each database on its own: neither a failure nor a push
+/// service that hangs holds up anyone else.
+pub async fn run<S>(pools: Vec<SqlitePool>, sender: Arc<S>, every: Duration)
+where
+    S: Sender + Send + Sync + 'static,
+{
+    let mut people = JoinSet::new();
+    for pool in pools {
+        let sender = sender.clone();
+        people.spawn(async move {
+            let mut timer = tokio::time::interval(every);
+            timer.set_missed_tick_behavior(MissedTickBehavior::Delay);
+            loop {
+                timer.tick().await;
+                match tick(&pool, sender.as_ref(), now_ms()).await {
+                    Ok(0) => {}
+                    Ok(count) => tracing::info!("pushed {count} reminders"),
+                    Err(error) => tracing::error!("push tick failed: {error}"),
+                }
+            }
+        });
+    }
+    // The tasks never return, so one that ends has panicked.
+    while let Some(Err(error)) = people.join_next().await {
+        tracing::error!("a push task ended: {error}");
     }
 }
 
@@ -232,7 +276,10 @@ pub struct WebPushSender {
 impl WebPushSender {
     pub fn new(key: ES256KeyPair, subject: String) -> Self {
         Self {
-            client: reqwest::Client::new(),
+            client: reqwest::Client::builder()
+                .timeout(SEND_TIMEOUT)
+                .build()
+                .expect("an HTTP client"),
             key,
             subject,
         }
@@ -276,7 +323,7 @@ impl Sender for WebPushSender {
 
 // --- HTTP API ------------------------------------------------------------------------------
 
-pub fn routes() -> Router<SqlitePool> {
+pub fn routes() -> Router<People> {
     Router::new()
         .route("/api/push/key", get(key))
         .route("/api/push/subscribe", post(subscribe))
@@ -295,8 +342,9 @@ fn bad_request(message: &str) -> (StatusCode, Json<Value>) {
     (StatusCode::BAD_REQUEST, Json(json!({"error": message})))
 }
 
-async fn key(State(pool): State<SqlitePool>) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    let (_, public) = vapid(&pool, now_ms()).await.map_err(internal)?;
+/// The one key of the install, kept in the owner's database.
+async fn key(State(people): State<People>) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let (_, public) = vapid(people.owner(), now_ms()).await.map_err(internal)?;
     Ok(Json(json!({"key": public})))
 }
 
@@ -313,7 +361,8 @@ struct SubscribeBody {
 }
 
 async fn subscribe(
-    State(pool): State<SqlitePool>,
+    State(people): State<People>,
+    Extension(current): Extension<Current>,
     body: Result<Json<SubscribeBody>, axum::extract::rejection::JsonRejection>,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     let Json(body) = body.map_err(|_| bad_request("endpoint and keys are required"))?;
@@ -328,7 +377,17 @@ async fn subscribe(
         p256dh: body.keys.p256dh,
         auth: body.keys.auth,
     };
-    save_subscription(&pool, &sub, now_ms())
+    // A browser gets one person's reminders. Removing it from the others comes first, so a
+    // failure cannot leave it with two. Someone unavailable is tidied at the next start.
+    let _moving = people.moving().lock().await;
+    for (at, member) in people.members().iter().enumerate() {
+        if let Some(pool) = member.pool.as_ref().filter(|_| at != current.at) {
+            delete_subscription(pool, &sub.endpoint)
+                .await
+                .map_err(internal)?;
+        }
+    }
+    save_subscription(&current.pool, &sub, now_ms())
         .await
         .map_err(internal)?;
     Ok(Json(json!({"ok": true})))
@@ -340,7 +399,7 @@ struct UnsubscribeBody {
 }
 
 async fn unsubscribe(
-    State(pool): State<SqlitePool>,
+    Extension(Current { pool, .. }): Extension<Current>,
     body: Result<Json<UnsubscribeBody>, axum::extract::rejection::JsonRejection>,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     let Json(body) = body.map_err(|_| bad_request("endpoint is required"))?;

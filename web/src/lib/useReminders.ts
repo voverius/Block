@@ -3,7 +3,8 @@ import { liveQuery } from 'dexie'
 import { tracking } from '../data/tracking'
 import { db } from '../data/db'
 import { showToast } from '../ui/controls/toastStore'
-import { ensurePush, pushActive } from './push'
+import { ensurePush, keepRegistering, pushActive } from './push'
+import { scopedKey } from './person'
 
 const CHECK_MS = 15_000
 
@@ -65,11 +66,16 @@ export function useReminderScheduler(onNotice: (text: string) => void): void {
         busy = false
       }
     }
-    void ensurePush().then(() => tick())
+    const push = keepRegistering((fn) => {
+      const sub = liveQuery(() => db.getMeta<number>('lastSync')).subscribe(fn)
+      return () => sub.unsubscribe()
+    })
+    void push.first.then(() => tick())
     const t = setInterval(() => void tick(), CHECK_MS)
     const onVis = () => document.visibilityState === 'visible' && void tick()
     document.addEventListener('visibilitychange', onVis)
     return () => {
+      push.stop()
       clearInterval(t)
       document.removeEventListener('visibilitychange', onVis)
     }
@@ -101,7 +107,7 @@ export function useSeriesScheduler(): void {
 export async function repairOnce(): Promise<void> {
   const locks = typeof navigator === 'undefined' ? undefined : navigator.locks
   const done = locks
-    ? await locks.request('block-series-repair', () => tracking.repairSeries())
+    ? await locks.request(scopedKey('block-series-repair'), () => tracking.repairSeries())
     : await tracking.repairSeries()
   for (const { plan, name, announce } of done) {
     if (!announce) continue

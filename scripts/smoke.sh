@@ -5,7 +5,7 @@
 # Usage: scripts/smoke.sh [--e2e | --only <part>] [--image <name>] [--keep]
 #   --e2e    also run the browser tests of web/e2e (needs `npm ci` in web/ and Playwright's browser)
 #   --only   one part on a stack of its own: `install` (the default), or the browser tests of
-#            `desktop` or `phone`. CI runs the three side by side
+#            `desktop`, `phone` or `people`. CI runs them side by side
 #   --image  test this local image instead of building one, and leave it in place
 #   --keep   leave the stack running and print how to remove it
 # Environment: SMOKE_PORT (default 8097), SMOKE_PROJECT (default block-smoke).
@@ -16,7 +16,7 @@ usage() { sed -n '2,12s/^# \{0,1\}//p' "$0" >&2; exit 2; }
 parts=install keep=false built=
 while [ $# -gt 0 ]; do
   case $1 in
-    --e2e) parts='install desktop phone' ;;
+    --e2e) parts='install desktop phone people' ;;
     --only) parts=${2:-}; shift ;;
     --image) built=${2:-}; [ -n "$built" ] || usage; shift ;;
     --keep) keep=true ;;
@@ -24,7 +24,7 @@ while [ $# -gt 0 ]; do
   esac
   shift || usage
 done
-case $parts in install | desktop | phone | 'install desktop phone') ;; *) usage ;; esac
+case $parts in install | desktop | phone | people | 'install desktop phone people') ;; *) usage ;; esac
 has_part() { [[ " $parts " == *" $1 "* ]]; }
 
 repo=$(cd "$(dirname "$0")/.." && pwd)
@@ -37,7 +37,8 @@ work=$(mktemp -d "${TMPDIR:-/tmp}/block-smoke.XXXXXX")
 # Settings of the caller's shell must not reach the stack under test.
 unset COMPOSE_FILE COMPOSE_PROFILES COMPOSE_PROJECT_NAME BLOCK_LAN_PORT BLOCK_IMAGE \
   BLOCK_DATA_DIR BLOCK_BACKUP_DIR BLOCK_BACKUP_TIME BLOCK_BACKUP_KEEP_DAYS PUID PGID TZ \
-  CLICKUP_TOKEN CLICKUP_TEAM
+  CLICKUP_TOKEN CLICKUP_TEAM BLOCK_PUBLIC_URL BLOCK_GOOGLE_CLIENT_ID BLOCK_GOOGLE_CLIENT_SECRET \
+  BLOCK_LOGIN_EMAIL BLOCK_LOGIN_REQUIRED BLOCK_OPEN_HOSTS BLOCK_PEOPLE
 
 step() { printf '\n== %s\n' "$*"; }
 fail() { printf 'FAILED: %s\n' "$*" >&2; exit 1; }
@@ -74,17 +75,18 @@ wait_healthy() {
   fail "block is $state after 90 seconds"
 }
 
-pull() { curl -fsS "$url/api/sync?since=0"; }
-# push <build> <json>: prints the HTTP status.
+# The person is for BLOCK_PEOPLE with several of them.
+pull() { curl -fsS ${1:+-H "X-Block-Person: $1"} "$url/api/sync?since=0"; }
+# push <build> <json> [person]: prints the HTTP status.
 push() {
-  curl -sS -o /dev/null -w '%{http_code}' -X POST "$url/api/sync" \
+  curl -sS -o /dev/null -w '%{http_code}' -X POST "$url/api/sync" ${3:+-H "X-Block-Person: $3"} \
     -H 'Content-Type: application/json' -H "X-Block-Build: $1" --data-binary "$2"
 }
 space() {
   jq -cn --arg id "$1" --arg name "$2" --argjson now "$(date +%s)000" '{changes: {containers:
     [{id: $id, name: $name, source_kind: "space", position: 1, updated_at: $now}]}}'
 }
-has() { pull | jq -e --arg id "$1" 'any(.changes.containers[]?; .id == $id)' >/dev/null; }
+has() { pull "${2:-}" | jq -e --arg id "$1" 'any(.changes.containers[]?; .id == $id)' >/dev/null; }
 
 step "Copy the tree to $work"
 cd "$repo"
@@ -143,6 +145,29 @@ if has_part install; then
   ! has smoke-2 || fail "the old database is still served"
   [ "$(push "$build" "$(space smoke-3 'After the restore')")" = 200 ] ||
     fail "the restored database is not writable"
+
+  step "Several people, and copies on another machine"
+  cp "$work/.env" "$work/.env.one"
+  printf '%s\n' 'BLOCK_PEOPLE=alex:Alex,sam:Sam' >>"$work/.env"
+  compose up -d
+  wait_healthy
+  for person in alex sam; do
+    [ "$(push "$build" "$(space "smoke-$person" "$person")" "$person")" = 200 ] ||
+      fail "push as $person was refused"
+  done
+  pull alex | jq -e 'any(.changes.containers[]; .id == "smoke-1")' >/dev/null ||
+    fail "the owner lost the data there was"
+  ! has smoke-alex sam || fail "one person sees another's row"
+  compose exec -T backup block backup --dir /backups
+  "$work/deploy/pull-backup.sh" "$work/backups" "$work/copies"
+  for folder in "$work/copies" "$work/copies/people/sam"; do
+    compgen -G "$folder/block-*.db" >/dev/null || fail "no copy in $folder"
+  done
+  # Back to one unnamed owner, whose file is now marked, for what follows.
+  mv "$work/.env.one" "$work/.env"
+  compose up -d
+  wait_healthy
+  has smoke-alex || fail "the owner's data is gone without BLOCK_PEOPLE"
 fi
 
 for part in desktop phone; do
@@ -152,5 +177,14 @@ for part in desktop phone; do
   (cd "$repo/web" && BLOCK_URL="$url" PLAYWRIGHT_HTML_OUTPUT_DIR="playwright-report/$part" \
     npm run test:e2e -- --project="$part" --output="test-results/$part")
 done
+
+# Last: from here on every request has to name a person.
+if has_part people; then
+  step "Browser tests, people"
+  printf '%s\n' 'BLOCK_PEOPLE=alex:Alex,sam:Sam' >>"$work/.env"
+  compose up -d
+  wait_healthy
+  (cd "$repo/web" && BLOCK_URL="$url" npm run test:e2e -- --project=people)
+fi
 
 step "All checks passed"

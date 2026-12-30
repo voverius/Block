@@ -1,10 +1,10 @@
+import { isOwner } from './person'
 import { SHORT_MONTHS } from './dayFormat'
 import { formatMoney } from './format'
 import { descendantIds, unpickableIds } from './tree'
 import type { Series } from './budgetSeries'
 import type { Build, BudgetSetting, Container, Expense, Item, TimeEntry } from './types'
 
-export const CATEGORIES = ['Hardware', 'Software', 'Labour'] as const
 export const MADRID = 'Europe/Madrid'
 export const MS_HOUR = 3_600_000
 
@@ -13,11 +13,46 @@ export interface Rate {
   valid_from: string
   rate: number
 }
-export const DEFAULT_RATES: Rate[] = [{ valid_from: '2020-01-01', rate: 5000 }]
+export const DEFAULT_RATES: Rate[] = [{ valid_from: '2020-01-01', rate: isOwner ? 5000 : 0 }]
 export const RATE_KEY = 'labour_rate'
 export const SCOPE_KEY = 'labour_scope'
 /** The space whose tracked time counts as labour until the scope is set. */
-export const DEFAULT_SCOPE_NAME = 'Sabbath'
+export const DEFAULT_SCOPE_NAME = isOwner ? 'Sabbath' : null
+
+export const CATEGORY_KEY = 'budget_categories'
+const DEFAULT_CATEGORIES = isOwner ? ['Software', 'Hardware'] : ['General']
+/** Names the budget page uses itself; Labour is computed from tracked time. */
+const RESERVED = ['all', 'labour', 'total', 'year']
+
+/** A setting's category names: trimmed, once each; the default when none is left. */
+export function parseCategories(value: unknown): string[] {
+  const names = new Map<string, string>()
+  for (const v of Array.isArray(value) ? value : []) {
+    const name = typeof v === 'string' ? v.trim() : ''
+    const key = name.toLowerCase()
+    if (name && !RESERVED.includes(key) && !names.has(key)) names.set(key, name)
+  }
+  return names.size ? [...names.values()] : DEFAULT_CATEGORIES
+}
+
+/**
+ * The expense categories to show: the chosen ones, then any that money is already filed under,
+ * so no total hides an amount. `builds`: there are builds, which are listed as Hardware.
+ */
+export function categoriesOf(
+  setting: BudgetSetting | undefined,
+  rows: { category: string; deleted_at?: number | null }[] = [],
+  builds = false,
+): string[] {
+  const used = new Set<string>()
+  for (const r of rows) if (!r.deleted_at && r.category !== 'Labour') used.add(r.category)
+  if (builds) used.add(BUILD_CATEGORY)
+  // A chosen name that money is filed under in another case takes that spelling.
+  const spelled = (name: string) =>
+    used.has(name) ? name : ([...used].find((u) => u.toLowerCase() === name.toLowerCase()) ?? name)
+  const chosen = parseCategories(setting?.deleted_at === null ? setting.value : null)
+  return [...new Set([...chosen.map(spelled), ...used])]
+}
 
 /** Tracked hours of a month at one rate. */
 export interface RateHours extends Rate {
@@ -193,7 +228,7 @@ export function parseScope(setting: BudgetSetting | undefined): string[] | null 
   return Array.isArray(ids) ? ids.filter((i): i is string => typeof i === 'string') : null
 }
 
-/** Ids of the scope containers and everything below them; null chosen is the Sabbath space. */
+/** Ids of the scope containers and everything below; null chosen is the default space. */
 export function scopeContainers(containers: Container[], chosen: string[] | null): Set<string> {
   const known = new Set(containers.filter((c) => c.deleted_at === null).map((c) => c.id))
   const roots = chosen
@@ -765,38 +800,27 @@ export interface YearRow {
   key: string
   year: number | null
   label: string
-  hardware: number
-  software: number
-  labour: number
+  /** Cents per category, Labour included. */
+  amounts: Record<string, number>
   total: number
 }
 
 /** The year comparison rows plus an `All years` row that sums them (always last). */
-export function yearRows(rows: { year: number; totals: Record<string, number> }[]): YearRow[] {
+export function yearRows(
+  rows: { year: number; totals: Record<string, number> }[],
+  categories: string[],
+): YearRow[] {
+  const names = [...categories, 'Labour']
+  const sumOf = (amount: (c: string) => number) =>
+    Object.fromEntries(names.map((c) => [c, amount(c)]))
+  const totalOf = (amounts: Record<string, number>) => names.reduce((s, c) => s + amounts[c]!, 0)
   const out: YearRow[] = rows.map((r) => {
-    const hardware = r.totals.Hardware ?? 0
-    const software = r.totals.Software ?? 0
-    const labour = r.totals.Labour ?? 0
-    return {
-      key: String(r.year),
-      year: r.year,
-      label: String(r.year),
-      hardware,
-      software,
-      labour,
-      total: hardware + software + labour,
-    }
+    const amounts = sumOf((c) => r.totals[c] ?? 0)
+    const key = String(r.year)
+    return { key, year: r.year, label: key, amounts, total: totalOf(amounts) }
   })
-  const sum = (f: (r: YearRow) => number) => out.reduce((s, r) => s + f(r), 0)
-  out.push({
-    key: 'all',
-    year: null,
-    label: 'All years',
-    hardware: sum((r) => r.hardware),
-    software: sum((r) => r.software),
-    labour: sum((r) => r.labour),
-    total: sum((r) => r.total),
-  })
+  const amounts = sumOf((c) => out.reduce((s, r) => s + r.amounts[c]!, 0))
+  out.push({ key: 'all', year: null, label: 'All years', amounts, total: totalOf(amounts) })
   return out
 }
 

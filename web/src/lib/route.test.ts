@@ -89,7 +89,9 @@ describe('tabs', () => {
     }) as Record<string, string>
     expect(Object.keys(files).length).toBeGreaterThan(50)
     for (const [path, src] of Object.entries(files)) {
-      expect(src, path).not.toMatch(/addEventListener\(\s*['"]storage['"]/)
+      // Except for who is using Block: every tab has to reload when that changes.
+      if (path !== '../data/session.ts')
+        expect(src, path).not.toMatch(/addEventListener\(\s*['"]storage['"]/)
       expect(src, path).not.toMatch(/\bBroadcastChannel\b/)
       expect(src, path).not.toMatch(/\bonstorage\b/)
     }

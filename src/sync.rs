@@ -159,8 +159,10 @@ fn bad<T>(message: String) -> Result<T, SyncError> {
 }
 
 /// Applies a client push in one transaction and returns the new global rev and the database id.
+/// A push meant for another database (`expected`) is refused and writes nothing.
 pub async fn push(
     pool: &SqlitePool,
+    expected: Option<&str>,
     changes: BTreeMap<String, Value>,
 ) -> Result<(i64, String), SyncError> {
     for name in changes.keys() {
@@ -169,6 +171,10 @@ pub async fn push(
         }
     }
     let mut tx = pool.begin().await?;
+    let db_id = db_id(&mut tx).await?;
+    if expected.is_some_and(|expected| expected != db_id) {
+        return Err(SyncError::Conflict("database".into()));
+    }
     sqlx::query("PRAGMA defer_foreign_keys = ON")
         .execute(&mut *tx)
         .await?;
@@ -185,7 +191,6 @@ pub async fn push(
         }
     }
     let rev = current_rev(&mut tx).await?;
-    let db_id = db_id(&mut tx).await?;
     tx.commit().await?;
     Ok((rev, db_id))
 }

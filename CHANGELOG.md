@@ -6,6 +6,25 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 
+## [v0.4.0] - 2026-12-30
+### Added
+- `sign-in` - optional Google sign-in, which stays signed in while the app is used
+- `sign-in` - home addresses listed in `BLOCK_OPEN_HOSTS` never ask to sign in
+- `sign-in` - a signed out device keeps its data and queued changes, and sends them after signing in
+- `people` - several people can use one Block, each with separate tasks, time, budget, settings and
+  reminders
+- `people` - at home a device asks once who is using it, elsewhere the Google account decides
+- `settings` - the signed in account and Sign out, or who is using this device and Switch
+- `settings` - expense categories and the year view list are settings of each person
+
+### Changed
+- `hosting` - the tunnel and cloud overlays refuse to start until Google sign-in is set up
+- `hosting` - backups and the copies on another machine cover every person
+- `sync` - unsent changes survive when the server's database is replaced
+
+### Fixed
+- `reminders` - one unreachable device no longer holds up the reminders of the others
+
 ## [v0.3.0] - 2026-12-30
 ### Added
 - `calendar` - blocks that come from ClickUp carry a small ClickUp mark in the top right corner

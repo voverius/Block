@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 
 use axum::body::Bytes;
 use axum::extract::{DefaultBodyLimit, Query, Request, State};
-use axum::http::{HeaderValue, Method, StatusCode, header};
+use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{any, get, post};
@@ -15,6 +15,8 @@ use tower_http::compression::CompressionLayer;
 use tower_http::services::{ServeDir, ServeFile};
 
 use crate::clickup_sync::{self, ClickupSync};
+use crate::login::{self, Current, Login};
+use crate::people::People;
 use crate::push;
 use crate::sync::{self, SyncError};
 
@@ -43,6 +45,8 @@ impl From<SyncError> for ApiError {
 
 /// Header the web client sends with its build number (a unix timestamp from the web build).
 pub const BUILD_HEADER: &str = "x-block-build";
+/// Header naming the database a push is meant for (the `db_id` of an earlier pull).
+pub const DB_HEADER: &str = "x-block-db";
 
 /// The oldest web build allowed to write: `BLOCK_MIN_BUILD` when set, else the id in the
 /// `build.json` of the bundle being served (so a deploy locks out every older client), else 0
@@ -69,11 +73,21 @@ pub fn router_with_clickup(
     static_dir: Option<PathBuf>,
     clickup: Option<ClickupSync>,
 ) -> Router {
+    router_serve(People::solo(pool), static_dir, clickup, None)
+}
+
+/// What `block serve` runs: the people, ClickUp and Google sign-in as configured.
+pub fn router_serve(
+    people: People,
+    static_dir: Option<PathBuf>,
+    clickup: Option<ClickupSync>,
+    login: Option<Login>,
+) -> Router {
     let min = min_build(
         static_dir.as_deref(),
         std::env::var("BLOCK_MIN_BUILD").ok().as_deref(),
     );
-    router_full(pool, static_dir, min, clickup)
+    router_people(people, static_dir, min, clickup, login)
 }
 
 /// `router` with an explicit minimum web build for writes.
@@ -81,12 +95,36 @@ pub fn router_with(pool: SqlitePool, static_dir: Option<PathBuf>, min_build: u64
     router_full(pool, static_dir, min_build, None)
 }
 
-/// Everything explicit: the minimum web build for writes and the ClickUp sync configuration.
+/// The minimum web build for writes and the ClickUp sync configuration, without login.
 pub fn router_full(
     pool: SqlitePool,
     static_dir: Option<PathBuf>,
     min_build: u64,
     clickup: Option<ClickupSync>,
+) -> Router {
+    router_login(pool, static_dir, min_build, clickup, None)
+}
+
+/// `router_full` with sign-in, for an install with one unnamed owner.
+pub fn router_login(
+    pool: SqlitePool,
+    static_dir: Option<PathBuf>,
+    min_build: u64,
+    clickup: Option<ClickupSync>,
+    login: Option<Login>,
+) -> Router {
+    router_people(People::solo(pool), static_dir, min_build, clickup, login)
+}
+
+/// Everything explicit. Every data route works on the database of one person (see
+/// `login::guard`). With `login`, the whole API needs a session, except at the listed home
+/// addresses.
+pub fn router_people(
+    people: People,
+    static_dir: Option<PathBuf>,
+    min_build: u64,
+    clickup: Option<ClickupSync>,
+    login: Option<Login>,
 ) -> Router {
     let clickup =
         clickup.unwrap_or_else(|| ClickupSync::new(None, clickup_sync::DEFAULT_BASE_URL, None));
@@ -104,10 +142,17 @@ pub fn router_full(
             post(clickup_sync::handler).layer(Extension(clickup)),
         )
         .merge(push::routes())
+        .merge(login::routes(login.clone()))
         .route("/api/{*rest}", any(not_found))
-        .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
+        .layer(DefaultBodyLimit::max(MAX_BODY_BYTES));
+    // The last layer runs first: an outdated client gets its 426 before the guard's 401.
+    let api = api
+        .layer(middleware::from_fn_with_state(
+            (login, people.clone()),
+            login::guard,
+        ))
         .layer(middleware::from_fn_with_state(min_build, require_build))
-        .with_state(pool);
+        .with_state(people);
     let app = match static_dir.filter(|dir| dir.is_dir()) {
         Some(dir) => {
             let index = ServeFile::new(dir.join("index.html"));
@@ -164,7 +209,7 @@ async fn not_found() -> ApiError {
 }
 
 async fn pull(
-    State(pool): State<SqlitePool>,
+    Extension(Current { pool, .. }): Extension<Current>,
     Query(params): Query<HashMap<String, String>>,
 ) -> Result<Json<Value>, ApiError> {
     let since = params
@@ -184,9 +229,17 @@ struct PushBody {
     changes: BTreeMap<String, Value>,
 }
 
-async fn push(State(pool): State<SqlitePool>, body: Bytes) -> Result<Json<Value>, ApiError> {
+async fn push(
+    Extension(Current { pool, .. }): Extension<Current>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<Json<Value>, ApiError> {
+    // The database the client believes it writes to; an unreadable header matches none.
+    let expected = headers
+        .get(DB_HEADER)
+        .map(|value| value.to_str().unwrap_or_default());
     let body: PushBody = serde_json::from_slice(&body)
         .map_err(|error| ApiError(StatusCode::BAD_REQUEST, format!("invalid body: {error}")))?;
-    let (rev, db_id) = sync::push(&pool, body.changes).await?;
+    let (rev, db_id) = sync::push(&pool, expected, body.changes).await?;
     Ok(Json(json!({"rev": rev, "db_id": db_id})))
 }

@@ -1,7 +1,13 @@
 import { useState, useEffect, useMemo, type CSSProperties, type ReactNode } from 'react'
 import { ACCENTS, applyAccent } from '../lib/accent'
 import { syncer, useContainers, useSyncStatus } from '../app'
+import { signIn } from '../data/auth'
+import { AccountSection } from './AccountSection'
 import { saveSettings, useSettings } from '../data/settings'
+import { budget } from '../data/budget'
+import { useTable } from '../lib/sharedLive'
+import { YEAR_LIST_KEY, yearListName } from '../lib/year'
+import { CATEGORY_KEY, categoriesOf } from '../lib/budget'
 import {
   DATE_FORMATS,
   dateTimeText,
@@ -36,7 +42,11 @@ export function Settings({ focus }: { focus?: SettingsSection }) {
       <Section id="labour" title="Labour" hint="What your time is worth and which lists count.">
         <LabourSettings />
       </Section>
+      <Section id="budget" title="Budget" hint="How your expenses are filed.">
+        <CategoriesRow />
+      </Section>
       <SyncSection />
+      <AccountSection />
     </div>
   )
 }
@@ -165,6 +175,43 @@ function AppearanceSection() {
   )
 }
 
+/** The expense categories; Labour comes from tracked time and is not one of them. */
+function CategoriesRow() {
+  const rows = useTable('budget_settings')
+  const value = categoriesOf(rows.find((r) => r.id === CATEGORY_KEY)).join(', ')
+  return (
+    <Row label="Expense categories" hint="Separated by commas." named>
+      <input
+        key={value}
+        className="ui-input"
+        aria-label="Expense categories"
+        defaultValue={value}
+        onBlur={(e) =>
+          e.target.value.trim() !== value && void budget.saveCategories(e.target.value.split(','))
+        }
+      />
+    </Row>
+  )
+}
+
+/** The list whose year views are on without being asked for. */
+function YearListRow() {
+  const rows = useTable('budget_settings')
+  const name = yearListName(rows.find((r) => r.id === YEAR_LIST_KEY))
+  return (
+    <Row label="Year view list" hint="A list of this name opens with month and year views." named>
+      <input
+        key={name}
+        className="ui-input"
+        aria-label="Year view list"
+        placeholder="None"
+        defaultValue={name}
+        onBlur={(e) => e.target.value.trim() !== name && void budget.saveYearList(e.target.value)}
+      />
+    </Row>
+  )
+}
+
 function CalendarSection() {
   const s = useSettings()
   const save = (p: Partial<S>) => void saveSettings(p)
@@ -247,6 +294,7 @@ function CalendarSection() {
           />
         </div>
       </Row>
+      <YearListRow />
     </Section>
   )
 }
@@ -286,6 +334,7 @@ const STATE: Record<string, string> = {
   synced: 'Up to date',
   offline: 'Offline',
   error: 'Sync failed',
+  'signed-out': 'Signed out',
 }
 
 function SyncSection() {
@@ -326,6 +375,11 @@ function SyncSection() {
         <span>{VERSION}</span>
       </Row>
       <div className="st-actions">
+        {s.state === 'signed-out' && (
+          <Button variant="primary" onClick={() => signIn(s.loginUrl)}>
+            Sign in
+          </Button>
+        )}
         <Button onClick={() => void syncer.sync()} disabled={busy} pending={s.state === 'syncing'}>
           Sync now
         </Button>

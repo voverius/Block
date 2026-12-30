@@ -80,7 +80,7 @@ export function Reports() {
     [] as Awaited<ReturnType<typeof allCards>>,
   )
   const budgetRows = useTable('budget_settings')
-  // The space Labour/Budget bills (Sabbath by default); By Project cards list only its lists.
+  // The spaces Labour/Budget bills; By Project cards list only their lists, or all if none.
   const scope = useMemo(
     () => scopeContainers(containers, parseScope(budgetRows.find((s) => s.id === SCOPE_KEY))),
     [containers, budgetRows],
