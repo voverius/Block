@@ -12212,9 +12212,6 @@ body.dnd-active * {
 .lb-by {
   color: var(--text-2);
 }
-.lb-day {
-  white-space: nowrap;
-}
 .lb-chips {
   display: flex;
   flex-wrap: wrap;
@@ -12265,12 +12262,6 @@ body.dnd-active * {
   letter-spacing: -0.02em;
   font-weight: var(--fw-bold);
 }
-.lb-big small {
-  color: var(--text-3);
-  font-size: var(--fs-secondary);
-  font-weight: var(--fw-regular);
-  letter-spacing: 0;
-}
 .lb-star {
   width: 0.6em;
   height: 0.6em;
@@ -12300,7 +12291,11 @@ body.dnd-active * {
 .lb-taste.down {
   color: var(--block-orange);
 }
-.lb-score .lb-taste {
+.lb-mine {
+  color: var(--warn);
+  font-weight: var(--fw-bold);
+}
+.lb-score :is(.lb-taste, .lb-mine) {
   font-size: var(--fs-page-title);
   line-height: var(--lh-page-title);
 }
@@ -12331,20 +12326,6 @@ body.dnd-active * {
 }
 .lb-side .lb-no {
   color: var(--block-rose);
-}
-/* the owner's own words: two lines on a closed card, whole on an open one */
-.lb-quote {
-  flex: 1 0 100%;
-  display: -webkit-box;
-  overflow: hidden;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  color: var(--text-2);
-}
-.lb-review {
-  max-width: 68ch;
-  white-space: pre-line;
-  text-wrap: pretty;
 }
 .lb-detail {
   grid-column: 1 / -1;
@@ -12395,6 +12376,87 @@ body.dnd-active * {
   display: inline-flex;
   height: var(--lh-body);
   align-items: center;
+}
+
+/* titles finished by year, closed to one line */
+.lb-overview {
+  margin-bottom: var(--s-3);
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--surface-1);
+}
+.lb-overview button {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  min-height: var(--control-h);
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+}
+.lb-overview > button {
+  width: 100%;
+  min-height: var(--touch-min);
+  padding: 0 var(--s-3);
+}
+.lb-overview > button > .muted {
+  margin-left: auto;
+}
+.lb-overview [aria-expanded] > svg {
+  color: var(--text-3);
+  transition: transform var(--t-fast);
+}
+.lb-overview [aria-expanded='true'] > svg {
+  transform: rotate(90deg);
+}
+.lb-overview table {
+  width: calc(100% - 2 * var(--s-3));
+  margin: 0 var(--s-3) var(--s-3);
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+.lb-overview :is(th, td) {
+  padding: 0 0 0 var(--s-4);
+  text-align: right;
+  white-space: nowrap;
+}
+.lb-overview :is(th, td):first-child {
+  padding-left: 0;
+  text-align: left;
+}
+.lb-overview thead th {
+  color: var(--text-3);
+  font-size: var(--fs-secondary);
+  font-weight: var(--fw-regular);
+}
+.lb-overview tbody tr {
+  height: var(--control-h);
+  border-top: 1px solid var(--line-soft);
+}
+.lb-overview .lb-bar {
+  width: 100%;
+}
+.lb-bar i {
+  display: block;
+  height: 6px;
+  min-width: 2px;
+  border-radius: var(--r-xs);
+  background: var(--accent);
+}
+.lb-overview .lb-month {
+  border-top: 0;
+  color: var(--text-2);
+}
+.lb-month th {
+  font-weight: var(--fw-regular);
+}
+.lb-overview .lb-month th:first-child {
+  padding-left: 22px;
+}
+.lb-month .lb-bar i {
+  opacity: 0.5;
 }
 
 /* above a list, in one row: search, segments, genre, filter and sort */

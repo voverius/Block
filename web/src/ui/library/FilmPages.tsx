@@ -6,6 +6,7 @@ import { count, genreHue, matches, votesText } from '../../lib/library/text'
 import type { Title } from '../../lib/types'
 import { Select } from '../controls'
 import { FilmCard } from './FilmCard'
+import { Overview } from './Overview'
 import { Fold, Paged, SearchField, Segments, SortButton } from './ListTools'
 
 const KINDS = [
@@ -23,6 +24,7 @@ const SORT_NAMES: Record<FilmSort, string> = {
   rated: 'Recently rated',
   mine: 'Your rating',
 }
+const ownRating = (f: Title) => f.my_rating
 const EMPTY: Record<FilmPage, string> = {
   tv: 'Everything on the drive is rated.',
   'tv-get': 'Nothing to recommend yet.',
@@ -91,6 +93,9 @@ export function FilmList({ page, data }: { page: FilmPage; data: LibraryData }) 
       : `${settings.filmWorthMin.toFixed(1)}★`
   return (
     <>
+      {page === 'watched' && (
+        <Overview name="titles" rows={films.list('watched')} stars={ownRating} today={data.today} />
+      )}
       <div className="lb-tools">
         {field}
         <Segments label="Movies or shows" options={KINDS} value={kind} onChange={setKind} />

@@ -9,8 +9,8 @@ export interface Score {
   votes: number
   /** Null when there is no guess to show. */
   taste: number | null
-  /** The owner's own rating: shown big, with the public one small under it. */
-  mine?: { value: string; of: 5 | 10 } | null | 0
+  /** The owner's own rating, in the place of the guess: "4½★" or "9/10". */
+  mine?: string | null
 }
 
 export const TasteValue = ({ value }: { value: number }) => {
@@ -23,32 +23,13 @@ function ScoreBox({ rating, source, votes, taste, mine }: Score) {
   const digits = source === 'IMDb' ? 1 : 2
   const shown = rating === null ? '–' : rating.toFixed(digits)
   const star = rating !== null && <Star className="lb-star" fill="currentColor" aria-hidden />
-  if (mine)
-    return (
-      <span className="lb-score">
-        <span className="sr-only">
-          Your rating {mine.value} of {mine.of}, {source} {shown}
-        </span>
-        <span className="lb-big" aria-hidden>
-          {mine.value}
-          {mine.of === 10 ? (
-            <small>/10</small>
-          ) : (
-            <Star className="lb-star" fill="currentColor" aria-hidden />
-          )}
-        </span>
-        <span className="lb-votes" aria-hidden>
-          {source} {shown}
-        </span>
-      </span>
-    )
   return (
     <span className="lb-score">
       <span className="sr-only">
         {rating === null
           ? `No ${source} rating`
           : `${source} ${shown} from ${votesText(votes)} ratings`}
-        {taste !== null && `, your taste ${tasteText(taste)}`}
+        {mine ? `, your rating ${mine}` : taste !== null && `, your taste ${tasteText(taste)}`}
       </span>
       <span className="lb-big" aria-hidden>
         {shown}
@@ -60,10 +41,16 @@ function ScoreBox({ rating, source, votes, taste, mine }: Score) {
           {votesText(votes)}
         </span>
       )}
-      {taste !== null && (
-        <span aria-hidden>
-          <TasteValue value={taste} />
+      {mine ? (
+        <span className="lb-mine" aria-hidden>
+          You {mine}
         </span>
+      ) : (
+        taste !== null && (
+          <span aria-hidden>
+            <TasteValue value={taste} />
+          </span>
+        )
       )}
     </span>
   )
@@ -81,8 +68,6 @@ export interface CardProps {
   link: { href: string; site: string }
   /** Buttons under the link, in one column. */
   actions?: ReactNode
-  /** The owner's own words, cut to two lines while the card is closed. */
-  quote?: string
   /** The drag handle of a list that can be reordered. */
   grip?: ReactNode
   open: boolean
@@ -103,7 +88,6 @@ export function TitleCard(p: CardProps) {
           <span className="lb-chips">{p.chips}</span>
         </span>
         <ScoreBox {...p.score} />
-        {p.quote && !p.open && <span className="lb-quote">{p.quote}</span>}
       </button>
       <div className="lb-side">
         <a

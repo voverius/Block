@@ -24,7 +24,7 @@ test('a run sent by an agent shows up, and the queue reaches the server', async 
   await main(page)
     .getByRole('button', { name: `Add ${second} to your queue` })
     .click()
-  await main(page).getByRole('button', { name: 'For you' }).click()
+  await main(page).getByRole('button', { name: 'Home', exact: true }).click()
   await expect(page).toHaveURL(/#\/library$/)
   const queue = main(page).locator('section', { hasText: 'Your queue' }).locator('.lb-name')
   await expect(queue).toHaveText([first, second])
@@ -54,7 +54,10 @@ test('a run sent by an agent shows up, and the queue reaches the server', async 
   await expect(main(page).getByText(film)).toBeVisible()
 })
 
-test('Read shows the stars and the review of each finished book', async ({ page, request }) => {
+test('Read keeps the card and adds the stars, the date and the overview', async ({
+  page,
+  request,
+}) => {
   const [liked, other] = [unique('Liked'), unique('Other')]
   const read = (t: string, my: number, dr: string) => ({ id: t, t, a: 'Ann', st: 'read', my, dr })
   await request.put('/api/agent/library/books?allow_shrink=true', {
@@ -62,15 +65,21 @@ test('Read shows the stars and the review of each finished book', async ({ page,
       catalogue: { a: { books: [read(liked, 5, '2021-03-04'), read(other, 2, '2020-01-02')] } },
     },
   })
-  const review = 'Slow start, great end.'
-  await request.patch('/api/agent/library/facts', { data: { facts: [{ id: liked, review }] } })
+  const facts = [{ id: liked, started_on: '2021-02-01', read_as: 'audio' }]
+  await request.patch('/api/agent/library/facts', { data: { facts } })
 
   await page.goto('/#/library')
   await main(page).getByRole('button', { name: 'Read', exact: true }).click()
   await expect(page).toHaveURL(/#\/library\/read$/)
   const card = main(page).locator('.lb-card', { hasText: liked })
   await expect(card).toContainText('2021-03-04')
-  await expect(card).toContainText(review)
+  await expect(card).toContainText('You 5★')
+  await expect(card.getByRole('img', { name: 'Audiobook' })).toBeVisible()
+  await main(page)
+    .getByRole('button', { name: /^Overview/ })
+    .click()
+  await main(page).getByRole('button', { name: '2021', exact: true }).click()
+  await expect(main(page).getByRole('row', { name: /^March 1/ })).toBeVisible()
   await main(page).getByPlaceholder('Search titles').fill(liked)
   await expect(main(page).locator('.lb-card')).toHaveCount(1)
 })

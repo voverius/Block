@@ -2,13 +2,13 @@ import type { LibraryData } from '../../data/library'
 import { count, filmGenre, lengthText, seasonsText, yearsText } from '../../lib/library/text'
 import type { Title } from '../../lib/types'
 import { CircleUser, Tag } from '../icons'
-import { Chip } from './BookCard'
+import { Chip, DayChip } from './BookCard'
 import { Fact, RatedList, TitleCard } from './TitleCard'
 import { Verdict } from './Verdict'
 
 function chips(f: Title, { films, marks }: LibraryData, showState: boolean) {
   const genre = filmGenre(f)
-  const { seasons, quality, seasons_on_drive } = f.facts
+  const { seasons, seasons_on_drive } = f.facts
   const have = Object.keys(seasons_on_drive ?? {}).filter((n) => Number(n) > 0).length
   const partly = f.state === 'owned' && !!seasons && have > 0 && have < seasons
   const place = f.state === 'owned' ? 'On the drive' : f.state === 'want' ? 'On your watchlist' : ''
@@ -17,13 +17,13 @@ function chips(f: Title, { films, marks }: LibraryData, showState: boolean) {
       {genre && <Chip tone="genre">{genre}</Chip>}
       {place && (showState || f.state === 'want') && <Chip>{place}</Chip>}
       {marks.get(f.id)?.got_at && f.state !== 'owned' && <Chip>Got it</Chip>}
+      {f.state === 'finished' && <DayChip day={f.finished_on} />}
       {films.isNew(f) && <Chip tone="new">New</Chip>}
       {partly && (
         <Chip>
           {seasonsText(f)} of {seasons}
         </Chip>
       )}
-      {quality === '4K' && <Chip>4K</Chip>}
     </>
   )
 }
@@ -90,7 +90,7 @@ export function FilmCard({
         source: 'IMDb',
         votes: f.votes,
         taste: seen ? null : (f.facts.taste ?? null),
-        mine: f.my_rating && { value: String(f.my_rating), of: 10 },
+        mine: f.my_rating ? `${f.my_rating}/10` : null,
       }}
       link={{ href: `https://www.imdb.com/title/${f.id}/`, site: 'IMDb' }}
       actions={offered && <Verdict id={f.id} name={f.name} />}

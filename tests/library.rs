@@ -436,17 +436,23 @@ async fn importing_the_old_page_never_undoes_a_choice_made_in_block() {
 }
 
 #[tokio::test]
-async fn a_review_stays_until_an_empty_one_takes_it_away() {
+async fn how_a_book_was_read_stays() {
     let app = app().await;
     let file = books(json!([{"id": "1", "t": "Done", "st": "read", "my": 4}]));
     app.ok("PUT", "/books", Some(file.clone())).await;
-    let send = |text: &str| Some(json!({"facts": [{"id": "1", "review": text}]}));
-    app.ok("PATCH", "/facts", send("Slow start.\nGreat end."))
-        .await;
+    let send =
+        |day: &str, how: &str| json!({"facts": [{"id": "1", "started_on": day, "read_as": how}]});
+    let facts = Some(send("2026-03-04", "audio"));
+    app.ok("PATCH", "/facts", facts).await;
     let report = app.ok("PUT", "/books", Some(file)).await;
-    assert_eq!(counts(&report), [0, 0, 0, 1], "a file knows no reviews");
-    let shown = app.ok("GET", "/titles?fields=review", None).await;
-    assert_eq!(shown["titles"][0]["review"], "Slow start.\nGreat end.");
-    app.ok("PATCH", "/facts", send("")).await;
-    assert_eq!(app.title("1").await["facts"]["review"], "");
+    assert_eq!(counts(&report), [0, 0, 0, 1], "a file knows neither");
+    let shown = app
+        .ok("GET", "/titles?fields=started_on,read_as", None)
+        .await;
+    assert_eq!(shown["titles"][0]["started_on"], "2026-03-04");
+    assert_eq!(shown["titles"][0]["read_as"], "audio");
+    for wrong in [send("2026-02-30", "audio"), send("2026-03-04", "tape")] {
+        let status = app.send("PATCH", "/facts", Some(wrong)).await.0;
+        assert!(status.is_client_error());
+    }
 }

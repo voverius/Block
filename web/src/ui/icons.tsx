@@ -12,6 +12,7 @@ export {
   Check,
   ChevronDown,
   ChevronLeft,
+  BookOpen,
   ChevronRight,
   ChevronUp,
   Clock,

@@ -1,11 +1,13 @@
-import { Fragment, useMemo, useState } from 'react'
+import { Fragment, useCallback, useMemo, useState } from 'react'
 import { usePersisted } from '../../app'
 import type { LibraryData } from '../../data/library'
 import { NO_FILTER, type BookFilter, type ReadSort } from '../../lib/library/books'
+import { myStars } from '../../lib/library/taste'
 import { count } from '../../lib/library/text'
 import type { Title } from '../../lib/types'
 import { BookCard } from './BookCard'
 import { GenreSelect } from './BookTools'
+import { Overview } from './Overview'
 import { Paged, SearchField, SortButton } from './ListTools'
 
 const SORTS: readonly (readonly [ReadSort, string])[] = [
@@ -16,7 +18,7 @@ const SORTS: readonly (readonly [ReadSort, string])[] = [
 ]
 const yearOf = (b: Title) => b.finished_on?.slice(0, 4) ?? 'No date'
 
-/** The books the owner finished, with their stars and their own words on each. */
+/** The books the owner finished, by year. */
 export function BooksRead({ data }: { data: LibraryData }) {
   const { books } = data
   const [filter, setFilter] = usePersisted<BookFilter>('block.library.read.filter', NO_FILTER)
@@ -25,6 +27,7 @@ export function BooksRead({ data }: { data: LibraryData }) {
   const [query, setQuery] = useState('')
   const [open, setOpen] = useState<string | null>(null)
   const pool = useMemo(() => books.read(NO_FILTER, '', 'read'), [books])
+  const stars = useCallback((b: Title) => myStars(b, data.marks), [data.marks])
   const list = books.read(filter, query.trim(), sort)
   if (reversed) list.reverse()
   const years = new Map<string, number>()
@@ -33,6 +36,7 @@ export function BooksRead({ data }: { data: LibraryData }) {
     sort === 'read' && (i === 0 || yearOf(list[i - 1]!) !== yearOf(b))
   return (
     <>
+      <Overview name="books" rows={pool} stars={stars} today={data.today} />
       <div className="lb-tools">
         <SearchField label="Search titles" value={query} onChange={setQuery} />
         <GenreSelect pool={pool} data={data} value={filter} onChange={setFilter} />

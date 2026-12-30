@@ -17,7 +17,17 @@ import {
 import { useSettings } from '../../data/settings'
 import type { Title, TitleState } from '../../lib/types'
 import { Button, IconButton } from '../controls'
-import { CircleUser, Headphones, Hourglass, ListChecks, ListPlus, Tag, Users } from '../icons'
+import {
+  BookOpen,
+  CalendarCheck,
+  CircleUser,
+  Headphones,
+  Hourglass,
+  ListChecks,
+  ListPlus,
+  Tag,
+  Users,
+} from '../icons'
 import { Fact, RatedList, TasteValue, TitleCard } from './TitleCard'
 import { Verdict } from './Verdict'
 
@@ -39,8 +49,25 @@ export const Chip = ({
   tone?: 'genre' | 'new' | 'warn'
 }) => <span className={`lb-chip${tone ? ` ${tone}` : ''}`}>{children}</span>
 
+const AS = {
+  audio: ['Audiobook', <Headphones key="a" size={14} />],
+  book: ['Read as a book', <BookOpen key="b" size={14} />],
+} as const
+
+const dayText = (day: string, format: Parameters<typeof dateText>[1]) =>
+  dateText(Date.parse(`${day}T12:00`), format)
+
+/** The day the owner finished a title. */
+export function DayChip({ day }: { day: string | null }) {
+  const { dateFormat } = useSettings()
+  return day && <Chip>{dayText(day, dateFormat)}</Chip>
+}
+
 function chips(b: Title, { books, today }: LibraryData, showState: boolean) {
   const shelf = books.shelfOf(b)
+  const done = b.state === 'finished' || b.state === 'dropped'
+  const how = done ? b.facts.read_as : b.facts.audio ? 'audio' : undefined
+  const as = how && AS[how]
   const series = b.facts.series
   const wait = books.waitsFor(b)
   const back = books.snoozeLeft(b)
@@ -50,11 +77,12 @@ function chips(b: Title, { books, today }: LibraryData, showState: boolean) {
   return (
     <>
       {shelf !== null && <Chip tone="genre">{SHELVES[shelf] ?? shelf}</Chip>}
-      {b.facts.audio && (
-        <span className="lb-audio" role="img" aria-label="Audiobook" title="Audiobook">
-          <Headphones size={14} />
+      {as && (
+        <span className="lb-audio" role="img" aria-label={as[0]} title={as[0]}>
+          {as[1]}
         </span>
       )}
+      {done && <DayChip day={b.finished_on} />}
       {isNew && <Chip tone="new">New</Chip>}
       {series && (
         <Chip>
@@ -93,7 +121,8 @@ function otherGenres(b: Title, shelf: number | null) {
 
 function Detail({ b, data }: { b: Title; data: LibraryData }) {
   const { books, marks, settings } = data
-  const { series, pages, hours, audio, source } = b.facts
+  const { series, pages, hours, audio, source, started_on, read_as } = b.facts
+  const { dateFormat } = useSettings()
   const done = b.state === 'finished' || b.state === 'dropped'
   const blind = done ? books.model.blind.get(b.id) : undefined
   const taste = tenth(blind ?? books.shownTaste(b))
@@ -112,6 +141,13 @@ function Detail({ b, data }: { b: Title; data: LibraryData }) {
   ).filter(([, key]) => parts[key] !== 0)
   return (
     <>
+      {done && b.finished_on && (
+        <Fact name="When and how you read it" icon={<CalendarCheck size={16} />}>
+          {started_on && started_on <= b.finished_on && `${dayText(started_on, dateFormat)} to `}
+          {dayText(b.finished_on, dateFormat)}
+          {read_as && `, ${read_as === 'audio' ? 'audiobook' : 'read as a book'}`}
+        </Fact>
+      )}
       <div className="lb-strip">
         {b.year && <span>{b.year}</span>}
         {length && <span>{length}</span>}
@@ -128,7 +164,6 @@ function Detail({ b, data }: { b: Title; data: LibraryData }) {
           </span>
         )}
       </div>
-      {b.facts.review && <p className="lb-review">{b.facts.review}</p>}
       {(b.about || subtitle) && <p className="lb-about">{b.about || subtitle}</p>}
       {why.length > 0 && (
         <div className="lb-why" aria-label="Why this taste">
@@ -203,29 +238,15 @@ export interface BookCardProps {
 }
 
 export function BookCard({ b, data, pos, showState = false, grip, open, onToggle }: BookCardProps) {
-  const { dateFormat } = useSettings()
   const name = shortName(b.name)
   const mark = data.marks.get(b.id)
   const done = b.state === 'finished' || b.state === 'dropped'
   const stars = done ? myStars(b, data.marks) : null
-  const read =
-    done && b.finished_on ? dateText(Date.parse(`${b.finished_on}T12:00`), dateFormat) : ''
   const offered = ['want', 'unavailable', 'found'].includes(b.state)
   return (
     <TitleCard
       name={name}
-      by={
-        <>
-          {b.creators[0]}
-          {read && (
-            <>
-              {'\u00a0· '}
-              <span className="lb-day">{read}</span>
-            </>
-          )}
-        </>
-      }
-      quote={b.facts.review}
+      by={b.creators[0]}
       genre={data.books.shelfOf(b)}
       pos={pos}
       chips={chips(b, data, showState)}
@@ -234,7 +255,7 @@ export function BookCard({ b, data, pos, showState = false, grip, open, onToggle
         source: 'Goodreads',
         votes: b.votes,
         taste: done ? null : data.books.shownTaste(b),
-        mine: stars && { value: starsText(stars), of: 5 },
+        mine: stars ? `${starsText(stars)}★` : null,
       }}
       link={{ href: `https://www.goodreads.com/book/show/${b.id}`, site: 'Goodreads' }}
       actions={

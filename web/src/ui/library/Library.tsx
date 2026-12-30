@@ -17,7 +17,7 @@ import { Ranking } from './Ranking'
 
 const PAGES = {
   books: [
-    ['home', 'For you'],
+    ['home', 'Home'],
     ['books', 'Library'],
     ['get', 'Worth getting'],
     ['read', 'Read'],
