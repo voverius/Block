@@ -11,6 +11,7 @@ import {
   rowsForPath,
   statusLabel,
   statusStamps,
+  type StatusRow,
 } from '../lib/status'
 import { dropStatus } from '../lib/listDnd'
 import { itemsInSet, planItems, type Draft } from '../lib/statusEdit'
@@ -20,6 +21,28 @@ import { uuidv7 } from '../lib/uuid'
 import { zoneDayKey } from '../lib/zone'
 
 type Undo = ReturnType<typeof createUndo>
+type NamedStatus = { status: Status; source_status: string | null }
+type Restore = () => Promise<void>
+
+/** The named status a built-in one means in these status rows. */
+function namedIn(rows: StatusRow[], status: Status): NamedStatus {
+  const name =
+    status === 'complete'
+      ? closingStatusName(rows)
+      : (rows.find((r) => mapStatus(r.name, r.type) === status)?.name ?? statusLabel(status))
+  return dropStatus(name, rows)
+}
+
+/** Two status sets that offer the same names and types. */
+const sameSet = (a: StatusRow[], b: StatusRow[]) =>
+  a.length === b.length && a.every((r, i) => r.name === b[i]!.name && r.type === b[i]!.type)
+
+const withSubtasks = (n: number) => `Status changed, with ${n} ${n === 1 ? 'subtask' : 'subtasks'}`
+
+/** Runs the undos of a chain of changes, the last change first. */
+async function rewind(restores: Restore[]) {
+  for (const r of [...restores].reverse()) await r()
+}
 
 /**
  * A finished task moved to another finished named status (Done to Closed): both map to the same
@@ -266,21 +289,73 @@ export function makeActions(store: Store, undo: Undo = undoStack) {
   }
 
   /** The named status a built-in one means in the task's own list (its ClickUp name). */
-  async function statusTarget(
-    id: string,
-    status: Status,
-  ): Promise<{ status: Status; source_status: string | null } | null> {
+  async function statusTarget(id: string, status: Status): Promise<NamedStatus | null> {
     const it = await db.items.get(id)
     if (!it) return null
-    const rows = rowsForPath(
-      (await db.statuses.toArray()).filter((r) => r.deleted_at === null),
-      containerPath(await db.containers.toArray(), it.container_id),
-    )
-    const name =
-      status === 'complete'
-        ? closingStatusName(rows)
-        : (rows.find((r) => mapStatus(r.name, r.type) === status)?.name ?? statusLabel(status))
-    return dropStatus(name, rows)
+    return namedIn((await statusSets())(it.container_id), status)
+  }
+
+  /** The status rows in force in each container, from one read of the tables. */
+  async function statusSets(): Promise<(containerId: string) => StatusRow[]> {
+    const rows = (await db.statuses.toArray()).filter((r) => r.deleted_at === null)
+    const containers = await db.containers.toArray()
+    const known = new Map<string, StatusRow[]>()
+    return (id) => {
+      let set = known.get(id)
+      if (!set) known.set(id, (set = rowsForPath(rows, containerPath(containers, id))))
+      return set
+    }
+  }
+
+  /** Ids of the live, unarchived, open subtasks at any depth, also below ones that are not. */
+  async function openSubtasks(id: string): Promise<string[]> {
+    const seen = new Set([id])
+    const open: string[] = []
+    let level = [id]
+    while (level.length) {
+      const kids = (await db.items.where('parent_item_id').anyOf(level).toArray()).filter(
+        (k) => !seen.has(k.id),
+      )
+      level = kids.map((k) => k.id)
+      for (const k of kids) {
+        seen.add(k.id)
+        if (k.deleted_at === null && !k.archived && !isClosed(k.status)) open.push(k.id)
+      }
+    }
+    return open
+  }
+
+  /**
+   * Reads the open subtasks of the picked tasks, so call it before changing them. The returned
+   * function runs after a picked task was completed: it completes the subtasks and returns their
+   * undos. A task that its recurrence reopened keeps its subtasks open for the next date.
+   */
+  async function planSubtasks(picked: string[]) {
+    const below = new Map<string, string[]>()
+    for (const id of picked) below.set(id, await openSubtasks(id))
+    const taken = new Set(picked)
+
+    return async (rootId: string, to: NamedStatus): Promise<Restore[]> => {
+      const ids = (below.get(rootId) ?? []).filter((id) => !taken.has(id))
+      const root = ids.length ? await db.items.get(rootId) : undefined
+      if (root?.status !== 'complete') return []
+      for (const id of ids) taken.add(id)
+      const restores = await Promise.all(ids.map(statusSnapshot))
+      const rowsOf = await statusSets()
+      const own = rowsOf(root.container_id)
+      const t = store.now()
+      const kids = (await db.items.bulkGet(ids)) as Item[]
+      await store.put(
+        'items',
+        kids.map((k) => {
+          const rows = rowsOf(k.container_id)
+          const named = sameSet(rows, own) ? to : namedIn(rows, 'complete')
+          return { ...k, source_status: named.source_status, updated_at: t }
+        }),
+      )
+      for (const id of ids) await store.setStatus(id, 'complete')
+      return restores
+    }
   }
 
   /**
@@ -390,6 +465,8 @@ export function makeActions(store: Store, undo: Undo = undoStack) {
     const all = await db.items.toArray()
     const below = old.container_id === patch.container_id ? new Set<string>() : subtree(all, id)
     const moved = all.filter((i) => below.has(i.id) && i.container_id !== patch.container_id)
+    const completes = to?.status === 'complete' && old.status !== 'complete'
+    const cascade = completes ? await planSubtasks([id]) : null
     const restore = to ? await statusSnapshot(id) : null
     await store.update('items', id, patch)
     for (const k of moved) await store.update('items', k.id, { container_id: patch.container_id })
@@ -399,6 +476,7 @@ export function makeActions(store: Store, undo: Undo = undoStack) {
       else if (refinishes(old, to) && (await seriesOf(id)))
         await store.setStatus(id, to.status, old)
     }
+    const subtasks = to && cascade ? await cascade(id, to) : []
     const parent = patch.parent_item_id ? await db.items.get(patch.parent_item_id) : undefined
     const label =
       parent && patch.parent_item_id !== old.parent_item_id
@@ -406,27 +484,37 @@ export function makeActions(store: Store, undo: Undo = undoStack) {
         : old.parent_item_id && !patch.parent_item_id
           ? `Made “${old.name}” a top-level task`
           : to && old.status !== to.status
-            ? 'Status changed'
+            ? subtasks.length
+              ? withSubtasks(subtasks.length)
+              : 'Status changed'
             : old.container_id !== patch.container_id
               ? `Moved “${old.name}” to ${(await db.containers.get(patch.container_id))?.name ?? 'another list'}`
               : `Reordered “${old.name}”`
-    undo.push(label, async () => {
-      if (restore) await restore()
-      const { parent_item_id, container_id, position } = old
-      await store.update('items', id, { parent_item_id, container_id, position })
-      for (const k of moved) await store.update('items', k.id, { container_id: k.container_id })
-    })
+    undo.push(
+      label,
+      async () => {
+        await rewind(subtasks)
+        if (restore) await restore()
+        const { parent_item_id, container_id, position } = old
+        await store.update('items', id, { parent_item_id, container_id, position })
+        for (const k of moved) await store.update('items', k.id, { container_id: k.container_id })
+      },
+      subtasks.length > 0,
+    )
   }
 
   /**
    * Sets a location's named status (its ClickUp status when imported) on tasks, one undo step;
-   * `label` names the change for one task.
+   * `label` names the change for one task. Completing a task completes its subtasks too.
    */
   async function setNamedStatus(
     ids: string[],
     to: { status: Status; source_status: string | null },
   ): Promise<void> {
-    const restores: (() => Promise<void>)[] = []
+    const restores: Restore[] = []
+    const cascade = to.status === 'complete' ? await planSubtasks(ids) : null
+    let changed = 0
+    let subtasks = 0
     let series: string | undefined
     for (const id of ids) {
       const old = await db.items.get(id)
@@ -438,20 +526,26 @@ export function makeActions(store: Store, undo: Undo = undoStack) {
       await store.update('items', id, { source_status: to.source_status })
       if (old.status !== to.status) await store.setStatus(id, to.status)
       else if (again) await store.setStatus(id, to.status, old)
+      changed += 1
+      if (cascade && old.status !== 'complete') {
+        const below = await cascade(id, to)
+        subtasks += below.length
+        restores.push(...below)
+      }
     }
-    if (!restores.length) return
+    if (!changed) return
     const repeat =
       ids.length === 1 && to.status === 'complete' ? await repeatNote(ids[0]!, series) : null
     undo.push(
       repeat
         ? `Status changed, ${repeat}`
-        : restores.length === 1
-          ? 'Status changed'
-          : `Status changed on ${restores.length} tasks`,
-      async () => {
-        for (const r of restores) await r()
-      },
-      repeat !== null || restores.length > 1,
+        : changed > 1
+          ? `Status changed on ${changed} tasks`
+          : subtasks
+            ? withSubtasks(subtasks)
+            : 'Status changed',
+      () => rewind(restores),
+      repeat !== null || changed > 1 || subtasks > 0,
     )
   }
 
@@ -881,6 +975,7 @@ export function makeActions(store: Store, undo: Undo = undoStack) {
     setStatus,
     statusTarget,
     statusSnapshot,
+    planSubtasks,
     dropTask,
     setNamedStatus,
     saveStatusSet,
