@@ -3031,6 +3031,9 @@ table.report tfoot td {
   color: var(--danger);
 }
 .st-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-2);
   margin-top: var(--s-3);
 }
 .st-trouble {
@@ -10846,6 +10849,17 @@ body.dnd-active * {
   max-width: 520px;
   margin: 48px 24px;
 }
+/* Alone on the page, before the app itself: in the middle of the screen. */
+#root > .dg {
+  box-sizing: border-box;
+  justify-content: center;
+  align-items: center;
+  min-height: 100%;
+  max-width: 400px;
+  margin: 0 auto;
+  padding: 24px;
+  text-align: center;
+}
 .dg-title {
   margin: 0;
   color: var(--text);
@@ -10854,6 +10868,17 @@ body.dnd-active * {
 .dg-sub {
   margin: 0;
   color: var(--muted);
+}
+.dg-people {
+  display: flex;
+  flex-direction: column;
+  align-self: stretch;
+  gap: 12px;
+}
+.dg-people .btn {
+  justify-content: center;
+  min-height: 56px;
+  font-size: 1.1rem;
 }
 /* Year views (a list's This month | By year | All time bar, and the organise prompt). */
 .yb-prompt {

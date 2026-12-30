@@ -6,6 +6,8 @@ import { db } from './data/db'
 import { useRoute } from './lib/useRoute'
 import type { Dest } from './lib/route'
 import { useContainers, useDataState, useIsMobile, usePersisted } from './app'
+import { isOwner } from './lib/person'
+import { askNewSpace } from './lib/newSpace'
 import { Home } from './ui/Home'
 import { CalendarView } from './ui/CalendarView'
 import { Globals, openPalette } from './ui/Globals'
@@ -240,6 +242,12 @@ export function App() {
     router.go({ dest: 'settings', settingsAt: at ?? null })
   }
   const goFolders = () => (selected ? select(selected) : setView('list'))
+  /** The first space, asked for from the Overview: the Folders tree with its name field. */
+  const newSpace = () => {
+    askNewSpace()
+    setExplorerOpen(true)
+    router.go({ dest: 'folders' })
+  }
   /** The Folders button: enter the explorer (panel open), or show and hide the panel in it. */
   const toggleExplorer = () => {
     if (mobile) {
@@ -282,7 +290,7 @@ export function App() {
     />
   )
   const page = (v: View): ReactNode => {
-    if (v === 'home') return <Home onOpen={setOpenId} onNotice={setNotice} />
+    if (v === 'home') return <Home onOpen={setOpenId} onNotice={setNotice} onNewSpace={newSpace} />
     if (v === 'calendar') return <CalendarView onOpen={setOpenId} onNotice={setNotice} />
     if (v === 'reports') return <Reports />
     if (v === 'budget') return <Budget />
@@ -295,11 +303,18 @@ export function App() {
         </div>
       )
     if (!selected)
-      return <p className="empty-view">Pick a space, folder or list in the explorer.</p>
+      return (
+        <p className="empty-view">
+          {containers.length
+            ? 'Pick a space, folder or list in the explorer.'
+            : 'Add a space in the explorer to start.'}
+        </p>
+      )
     return (
       <LocationView
         selected={selected}
         onOpen={setOpenId}
+        onSelect={select}
         viewId={route.viewId}
         onViewChange={(viewId, replace) =>
           router.go(
@@ -681,7 +696,7 @@ function AppHeader({
         ) : (
           <>
             <TimerControl onOpen={onOpen} />
-            <ClickUpSync />
+            {isOwner && <ClickUpSync />}
           </>
         )}
       </div>

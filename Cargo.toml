@@ -1,8 +1,8 @@
 [package]
 name = "block"
-version = "0.3.1"
+version = "0.4.0"
 edition = "2024"
-description = "Single-user calendar time blocking and time tracking"
+description = "Self-hosted calendar time blocking and time tracking"
 
 [dependencies]
 anyhow = "1.0.105"
@@ -10,9 +10,13 @@ axum = "0.8"
 base64ct = { version = "1.8.3", features = ["alloc"] }
 clap = { version = "4.6.10", features = ["derive", "env"] }
 dotenvy = "0.15.7"
-reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "json", "query"] }
+getrandom = "0.4.4"
+reqwest = { version = "0.13.5", default-features = false, features = [
+    "rustls", "json", "query", "form",
+] }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
+sha2 = "0.11.3"
 sqlx = { version = "0.9.1", default-features = false, features = [
     "sqlite",
     "runtime-tokio",

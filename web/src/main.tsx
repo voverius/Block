@@ -1,8 +1,15 @@
-import { StrictMode } from 'react'
+import { StrictMode, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { registerSW } from 'virtual:pwa-register'
 import { App } from './App'
-import { setOnStale, startSync } from './app'
+import { READY_KEY, setOnStale, startSync, stopSync } from './app'
+import { readStored } from './lib/persist'
+import { SignInScreen } from './ui/SignInScreen'
+import { Unreachable } from './ui/Unreachable'
+import { signIn } from './data/auth'
+import { firstOpen, loginUrl, onSession, recheck, watchOtherTabs } from './data/session'
+import { hasChoice, type Person } from './lib/person'
+import { Chooser } from './ui/Chooser'
 import { liveUpdater, watchForUpdates } from './lib/pwaUpdate'
 import { showToast } from './ui/controls'
 import './styles.css'
@@ -24,9 +31,38 @@ registerSW({
   onNeedReload: () => updater.newBuild(),
   onRegisteredSW: (_url, reg) => watchForUpdates(reg, updater),
 })
-startSync()
-createRoot(document.getElementById('root')!).render(
-  <StrictMode>
-    <App />
-  </StrictMode>,
-)
+const root = createRoot(document.getElementById('root')!)
+const show = (page: ReactNode) => root.render(<StrictMode>{page}</StrictMode>)
+const choose = (people: Person[]) => show(<Chooser people={people} />)
+onSession({ stop: stopSync, choose })
+watchOtherTabs()
+
+/**
+ * A device that knows its person opens at once, offline too, and asks the server alongside. One
+ * that does not yet asks first, so nobody's data loads before it is clear whose it should be.
+ */
+async function open() {
+  clearTimeout(retry)
+  if (opening) return
+  opening = true
+  const known = hasChoice()
+  if (!known) {
+    const next = await firstOpen(readStored(READY_KEY, false), fetch)
+    if (next === 'done') return
+    // No app and no sync: nothing may be written until it is known whose this device is.
+    if (next === 'signin') {
+      return show(<SignInScreen onSignIn={() => void loginUrl().then(signIn)} />)
+    }
+    if (next === 'wait') {
+      opening = false
+      retry = window.setTimeout(() => void open(), 8000)
+      return show(<Unreachable onRetry={() => void open()} />)
+    }
+  }
+  startSync()
+  show(<App />)
+  if (known) void recheck()
+}
+let opening = false
+let retry: number | undefined
+void open()

@@ -1,6 +1,6 @@
 import { BUILD_ID } from './lib/build'
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react'
-import { useTable, warmTables } from './lib/sharedLive'
+import { useTable, warmTables, isRead } from './lib/sharedLive'
 import { warmSettings } from './data/settings'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db } from './data/db'
@@ -10,6 +10,9 @@ import { readStored, writeStored } from './lib/persist'
 import { PENDING_QUIET_MS, shownState } from './lib/syncAlert'
 import { dataState, type DataState } from './lib/dataLoad'
 import { makeStatusColors } from './lib/statusColors'
+import { setOnPushSignedOut } from './lib/push'
+import { personHeaders } from './lib/person'
+import { recheck } from './data/session'
 
 let status: SyncStatus = { state: 'idle', pending: 0, lastSync: null }
 const listeners = new Set<() => void>()
@@ -21,6 +24,7 @@ export const setOnStale = (fn: () => void) => (onStale = fn)
 export const syncer = createSync({
   db,
   onStale: () => onStale?.(),
+  onWrongPerson: () => void recheck(),
   onStatus: (s) => {
     status = s
     listeners.forEach((l) => l())
@@ -31,10 +35,19 @@ export const syncer = createSync({
 export async function syncClickUp(): Promise<string> {
   const res = await fetch('/api/clickup/sync', {
     method: 'POST',
-    headers: { 'X-Block-Build': String(BUILD_ID) },
+    headers: { 'X-Block-Build': String(BUILD_ID), ...personHeaders() },
   }).catch(() => null)
   if (!res) throw new Error('Block is offline')
-  if (res.status === 409) throw new Error('A sync is already running')
+  if (res.status === 401) {
+    await syncer.refused(res)
+    throw new Error('Sign in first')
+  }
+  if (res.status === 409) {
+    const body = (await res.json().catch(() => null)) as { error?: unknown } | null
+    if (body?.error !== 'person') throw new Error('A sync is already running')
+    void recheck()
+    throw new Error('ClickUp sync failed')
+  }
   if (res.status === 503) throw new Error('No ClickUp key on the server')
   if (!res.ok) throw new Error('ClickUp sync failed')
   const n = (await res.json()) as {
@@ -52,11 +65,18 @@ export async function syncClickUp(): Promise<string> {
   return `Synced ${[...count(tasks, 'task', 'tasks'), ...count(entries, 'time entry', 'time entries')].join(', ')}`
 }
 
+setOnPushSignedOut((res) => void syncer.refused(res))
+
+let halt: (() => void) | undefined
+
 export const startSync = () => {
   warmTables()
   warmSettings()
-  return syncer.start(store.subscribe)
+  halt = syncer.start(store.subscribe)
 }
+
+/** No timer or page-hide send runs any more: the page is about to change person. */
+export const stopSync = () => halt?.()
 
 export function useSyncStatus(): SyncStatus {
   const s = useSyncExternalStore(
@@ -85,7 +105,7 @@ export function useSyncStatus(): SyncStatus {
   }
 }
 
-const READY_KEY = 'block.dataReady'
+export const READY_KEY = 'block.dataReady'
 
 /**
  * Whether this device holds the server's data yet. A fresh device is empty until its first sync
@@ -178,6 +198,13 @@ export function usePersisted<T>(key: string, initial: T): [T, (v: T) => void] {
 export const useContainers = () => useTable('containers')
 export const useItems = () => useTable('items')
 export const useEntries = () => useTable('time_entries')
+
+/** The containers once this device has its data, else null: nothing is yet known to be empty. */
+export function useKnownContainers() {
+  const containers = useContainers()
+  const ready = useDataState() === 'ready'
+  return ready && isRead(containers) ? containers : null
+}
 
 /** Status colours of the synced `statuses` table: `colorOf(item)` and `paletteOf(containerId)`. */
 export function useStatusColors() {

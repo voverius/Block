@@ -1,4 +1,5 @@
 /** Web Push client: subscribe this browser so the server can notify when the app is closed. */
+import { personHeaders } from './person'
 
 export function urlBase64ToBytes(text: string): Uint8Array<ArrayBuffer> {
   const padded = text
@@ -24,6 +25,43 @@ export function pushSupported(): boolean {
 let active = false
 export const pushActive = () => active
 
+let onSignedOut: ((res: Response) => void) | undefined
+/** What to do when the server answers 401 (set once by app.ts). */
+export const setOnPushSignedOut = (fn: (res: Response) => void) => (onSignedOut = fn)
+
+/** A response, after reporting a missing sign-in. */
+function checked(res: Response): Response {
+  if (res.status === 401) onSignedOut?.(res.clone())
+  return res
+}
+
+/** A stalled request must not keep the next attempt or a sign-out waiting. */
+const PUSH_TIMEOUT_MS = 10_000
+
+/**
+ * Removes this browser's subscription, from the server and from the browser. Neither failing
+ * stops the sign-out this is part of: a server that was not told learns it from the push service,
+ * which answers the next reminder with "gone".
+ */
+export async function dropPush(fetcher: typeof fetch = fetch): Promise<void> {
+  if (!pushSupported()) return
+  try {
+    const reg = await navigator.serviceWorker.getRegistration()
+    const sub = await reg?.pushManager.getSubscription()
+    if (!sub) return
+    await fetcher('/api/push/unsubscribe', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', ...personHeaders() },
+      body: JSON.stringify({ endpoint: sub.endpoint }),
+      signal: AbortSignal.timeout(PUSH_TIMEOUT_MS),
+    }).catch(() => undefined)
+    await sub.unsubscribe()
+    active = false
+  } catch {
+    // The browser keeps its subscription; signing out matters more.
+  }
+}
+
 /**
  * Subscribes (or re-registers the existing subscription) with the server. Needs granted
  * notification permission and a reachable server; resolves false otherwise.
@@ -34,7 +72,12 @@ export async function ensurePush(fetcher: typeof fetch = fetch): Promise<boolean
     const reg = await navigator.serviceWorker.ready
     let sub = await reg.pushManager.getSubscription()
     if (!sub) {
-      const res = await fetcher('/api/push/key')
+      const res = checked(
+        await fetcher('/api/push/key', {
+          headers: personHeaders(),
+          signal: AbortSignal.timeout(PUSH_TIMEOUT_MS),
+        }),
+      )
       if (!res.ok) return false
       const { key } = (await res.json()) as { key: string }
       sub = await reg.pushManager.subscribe({
@@ -42,14 +85,41 @@ export async function ensurePush(fetcher: typeof fetch = fetch): Promise<boolean
         applicationServerKey: urlBase64ToBytes(key),
       })
     }
-    const res = await fetcher('/api/push/subscribe', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify(sub.toJSON()),
-    })
+    const res = checked(
+      await fetcher('/api/push/subscribe', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', ...personHeaders() },
+        body: JSON.stringify(sub.toJSON()),
+        signal: AbortSignal.timeout(PUSH_TIMEOUT_MS),
+      }),
+    )
     active = res.ok
     return active
   } catch {
     return false
   }
+}
+
+/**
+ * Registers this browser for the person of the page, trying again on `online` and after each
+ * sync until it has once: until then the server may still notify whoever used it before.
+ */
+export function keepRegistering(onSync: (fn: () => void) => () => void) {
+  let done = false
+  let busy = false
+  const attempt = async () => {
+    if (done || busy || pushActive()) return
+    busy = true
+    done = await ensurePush()
+    busy = false
+  }
+  const again = () => void attempt()
+  const first = attempt()
+  window.addEventListener('online', again)
+  const unsubscribe = onSync(again)
+  const stop = () => {
+    window.removeEventListener('online', again)
+    unsubscribe()
+  }
+  return { first, stop }
 }

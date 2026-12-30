@@ -8,6 +8,8 @@ import { formatTracked } from '../lib/format'
 import { findYearlyParents, type OrganiseRecord } from '../lib/organise'
 import {
   matchesStatus,
+  YEAR_LIST_KEY,
+  yearListName,
   normalizePrefs,
   rangeOf,
   sessionsIn,
@@ -23,8 +25,9 @@ import { Ellipsis } from './icons'
 import { PageHeader } from './PageHeader'
 import { LegacyDialog, OrganiseDialog, UndoDialog } from './OrganiseDialogs'
 
-/** The list the year views are on by default: the Gym. Any list can have them saved. */
-const defaultOn = (name: string) => name.trim().toLowerCase() === 'gym'
+/** The year views are on by default for one list, named in Settings. Any list can save them. */
+const defaultOn = (name: string, chosen: string) =>
+  !!chosen.trim() && name.trim().toLowerCase() === chosen.trim().toLowerCase()
 
 export const yearViewId = (listId: string) => `default.year.${listId}`
 export const isYearView = (id: string) => id.startsWith('default.year.')
@@ -62,11 +65,12 @@ export function useYearView(listId: string | null, listName: string, rows: Item[
     () => organiseRecords(settings).filter((r) => r.listId === listId),
     [settings, listId],
   )
+  const chosen = yearListName(settings.find((s) => s.id === YEAR_LIST_KEY))
   const parents = useMemo(
     () => (listId ? findYearlyParents(allItems, listId) : []),
     [allItems, listId],
   )
-  const enabled = !!listId && (stored !== null || defaultOn(listName) || records.length > 0)
+  const enabled = !!listId && (stored !== null || defaultOn(listName, chosen) || records.length > 0)
   const parentIds = useMemo(() => new Set(parents.map((p) => p.id)), [parents])
   const sessions = useMemo(() => rows.filter((i) => !parentIds.has(i.id)), [rows, parentIds])
   const range = useMemo(() => rangeOf(prefs, now, tz), [prefs, now, tz])

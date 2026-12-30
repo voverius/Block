@@ -325,17 +325,19 @@ dependencies = [
 
 [[package]]
 name = "block"
-version = "0.3.1"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "axum",
  "base64ct",
  "clap",
  "dotenvy",
+ "getrandom 0.4.4",
  "http-body-util",
  "reqwest",
  "serde",
  "serde_json",
+ "sha2",
  "sqlx",
  "tempfile",
  "thiserror",

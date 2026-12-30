@@ -6,11 +6,31 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 
+## [v0.4.0] - 2026-12-30
+### Added
+- `sign-in` - optional Google sign-in, which stays signed in while the app is used
+- `sign-in` - home addresses listed in `BLOCK_OPEN_HOSTS` never ask to sign in
+- `sign-in` - a signed out device keeps its data and queued changes, and sends them after signing in
+- `people` - several people can use one Block, each with separate tasks, time, budget, settings and
+  reminders
+- `people` - at home a device asks once who is using it, elsewhere the Google account decides
+- `settings` - the signed in account and Sign out, or who is using this device and Switch
+- `settings` - expense categories and the year view list are settings of each person
+- `folders` - empty spaces and a new Block show the next step: a first space, then a first list
+
+### Changed
+- `hosting` - the tunnel and cloud overlays refuse to start until Google sign-in is set up
+- `hosting` - backups and the copies on another machine cover every person
+- `sync` - unsent changes survive when the server's database is replaced
+
+### Fixed
+- `reminders` - one unreachable device no longer holds up the reminders of the others
+- `sync` - the same new tag or status on two devices no longer stops a device from syncing
+
 ## [v0.3.1] - 2026-12-30
 ### Fixed
 - `calendar` - the calendar opens on 6:00 to 20:00 whatever the working hours
 - `settings` - working hours are 7:00 to 18:00 by default again, and only shade the calendar
-
 
 ## [v0.3.0] - 2026-12-30
 ### Added

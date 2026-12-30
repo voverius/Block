@@ -358,6 +358,18 @@ mod real_sender {
     }
 
     #[tokio::test]
+    async fn a_push_service_that_never_answers_is_given_up_on() {
+        // Accepts the connection and then says nothing.
+        let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let server = MockServer::start().await;
+        let (sender, mut sub) = sender_and_sub(&server).await;
+        sub.endpoint = format!("http://{}/push", silent.local_addr().unwrap());
+        let limit = std::time::Duration::from_secs(20);
+        let sent = tokio::time::timeout(limit, sender.send(&sub, "{}")).await;
+        assert!(matches!(sent, Ok(Err(SendError::Failed(_)))), "{sent:?}");
+    }
+
+    #[tokio::test]
     async fn a_subscription_with_unusable_keys_counts_as_gone() {
         let server = MockServer::start().await;
         let (sender, mut sub) = sender_and_sub(&server).await;

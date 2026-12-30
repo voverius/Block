@@ -8,7 +8,8 @@ export function AddExpenseMenu({
   onBuild,
 }: {
   onExpense: () => void
-  onBuild: () => void
+  /** Absent where Hardware is not a category. */
+  onBuild?: () => void
 }) {
   const ref = useRef<HTMLButtonElement>(null)
   const [open, setOpen] = useState(false)
@@ -18,7 +19,7 @@ export function AddExpenseMenu({
         ref={ref}
         variant="primary"
         className="lv-newtask"
-        aria-label="Add expense or hardware build"
+        aria-label={onBuild ? 'Add expense or hardware build' : 'Add expense'}
         icon={<Plus size={14} />}
         aria-haspopup="menu"
         aria-expanded={open}
@@ -33,7 +34,7 @@ export function AddExpenseMenu({
           onClose={() => setOpen(false)}
           items={[
             { label: 'Expense', onClick: onExpense },
-            { label: 'Hardware build', onClick: onBuild },
+            ...(onBuild ? [{ label: 'Hardware build', onClick: onBuild }] : []),
           ]}
         />
       )}

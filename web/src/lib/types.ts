@@ -361,4 +361,55 @@ export const KEY_COLUMNS: Record<TableName, string[]> = {
   routine_checkins: ['routine_id', 'date'],
 }
 
+/** The rows each row hangs under, as `[column, table]`: the server's foreign keys. */
+export const PARENTS: Partial<Record<TableName, [string, TableName][]>> = {
+  containers: [['parent_id', 'containers']],
+  items: [
+    ['container_id', 'containers'],
+    ['parent_item_id', 'items'],
+  ],
+  time_entries: [['item_id', 'items']],
+  item_tags: [
+    ['item_id', 'items'],
+    ['tag_id', 'tags'],
+  ],
+  time_entry_tags: [
+    ['time_entry_id', 'time_entries'],
+    ['tag_id', 'tags'],
+  ],
+  checklists: [['item_id', 'items']],
+  checklist_items: [
+    ['checklist_id', 'checklists'],
+    ['parent_id', 'checklist_items'],
+  ],
+  field_defs: [['container_id', 'containers']],
+  field_values: [
+    ['item_id', 'items'],
+    ['field_def_id', 'field_defs'],
+  ],
+  comments: [
+    ['item_id', 'items'],
+    ['parent_comment_id', 'comments'],
+  ],
+  attachments: [['item_id', 'items']],
+  recurrences: [['item_id', 'items']],
+  reminders: [['item_id', 'items']],
+  statuses: [['container_id', 'containers']],
+  item_links: [
+    ['item_id', 'items'],
+    ['other_item_id', 'items'],
+  ],
+  field_locations: [
+    ['field_def_id', 'field_defs'],
+    ['container_id', 'containers'],
+  ],
+  views: [['location_id', 'containers']],
+  expenses: [
+    ['parent_id', 'expenses'],
+    ['build_id', 'builds'],
+  ],
+  routine_targets: [['routine_id', 'routines']],
+  routine_checkins: [['routine_id', 'routines']],
+}
+
 export type AnyRow = Stamped & Record<string, unknown>

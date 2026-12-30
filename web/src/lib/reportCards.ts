@@ -1,3 +1,4 @@
+import { isOwner } from './person'
 import { entryTrackedMs, NO_TASK_ID, type Range } from './report'
 import { formatDuration } from './format'
 import { LAST_30, PRESETS, dayKey, type DateSpec, type Preset, type Unit } from './reportRange'
@@ -271,7 +272,8 @@ export function defaultCards(): Seed[] {
     ['This Week', { kind: 'preset', preset: 'week' }],
     ['Last Month', { kind: 'preset', preset: 'lastMonth' }],
     ['Last Week', { kind: 'preset', preset: 'lastWeek' }],
-    ...[2026, 2025, 2024, 2023, 2022, 2021].map((y): [string, DateSpec] => [
+    // The owner's years of history; anyone else adds years once they have tracked time.
+    ...(isOwner ? [2026, 2025, 2024, 2023, 2022, 2021] : []).map((y): [string, DateSpec] => [
       String(y),
       yearSpec(y),
     ]),
@@ -314,7 +316,7 @@ interface Data {
   containers: Container[]
   items: Item[]
   entries: TimeEntry[]
-  /** The labour scope (Sabbath space): By Project cards list only its lists; null lists all. */
+  /** The labour scope: By Project cards list only its lists; null lists all. */
   scope?: Set<string> | null
 }
 

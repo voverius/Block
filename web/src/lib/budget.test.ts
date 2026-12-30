@@ -744,17 +744,18 @@ describe('yearRows', () => {
     Labour: lab,
   })
   it('adds an All years total that sums every year and column', () => {
-    const rows = yearRows([
-      { year: 2026, totals: cat(1, 2, 3) },
-      { year: 2025, totals: cat(10, 20, 30) },
-    ])
+    const rows = yearRows(
+      [
+        { year: 2026, totals: cat(1, 2, 3) },
+        { year: 2025, totals: cat(10, 20, 30) },
+      ],
+      ['Software', 'Hardware'],
+    )
     expect(rows.at(-1)).toEqual({
       key: 'all',
       year: null,
       label: 'All years',
-      hardware: 11,
-      software: 22,
-      labour: 33,
+      amounts: cat(11, 22, 33),
       total: 66,
     })
     expect(rows.map((r) => r.label)).toEqual(['2026', '2025', 'All years'])
