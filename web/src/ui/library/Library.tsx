@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef } from 'react'
-import { useIsMobile, usePersisted } from '../../app'
+import { usePersisted } from '../../app'
 import { useLibrary } from '../../data/library'
 import { useSettings } from '../../data/settings'
 import { NO_FILTER, type BookFilter, type Format } from '../../lib/library/books'
@@ -16,19 +16,19 @@ import { FilmList } from './FilmPages'
 import { Segments } from './ListTools'
 import { Ranking } from './Ranking'
 
-/** Each page with its name, and a shorter one for phones. */
+/** Each page with its name, the same on every screen; Home shows its icon. */
 const PAGES = {
   books: [
-    ['home', 'Home', ''],
-    ['books', 'Library', 'Library'],
-    ['get', 'Worth getting', 'Get'],
-    ['read', 'Read', 'Read'],
+    ['home', 'Home'],
+    ['books', 'Library'],
+    ['get', 'Get'],
+    ['read', 'Read'],
   ],
   tv: [
-    ['tv', 'Library', 'Library'],
-    ['tv-get', 'Worth getting', 'Get'],
-    ['tv-new', 'New releases', 'New'],
-    ['watched', 'Watched', 'Watched'],
+    ['tv', 'Library'],
+    ['tv-get', 'Get'],
+    ['tv-new', 'New'],
+    ['watched', 'Watched'],
   ],
 } as const
 type Part = keyof typeof PAGES
@@ -44,7 +44,6 @@ export function Library({ page }: { page: LibraryPage }) {
   const [, setFilter] = usePersisted<BookFilter>(BOOKS_FILTER, NO_FILTER)
   const open = (to: LibraryPage) => router.go({ dest: 'library', libraryAt: to })
   const part = partOf(page)
-  const phone = useIsMobile()
   const { run } = data
   const at = part === 'tv' ? run.films_at : run.books_at
   // Every page starts at its top, also when the last one was scrolled.
@@ -68,16 +67,17 @@ export function Library({ page }: { page: LibraryPage }) {
             />
             {part && (
               <nav className="view-tabs lb-tabs" aria-label="Library pages">
-                {PAGES[part].map(([p, name, short]) => (
+                {PAGES[part].map(([p, name]) => (
                   <button
                     key={p}
                     type="button"
                     className={p === page ? 'on' : undefined}
                     aria-current={p === page ? 'page' : undefined}
                     aria-label={name}
+                    title={p === 'home' ? name : undefined}
                     onClick={() => open(p)}
                   >
-                    {!phone ? name : p === 'home' ? <House size={18} aria-hidden /> : short}
+                    {p === 'home' ? <House size={18} aria-hidden /> : name}
                   </button>
                 ))}
               </nav>

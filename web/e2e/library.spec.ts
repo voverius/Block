@@ -45,13 +45,13 @@ test('a run sent by an agent shows up, and the queue reaches the server', async 
   await expect.poll(async () => (await at(first)) < (await at(second))).toBe(true)
 
   await main(page).getByRole('button', { name: 'TV', exact: true }).click()
-  await main(page).getByRole('button', { name: 'Worth getting' }).click()
+  await main(page).getByRole('button', { name: 'Get', exact: true }).click()
   await main(page).getByRole('button', { name: 'Ranking' }).click()
   const address = main(page).getByLabel('Jellyseerr address')
   await address.fill('seerr.example.org/')
   await address.press('Enter')
   await main(page).getByRole('button', { name: 'TV', exact: true }).click()
-  await main(page).getByRole('button', { name: 'Worth getting' }).click()
+  await main(page).getByRole('button', { name: 'Get', exact: true }).click()
   await expect(
     main(page).getByRole('link', { name: `Open ${film} in Jellyseerr` }),
   ).toHaveAttribute('href', /^http:\/\/seerr\.example\.org\/search\?query=imdb%3A/)

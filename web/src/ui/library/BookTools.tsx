@@ -25,7 +25,7 @@ const TAG = '#'
 const KINDS = [
   ['', 'All'],
   ['f', 'Fiction'],
-  ['n', 'Non-fic'],
+  ['n', 'Non-fiction'],
 ] as const
 
 /** Fiction or not, on a phone: a wide page has it among the genres. */

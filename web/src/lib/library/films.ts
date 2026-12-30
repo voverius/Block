@@ -49,7 +49,7 @@ export function planFilms(all: Title[], marks: Marks, s: LibrarySettings, today:
   }
   const list = (page: FilmPage, kind: FilmKind = 'all') =>
     all.filter((f) => (kind === 'all' || f.kind === kind) && on[page](f))
-  /** Good enough for the top of Worth getting or New; the rest is folded away. */
+  /** Good enough for the top of Get or New; the rest is folded away. */
   const isWorth = (f: Title, page: FilmPage) => {
     if (page === 'tv-get') return f.state === 'want' || sum(f) >= s.filmWorthMin - 1e-9
     if (page !== 'tv-new') return true

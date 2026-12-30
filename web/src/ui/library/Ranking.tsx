@@ -264,7 +264,7 @@ export function Ranking({ data }: { data: LibraryData }) {
         {row('seriesBonus', 'Bonus for a series you started', 0.1, { unit: '★' })}
         {row('queueSize', 'Picks per format', 1)}
         {row('homeShown', 'Picks shown on the first page', 1)}
-        {row('worthMinStars', 'Worth getting: rating plus taste at least', 0.05, {
+        {row('worthMinStars', 'Get: rating plus taste at least', 0.05, {
           unit: '★',
           hint: `${count(books.getting.filter(books.isWorth).length, 'book')} now.`,
         })}
@@ -275,15 +275,15 @@ export function Ranking({ data }: { data: LibraryData }) {
           They rank by IMDb rating plus your taste. The daily run works that out from your{' '}
           {films.rated.length} IMDb ratings and sends it along.
         </p>
-        {row('filmWorthMin', 'Worth getting: rating plus taste at least', 0.1, {
+        {row('filmWorthMin', 'Get: rating plus taste at least', 0.1, {
           unit: '★',
           hint: `${worth('tv-get')} now, with everything on your watchlist.`,
         })}
-        {row('filmNewMin', 'New releases: rating plus taste at least', 0.1, {
+        {row('filmNewMin', 'New: rating plus taste at least', 0.1, {
           unit: '★',
           hint: `${worth('tv-new')} now.`,
         })}
-        {row('filmNewVotes', 'New releases: IMDb ratings at least', 1, { unit: 'k' })}
+        {row('filmNewVotes', 'New: IMDb ratings at least', 1, { unit: 'k' })}
         <JellyseerrRow data={data} />
       </section>
       <Button
