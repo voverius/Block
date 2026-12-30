@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 
+## [v0.3.1] - 2026-12-30
+### Fixed
+- `calendar` - the calendar opens on 6:00 to 20:00 whatever the working hours
+- `settings` - working hours are 7:00 to 18:00 by default again, and only shade the calendar
+
+
 ## [v0.3.0] - 2026-12-30
 ### Added
 - `calendar` - blocks that come from ClickUp carry a small ClickUp mark in the top right corner

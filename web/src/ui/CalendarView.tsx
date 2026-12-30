@@ -44,6 +44,7 @@ import {
   periodLabel,
   dayStart,
   dayTurned,
+  DAY_VIEW,
   defaultCalendarView,
   fmtRange,
   fitHourPx,
@@ -317,16 +318,16 @@ export function CalendarView({ onOpen, onNotice, embed }: Props) {
     return m
   }, [containers])
 
-  // One uniform hour height. Fit (B.1): the working hours fill the grid exactly; under 20px
+  // One uniform hour height. Fit (B.1): the standard day fills the grid exactly; under 20px
   // an hour the grid scrolls and opens at the window. The other levels are percentages of it,
   // or the whole day. The Overview keeps its own level.
-  const win = { from: cfg.workStart, to: cfg.workEnd }
+  const win = DAY_VIEW
   const [storedZoom, storeZoom] = usePersisted<CalZoom>(
     embed ? 'block.home.zoom' : 'block.cal.zoom',
     'fit',
   )
   const chosen = parseZoom(storedZoom)
-  /** The hour heights that put the working window, or all 24 hours, in the grid. */
+  /** The hour heights that put the standard day, or all 24 hours, in the grid. */
   const [gridPx, setGridPx] = useState({ fit: 56, day: 24 })
   const levels = zoomLevels(gridPx.fit, gridPx.day)
   const { zoom, px: hourPx } = zoomLevel(chosen, levels)
@@ -648,7 +649,7 @@ export function CalendarView({ onOpen, onNotice, embed }: Props) {
   /** The minute of day at the grid's top; it outlives the grid when the tab is left. */
   const topMin = useRef<number | null>(null)
   const placedFor = useRef<{ zoom: CalZoom; from: number } | null>(null)
-  // A new zoom level or working window opens at the window's top (a zoom step keeps the time at
+  // A new zoom level or standard day opens at the window's top (a zoom step keeps the time at
   // the grid's vertical centre). Anything else (the grid built again or resized) keeps the time.
   useEffect(() => {
     api()?.updateSize()
@@ -1127,7 +1128,7 @@ export function CalendarView({ onOpen, onNotice, embed }: Props) {
     const ms = a.date.getTime()
     return h24 ? `${wall(ms).h}:00` : fmtTime(ms, false).replace(':00', '')
   }
-  // The working window's boundaries: a line across the days and an emphasised gutter time.
+  // The working hours' boundaries: a line across the days and an emphasised gutter time.
   const edge = (ms: number) => {
     const min = Math.round(ms / 60_000)
     return min === cfg.workStart || min === cfg.workEnd
