@@ -48,7 +48,7 @@ function Detail({
           !show && minutes && lengthText(minutes),
           show && seasons && count(seasons, 'season'),
           show && episodes && count(episodes, 'episode'),
-          f.my_rating !== null && f.rating !== null && (
+          f.my_rating !== null && f.rating !== null && f.my_rating !== f.rating && (
             <>
               <TasteValue value={f.my_rating - f.rating} />{' '}
               <span className="muted">against IMDb</span>
@@ -60,7 +60,7 @@ function Detail({
       <div className="lb-lines">
         {reads.length > 0 && (
           <Line name={show ? 'creator' : 'director'}>
-            <RatedList rows={reads} text={(r) => `${r}/10`} />
+            <RatedList rows={reads} names={f.creators.length > 1} text={(r) => `${r}/10`} />
           </Line>
         )}
         {f.genres.length > 0 && (

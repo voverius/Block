@@ -11,10 +11,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `library` - a page for books, movies and shows: what to read next, your queue, what is worth
   getting, new releases, what you watched, and every number of the ranking
 - `library` - Read and Watched list what you finished, with your rating, the date and an overview by
-  year, each with its genres, formats and ratings; books also say how long they took and what your
-  rating changed in your taste
-- `library` - filter books by your own genres or by the ones from Goodreads, also with a tap on a
-  genre of an opened card
+  year that shows what you read most, liked most and rated best; books also say their price, how
+  long they took and what your rating changed in your taste
+- `library` - filter books by your own genres or by the ones from Goodreads, also from the search
+  field and with a tap on a genre of an opened card
 - `library` - switch off what one book's rating changed for its author or a genre, when you disliked
   the book but not its subject
 - `library` - with the address of your Jellyseerr set, movies and shows link to it
@@ -25,7 +25,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 - `design` - what is selected has a clearer shade, always mixed from your accent, on every page
-- `design` - on phones menus and pickers slide in from the side of the screen their button is on
 
 ## [v0.3.1] - 2026-12-30
 ### Fixed

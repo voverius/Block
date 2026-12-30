@@ -3,7 +3,6 @@ import {
   placeAtPoint,
   placeBeside,
   placePopover,
-  sheetSide,
   placeSubmenu,
   placeUnder,
   pointRect,
@@ -150,14 +149,5 @@ describe('placeUnder', () => {
   it('caps a box taller than the window', () => {
     const p = placeUnder(rect(300, 800, 336, 36), { width: 320, height: 2000 }, vp)
     expect([p.top, p.maxHeight]).toEqual([8, 884])
-  })
-})
-
-describe('sheetSide', () => {
-  const at = (top: number) => ({ left: 0, right: 40, width: 40, top, bottom: top + 40, height: 40 })
-  it('opens from the edge nearest the trigger, and from the bottom without one', () => {
-    expect(sheetSide(at(100), 844)).toBe('top')
-    expect(sheetSide(at(700), 844)).toBe('bottom')
-    expect(sheetSide(null, 844)).toBe('bottom')
   })
 })

@@ -3,10 +3,10 @@ import { usePersisted } from '../../app'
 import type { LibraryData } from '../../data/library'
 import { FILM_SORTS, type FilmKind, type FilmPage, type FilmSort } from '../../lib/library/films'
 import { count, filmGenre, genreColor, matches, votesText } from '../../lib/library/text'
-import { type Split } from '../../lib/library/years'
+import type { Look } from '../../lib/library/years'
 import type { Title } from '../../lib/types'
-import { Select } from '../controls'
 import { FilmCard } from './FilmCard'
+import { GenreHits, GenrePicker, type Genres } from './GenrePicker'
 import { Overview } from './Overview'
 import { Fold, Paged, SearchField, Segments, SortButton, Toolbar } from './ListTools'
 
@@ -25,17 +25,11 @@ const SORT_NAMES: Record<FilmSort, string> = {
   rated: 'Recently rated',
   mine: 'Your rating',
 }
-const ownRating = (f: Title) => f.my_rating
-const SPLITS: Split[] = [
-  { name: 'Type', of: (f) => (f.kind === 'show' ? 'Shows' : 'Movies') },
-  { name: 'Genre', of: filmGenre },
-  {
-    name: 'Your rating',
-    of: (f) => (f.my_rating === null ? null : `${f.my_rating}/10`),
-    order: [10, 9, 8, 7, 6, 5, 4, 3, 2, 1].map((n) => `${n}/10`),
-    ratings: true,
-  },
-]
+const LOOK: Look = {
+  stars: (f) => f.my_rating,
+  kind: (f) => (f.kind === 'show' ? 'Shows' : 'Movies'),
+  genre: filmGenre,
+}
 const EMPTY: Record<FilmPage, string> = {
   tv: 'Everything on the drive is rated.',
   'tv-get': 'Nothing to recommend yet.',
@@ -55,20 +49,27 @@ export function FilmList({ page, data }: { page: FilmPage; data: LibraryData }) 
   const words = page === 'watched' ? query.trim() : ''
 
   const pool = useMemo(() => films.list(page, kind), [films, page, kind])
-  const genres = useMemo(() => {
+  const genres = useMemo<Genres>(() => {
     const sizes = new Map<string, number>()
     for (const g of pool.flatMap((f) => f.genres)) sizes.set(g, (sizes.get(g) ?? 0) + 1)
-    return [...sizes].sort(([a], [b]) => a.localeCompare(b))
+    return {
+      all: { value: '', label: 'All genres', hint: String(pool.length) },
+      mine: [...sizes]
+        .sort(([a], [b]) => a.localeCompare(b))
+        .map(([g, n]) => ({ value: g, label: g, hint: String(n), dot: genreColor(g) })),
+    }
   }, [pool])
+  const pick = (g: string) => {
+    setQuery('')
+    setGenre(g)
+  }
+  const hits = <GenreHits genres={genres} query={query} onPick={pick} />
   const card = (f: Title, more: { pos?: number; showState?: boolean } = {}) => (
     <li key={f.id}>
       <FilmCard
         f={f}
         data={data}
-        onTag={(g) => {
-          setQuery('')
-          setGenre(g)
-        }}
+        onTag={pick}
         open={open === f.id}
         onToggle={() => setOpen(open === f.id ? null : f.id)}
         {...more}
@@ -76,12 +77,13 @@ export function FilmList({ page, data }: { page: FilmPage; data: LibraryData }) 
     </li>
   )
   const field = (page === 'tv' || page === 'watched') && (
-    <SearchField label="Search by title or director" value={query} onChange={setQuery} />
+    <SearchField label="Title, director or genre" value={query} onChange={setQuery} />
   )
   if (search.length >= 2)
     return (
       <>
         <Toolbar top={field} />
+        {hits}
         <Paged
           rows={films.search(search)}
           first={40}
@@ -108,8 +110,8 @@ export function FilmList({ page, data }: { page: FilmPage; data: LibraryData }) 
         <Overview
           name="titles"
           rows={films.list('watched')}
-          stars={ownRating}
-          splits={SPLITS}
+          look={LOOK}
+          color={genreColor}
           today={data.today}
         />
       )}
@@ -121,22 +123,7 @@ export function FilmList({ page, data }: { page: FilmPage; data: LibraryData }) 
           </>
         }
       >
-        <Select
-          label="Genre"
-          hideLabel
-          className="lb-genre"
-          value={genre}
-          options={[
-            { value: '', label: `All genres (${pool.length})` },
-            ...genres.map(([g, n]) => ({
-              value: g,
-              label: g,
-              hint: String(n),
-              dot: genreColor(g),
-            })),
-          ]}
-          onChange={setGenre}
-        />
+        <GenrePicker genres={genres} value={genre} onChange={setGenre} />
         <SortButton
           small
           options={FILM_SORTS[page].map((v) => [v, SORT_NAMES[v]] as const)}
@@ -148,6 +135,7 @@ export function FilmList({ page, data }: { page: FilmPage; data: LibraryData }) 
           }}
         />
       </Toolbar>
+      {hits}
       <p className="lb-count muted">{count(top.length, 'title')}</p>
       <Paged
         key={`${kind}/${genre}/${sort}`}

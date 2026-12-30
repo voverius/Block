@@ -66,6 +66,7 @@ test('arrow keys on a fresh list keep every step and the focus', async ({ page, 
   await page.waitForTimeout(1500)
   expect(await viewsOf(server, list)).toHaveLength(1)
   await page.reload()
+  await expect(header).toBeVisible()
   await expect.poll(width).toBe(before + 40)
 })
 

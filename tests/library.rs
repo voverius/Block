@@ -440,17 +440,20 @@ async fn how_a_book_was_read_stays() {
     let app = app().await;
     let file = books(json!([{"id": "1", "t": "Done", "st": "read", "my": 4}]));
     app.ok("PUT", "/books", Some(file.clone())).await;
-    let send =
-        |day: &str, how: &str| json!({"facts": [{"id": "1", "started_on": day, "read_as": how}]});
+    let send = |day: &str, how: &str| json!({"facts": [{"id": "1", "started_on": day, "read_as": how, "price": 12.5}]});
     let facts = Some(send("2026-03-04", "audio"));
     app.ok("PATCH", "/facts", facts).await;
     let report = app.ok("PUT", "/books", Some(file)).await;
     assert_eq!(counts(&report), [0, 0, 0, 1], "a file knows neither");
     let shown = app
-        .ok("GET", "/titles?fields=started_on,read_as", None)
+        .ok("GET", "/titles?fields=started_on,read_as,price", None)
         .await;
     assert_eq!(shown["titles"][0]["started_on"], "2026-03-04");
     assert_eq!(shown["titles"][0]["read_as"], "audio");
+    assert_eq!(shown["titles"][0]["price"], 12.5);
+    let negative = json!({"facts": [{"id": "1", "price": -1}]});
+    let status = app.send("PATCH", "/facts", Some(negative)).await.0;
+    assert!(status.is_client_error());
     for wrong in [send("2026-02-30", "audio"), send("2026-03-04", "tape")] {
         let status = app.send("PATCH", "/facts", Some(wrong)).await.0;
         assert!(status.is_client_error());

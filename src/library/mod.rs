@@ -22,8 +22,9 @@ type Row = Map<String, Value>;
 
 /// Facts a run's file usually lacks: once known, a file without them does not clear them.
 const LASTING: [&str; 4] = ["about", "year", "pages", "hours"];
-/// What a file never holds and must not lose: when and how the owner read a book.
-const READING: [&str; 2] = ["started_on", "read_as"];
+/// What a file never holds and must not lose: when and how the owner read a book, and
+/// its price.
+const READING: [&str; 3] = ["started_on", "read_as", "price"];
 /// A file with fewer titles than this share of the stored ones is refused as incomplete.
 const MIN_SHARE: f64 = 0.9;
 const STAMPS: [&str; 4] = ["created_at", "updated_at", "deleted_at", "rev"];
@@ -233,6 +234,9 @@ pub struct Facts {
     #[serde(default, deserialize_with = "date")]
     started_on: Option<String>,
     read_as: Option<ReadAs>,
+    /// In euros, as the owner noted it.
+    #[serde(default, deserialize_with = "price")]
+    price: Option<f64>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -240,6 +244,13 @@ pub struct Facts {
 enum ReadAs {
     Audio,
     Book,
+}
+
+fn price<'de, D: Deserializer<'de>>(from: D) -> Result<Option<f64>, D::Error> {
+    match Option::<f64>::deserialize(from)? {
+        Some(euros) if euros < 0.0 => Err(D::Error::custom("a price cannot be negative")),
+        other => Ok(other),
+    }
 }
 
 /// `YYYY-MM-DD` of a day that exists.
@@ -291,6 +302,7 @@ pub async fn put_facts(
             ("hours", json!(facts.hours)),
             ("started_on", json!(facts.started_on)),
             ("read_as", json!(facts.read_as)),
+            ("price", json!(facts.price)),
         ];
         for (key, value) in values {
             if !value.is_null() {

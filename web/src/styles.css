@@ -758,11 +758,6 @@ textarea,
   flex-direction: column;
   gap: var(--s-1);
 }
-.ui-option-group {
-  margin: var(--s-2) 10px var(--s-1);
-  color: var(--text-3);
-  font-size: var(--fs-secondary);
-}
 .ui-options > .ui-input {
   width: 100%;
 }
@@ -862,9 +857,6 @@ textarea,
 .ui-sheet-scrim {
   align-items: flex-end;
 }
-.ui-sheet-scrim.top {
-  align-items: flex-start;
-}
 .ui-sheet {
   width: 100%;
   max-height: 85vh;
@@ -881,22 +873,6 @@ textarea,
   from {
     transform: translateY(100%);
   }
-}
-.ui-sheet.top {
-  border-radius: 0 0 var(--r-lg) var(--r-lg);
-  padding: env(safe-area-inset-top) 0 0;
-  animation-name: ui-sheet-in-top;
-}
-@keyframes ui-sheet-in-top {
-  from {
-    transform: translateY(-100%);
-  }
-}
-.ui-sheet.top > .ui-sheet-grab {
-  padding: var(--s-2) 0;
-}
-.ui-sheet.top > .ui-sheet-body:first-child {
-  padding-top: var(--s-2);
 }
 .ui-sheet-grab {
   display: flex;
@@ -12060,7 +12036,9 @@ body.dnd-active * {
 .view-library > :is(.page-bar, .page-sub) {
   padding-inline: var(--lb-edge);
 }
+/* positioned, so its hidden labels for screen readers scroll with it and not the frame around it */
 .lb-page {
+  position: relative;
   display: flex;
   flex-direction: column;
   box-sizing: border-box;
@@ -12532,31 +12510,81 @@ body.dnd-active * {
   border-radius: var(--r-xs);
   background: var(--accent);
 }
-.lb-overview .lb-part-name {
-  height: 28px;
+.lb-overview .lb-year {
   border-top: 0;
 }
-.lb-overview .lb-part-name > th {
-  padding: var(--s-1) 0 0 22px;
+.lb-overview .lb-year > td {
+  padding: var(--s-1) 0 var(--s-4);
+  white-space: normal;
+}
+.lb-year h3 {
+  margin: 0 0 var(--s-1);
   color: var(--text-3);
   font-size: var(--fs-secondary);
   font-weight: var(--fw-regular);
 }
-.lb-overview .lb-part-row {
-  height: 28px;
-  border-top: 0;
-  color: var(--text-2);
+.lb-year ol,
+.lb-tiles,
+.lb-tiles dd {
+  margin: 0;
+  padding: 0;
+  list-style: none;
 }
-.lb-part-row th {
+/* the year in a few numbers */
+.lb-tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+  gap: var(--s-2);
+  margin-bottom: var(--s-4);
+}
+.lb-tiles > div {
+  padding: var(--s-2) var(--s-3);
+  border-radius: var(--r-sm);
+  background: var(--surface-2);
+}
+.lb-tiles dt {
+  color: var(--text-3);
+  font-size: var(--fs-secondary);
+}
+.lb-tiles dd {
+  font-size: var(--fs-page-title);
+  line-height: var(--lh-page-title);
+  font-weight: var(--fw-bold);
+}
+.lb-tiles small {
+  margin-left: var(--s-2);
+  color: var(--text-2);
+  font-size: var(--fs-secondary);
   font-weight: var(--fw-regular);
 }
-.lb-overview .lb-part-row th:first-child {
-  padding-left: 22px;
+.lb-yellow {
+  margin-left: 1px;
+  color: var(--warn);
 }
-.lb-part-row .lb-bar i {
-  opacity: 0.5;
+.lb-pair {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--s-5);
+  margin-bottom: var(--s-4);
 }
-
+.lb-ranked li {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--s-3);
+  padding: 3px 0;
+}
+.lb-ranked li > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.lb-ranked .cm-dot {
+  display: inline-block;
+  margin-right: 2px;
+}
+.lb-overview .lb-ranked > button {
+  min-height: 28px;
+  color: var(--text-2);
+}
 /* above a list, in one row: search, segments, genre, filter and sort */
 .lb-toolbar {
   display: flex;
@@ -12575,6 +12603,36 @@ body.dnd-active * {
 }
 .lb-genre {
   flex: 0 0 176px;
+}
+.lb-hits {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-2);
+  margin-bottom: var(--s-3);
+}
+.lb-hit {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-1);
+  min-height: var(--control-h);
+  padding: 0 var(--s-3);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-md);
+  background: var(--surface-2);
+  color: inherit;
+  font: inherit;
+}
+.lb-genres {
+  width: 260px;
+}
+.lb-genres .seg-tabs,
+.ui-sheet .seg-tabs {
+  display: flex;
+  margin-bottom: var(--s-2);
+}
+:is(.lb-genres, .ui-sheet) .seg-tabs > .tbtn {
+  flex: 1;
+  justify-content: center;
 }
 .lb-find {
   order: 1;
@@ -12781,20 +12839,38 @@ body.dnd-active * {
   .lb-lines .lb-line:has(.lb-tag) > .lb-glyph {
     height: 36px;
   }
-  /* scrolled down, the rows of the page leave with the header; without filters the tabs stay */
+  /* scrolled down, the page's row leaves with the header; without filters it stays */
   .view-library > .page-bar {
     transition:
       margin-top 0.18s ease,
       visibility 0s;
   }
-  .app-head.away ~ .shell .view-library > .page-bar {
+  .app-head.away ~ .shell .view-library:has(.lb-row) > .page-bar {
     margin-top: calc(-1 * var(--page-header-h));
     visibility: hidden;
   }
-  .app-head.away ~ .shell .view-library:not(:has(.lb-row)) > .page-sub {
-    margin-top: 0;
-    clip-path: none;
-    visibility: visible;
+  /* the switch and the tabs share the row down to 360px */
+  .view-library > .page-bar {
+    padding: 0 0 0 var(--s-2);
+  }
+  .view-library .pb-filters {
+    gap: var(--s-1);
+  }
+  .view-library .pb-filters > .seg-tabs {
+    flex: none;
+  }
+  .view-library .pb-filters .tbtn {
+    padding: 0 7px;
+  }
+  .page-bar .lb-tabs {
+    justify-content: space-around;
+    gap: 0;
+  }
+  .page-bar .lb-tabs > button {
+    justify-content: center;
+    min-width: 40px;
+    margin: 0;
+    padding: 0 var(--s-1);
   }
   .lb-finder {
     width: auto;

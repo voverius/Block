@@ -54,9 +54,8 @@ Every page uses the tokens at the top of `web/src/styles.css`, and these rules:
 - **One accent:** the owner picks it in Settings. `--accent` fills the main button, and what is
   selected gets `--accent-tint` with `--accent-text`. The tint is mixed from the accent, so no page
   sets a colour of its own for a choice. Green, red and orange are left for states such as done.
-- **Phone sheets:** a menu or picker slides in from the edge its button is near: from the top for
-  the upper half of the screen, else from the bottom. `Popover`, `Menu` and `Select` do this by
-  themselves.
+- **Phone sheets:** a menu or picker slides in from the bottom, wherever its button is. `Popover`,
+  `Menu` and `Select` do this by themselves.
 
 ## Sync
 Each device writes to its own database first and queues the row in an outbox. The sync then runs in

@@ -300,6 +300,8 @@ export interface TitleFacts {
   /** How the owner read it, and when they started (YYYY-MM-DD). */
   read_as?: 'audio' | 'book'
   started_on?: string
+  /** In euros, as the owner noted it. */
+  price?: number
   // Movies and shows
   on_drive?: boolean
   minutes?: number

@@ -5,8 +5,9 @@ import type { BookFilter } from '../../lib/library/books'
 import type { Parts } from '../../lib/library/taste'
 import { genreColor, publicGenres, shelfText } from '../../lib/library/text'
 import type { Title } from '../../lib/types'
-import { IconButton, Popover, Select } from '../controls'
+import { IconButton, Popover } from '../controls'
 import { Filter } from '../icons'
+import type { Genres } from './GenrePicker'
 import { Segments } from './ListTools'
 
 const PARTS: readonly (readonly [keyof Parts, string])[] = [
@@ -46,84 +47,59 @@ export function KindSegments({
   )
 }
 
-/** One of the owner's shelves or of Goodreads' genres; on a wide page also fiction or not. */
-export function GenreSelect({
-  pool,
-  data: { books },
-  value,
-  onChange,
-}: {
-  pool: Title[]
-  data: LibraryData
-  value: BookFilter
-  onChange: (f: BookFilter) => void
-}) {
+/** The genres of these books with their sizes, and the filter as a value among them. */
+export function useGenres(pool: Title[], { books }: LibraryData, filter: BookFilter) {
   const phone = useIsMobile()
-  const kind = phone ? value.kind : ''
-  const options = useMemo(() => {
+  const kind = phone ? filter.kind : ''
+  const genres = useMemo<Genres>(() => {
     const within = pool.filter(books.passes({ kind, shelf: null }))
-    const sizes = new Map<number, number>()
+    const shelves = new Map<number, number>()
     const tags = new Map<string, number>()
     for (const b of within) {
       const shelf = books.shelfOf(b)
-      if (shelf !== null) sizes.set(shelf, (sizes.get(shelf) ?? 0) + 1)
+      if (shelf !== null) shelves.set(shelf, (shelves.get(shelf) ?? 0) + 1)
       for (const tag of publicGenres(b)) tags.set(tag, (tags.get(tag) ?? 0) + 1)
     }
     const size = (k: 'f' | 'n') =>
       String(pool.filter(books.passes({ kind: k, shelf: null })).length)
-    return [
-      { value: '', label: `All genres (${within.length})` },
-      ...(phone
-        ? []
-        : [
-            { value: 'f', label: 'Fiction', hint: size('f') },
-            { value: 'n', label: 'Non-fiction', hint: size('n') },
-          ]),
-      ...[...sizes]
-        .sort(([a], [b]) => a - b)
-        .map(([shelf, n]) => ({
-          value: String(shelf),
-          label: shelfText(shelf),
-          hint: String(n),
-          dot: genreColor(shelf),
-          group: 'Your genres',
-        })),
-      ...[...tags]
+    return {
+      all: { value: '', label: 'All genres', hint: String(within.length) },
+      mine: [
+        ...(phone
+          ? []
+          : [
+              { value: 'f', label: 'Fiction', hint: size('f') },
+              { value: 'n', label: 'Non-fiction', hint: size('n') },
+            ]),
+        ...[...shelves]
+          .sort(([a], [b]) => a - b)
+          .map(([shelf, n]) => ({
+            value: String(shelf),
+            label: shelfText(shelf),
+            hint: String(n),
+            dot: genreColor(shelf),
+          })),
+      ],
+      goodreads: [...tags]
         .sort(([a, n], [b, m]) => m - n || a.localeCompare(b))
-        .map(([tag, n]) => ({
-          value: TAG + tag,
-          label: tag,
-          hint: String(n),
-          group: 'Goodreads genres',
-        })),
-    ]
+        .map(([tag, n]) => ({ value: TAG + tag, label: tag, hint: String(n) })),
+    }
   }, [pool, books, kind, phone])
-  return (
-    <Select
-      label="Genre"
-      hideLabel
-      className="lb-genre"
-      value={
-        value.tag
-          ? TAG + value.tag
-          : value.shelf === null
-            ? phone
-              ? ''
-              : value.kind
-            : String(value.shelf)
-      }
-      options={options}
-      onChange={(v) =>
-        onChange(
-          v === '' || v === 'f' || v === 'n'
-            ? { kind: v || kind, shelf: null }
-            : v.startsWith(TAG)
-              ? { kind, shelf: null, tag: v.slice(TAG.length) }
-              : { kind, shelf: Number(v) },
-        )
-      }
-    />
-  )
+  const value = filter.tag
+    ? TAG + filter.tag
+    : filter.shelf !== null
+      ? String(filter.shelf)
+      : phone
+        ? ''
+        : filter.kind
+  /** The filter a value stands for. */
+  const filterOf = (v: string): BookFilter =>
+    v === '' || v === 'f' || v === 'n'
+      ? { kind: v || kind, shelf: null }
+      : v.startsWith(TAG)
+        ? { kind, shelf: null, tag: v.slice(TAG.length) }
+        : { kind, shelf: Number(v) }
+  return { genres, value, filterOf }
 }
 
 export const Check = (p: { name: string; on: boolean; onChange: (on: boolean) => void }) => (

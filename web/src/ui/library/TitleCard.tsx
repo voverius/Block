@@ -1,4 +1,4 @@
-import type { CSSProperties, ReactNode } from 'react'
+import { useState, type CSSProperties, type ReactNode } from 'react'
 import { genreColor, starsText, tasteText, votesText } from '../../lib/library/text'
 import {
   CalendarCheck,
@@ -226,23 +226,31 @@ export function Tags({ names, onTag }: { names: string[]; onTag: (tag: string) =
   ))
 }
 
-/** The best rated titles by the same people, at most three. */
+/** The best rated titles by the same people, three until asked for all. */
 export function RatedList({
   rows,
+  names = false,
   text,
 }: {
   rows: { name: string; stars: number; by?: string }[]
+  /** Says whose each one is, when the title has several people. */
+  names?: boolean
   text: (stars: number) => string
 }) {
+  const [all, setAll] = useState(false)
   return (
     <>
-      {rows.slice(0, 3).map((r) => (
+      {(all ? rows : rows.slice(0, 3)).map((r) => (
         <div key={r.name}>
           {r.name} <b>{text(r.stars)}</b>
-          {r.by && <span className="muted"> {r.by}</span>}
+          {names && r.by && <span className="muted"> {r.by}</span>}
         </div>
       ))}
-      {rows.length > 3 && <span className="muted">and {rows.length - 3} more</span>}
+      {rows.length > 3 && !all && (
+        <button type="button" className="lb-tag muted" onClick={() => setAll(true)}>
+          and {rows.length - 3} more
+        </button>
+      )}
     </>
   )
 }

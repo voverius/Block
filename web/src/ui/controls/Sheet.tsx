@@ -1,20 +1,8 @@
-import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { ChevronLeft } from '../icons'
 import { trapTab, useFocusReturn, useLayer } from './layers'
 import { NestBody, useNested } from './nest'
-import { sheetSide, type Side } from './placement'
-
-/** The side of a sheet's trigger; one inside another sheet follows that. A point has none. */
-export function useSheetSide(anchor: RefObject<HTMLElement | null> | object | undefined): Side {
-  const [side] = useState<Side>(() => {
-    const el = anchor && 'current' in anchor ? (anchor.current as HTMLElement | null) : null
-    const outer = el?.closest('.ui-sheet')
-    if (outer) return outer.classList.contains('top') ? 'top' : 'bottom'
-    return sheetSide(el?.getBoundingClientRect() ?? null, window.innerHeight)
-  })
-  return side
-}
 
 interface SheetProps {
   /** Accessible name. */
@@ -26,28 +14,17 @@ interface SheetProps {
   onBack?: () => void
   children: ReactNode
   className?: string
-  /** The edge it slides in from. */
-  side?: Side
 }
 
-/** Distance a swipe towards the sheet's edge must travel to close it. */
+/** Distance a downward swipe on the handle or title must travel to close the sheet. */
 const SWIPE_CLOSE = 80
 
 /**
- * Phone sheet (design-system 12): scrim behind, grab handle, 48px title row, rows of 44px, at
- * most 85vh. It slides in from the edge its trigger is near, with the handle on its free side,
- * and closes on a scrim tap, a swipe back, Escape or Android Back; a page below the root goes
- * back one step instead.
+ * Phone bottom sheet (design-system 12): scrim behind, grab handle, 48px title row, rows of
+ * 44px, at most 85vh. It closes on a scrim tap, a swipe down, Escape or Android Back; a page
+ * below the root goes back one step instead.
  */
-export function Sheet({
-  label,
-  title,
-  onClose,
-  onBack,
-  children,
-  className = '',
-  side = 'bottom',
-}: SheetProps) {
+export function Sheet({ label, title, onClose, onBack, children, className = '' }: SheetProps) {
   const ref = useRef<HTMLDivElement>(null)
   const [drag, setDrag] = useState<{ from: number; dy: number } | null>(null)
   const [nested, setNested] = useNested()
@@ -69,14 +46,13 @@ export function Sheet({
     ref.current?.focus({ preventScroll: true })
   }, [])
 
-  const out = side === 'top' ? -1 : 1
   const swipe = {
     onPointerDown: (e: React.PointerEvent) => {
       e.currentTarget.setPointerCapture?.(e.pointerId)
       setDrag({ from: e.clientY, dy: 0 })
     },
     onPointerMove: (e: React.PointerEvent) => {
-      if (drag) setDrag({ ...drag, dy: Math.max(0, out * (e.clientY - drag.from)) })
+      if (drag) setDrag({ ...drag, dy: Math.max(0, e.clientY - drag.from) })
     },
     onPointerUp: () => {
       if (drag && drag.dy > SWIPE_CLOSE) onClose()
@@ -85,27 +61,22 @@ export function Sheet({
     onPointerCancel: () => setDrag(null),
   }
 
-  const grab = (
-    <div className="ui-sheet-grab" {...swipe}>
-      <span className="ui-sheet-handle" />
-    </div>
-  )
   return createPortal(
-    <div className={`ui-sheet-scrim${side === 'top' ? ' top' : ''}`}>
+    <div className="ui-sheet-scrim">
       <div
         ref={ref}
-        className={`ui-sheet ${side} ${className}`.trim()}
+        className={`ui-sheet ${className}`.trim()}
         role="dialog"
         aria-modal="true"
         aria-label={label}
         data-layer=""
         tabIndex={-1}
-        style={
-          drag?.dy ? { transform: `translateY(${out * drag.dy}px)`, transition: 'none' } : undefined
-        }
+        style={drag?.dy ? { transform: `translateY(${drag.dy}px)`, transition: 'none' } : undefined}
         onKeyDown={(e) => ref.current && trapTab(e, ref.current)}
       >
-        {side === 'bottom' && grab}
+        <div className="ui-sheet-grab" {...swipe}>
+          <span className="ui-sheet-handle" />
+        </div>
         {(title || goBack) && (
           <div className="ui-sheet-title" {...swipe}>
             {goBack && (
@@ -127,7 +98,6 @@ export function Sheet({
             {children}
           </NestBody>
         </div>
-        {side === 'top' && grab}
       </div>
     </div>,
     document.body,

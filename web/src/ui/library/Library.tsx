@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef } from 'react'
-import { usePersisted } from '../../app'
+import { useIsMobile, usePersisted } from '../../app'
 import { useLibrary } from '../../data/library'
 import { useSettings } from '../../data/settings'
 import { NO_FILTER, type BookFilter, type Format } from '../../lib/library/books'
@@ -7,7 +7,7 @@ import { count } from '../../lib/library/text'
 import { router, type LibraryPage } from '../../lib/route'
 import { dateTimeText } from '../../lib/settings'
 import { IconButton } from '../controls'
-import { SlidersHorizontal } from '../icons'
+import { House, SlidersHorizontal } from '../icons'
 import { PageHeader } from '../PageHeader'
 import { BOOKS_FILTER, BooksHome, BookShelves, BooksWorth } from './BookPages'
 import { BooksRead } from './BooksRead'
@@ -16,18 +16,19 @@ import { FilmList } from './FilmPages'
 import { Segments } from './ListTools'
 import { Ranking } from './Ranking'
 
+/** Each page with its name, and a shorter one for phones. */
 const PAGES = {
   books: [
-    ['home', 'Home'],
-    ['books', 'Library'],
-    ['get', 'Worth getting'],
-    ['read', 'Read'],
+    ['home', 'Home', ''],
+    ['books', 'Library', 'Library'],
+    ['get', 'Worth getting', 'Get'],
+    ['read', 'Read', 'Read'],
   ],
   tv: [
-    ['tv', 'Library'],
-    ['tv-get', 'Worth getting'],
-    ['tv-new', 'New releases'],
-    ['watched', 'Watched'],
+    ['tv', 'Library', 'Library'],
+    ['tv-get', 'Worth getting', 'Get'],
+    ['tv-new', 'New releases', 'New'],
+    ['watched', 'Watched', 'Watched'],
   ],
 } as const
 type Part = keyof typeof PAGES
@@ -43,6 +44,7 @@ export function Library({ page }: { page: LibraryPage }) {
   const [, setFilter] = usePersisted<BookFilter>(BOOKS_FILTER, NO_FILTER)
   const open = (to: LibraryPage) => router.go({ dest: 'library', libraryAt: to })
   const part = partOf(page)
+  const phone = useIsMobile()
   const { run } = data
   const at = part === 'tv' ? run.films_at : run.books_at
   // Every page starts at its top, also when the last one was scrolled.
@@ -54,15 +56,33 @@ export function Library({ page }: { page: LibraryPage }) {
     <div className="lb-page" ref={root}>
       <PageHeader
         filters={
-          <Segments
-            label="Books or movies and shows"
-            options={[
-              ['books', 'Books'],
-              ['tv', 'TV'],
-            ]}
-            value={part ?? ('' as Part)}
-            onChange={(p) => open(p === 'tv' ? 'tv' : 'home')}
-          />
+          <>
+            <Segments
+              label="Books or movies and shows"
+              options={[
+                ['books', 'Books'],
+                ['tv', 'TV'],
+              ]}
+              value={part ?? ('' as Part)}
+              onChange={(p) => open(p === 'tv' ? 'tv' : 'home')}
+            />
+            {part && (
+              <nav className="view-tabs lb-tabs" aria-label="Library pages">
+                {PAGES[part].map(([p, name, short]) => (
+                  <button
+                    key={p}
+                    type="button"
+                    className={p === page ? 'on' : undefined}
+                    aria-current={p === page ? 'page' : undefined}
+                    aria-label={name}
+                    onClick={() => open(p)}
+                  >
+                    {!phone ? name : p === 'home' ? <House size={18} aria-hidden /> : short}
+                  </button>
+                ))}
+              </nav>
+            )}
+          </>
         }
         actions={
           <IconButton
@@ -72,23 +92,6 @@ export function Library({ page }: { page: LibraryPage }) {
             aria-current={page === 'ranking' ? 'page' : undefined}
             onClick={() => open('ranking')}
           />
-        }
-        sub={
-          part && (
-            <nav className="view-tabs lb-tabs" aria-label="Library pages">
-              {PAGES[part].map(([p, name]) => (
-                <button
-                  key={p}
-                  type="button"
-                  className={p === page ? 'on' : undefined}
-                  aria-current={p === page ? 'page' : undefined}
-                  onClick={() => open(p)}
-                >
-                  {name}
-                </button>
-              ))}
-            </nav>
-          )
         }
       />
       {run.alert && (

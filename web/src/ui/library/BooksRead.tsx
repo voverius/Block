@@ -1,13 +1,14 @@
-import { Fragment, useCallback, useMemo, useState } from 'react'
+import { Fragment, useMemo, useState } from 'react'
 import { usePersisted } from '../../app'
 import type { LibraryData } from '../../data/library'
 import { NO_FILTER, type BookFilter, type ReadSort } from '../../lib/library/books'
 import { myStars } from '../../lib/library/taste'
-import { count, SHELVES, starsText } from '../../lib/library/text'
-import { type Split } from '../../lib/library/years'
+import { count, genreColor, SHELVES } from '../../lib/library/text'
+import type { Look } from '../../lib/library/years'
 import type { Title } from '../../lib/types'
 import { BookCard } from './BookCard'
-import { GenreSelect, KindSegments } from './BookTools'
+import { KindSegments, useGenres } from './BookTools'
+import { GenreHits, GenrePicker } from './GenrePicker'
 import { Overview } from './Overview'
 import { Paged, SearchField, SortButton, Toolbar } from './ListTools'
 
@@ -17,8 +18,8 @@ const SORTS: readonly (readonly [ReadSort, string])[] = [
   ['rating', 'Goodreads rating'],
   ['votes', 'Most rated'],
 ]
-const FORMATS = { audio: 'Audiobook', book: 'Book' } as const
-const STARS = [5, 4.5, 4, 3.5, 3, 2.5, 2, 1.5, 1, 0.5].map((n) => `${starsText(n)}★`)
+const shelfColor = (name: string) =>
+  genreColor(Number(Object.keys(SHELVES).find((n) => SHELVES[Number(n)] === name)))
 const yearOf = (b: Title) => b.finished_on?.slice(0, 4) ?? 'No date'
 
 /** The books the owner finished, by year. */
@@ -30,24 +31,15 @@ export function BooksRead({ data }: { data: LibraryData }) {
   const [query, setQuery] = useState('')
   const [open, setOpen] = useState<string | null>(null)
   const pool = useMemo(() => books.read(NO_FILTER, '', 'read'), [books])
-  const stars = useCallback((b: Title) => myStars(b, data.marks), [data.marks])
-  const splits = useMemo<Split[]>(
-    () => [
-      { name: 'Type', of: (b) => (books.isFiction(b) ? 'Fiction' : 'Non-fiction') },
-      { name: 'Format', of: (b) => (b.facts.read_as ? FORMATS[b.facts.read_as] : 'Unknown') },
-      { name: 'Genre', of: (b) => SHELVES[books.shelfOf(b) ?? 0] ?? null },
-      {
-        name: 'Your rating',
-        of: (b) => {
-          const own = stars(b)
-          return own ? `${starsText(own)}★` : null
-        },
-        order: STARS,
-        ratings: true,
-      },
-    ],
-    [books, stars],
+  const look = useMemo<Look>(
+    () => ({
+      stars: (b) => myStars(b, data.marks),
+      kind: (b) => (books.isFiction(b) ? 'Fiction' : 'Non-fiction'),
+      genre: (b) => SHELVES[books.shelfOf(b) ?? 0] ?? null,
+    }),
+    [books, data.marks],
   )
+  const { genres, value, filterOf } = useGenres(pool, data, filter)
   const list = books.read(filter, query.trim(), sort)
   if (reversed) list.reverse()
   const years = new Map<string, number>()
@@ -56,16 +48,16 @@ export function BooksRead({ data }: { data: LibraryData }) {
     sort === 'read' && (i === 0 || yearOf(list[i - 1]!) !== yearOf(b))
   return (
     <>
-      <Overview name="books" rows={pool} stars={stars} splits={splits} today={data.today} />
+      <Overview name="books" rows={pool} look={look} color={shelfColor} today={data.today} />
       <Toolbar
         top={
           <>
-            <SearchField label="Search by title or author" value={query} onChange={setQuery} />
+            <SearchField label="Title, author or genre" value={query} onChange={setQuery} />
             <KindSegments value={filter} onChange={setFilter} />
           </>
         }
       >
-        <GenreSelect pool={pool} data={data} value={filter} onChange={setFilter} />
+        <GenrePicker genres={genres} value={value} onChange={(v) => setFilter(filterOf(v))} />
         <SortButton
           options={SORTS}
           value={sort}
@@ -76,6 +68,14 @@ export function BooksRead({ data }: { data: LibraryData }) {
           }}
         />
       </Toolbar>
+      <GenreHits
+        genres={genres}
+        query={query}
+        onPick={(v) => {
+          setQuery('')
+          setFilter(filterOf(v))
+        }}
+      />
       <Paged
         key={`${filter.kind}/${filter.shelf}/${filter.tag}/${sort}`}
         rows={list}

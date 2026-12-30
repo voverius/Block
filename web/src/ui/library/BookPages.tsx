@@ -1,4 +1,4 @@
-import { Fragment, useRef, useState } from 'react'
+import { Fragment, useMemo, useRef, useState } from 'react'
 import { usePersisted } from '../../app'
 import { library, withUndo, type LibraryData } from '../../data/library'
 import { NO_FILTER, type BookFilter, type BookSort, type Format } from '../../lib/library/books'
@@ -10,7 +10,8 @@ import type { Title } from '../../lib/types'
 import { Button, Popover } from '../controls'
 import { ChevronRight, GripVertical, Telescope } from '../icons'
 import { BookCard, type BookCardProps } from './BookCard'
-import { Check, FilterButton, GenreSelect, KindSegments } from './BookTools'
+import { Check, FilterButton, KindSegments, useGenres } from './BookTools'
+import { GenreHits, GenrePicker } from './GenrePicker'
 import { Fold, Paged, SearchField, Segments, SortButton, Toolbar } from './ListTools'
 import { NumberRow } from './Ranking'
 import { useReorder } from './useReorder'
@@ -148,12 +149,22 @@ export function BookShelves({
     setQuery('')
     setFilter({ ...NO_FILTER, tag })
   })
-  const field = <SearchField label="Search by title or author" value={query} onChange={setQuery} />
+  const pool = useMemo(() => books.shelved(format, NO_FILTER).list, [books, format])
+  const { genres, value, filterOf } = useGenres(pool, data, filter)
+  const field = <SearchField label="Title, author or genre" value={query} onChange={setQuery} />
 
   if (search.length >= 2) {
     return (
       <>
         <Toolbar top={field} />
+        <GenreHits
+          genres={genres}
+          query={search}
+          onPick={(v) => {
+            setQuery('')
+            setFilter(filterOf(v))
+          }}
+        />
         <Paged
           rows={books.search(search)}
           first={40}
@@ -190,7 +201,6 @@ export function BookShelves({
       </Fragment>
     )
   }
-  const pool = books.shelved(format, NO_FILTER).list
   const facts = [
     count(list.length, 'book'),
     nextOnly && later ? `${count(later, 'later volume')} hidden` : '',
@@ -206,7 +216,7 @@ export function BookShelves({
           </>
         }
       >
-        <GenreSelect pool={pool} data={data} value={filter} onChange={setFilter} />
+        <GenrePicker genres={genres} value={value} onChange={(v) => setFilter(filterOf(v))} />
         <FilterButton>
           <Check name="Next in series only" on={nextOnly} onChange={setNextOnly} />
         </FilterButton>
@@ -238,6 +248,7 @@ export function BooksWorth({ data }: { data: LibraryData }) {
   const [sort, setSort] = usePersisted<BookSort>('block.library.get.sort', 'queue')
   const [reversed, setReversed] = usePersisted('block.library.get.reversed', false)
   const card = useOpen(data, (tag) => setFilter({ ...NO_FILTER, tag }))
+  const { genres, value, filterOf } = useGenres(books.getting, data, filter)
   const pool = books.getting.filter(books.passes(filter))
   const list = sort === 'queue' ? pool : books.sorted(pool, sort)
   if (reversed) list.reverse()
@@ -254,7 +265,7 @@ export function BooksWorth({ data }: { data: LibraryData }) {
           </>
         }
       >
-        <GenreSelect pool={books.getting} data={data} value={filter} onChange={setFilter} />
+        <GenrePicker genres={genres} value={value} onChange={(v) => setFilter(filterOf(v))} />
         <FilterButton />
         <SortButton
           options={SORTS.filter(([v]) => v !== 'added')}

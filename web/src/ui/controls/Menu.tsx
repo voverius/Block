@@ -7,7 +7,7 @@ import { menuIntent } from './keys'
 import { useDismissOnScroll, useFocusReturn, useLayer } from './layers'
 import { placeAtPoint, placePopover, placeSubmenu } from './placement'
 import { anchorRect, type Anchor } from './Popover'
-import { Sheet, useSheetSide } from './Sheet'
+import { Sheet } from './Sheet'
 
 export interface MenuItem {
   label: string
@@ -49,8 +49,7 @@ const HOVER_MS = 120
 /**
  * Menu with submenus (design-system 12). Desktop: a floating list whose submenus open beside
  * it, never over it, on hover after 120ms or with Enter or →; ← and Escape go back. Phones: a
- * sheet from the trigger's side where a submenu replaces the list, with a back arrow
- * (Android Back goes back).
+ * bottom sheet where a submenu replaces the list, with a back arrow (Android Back goes back).
  */
 export function Menu(props: MenuProps) {
   const phone = useIsMobile()
@@ -275,8 +274,7 @@ function MenuRow({ item: m }: { item: MenuItem }) {
   )
 }
 
-function SheetMenu({ items, anchor, onClose, label, header }: MenuProps) {
-  const side = useSheetSide(anchor)
+function SheetMenu({ items, onClose, label, header }: MenuProps) {
   const [path, setPath] = useState<MenuItem[]>([])
   const page = path[path.length - 1]
   const shown = page?.children ?? items
@@ -286,7 +284,6 @@ function SheetMenu({ items, anchor, onClose, label, header }: MenuProps) {
       title={page?.label ?? label}
       onClose={onClose}
       onBack={path.length ? () => setPath(path.slice(0, -1)) : undefined}
-      side={side}
     >
       {!page && header}
       <div className="ui-sheet-list" role="menu" aria-label={page?.label ?? label}>

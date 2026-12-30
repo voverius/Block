@@ -106,8 +106,8 @@ facts sent are changed. They last: a later file without them does not clear them
 answer lists ids Block does not have.
 
 `started_on` (`YYYY-MM-DD`) and `read_as` (`audio` or `book`) say when the owner started a book and
-whether they listened to it or read it. Block keeps ratings and dates of the owner's notes, never
-their text.
+whether they listened to it or read it, and `price` is the price in euros from their note. Block
+keeps ratings, dates and prices of the owner's notes, never their text.
 
 ### `POST /api/agent/library/alert`
 

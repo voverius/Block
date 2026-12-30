@@ -12,7 +12,7 @@ import {
   type Rect,
 } from './placement'
 import { NestBody, useNested } from './nest'
-import { Sheet, useSheetSide } from './Sheet'
+import { Sheet } from './Sheet'
 
 /** Where a floating layer opens: under an element, or at a point (a context menu). */
 export type Anchor = RefObject<HTMLElement | null> | { x: number; y: number }
@@ -30,7 +30,7 @@ export interface PopoverProps {
   /** The trigger. Without one the popover renders in place and opens under its parent element. */
   anchor?: Anchor
   className?: string
-  /** On phones: a sheet (default) or the floating box. */
+  /** On phones: a bottom sheet (default) or the floating box. */
   phone?: 'sheet' | 'popover'
   /** Sheet title on phones; the label by default. */
   title?: string
@@ -47,12 +47,10 @@ export interface PopoverProps {
 /**
  * Floating layer under its trigger (design-system 12): flips above when the room below is
  * short, never covers the trigger, stays 8px inside the viewport. Escape and outside presses
- * close only this layer; focus returns to the trigger. On phones it is a sheet from the
- * trigger's side.
+ * close only this layer; focus returns to the trigger. On phones it is a bottom sheet.
  */
 export function Popover(props: PopoverProps) {
   const phone = useIsMobile()
-  const side = useSheetSide(props.anchor)
   if (phone && (props.phone ?? 'sheet') === 'sheet') {
     return (
       <Sheet
@@ -60,7 +58,6 @@ export function Popover(props: PopoverProps) {
         title={props.title ?? props.label}
         onClose={props.onClose}
         onBack={props.onBack}
-        side={side}
       >
         {props.children}
       </Sheet>

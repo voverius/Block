@@ -17,7 +17,7 @@ import {
 import { useSettings } from '../../data/settings'
 import type { Title, TitleState } from '../../lib/types'
 import { IconButton } from '../controls'
-import { BookOpen, Headphones, ListChecks, ListPlus, Undo2, X } from '../icons'
+import { Headphones, ListChecks, ListPlus, Undo2, X } from '../icons'
 import { Facts, Glyph, Line, RatedList, Tags, TasteValue, TitleCard } from './TitleCard'
 import { Verdict } from './Verdict'
 
@@ -39,11 +39,6 @@ export const Chip = ({
   tone?: 'genre' | 'new' | 'warn'
 }) => <span className={`lb-chip${tone ? ` ${tone}` : ''}`}>{children}</span>
 
-const AS = {
-  audio: ['Audiobook', <Headphones key="a" size={14} />],
-  book: ['Read as a book', <BookOpen key="b" size={14} />],
-} as const
-
 export const dayText = (day: string, format: Parameters<typeof dateText>[1]) =>
   dateText(Date.parse(`${day}T12:00`), format)
 
@@ -56,8 +51,7 @@ export function DayChip({ day }: { day: string | null }) {
 function chips(b: Title, { books, today }: LibraryData, showState: boolean) {
   const shelf = books.shelfOf(b)
   const done = b.state === 'finished' || b.state === 'dropped'
-  const how = done ? b.facts.read_as : b.facts.audio ? 'audio' : undefined
-  const as = how && AS[how]
+  const audio = done ? b.facts.read_as === 'audio' : b.facts.audio
   const series = b.facts.series
   const wait = books.waitsFor(b)
   const isNew = b.state === 'owned' && !!b.added_on && daysFrom(b.added_on, today) < NEW_DAYS
@@ -68,9 +62,9 @@ function chips(b: Title, { books, today }: LibraryData, showState: boolean) {
   return (
     <>
       {shelf !== null && <Chip tone="genre">{shelfText(shelf)}</Chip>}
-      {as && (
-        <span className="lb-audio" role="img" aria-label={as[0]} title={as[0]}>
-          {as[1]}
+      {audio && (
+        <span className="lb-audio" role="img" aria-label="Audiobook" title="Audiobook">
+          <Headphones size={14} />
         </span>
       )}
       {done && <DayChip day={b.finished_on} />}
@@ -124,7 +118,7 @@ function Effect({ b, change, off }: { b: Title; change: Change; off: string[] })
 
 function Detail({ b, data, onTag }: { b: Title; data: LibraryData; onTag: (tag: string) => void }) {
   const { books, marks } = data
-  const { series, pages, hours, audio, source, started_on, read_as } = b.facts
+  const { series, pages, hours, audio, source, started_on, read_as, price } = b.facts
   const { dateFormat } = useSettings()
   const done = b.state === 'finished' || b.state === 'dropped'
   const blind = done ? books.model.blind.get(b.id) : undefined
@@ -147,6 +141,7 @@ function Detail({ b, data, onTag }: { b: Title; data: LibraryData; onTag: (tag: 
         rows={[
           b.year,
           listened && hours ? lengthText(hours * 60) : pages && `${pages} pages`,
+          price !== undefined && `€${price}`,
           began && (
             <>
               <Glyph name="read" /> {dayText(began, dateFormat)} – {dayText(end!, dateFormat)}{' '}
