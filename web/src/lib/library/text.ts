@@ -51,20 +51,25 @@ const FILM_GENRES = [
 ]
 export const filmGenre = (f: Title) => FILM_GENRES.find((g) => f.genres.includes(g)) ?? null
 
-type Hue = 'rose' | 'orange' | 'yellow' | 'green' | 'blue' | 'violet' | 'pink' | 'grey'
-const HUES: Record<Hue, (string | number)[]> = {
-  rose: [206, 'Crime', 'Mystery', 'Thriller', 'Film-Noir', 'Horror'],
-  orange: [104, 108, 202, 'Action', 'Adventure', 'Western', 'War', 'Sport'],
-  yellow: [101, 203, 209, 'Comedy'],
-  green: [105, 107, 'Documentary', 'Biography', 'History'],
-  blue: [102, 110, 207, 'Sci-Fi', 'Fantasy'],
-  violet: [103, 109, 201, 'Animation', 'Family'],
-  pink: [205, 208, 'Romance', 'Musical', 'Music'],
-  grey: [106, 204, 'Drama'],
+/** Film genres that share a colour, as on the owner's shelves. */
+const FAMILIES: Record<string, string[]> = {
+  documentary: ['Documentary', 'Biography', 'History'],
+  animation: ['Animation', 'Family'],
+  horror: ['Horror'],
+  fantasy: ['Sci-Fi', 'Fantasy'],
+  action: ['Western', 'War', 'Sport', 'Action', 'Adventure'],
+  crime: ['Crime', 'Mystery', 'Thriller', 'Film-Noir'],
+  romance: ['Romance', 'Musical', 'Music'],
+  comedy: ['Comedy'],
+  drama: ['Drama'],
 }
 /** The colour of a shelf or a film genre on a card's edge and chip. */
-export const genreHue = (genre: string | number | null): Hue =>
-  (Object.keys(HUES) as Hue[]).find((h) => genre !== null && HUES[h].includes(genre)) ?? 'grey'
+export function genreColor(genre: string | number | null): string {
+  if (typeof genre === 'number') return `var(--shelf-${genre}, var(--block-grey))`
+  const family = Object.keys(FAMILIES).find((f) => genre && FAMILIES[f]!.includes(genre))
+  return family ? `var(--film-${family})` : 'var(--block-grey)'
+}
+export const shelfText = (shelf: number) => `${shelf} ${SHELVES[shelf] ?? ''}`.trim()
 
 /** Text without accents, case and punctuation, to compare and search names. */
 export const norm = (s: string | undefined) =>

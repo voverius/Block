@@ -10,8 +10,8 @@ import type { Title } from '../../lib/types'
 import { Button, Popover } from '../controls'
 import { ChevronRight, GripVertical, Telescope } from '../icons'
 import { BookCard, type BookCardProps } from './BookCard'
-import { Check, FilterButton, GenreSelect } from './BookTools'
-import { Fold, Paged, SearchField, Segments, SortButton } from './ListTools'
+import { Check, FilterButton, GenreSelect, KindSegments } from './BookTools'
+import { Fold, Paged, SearchField, Segments, SortButton, Toolbar } from './ListTools'
 import { NumberRow } from './Ranking'
 import { useReorder } from './useReorder'
 
@@ -139,12 +139,12 @@ export function BookShelves({
   const [nextOnly, setNextOnly] = usePersisted('block.library.books.nextOnly', true)
   const [query, setQuery] = useState('')
   const search = query.trim()
-  const field = <SearchField label="Search all books" value={query} onChange={setQuery} />
+  const field = <SearchField label="Search by title or author" value={query} onChange={setQuery} />
 
   if (search.length >= 2) {
     return (
       <>
-        <div className="lb-tools">{field}</div>
+        <Toolbar top={field} />
         <Paged
           rows={books.search(search)}
           first={40}
@@ -189,9 +189,15 @@ export function BookShelves({
   ]
   return (
     <>
-      <div className="lb-tools">
-        {field}
-        <Segments label="Format" options={FORMATS} value={format} onChange={onFormat} />
+      <Toolbar
+        top={
+          <>
+            {field}
+            <Segments label="Format" options={FORMATS} value={format} onChange={onFormat} />
+            <KindSegments value={filter} onChange={setFilter} />
+          </>
+        }
+      >
         <GenreSelect pool={pool} data={data} value={filter} onChange={setFilter} />
         <FilterButton>
           <Check name="Next in series only" on={nextOnly} onChange={setNextOnly} />
@@ -205,7 +211,7 @@ export function BookShelves({
             setReversed(r)
           }}
         />
-      </div>
+      </Toolbar>
       <p className="lb-count muted">{facts.filter(Boolean).join(' · ')}</p>
       <Paged
         key={`${format}/${filter.kind}/${filter.shelf}/${sort}`}
@@ -241,7 +247,14 @@ export function BooksWorth({ data }: { data: LibraryData }) {
   const row = (b: Title) => <li key={b.id}>{card(b)}</li>
   return (
     <>
-      <div className="lb-tools">
+      <Toolbar
+        top={
+          <>
+            <Discovery data={data} />
+            <KindSegments value={filter} onChange={setFilter} />
+          </>
+        }
+      >
         <GenreSelect pool={books.getting} data={data} value={filter} onChange={setFilter} />
         <FilterButton />
         <SortButton
@@ -253,8 +266,7 @@ export function BooksWorth({ data }: { data: LibraryData }) {
             setReversed(r)
           }}
         />
-        <Discovery data={data} />
-      </div>
+      </Toolbar>
       <Paged
         rows={top}
         first={50}
@@ -286,7 +298,7 @@ function Discovery({ data }: { data: LibraryData }) {
     <>
       <Button
         ref={btn}
-        className="lb-tool lb-find"
+        className="lb-find"
         icon={<Telescope size={16} />}
         aria-haspopup="dialog"
         aria-expanded={open}

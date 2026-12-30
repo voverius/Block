@@ -348,6 +348,8 @@ export interface TitleMark extends Stamped {
   got_at: number | null
   /** A half star that refines the whole one of Goodreads. */
   my_rating: number | null
+  /** What its rating does not change: "author" and "genre:<name>". */
+  taste_off: string[] | null
 }
 
 /** `settings`: the owner's ranking and search. `run`: how the agent's last run went. */

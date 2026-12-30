@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react'
 import { library, withUndo, type LibraryData } from '../../data/library'
 import { dateText } from '../../lib/settings'
-import { myStars, readsBy, tellingGenres } from '../../lib/library/taste'
+import { myStars, readsBy, tellingGenres, type Change } from '../../lib/library/taste'
 import {
   count,
   daysFrom,
@@ -9,6 +9,7 @@ import {
   NEW_DAYS,
   norm,
   SHELVES,
+  shelfText,
   shortName,
   splitTenths,
   starsText,
@@ -17,7 +18,7 @@ import {
 import { useSettings } from '../../data/settings'
 import type { Title, TitleState } from '../../lib/types'
 import { Button, IconButton } from '../controls'
-import { BookOpen, Headphones, Hourglass, ListChecks, ListPlus } from '../icons'
+import { BookOpen, Headphones, Hourglass, ListChecks, ListPlus, Undo2, X } from '../icons'
 import { Facts, Line, RatedList, TasteValue, TitleCard } from './TitleCard'
 import { Verdict } from './Verdict'
 
@@ -50,7 +51,7 @@ export const dayText = (day: string, format: Parameters<typeof dateText>[1]) =>
 /** The day the owner finished a title. */
 export function DayChip({ day }: { day: string | null }) {
   const { dateFormat } = useSettings()
-  return day && <Chip>{dayText(day, dateFormat)}</Chip>
+  return day && <span className="lb-day">{dayText(day, dateFormat)}</span>
 }
 
 function chips(b: Title, { books, today }: LibraryData, showState: boolean) {
@@ -66,7 +67,7 @@ function chips(b: Title, { books, today }: LibraryData, showState: boolean) {
   const later = opener ? series.later : null
   return (
     <>
-      {shelf !== null && <Chip tone="genre">{SHELVES[shelf] ?? shelf}</Chip>}
+      {shelf !== null && <Chip tone="genre">{shelfText(shelf)}</Chip>}
       {as && (
         <span className="lb-audio" role="img" aria-label={as[0]} title={as[0]}>
           {as[1]}
@@ -77,7 +78,7 @@ function chips(b: Title, { books, today }: LibraryData, showState: boolean) {
       {series && (
         <Chip>
           {opener
-            ? `Book 1${later?.count ? ` of ${later.count + 1}` : ''}`
+            ? `Book 1${later?.count ? ` of ${later.count + 1}` : ''}${later?.count && later.rating !== null ? ` · next ${later.rating.toFixed(2)}★` : ''}`
             : `${series.name}${series.position === null ? '' : ` #${series.position}`}`}
         </Chip>
       )}
@@ -91,7 +92,7 @@ function chips(b: Title, { books, today }: LibraryData, showState: boolean) {
       )}
       {(showState || b.state === 'dropped') && <Chip>{STATE[b.state]}</Chip>}
       {back > 0 && <Chip>Back in {count(back, 'book')}</Chip>}
-      {b.state === 'owned' && !b.facts.audio && !b.facts.ebook && <Chip>No files</Chip>}
+      {b.state === 'owned' && !b.facts.audio && !b.facts.ebook && <Chip>Format unknown</Chip>}
     </>
   )
 }
@@ -107,6 +108,31 @@ function otherGenres(b: Title, shelf: number | null) {
   return tellingGenres(b)
     .filter((g) => g !== b.creators[0] && !stems(g).some((w) => said.has(w)))
     .slice(0, 3)
+}
+
+/** What the rating of a book changed for its author or one genre; a tap switches that off. */
+function Effect({ b, change, off }: { b: Title; change: Change; off: string[] }) {
+  const { key, name, value } = change
+  const label = change.off ? `${name} counts again` : `${name} no longer counts for this book`
+  return (
+    <button
+      type="button"
+      className="lb-effect"
+      aria-pressed={!change.off}
+      title={change.off ? 'Count it again' : 'Do not count it for this book'}
+      onClick={() =>
+        void withUndo(
+          label,
+          library.mark(b.id, {
+            taste_off: change.off ? off.filter((k) => k !== key) : [...off, key],
+          }),
+        )
+      }
+    >
+      <TasteValue value={value} /> <span>{name}</span>
+      {change.off ? <Undo2 size={14} aria-hidden /> : <X size={14} aria-hidden />}
+    </button>
+  )
 }
 
 function Detail({ b, data }: { b: Title; data: LibraryData }) {
@@ -132,7 +158,7 @@ function Detail({ b, data }: { b: Title; data: LibraryData }) {
       ['number of ratings', 'votes'],
     ] as const
   ).filter(([, key]) => parts[key] !== 0)
-  const changed = done ? books.model.changed(b).slice(0, 3) : []
+  const changed = done ? books.model.changed(b) : []
   return (
     <>
       <Facts
@@ -171,10 +197,8 @@ function Detail({ b, data }: { b: Title; data: LibraryData }) {
         {done && books.model.fit && stars && (
           <Line name="Taste change">
             {changed.length === 0 && <span className="muted">Too small to show</span>}
-            {changed.map(({ name, value }) => (
-              <span key={name} className="lb-part">
-                <TasteValue value={value} /> {name}
-              </span>
+            {changed.map((c) => (
+              <Effect key={c.key} b={b} change={c} off={marks.get(b.id)?.taste_off ?? []} />
             ))}
           </Line>
         )}

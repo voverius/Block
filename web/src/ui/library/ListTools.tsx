@@ -23,6 +23,19 @@ export function SearchField({
   )
 }
 
+/**
+ * What stands above a list. A wide page has it all in one row. On a phone the search and the
+ * segments stand on top, and the genre, filter and sort are a row that stays while scrolling.
+ */
+export function Toolbar({ top, children }: { top?: ReactNode; children?: ReactNode }) {
+  return (
+    <div className="lb-toolbar">
+      {top && <div className="lb-top">{top}</div>}
+      {children && <div className="lb-row">{children}</div>}
+    </div>
+  )
+}
+
 /** One choice out of a few, all in sight. */
 export function Segments<T extends string>({
   label,
@@ -57,11 +70,14 @@ export function SortButton<T extends string>({
   options,
   value,
   reversed,
+  small = false,
   onChange,
 }: {
   options: readonly (readonly [T, string])[]
   value: T
   reversed: boolean
+  /** Only its icon on a phone. */
+  small?: boolean
   onChange: (value: T, reversed: boolean) => void
 }) {
   const btn = useRef<HTMLButtonElement>(null)
@@ -72,7 +88,7 @@ export function SortButton<T extends string>({
     <>
       <Button
         ref={btn}
-        className="lb-tool lb-sort"
+        className={`lb-tool lb-sort${small ? ' small' : ''}`}
         icon={<ArrowUpDown size={16} />}
         aria-haspopup="menu"
         aria-expanded={open}

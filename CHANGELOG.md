@@ -13,6 +13,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `library` - Read and Watched list what you finished, with your rating, the date and an overview by
   year and month; books also say whether you listened or read, how
   long it took and what your rating changed in your taste
+- `library` - switch off what one book's rating changed for its author or a genre, when you disliked
+  the book but not its subject
 - `library` - with the address of your Jellyseerr set, movies and shows link to it
 - `agents` - `/api/agent` lets a daily run send its files, see what is missing and look up titles,
   and explains itself at that address

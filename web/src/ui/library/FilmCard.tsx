@@ -4,7 +4,7 @@ import { jellyseerrLink } from '../../lib/library/settings'
 import { filmGenre, lengthText, seasonsText, yearsText } from '../../lib/library/text'
 import type { Title } from '../../lib/types'
 import { Chip, DayChip, dayText } from './BookCard'
-import { Facts, Line, RatedList, TitleCard } from './TitleCard'
+import { Facts, Line, RatedList, TasteValue, TitleCard } from './TitleCard'
 import { Verdict } from './Verdict'
 
 function chips(f: Title, { films, marks }: LibraryData, showState: boolean) {
@@ -40,6 +40,12 @@ function Detail({ f, data }: { f: Title; data: LibraryData }) {
       <Facts
         rows={[
           ['Rated', f.state === 'finished' && f.finished_on && dayText(f.finished_on, dateFormat)],
+          [
+            'You against IMDb',
+            f.my_rating !== null && f.rating !== null && (
+              <TasteValue value={f.my_rating - f.rating} />
+            ),
+          ],
           [show ? 'Years' : 'Released', yearsText(f)],
           ['Seasons', show && seasons],
           ['Episodes', show && episodes],
@@ -49,7 +55,7 @@ function Detail({ f, data }: { f: Title; data: LibraryData }) {
       {f.about && <p className="lb-about">{f.about}</p>}
       <dl className="lb-lines">
         {reads.length > 0 && (
-          <Line name="Same people">
+          <Line name={show ? 'Same creator' : 'Same director'}>
             <RatedList rows={reads} text={(r) => `${r}/10`} />
           </Line>
         )}

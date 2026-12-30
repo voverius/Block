@@ -2,12 +2,12 @@ import { useMemo, useState } from 'react'
 import { usePersisted } from '../../app'
 import type { LibraryData } from '../../data/library'
 import { FILM_SORTS, type FilmKind, type FilmPage, type FilmSort } from '../../lib/library/films'
-import { count, genreHue, matches, votesText } from '../../lib/library/text'
+import { count, genreColor, matches, votesText } from '../../lib/library/text'
 import type { Title } from '../../lib/types'
 import { Select } from '../controls'
 import { FilmCard } from './FilmCard'
 import { Overview } from './Overview'
-import { Fold, Paged, SearchField, Segments, SortButton } from './ListTools'
+import { Fold, Paged, SearchField, Segments, SortButton, Toolbar } from './ListTools'
 
 const KINDS = [
   ['all', 'All'],
@@ -61,16 +61,12 @@ export function FilmList({ page, data }: { page: FilmPage; data: LibraryData }) 
     </li>
   )
   const field = (page === 'tv' || page === 'watched') && (
-    <SearchField
-      label={page === 'tv' ? 'Search all titles' : 'Search what you watched'}
-      value={query}
-      onChange={setQuery}
-    />
+    <SearchField label="Search by title or director" value={query} onChange={setQuery} />
   )
   if (search.length >= 2)
     return (
       <>
-        <div className="lb-tools">{field}</div>
+        <Toolbar top={field} />
         <Paged
           rows={films.search(search)}
           first={40}
@@ -96,26 +92,32 @@ export function FilmList({ page, data }: { page: FilmPage; data: LibraryData }) 
       {page === 'watched' && (
         <Overview name="titles" rows={films.list('watched')} stars={ownRating} today={data.today} />
       )}
-      <div className="lb-tools">
-        {field}
-        <Segments label="Movies or shows" options={KINDS} value={kind} onChange={setKind} />
+      <Toolbar
+        top={
+          <>
+            {field}
+            <Segments label="Movies or shows" options={KINDS} value={kind} onChange={setKind} />
+          </>
+        }
+      >
         <Select
           label="Genre"
           hideLabel
           className="lb-genre"
           value={genre}
           options={[
-            { value: '', label: 'All genres' },
+            { value: '', label: `All genres (${pool.length})` },
             ...genres.map(([g, n]) => ({
               value: g,
               label: g,
               hint: String(n),
-              dot: `var(--block-${genreHue(g)})`,
+              dot: genreColor(g),
             })),
           ]}
           onChange={setGenre}
         />
         <SortButton
+          small
           options={FILM_SORTS[page].map((v) => [v, SORT_NAMES[v]] as const)}
           value={sort}
           reversed={reversed}
@@ -124,7 +126,7 @@ export function FilmList({ page, data }: { page: FilmPage; data: LibraryData }) 
             setReversed(r)
           }}
         />
-      </div>
+      </Toolbar>
       <p className="lb-count muted">{count(top.length, 'title')}</p>
       <Paged
         key={`${kind}/${genre}/${sort}`}

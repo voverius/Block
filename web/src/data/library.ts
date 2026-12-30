@@ -17,7 +17,7 @@ import { useSettings } from './settings'
 import { store as defaultStore, type Store } from './store'
 
 export type MarkPatch = Partial<
-  Pick<TitleMark, 'queue_pos' | 'snoozed_at' | 'dismissed_at' | 'got_at'>
+  Pick<TitleMark, 'queue_pos' | 'snoozed_at' | 'dismissed_at' | 'got_at' | 'taste_off'>
 >
 
 /** The owner's writes: marks on titles and the Library's settings. */
@@ -33,6 +33,7 @@ export function makeLibrary(store: Store = defaultStore) {
       dismissed_at: null,
       got_at: null,
       my_rating: null,
+      taste_off: null,
       created_at: now,
       ...cur,
       ...patch,

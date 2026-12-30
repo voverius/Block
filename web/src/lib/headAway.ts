@@ -78,7 +78,12 @@ export function useHeadAway(on: boolean, place: string): boolean {
         row.classList.toggle('held', row.matches(HELD))
         row.style.setProperty('--sub-h', `${row.offsetHeight}px`)
       }
-      const gives = HEADER + (row && !row.classList.contains('held') ? row.offsetHeight : 0)
+      // The Library's first row leaves too: its own filters stay instead.
+      const bar = el.closest('.view-library')?.querySelector<HTMLElement>(':scope > .page-bar')
+      const gives =
+        HEADER +
+        (row && !row.classList.contains('held') ? row.offsetHeight : 0) +
+        (bar?.offsetHeight ?? 0)
       const next = headStep({ ...was, away: !shown }, top, max, gives)
       seen.set(el, next)
       if (next.away === !shown) return

@@ -89,6 +89,40 @@ test('Read keeps the card and adds the stars, the date and the overview', async 
     .click()
   await main(page).getByRole('button', { name: '2021', exact: true }).click()
   await expect(main(page).getByRole('row', { name: /^March 1/ })).toBeVisible()
-  await main(page).getByPlaceholder('Search titles').fill(liked)
+  await main(page).getByPlaceholder('Search by title or author').fill(liked)
   await expect(main(page).locator('.lb-card')).toHaveCount(1)
+})
+
+test('one effect of a rating can be switched off for that book', async ({
+  page,
+  request,
+  server,
+}) => {
+  const disliked = unique('Disliked')
+  const reads = Array.from({ length: 12 }, (_, i) => ({
+    id: `${disliked}${i}`,
+    t: `${disliked} ${i}`,
+    a: i % 2 ? 'Good' : 'Bad',
+    st: 'read',
+    g: [i % 2 ? 'Fantasy' : 'Horror', ...(i === 10 ? ['Ghosts'] : [])],
+    my: i % 2 ? 5 : 1,
+    gr: 4,
+    n: 100,
+    dr: `2021-01-${10 + i}`,
+  }))
+  await request.put('/api/agent/library/books?allow_shrink=true', {
+    data: { catalogue: { a: { books: reads } } },
+  })
+  await page.goto('/#/library/read')
+  const card = main(page).locator('.lb-card', { hasText: `${disliked} 10` })
+  await card.locator('.lb-main').click()
+  const effect = card.getByRole('button', { name: /Ghosts/ })
+  await expect(effect).toHaveAttribute('aria-pressed', 'true')
+  await effect.click()
+  await expect(effect).toHaveAttribute('aria-pressed', 'false')
+  const row = await server.waitFor(
+    'title_marks',
+    (r) => r.title_id === `${disliked}10` && r.taste_off !== null,
+  )
+  expect(row.taste_off).toEqual(['genre:Ghosts'])
 })

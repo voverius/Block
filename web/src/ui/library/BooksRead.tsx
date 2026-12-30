@@ -6,9 +6,9 @@ import { myStars } from '../../lib/library/taste'
 import { count } from '../../lib/library/text'
 import type { Title } from '../../lib/types'
 import { BookCard } from './BookCard'
-import { GenreSelect } from './BookTools'
+import { GenreSelect, KindSegments } from './BookTools'
 import { Overview } from './Overview'
-import { Paged, SearchField, SortButton } from './ListTools'
+import { Paged, SearchField, SortButton, Toolbar } from './ListTools'
 
 const SORTS: readonly (readonly [ReadSort, string])[] = [
   ['read', 'Recently read'],
@@ -37,8 +37,14 @@ export function BooksRead({ data }: { data: LibraryData }) {
   return (
     <>
       <Overview name="books" rows={pool} stars={stars} today={data.today} />
-      <div className="lb-tools">
-        <SearchField label="Search titles" value={query} onChange={setQuery} />
+      <Toolbar
+        top={
+          <>
+            <SearchField label="Search by title or author" value={query} onChange={setQuery} />
+            <KindSegments value={filter} onChange={setFilter} />
+          </>
+        }
+      >
         <GenreSelect pool={pool} data={data} value={filter} onChange={setFilter} />
         <SortButton
           options={SORTS}
@@ -49,7 +55,7 @@ export function BooksRead({ data }: { data: LibraryData }) {
             setReversed(r)
           }}
         />
-      </div>
+      </Toolbar>
       <Paged
         key={`${filter.kind}/${filter.shelf}/${sort}`}
         rows={list}

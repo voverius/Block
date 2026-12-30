@@ -12002,6 +12002,37 @@ body.dnd-active * {
 
 /* Library: books, movies and shows (ui/library) */
 /* one reading column in the middle, with the page's bars on its edges */
+/* one colour for each of the owner's shelves and film families */
+:root {
+  --shelf-101: #f28e2b;
+  --shelf-102: #9c755f;
+  --shelf-103: #59a14f;
+  --shelf-104: #bcbd22;
+  --shelf-105: #17a2c4;
+  --shelf-106: #9fb0c2;
+  --shelf-107: #e15759;
+  --shelf-108: #2ca58d;
+  --shelf-109: #c49c94;
+  --shelf-110: #b8860b;
+  --shelf-201: #b07aa1;
+  --shelf-202: #edc948;
+  --shelf-203: #499894;
+  --shelf-204: #c44e52;
+  --shelf-205: #d37295;
+  --shelf-206: #9a9ae0;
+  --shelf-207: #4e79a7;
+  --shelf-208: #ff9da7;
+  --shelf-209: #a0cbe8;
+  --film-documentary: #9c755f;
+  --film-animation: #59a14f;
+  --film-horror: #9fb0c2;
+  --film-fantasy: #4e79a7;
+  --film-action: #f28e2b;
+  --film-crime: #9a9ae0;
+  --film-romance: #ff9da7;
+  --film-comedy: #edc948;
+  --film-drama: #c44e52;
+}
 .view-library {
   --lb-column: 760px;
   --lb-edge: max(var(--s-5), calc((100% - var(--lb-column)) / 2));
@@ -12121,30 +12152,6 @@ body.dnd-active * {
 }
 
 /* one card: the genre's colour on its edge, words left, score right, then a column of buttons */
-.lb-hue-rose {
-  --lb: var(--block-rose);
-}
-.lb-hue-orange {
-  --lb: var(--block-orange);
-}
-.lb-hue-yellow {
-  --lb: var(--block-yellow);
-}
-.lb-hue-green {
-  --lb: var(--block-green);
-}
-.lb-hue-blue {
-  --lb: var(--block-blue);
-}
-.lb-hue-violet {
-  --lb: var(--block-violet);
-}
-.lb-hue-pink {
-  --lb: var(--block-pink);
-}
-.lb-hue-grey {
-  --lb: var(--block-grey);
-}
 .lb-card {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
@@ -12226,6 +12233,13 @@ body.dnd-active * {
   color: var(--text-2);
   font-size: var(--fs-caption);
   line-height: var(--lh-caption);
+}
+.lb-day {
+  padding: 0 2px;
+  color: var(--text-2);
+  font-size: var(--fs-caption);
+  line-height: var(--lh-caption);
+  font-variant-numeric: tabular-nums;
 }
 .lb-chip.genre::before {
   content: '';
@@ -12496,11 +12510,15 @@ body.dnd-active * {
 }
 
 /* above a list, in one row: search, segments, genre, filter and sort */
-.lb-tools {
+.lb-toolbar {
   display: flex;
   align-items: center;
   gap: var(--s-2);
   margin-bottom: var(--s-3);
+}
+.lb-top,
+.lb-row {
+  display: contents;
 }
 .lb-search {
   flex: 1 1 0;
@@ -12508,10 +12526,35 @@ body.dnd-active * {
   max-width: 320px;
 }
 .lb-genre {
-  flex: 0 0 160px;
+  flex: 0 0 176px;
 }
 .lb-find {
+  order: 1;
   margin-left: auto;
+}
+.lb-effect {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-1);
+  min-height: 28px;
+  margin: 0 var(--s-2) var(--s-1) 0;
+  padding: 0 var(--s-2);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-chip);
+  background: none;
+  color: inherit;
+  font: inherit;
+}
+.lb-effect > svg {
+  color: var(--text-3);
+}
+.lb-effect[aria-pressed='false'] {
+  border-style: dashed;
+  color: var(--text-3);
+}
+.lb-effect[aria-pressed='false'] > span {
+  color: var(--text-3);
+  text-decoration: line-through;
 }
 .lb-checks {
   display: flex;
@@ -12633,45 +12676,74 @@ body.dnd-active * {
   .lb-page {
     padding-bottom: calc(var(--bottom-bar-h) + var(--s-5));
   }
-  /* search with filter and sort beside it, then one row of filters */
-  .lb-tools:has(> .seg-tabs):has(> .lb-search) {
+  /* the search over the segments, then a row with genre, filter and sort that stays */
+  .lb-toolbar {
+    display: contents;
+  }
+  .lb-top {
+    display: flex;
     flex-wrap: wrap;
-  }
-  .lb-tools:has(> .seg-tabs):has(> .lb-search) > .lb-tool {
-    order: 1;
-  }
-  .lb-tools:has(> .seg-tabs):has(> .lb-search) > :is(.seg-tabs, .lb-genre) {
-    order: 2;
+    gap: var(--s-2);
+    margin-bottom: var(--s-2);
   }
   .lb-search {
+    flex: 0 0 100%;
     max-width: none;
   }
-  .lb-tools:has(> .seg-tabs) > .lb-search {
-    flex: 1 1 calc(100% - 3 * (var(--icon-btn) + var(--s-2)));
-  }
-  .lb-tools > .seg-tabs {
-    flex: none;
-  }
-  .lb-search ~ .lb-genre {
-    flex: 0 0 136px;
-    width: 136px;
+  .lb-top > :is(.seg-tabs, .lb-find) {
+    flex: 0 1 calc(50% - var(--s-1));
     min-width: 0;
+    order: 0;
+    margin: 0;
   }
-  .lb-tools > .seg-tabs ~ .lb-genre,
-  .lb-tools:not(:has(> .lb-search)) > .lb-genre {
+  .lb-top .tbtn {
+    flex: 1 1 auto;
+    padding: 0 var(--s-1);
+    justify-content: center;
+  }
+  .lb-row {
+    position: sticky;
+    z-index: var(--z-raised);
+    top: 0;
+    display: flex;
+    gap: var(--s-2);
+    margin: 0 calc(-1 * var(--lb-edge)) var(--s-1);
+    padding: var(--s-1) var(--lb-edge) var(--s-2);
+    background: var(--bg);
+  }
+  .lb-genre {
     flex: 1 1 0;
     min-width: 0;
   }
-  .lb-tools > .btn.lb-tool {
+  .lb-row > .btn {
     flex: none;
+  }
+  .lb-sort.small {
     width: var(--icon-btn);
     padding: 0;
     justify-content: center;
   }
-  .btn.lb-tool > span,
-  .btn.lb-tool > span ~ svg {
+  .lb-sort.small > :is(span, span ~ svg) {
     position: absolute;
     clip-path: inset(50%);
+  }
+  .lb-effect {
+    min-height: 36px;
+  }
+  /* scrolled down, the rows of the page leave with the header; without filters the tabs stay */
+  .view-library > .page-bar {
+    transition:
+      margin-top 0.18s ease,
+      visibility 0s;
+  }
+  .app-head.away ~ .shell .view-library > .page-bar {
+    margin-top: calc(-1 * var(--page-header-h));
+    visibility: hidden;
+  }
+  .app-head.away ~ .shell .view-library:not(:has(.lb-row)) > .page-sub {
+    margin-top: 0;
+    clip-path: none;
+    visibility: visible;
   }
   .lb-finder {
     width: auto;

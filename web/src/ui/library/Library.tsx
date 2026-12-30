@@ -1,3 +1,4 @@
+import { useLayoutEffect, useRef } from 'react'
 import { usePersisted } from '../../app'
 import { useLibrary } from '../../data/library'
 import { useSettings } from '../../data/settings'
@@ -43,8 +44,13 @@ export function Library({ page }: { page: LibraryPage }) {
   const part = partOf(page)
   const { run } = data
   const at = part === 'tv' ? run.films_at : run.books_at
+  // Every page starts at its top, also when the last one was scrolled.
+  const root = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    if (root.current?.parentElement) root.current.parentElement.scrollTop = 0
+  }, [page])
   return (
-    <div className="lb-page">
+    <div className="lb-page" ref={root}>
       <PageHeader
         filters={
           <Segments

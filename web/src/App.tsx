@@ -270,7 +270,7 @@ export function App() {
   const header = (
     <AppHeader
       mobile={mobile}
-      place={`${view}/${route.locationId ?? ''}/${route.viewId ?? ''}`}
+      place={`${view}/${route.locationId ?? ''}/${route.viewId ?? ''}/${route.libraryAt ?? ''}`}
       title={
         crumbs ? (
           <Crumbs selected={selected} onSelect={select} />

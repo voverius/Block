@@ -1,5 +1,5 @@
-import type { ReactNode } from 'react'
-import { genreHue, starsText, tasteText, votesText } from '../../lib/library/text'
+import type { CSSProperties, ReactNode } from 'react'
+import { genreColor, starsText, tasteText, votesText } from '../../lib/library/text'
 import { CloudDownload, ExternalLink, Star, Users } from '../icons'
 
 export interface Score {
@@ -101,7 +101,7 @@ export interface CardProps {
 /** A book, movie or show: what it is on the left, its score on the right, details on a tap. */
 export function TitleCard(p: CardProps) {
   return (
-    <div className={`lb-card lb-hue-${genreHue(p.genre)}`}>
+    <div className="lb-card" style={{ '--lb': genreColor(p.genre) } as CSSProperties}>
       {p.grip}
       <button type="button" className="lb-main" aria-expanded={p.open} onClick={p.onToggle}>
         {p.pos !== undefined && <span className="lb-pos">{p.pos}</span>}
@@ -174,7 +174,7 @@ export function RatedList({
   rows,
   text,
 }: {
-  rows: { name: string; stars: number }[]
+  rows: { name: string; stars: number; by?: string }[]
   text: (stars: number) => string
 }) {
   return (
@@ -182,6 +182,7 @@ export function RatedList({
       {rows.slice(0, 3).map((r) => (
         <div key={r.name}>
           {r.name} <b>{text(r.stars)}</b>
+          {r.by && <span className="muted"> {r.by}</span>}
         </div>
       ))}
       {rows.length > 3 && <span className="muted">and {rows.length - 3} more</span>}

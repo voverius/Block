@@ -84,11 +84,15 @@ export function planFilms(all: Title[], marks: Marks, s: LibrarySettings, today:
         (a, b) => FOUND_ORDER.indexOf(a.state) - FOUND_ORDER.indexOf(b.state) || sum(b) - sum(a),
       )
 
-  /** Titles the owner rated with one of the same directors or creators, best first. */
+  /** Titles the owner rated by one of the same directors or creators, and by whom, best first. */
   const ratedBy = (f: Title) =>
     rated
       .filter((o) => o.id !== f.id && o.creators.some((c) => f.creators.includes(c)))
-      .map((o) => ({ name: o.name, stars: o.my_rating! }))
+      .map((o) => ({
+        name: o.name,
+        stars: o.my_rating!,
+        by: o.creators.filter((c) => f.creators.includes(c)).join(', '),
+      }))
       .sort((a, b) => b.stars - a.stars)
   /** The rated title that led to this one. */
   const similarTo = (f: Title) =>

@@ -50,7 +50,7 @@ pub const TABLES: [Table; 28] = [
     table("routine_targets", &["routine_id", "effective_from"], &[]),
     table("routine_checkins", &["routine_id", "date"], &[]),
     table("titles", &["id"], &["creators", "genres", "facts"]),
-    table("title_marks", &["title_id"], &[]),
+    table("title_marks", &["title_id"], &["taste_off"]),
     table("library_state", &["id"], &["value"]),
 ];
 

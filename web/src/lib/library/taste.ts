@@ -32,6 +32,15 @@ export interface Fit {
   plain: number | null
 }
 
+export interface Change {
+  /** "author" or "genre:<name>", as `taste_off` holds it. */
+  key: string
+  name: string
+  value: number
+  /** The owner switched it off, so it does not count. */
+  off: boolean
+}
+
 export interface TasteModel {
   books: Title[]
   /** Taste of a book by its parts. */
@@ -49,7 +58,7 @@ export interface TasteModel {
    * What the owner's rating of a book changed, in stars on the next book by its author or in one
    * of its genres; biggest first, without the ones too small to show.
    */
-  changed: (b: Title) => { name: string; value: number }[]
+  changed: (b: Title) => Change[]
 }
 
 /** Rating of a book without any Goodreads rating, before the fit knows better. */
@@ -168,6 +177,7 @@ export function tasteModel(titles: Title[], marks: Marks, s: LibrarySettings): T
     return offered && marks.get(b.id)?.dismissed_at ? DISMISS_VOTE : undefined
   }
 
+  const off = (b: Title, key: string) => !!marks.get(b.id)?.taste_off?.includes(key)
   const authors: Tally = new Map()
   const genres: Tally = new Map()
   const own = new Map<string, number>()
@@ -178,8 +188,8 @@ export function tasteModel(titles: Title[], marks: Marks, s: LibrarySettings): T
     const vote = voteOf(b)
     if (vote === undefined) continue
     own.set(b.id, vote)
-    cast(authors, authorOf(b), vote)
-    for (const g of tellingGenres(b)) cast(genres, g, vote)
+    if (!off(b, 'author')) cast(authors, authorOf(b), vote)
+    for (const g of tellingGenres(b)) if (!off(b, `genre:${g}`)) cast(genres, g, vote)
   }
 
   const later = s.seriesLater / 100
@@ -194,12 +204,12 @@ export function tasteModel(titles: Title[], marks: Marks, s: LibrarySettings): T
     if (rating !== null) ranked.set(b.id, rating)
     const self = own.get(b.id)
     const liked = tellingGenres(b)
-      .map((g) => lean(genres, s.kGenre, g, self))
+      .map((g) => lean(genres, s.kGenre, g, off(b, `genre:${g}`) ? undefined : self))
       .filter((v) => v !== null)
     inputs.set(b.id, [
       rating ?? PRIOR_RATING,
       Math.log10(b.votes + 1),
-      lean(authors, s.kAuthor, authorOf(b), self) ?? 0,
+      lean(authors, s.kAuthor, authorOf(b), off(b, 'author') ? undefined : self) ?? 0,
       liked.length ? mean(liked) : 0,
     ])
   }
@@ -236,16 +246,27 @@ export function tasteModel(titles: Title[], marks: Marks, s: LibrarySettings): T
   const changed = (b: Title) => {
     const self = own.get(b.id)
     if (!fit || self === undefined) return []
-    const change = (tally: Tally, damping: number, key: string, input: number, name: string) => {
-      const now = lean(tally, damping, key, undefined) ?? 0
-      const before = lean(tally, damping, key, self) ?? 0
-      return { name, value: (fit.w[input]! * (now - before)) / fit.sd[input]! }
+    const change = (
+      key: string,
+      name: string,
+      tally: Tally,
+      id: string,
+      k: number,
+      input: number,
+    ) => {
+      const isOff = off(b, key)
+      const e = tally.get(id) ?? { sum: 0, count: 0 }
+      // The others' votes, whether or not this one is among them.
+      const others = isOff ? e : { sum: e.sum - self, count: e.count - 1 }
+      const before = others.count > 0 ? others.sum / (others.count + k) : 0
+      const after = (others.sum + self) / (others.count + 1 + k)
+      return { key, name, off: isOff, value: (fit.w[input]! * (after - before)) / fit.sd[input]! }
     }
     return [
-      change(authors, s.kAuthor, authorOf(b), 2, b.creators[0] ?? ''),
-      ...tellingGenres(b).map((g) => change(genres, s.kGenre, g, 3, g)),
+      change('author', b.creators[0] ?? '', authors, authorOf(b), s.kAuthor, 2),
+      ...tellingGenres(b).map((g) => change(`genre:${g}`, g, genres, g, s.kGenre, 3)),
     ]
-      .filter((c) => c.name && tenth(c.value) !== 0)
+      .filter((c) => c.name && (c.off || tenth(c.value) !== 0))
       .sort((x, y) => Math.abs(y.value) - Math.abs(x.value))
   }
 

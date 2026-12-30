@@ -15,6 +15,7 @@ export {
   BookOpen,
   CalendarCheck,
   ChevronRight,
+  Undo2,
   CloudDownload,
   ChevronUp,
   Clock,

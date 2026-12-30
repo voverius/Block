@@ -33,6 +33,25 @@ describe('taste', () => {
     expect(model.changed(liked)).toEqual([])
   })
 
+  it('stops counting what the owner switched off for one book', () => {
+    const disliked = title('c', {
+      state: 'finished',
+      my_rating: 1,
+      creators: ['New'],
+      genres: ['Fantasy', 'Health'],
+    })
+    const next = title('d', { creators: ['Other'], genres: ['Health'] })
+    const books = [...READS, disliked, next]
+    const off = marksOf({ c: { taste_off: ['genre:Health'] } })
+    const [on, without] = [NONE, off].map((m) => tasteModel(books, m, normalizeLibrary({})))
+    expect(on!.parts.get('d')!.genres).toBeLessThan(without!.parts.get('d')!.genres)
+    const effect = (m: typeof on) => m!.changed(disliked).find((c) => c.key === 'genre:Health')!
+    expect(effect(on).off).toBe(false)
+    expect(effect(without)).toMatchObject({ name: 'Health', off: true })
+    expect(effect(without).value).toBeLessThan(0)
+    expect(without!.changed(disliked).some((c) => c.key === 'author' && !c.off)).toBe(true)
+  })
+
   it('says nothing before ten books are rated', () => {
     const { parts, fit } = tasteModel([...READS.slice(0, 9), liked], NONE, normalizeLibrary({}))
     expect(fit).toBeNull()
