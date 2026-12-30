@@ -1841,6 +1841,12 @@ textarea,
   flex: 1;
   min-height: 0;
   overflow: auto;
+  /* keeps the bar's room, so a page that grows past the window does not move sideways */
+  scrollbar-gutter: stable;
+}
+/* these fill the window and scroll inside */
+:is(.view-calendar, .view-list) > .view {
+  scrollbar-gutter: auto;
 }
 
 /* toolbar buttons (Settings, lists) */
@@ -11997,5 +12003,778 @@ body.dnd-active * {
   /* Folders: "New space" sits on the title's row, not on an empty one */
   .folders-page .side-head h2 {
     visibility: visible;
+  }
+}
+
+/* ==========================================================================================
+   Desk: what the coding agents need from the owner. Its look was settled before it moved here:
+   18/15/13 type, 32px rows and buttons, and colour for status only. Green works or is done,
+   amber waits for the owner, red has stopped; everything else is neutral.
+   ========================================================================================== */
+.view-desk,
+.dk-mark {
+  --dk-ok: #4ade80;
+  --dk-wait: #fbbf24;
+  --dk-stop: #f87171;
+}
+.dk-page {
+  --dk-edge: max(var(--s-4), calc((100% - 800px) / 2));
+  --dk-ink: #d6d6d6;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-4);
+  box-sizing: border-box;
+  min-height: 100%;
+  padding: 0 var(--dk-edge);
+  color: var(--dk-ink);
+  font-size: 15px;
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+}
+.dk-page :is(p, h2) {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.dk-page b {
+  font-weight: 700;
+}
+.dk-page button {
+  font: inherit;
+  color: inherit;
+}
+.dk-page :is(button, a, summary, input, textarea, .dk-dot):focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+/* the four counts stay in view; the list of agents opens under them */
+.dk-top {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  margin: 0 calc(-1 * var(--s-4));
+  padding: var(--s-3) var(--s-4) 0;
+  background: var(--bg);
+}
+.dk-top.open {
+  position: relative;
+  top: auto;
+  z-index: auto;
+}
+.dk-page .dk-sum {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+}
+.dk-sum > svg {
+  display: block;
+  margin: 6px auto 2px;
+  color: var(--text);
+}
+.dk-sum[aria-expanded='true'] > svg {
+  transform: rotate(180deg);
+}
+.dk-title {
+  display: flex;
+  align-items: center;
+  gap: var(--s-4);
+  min-width: 0;
+}
+.dk-title h1 {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 18px;
+  font-weight: 700;
+}
+.dk-logo {
+  display: inline-block;
+  flex: none;
+  background: currentColor;
+  mask: center / contain no-repeat;
+}
+/* phones have no title in the header */
+.dk-top .dk-title {
+  min-height: 44px;
+  margin: calc(-1 * var(--s-2)) 0 var(--s-1);
+}
+.dk-top .dk-title h1 {
+  flex: 1;
+}
+.dk-title .dk-live {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-3);
+  font-size: 13px;
+  cursor: pointer;
+}
+/* beside the search there is no room for the word */
+@media (min-width: 768px) and (max-width: 1599px) {
+  .dk-notify > span {
+    display: none;
+  }
+}
+@media (min-width: 768px) and (max-width: 1199px) {
+  .dk-title {
+    gap: var(--s-2);
+  }
+  .dk-title .dk-logo {
+    display: none;
+  }
+}
+.dk-title .dk-live.old {
+  color: #fca5a5;
+}
+.dk-live .turn {
+  animation: dk-turn 600ms ease-out;
+}
+@keyframes dk-turn {
+  from {
+    transform: rotate(-180deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .dk-live .turn {
+    animation: none;
+  }
+}
+.dk-tiles {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--s-2);
+}
+.dk-tile {
+  display: grid;
+  align-content: center;
+  justify-items: start;
+  box-sizing: border-box;
+  height: 56px;
+  padding: 0 var(--s-3);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface-1);
+  color: var(--text-3);
+  font-size: 13px;
+  line-height: 18px;
+}
+.dk-tile b {
+  font-size: 18px;
+  line-height: 24px;
+}
+.dk-tile:is(.wait, .work, .stuck) > span {
+  color: var(--text);
+}
+.dk-tile.wait b {
+  color: var(--dk-wait);
+}
+.dk-tile.work b {
+  color: var(--dk-ok);
+}
+.dk-tile.stuck {
+  border-color: color-mix(in srgb, var(--dk-stop) 55%, transparent);
+  background: color-mix(in srgb, var(--dk-stop) 16%, var(--bg));
+}
+.dk-tile.stuck > :is(b, span) {
+  color: #fca5a5;
+}
+
+.dk-agents {
+  margin-top: var(--s-2);
+  padding: var(--s-1) var(--s-3) 6px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface-1);
+}
+.dk-chat {
+  padding: var(--s-1) 0;
+}
+.dk-chat + .dk-chat {
+  border-top: 1px solid var(--line);
+}
+.dk-under {
+  margin-left: 3px;
+  padding-left: 13px;
+  border-left: 1px solid var(--line-strong);
+}
+.dk-under.dotted {
+  border-left-style: dotted;
+}
+.dk-row {
+  display: grid;
+  grid-template-columns: 8px auto minmax(0, 1fr) auto;
+  column-gap: var(--s-2);
+  align-items: center;
+  min-height: 32px;
+  color: var(--text-3);
+  text-decoration: none;
+}
+.dk-dot,
+.dk-row {
+  -webkit-tap-highlight-color: transparent;
+}
+.dk-line {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dk-who {
+  color: var(--text);
+}
+.dk-doing {
+  margin-left: 10px;
+}
+.dk-ticket {
+  margin-left: 10px;
+  font-size: 13px;
+}
+@media (max-width: 767px) {
+  .dk-ticket {
+    display: none;
+  }
+}
+.dk-doing.stuck {
+  color: var(--dk-stop);
+}
+.dk-tag {
+  padding: 0 6px;
+  border: 1px solid var(--line-strong);
+  border-radius: 4px;
+  font-size: 13px;
+  line-height: 18px;
+  white-space: nowrap;
+}
+.dk-row.worker .dk-tag:not(.unset) {
+  color: var(--text);
+}
+.dk-tag.unset {
+  border-style: dashed;
+}
+/* which project a thread belongs to */
+.dk-tag.project {
+  overflow: hidden;
+  max-width: 12em;
+  border-color: transparent;
+  background: var(--accent-tint);
+  color: var(--accent-text);
+  font-weight: 700;
+  text-overflow: ellipsis;
+}
+.dk-question .dk-tag {
+  display: inline-block;
+  margin-right: var(--s-2);
+  vertical-align: bottom;
+}
+.dk-age {
+  flex: none;
+  color: var(--text-3);
+  font-size: 13px;
+  white-space: nowrap;
+}
+.dk-dot {
+  position: relative;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--text-3);
+}
+.dk-dot.work {
+  background: var(--dk-ok);
+}
+.dk-dot.wait {
+  background: var(--dk-wait);
+}
+.dk-dot.stuck {
+  background: var(--dk-stop);
+}
+.dk-dot.idle {
+  background: none;
+  box-shadow: inset 0 0 0 1.5px var(--text-3);
+}
+/* a 24px area to point at, and the state's word above the dot */
+.dk-dot::before {
+  content: '';
+  position: absolute;
+  inset: -8px;
+}
+.dk-dot::after {
+  position: absolute;
+  z-index: 1;
+  bottom: calc(100% + 6px);
+  left: 0;
+  padding: 2px var(--s-2);
+  border: 1px solid var(--line-strong);
+  border-radius: 4px;
+  background: var(--surface-3);
+  color: var(--text);
+  font-size: 13px;
+  line-height: 18px;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.dk-dot:is(.told, :focus-visible)::after,
+.dk-row:focus-visible .dk-dot::after {
+  content: attr(aria-label);
+}
+@media (hover: hover) and (pointer: fine) {
+  .dk-dot:hover::after {
+    content: attr(aria-label);
+  }
+}
+
+/* a stopped lead: the one red field */
+.dk-stop {
+  display: grid;
+  gap: var(--s-2);
+  padding: var(--s-3) var(--s-4) var(--s-4);
+  border: 1px solid color-mix(in srgb, var(--dk-stop) 45%, var(--line));
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--dk-stop) 7%, var(--surface-1));
+}
+.dk-stop h2 {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  color: var(--dk-stop);
+  font-size: 15px;
+}
+.dk-stop h2 svg {
+  flex: none;
+}
+.dk-page .dk-hint {
+  color: var(--text-3);
+  font-size: 13px;
+}
+.dk-page .dk-fail {
+  color: var(--dk-stop);
+  font-size: 13px;
+}
+
+/* questions */
+.dk-asks {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--s-2);
+}
+.dk-asks > h2 {
+  margin-bottom: var(--s-1);
+  color: var(--text);
+  font-size: 18px;
+  font-weight: 700;
+}
+.dk-ask {
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface-1);
+}
+:is(.dk-ask, .dk-was).linked {
+  box-shadow: 0 0 0 2px var(--dk-ink);
+}
+.dk-head {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  padding-right: var(--s-3);
+}
+.dk-topic {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: var(--s-2);
+  box-sizing: border-box;
+  min-width: 0;
+  min-height: 44px;
+  padding-left: var(--s-3);
+}
+.dk-page button:is(.dk-topic, .dk-more) {
+  padding-block: 0;
+  padding-right: 0;
+  border: 0;
+  background: none;
+  text-align: left;
+  cursor: pointer;
+}
+.dk-page .dk-more {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 28px;
+  height: 44px;
+  margin-right: -6px;
+  padding: 0;
+  color: var(--text-3);
+}
+.dk-more[aria-expanded='true'] svg {
+  transform: rotate(180deg);
+}
+.dk-head b {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dk-blocked {
+  flex: none;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--dk-wait) 12%, transparent);
+  color: var(--dk-wait);
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 16px;
+}
+.dk-link {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  height: 28px;
+  padding: 0 var(--s-3);
+  border: 1px solid var(--line-strong);
+  border-radius: 6px;
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 700;
+  text-decoration: none;
+}
+@media (hover: hover) and (pointer: fine) {
+  .dk-link:hover {
+    background: var(--surface-3);
+  }
+}
+/* a 44px area to tap */
+.dk-link::before {
+  content: '';
+  position: absolute;
+  inset: -8px 0;
+}
+.dk-body {
+  display: grid;
+  gap: var(--s-1);
+  padding: 0 var(--s-3) var(--s-3);
+}
+.dk-head + .dk-body {
+  margin-top: -4px;
+}
+.dk-ask:has(.dk-more):not(.open) .dk-body {
+  cursor: pointer;
+}
+.dk-body:empty {
+  display: none;
+}
+.dk-ask.open .dk-body {
+  padding-bottom: 0;
+}
+.dk-ask.open .dk-head + .dk-body {
+  padding-bottom: var(--s-2);
+}
+.dk-question {
+  display: flow-root;
+}
+.dk-question .dk-age {
+  float: right;
+  max-width: 60%;
+  margin: 1px 0 0 var(--s-2);
+}
+.dk-question p {
+  color: var(--text-3);
+}
+.dk-page .dk-context {
+  color: var(--text-3);
+  font-size: 13px;
+}
+.dk-outcomes {
+  display: grid;
+  gap: 2px;
+  margin-top: var(--s-1);
+  color: var(--text-2);
+  font-size: 13px;
+  line-height: 1.4;
+}
+.dk-write {
+  position: relative;
+  padding: 10px var(--s-3) 0;
+}
+.dk-write textarea {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 72px;
+  padding: var(--s-2) 36px var(--s-2) var(--s-3);
+  border: 1px solid var(--line-strong);
+  border-radius: 6px;
+  background: var(--surface-1);
+  color: var(--text);
+  font: inherit;
+  resize: vertical;
+}
+.dk-page .dk-write > button {
+  position: absolute;
+  top: 14px;
+  right: var(--s-4);
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-3);
+  cursor: pointer;
+}
+.dk-actions {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: var(--s-2);
+  padding: 10px var(--s-3) var(--s-3);
+}
+.dk-answers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-2);
+}
+.dk-page .dk-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-1);
+  box-sizing: border-box;
+  min-height: 32px;
+  max-width: 100%;
+  padding: 6px var(--s-3);
+  border: 1px solid var(--line-strong);
+  border-radius: 6px;
+  background: var(--surface-2);
+  font-weight: 700;
+  line-height: 1.25;
+  text-align: left;
+  cursor: pointer;
+}
+.dk-page .dk-btn.primary {
+  border-color: #e5e5e5;
+  background: #e5e5e5;
+  color: #111111;
+}
+.dk-btn svg {
+  flex: none;
+}
+.dk-page .dk-back {
+  justify-content: center;
+  width: 108px;
+}
+
+/* nothing to answer */
+.dk-calm {
+  display: grid;
+  justify-items: center;
+  gap: var(--s-1);
+  padding: var(--s-4) var(--s-4) 20px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface-1);
+  text-align: center;
+}
+.dk-calm svg {
+  width: 200px;
+  max-width: 100%;
+  fill: none;
+  stroke: var(--text-3);
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.dk-calm g {
+  stroke: var(--dk-ok);
+}
+.dk-calm > span,
+.dk-page .dk-none {
+  color: var(--text-3);
+  font-size: 13px;
+}
+.dk-agents .dk-none {
+  padding: var(--s-2) 0;
+}
+
+/* what was answered */
+.dk-done {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.dk-done summary {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  min-height: 48px;
+  padding: 0 var(--s-3);
+  list-style: none;
+  cursor: pointer;
+}
+.dk-done summary::-webkit-details-marker {
+  display: none;
+}
+.dk-done summary > span {
+  color: var(--text-3);
+  font-size: 13px;
+}
+.dk-done summary > svg {
+  margin-left: auto;
+  color: var(--text-3);
+}
+.dk-done[open] summary {
+  border-bottom: 1px solid var(--line);
+}
+.dk-done[open] summary > svg {
+  transform: rotate(180deg);
+}
+.dk-done input {
+  display: block;
+  box-sizing: border-box;
+  width: calc(100% - 2 * var(--s-3));
+  margin: var(--s-3);
+  padding: var(--s-2) var(--s-3);
+  border: 1px solid var(--line-strong);
+  border-radius: 6px;
+  background: var(--surface-2);
+  color: var(--text);
+  font: inherit;
+  line-height: 1.2;
+}
+.dk-done > .dk-none {
+  padding: 0 var(--s-3) var(--s-3);
+}
+.dk-was {
+  margin: 0 var(--s-3);
+  border-top: 1px solid var(--line);
+}
+input + .dk-was {
+  border-top: 0;
+}
+.dk-page .dk-was > button {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr) auto;
+  gap: var(--s-2);
+  width: 100%;
+  padding: var(--s-3) 0;
+  border: 0;
+  background: none;
+  text-align: left;
+  cursor: pointer;
+}
+.dk-was svg {
+  margin-top: 3px;
+  color: var(--dk-ok);
+}
+.dk-what {
+  display: grid;
+  color: var(--text-3);
+  overflow-wrap: anywhere;
+}
+.dk-page .dk-what b {
+  font-weight: 600;
+  color: var(--dk-ink);
+}
+.dk-note {
+  font-size: 13px;
+}
+.dk-was > p {
+  padding: 0 0 var(--s-3) var(--s-5);
+}
+
+/* the foot stays in view: a press that can be undone, and that the page is old */
+.dk-foot {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+  display: grid;
+  gap: var(--s-2);
+  margin: auto calc(-1 * var(--s-4)) 0;
+  padding: 0 var(--s-4) var(--s-4);
+}
+.dk-foot:empty {
+  padding-bottom: 0;
+}
+.dk-foot:not(:empty) {
+  padding-top: var(--s-2);
+  background: var(--bg);
+}
+.dk-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-3);
+  min-height: 52px;
+  padding: var(--s-1) var(--s-4);
+  border: 1px solid #5c5c5c;
+  border-radius: 8px;
+  background: var(--surface-2);
+  color: var(--text-2);
+  font-size: 13px;
+}
+.dk-strip b {
+  color: var(--text);
+}
+.dk-strip .dk-btn {
+  flex: none;
+}
+.dk-page .dk-stale {
+  padding: var(--s-2) var(--s-4);
+  border: 1px solid var(--dk-stop);
+  border-radius: 8px;
+  background: var(--bg-off);
+  color: #fca5a5;
+  font-size: 13px;
+  text-align: center;
+}
+/* old counts and dots must not pass for live ones */
+.dk-old :is(.dk-tiles, .dk-agents) {
+  filter: grayscale(1);
+  opacity: 0.6;
+}
+
+/* on the Desk's place in the navigation */
+.rail-btn,
+.loc-btn {
+  position: relative;
+}
+.dk-mark {
+  position: absolute;
+  top: -2px;
+  right: -3px;
+  box-sizing: border-box;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 var(--s-1);
+  border-radius: 8px;
+  background: var(--dk-wait);
+  color: #111111;
+  font-size: var(--fs-caption);
+  font-weight: var(--fw-bold);
+  line-height: 16px;
+  text-align: center;
+}
+.dk-mark.stuck {
+  background: var(--dk-stop);
+}
+.dk-mark.old {
+  background: var(--text-3);
+}
+
+@media (max-width: 767px) {
+  .dk-page :is(textarea, input) {
+    font-size: 16px;
+  }
+}
+@media (pointer: coarse) {
+  .dk-page .dk-btn {
+    min-height: 40px;
   }
 }

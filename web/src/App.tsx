@@ -1,4 +1,13 @@
-import { Activity, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import {
+  Activity,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ComponentType,
+  type ReactNode,
+} from 'react'
 import { formatRoute, homeTarget, router } from './lib/route'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { cachedSettings, useSettings } from './data/settings'
@@ -12,6 +21,10 @@ import { Globals, openPalette } from './ui/Globals'
 import { LocationView } from './ui/LocationView'
 import { Reports } from './ui/Reports'
 import { Budget } from './ui/Budget'
+import { Desk, DeskMark } from './ui/desk/Desk'
+import { DeskIcon, DeskTitle, useDeskName } from './ui/desk/DeskTitle'
+import { desk } from './data/desk'
+import { useDesk } from './data/useDesk'
 import { DataGate } from './ui/DataGate'
 import { Settings } from './ui/Settings'
 import { isTouchDevice } from './lib/touch'
@@ -57,6 +70,7 @@ const TITLES: Partial<Record<View, string>> = {
   calendar: 'Calendar',
   reports: 'Reports',
   budget: 'Budget',
+  desk: 'Desk',
   settings: 'Settings',
 }
 
@@ -67,6 +81,7 @@ const VIEW_OF: Record<Dest, View> = {
   folders: 'list',
   budget: 'budget',
   reports: 'reports',
+  desk: 'desk',
   settings: 'settings',
 }
 const DEST_OF: Record<View, Dest> = {
@@ -76,20 +91,35 @@ const DEST_OF: Record<View, Dest> = {
   list: 'folders',
   budget: 'budget',
   reports: 'reports',
+  desk: 'desk',
   settings: 'settings',
 }
 
 /** 'list' is the selected location with its imported views; the rest open from the rail. */
-type View = 'home' | 'calendar' | 'timer' | 'list' | 'reports' | 'budget' | 'settings'
+type View = 'home' | 'calendar' | 'timer' | 'list' | 'reports' | 'budget' | 'desk' | 'settings'
 
-/** The rail's five destinations, in its order; the phone menu follows it. */
-const NAV: { view: View; label: string; Icon: typeof CalendarDays }[] = [
+/** The rail's destinations, in its order; the phone menu follows it. */
+const NAV: { view: View; label: string; Icon: ComponentType<{ size?: number }> }[] = [
   { view: 'home', label: 'Overview', Icon: House },
   { view: 'calendar', label: 'Calendar', Icon: CalendarDays },
   { view: 'list', label: 'Folders', Icon: FolderTree },
   { view: 'budget', label: 'Budget', Icon: Wallet },
   { view: 'reports', label: 'Reports', Icon: ChartColumn },
+  { view: 'desk', label: 'Desk', Icon: DeskIcon },
 ]
+
+/** The places this install has: only one whose owner runs coding agents has a Desk. */
+const useNav = () => {
+  const { on } = useDesk()
+  const name = useDeskName()
+  return useMemo(
+    () =>
+      NAV.filter((n) => on || n.view !== 'desk').map((n) =>
+        n.view === 'desk' ? { ...n, label: name } : n,
+      ),
+    [on, name],
+  )
+}
 
 /**
  * The bare address opens at home. This runs before the first render, from the cached settings,
@@ -107,6 +137,8 @@ const launchedAt = openAtHome()
 
 export function App() {
   const mobile = useIsMobile()
+  const nav = useNav()
+  useEffect(() => desk.start(), [])
   const containers = useContainers()
   // The address says where we are; Home is where the app opens.
   const route = useRoute()
@@ -158,11 +190,11 @@ export function App() {
     setLaunch(null)
   }, [launch, route.locationId, stored, dataReady])
   useEffect(() => {
-    const next = dataReady ? NAV.find((n) => !built.has(n.view)) : undefined
+    const next = dataReady ? nav.find((n) => !built.has(n.view)) : undefined
     if (!next) return
     const id = window.setTimeout(() => setBuilt((b) => new Set([...b, next.view])), 400)
     return () => window.clearTimeout(id)
-  }, [built, dataReady])
+  }, [built, dataReady, nav])
   useTimerShortcuts()
   useReminderScheduler(setNotice)
   useSeriesScheduler()
@@ -268,6 +300,8 @@ export function App() {
       title={
         crumbs ? (
           <Crumbs selected={selected} onSelect={select} />
+        ) : view === 'desk' ? (
+          <DeskTitle />
         ) : (
           <h1 className="ah-name">{title}</h1>
         )
@@ -330,7 +364,13 @@ export function App() {
           // Phones have no title in the header; a list names itself here.
           lead={mobile && crumbs ? <Crumbs selected={selected} onSelect={select} lastOnly /> : null}
         >
-          {v === 'settings' ? <Settings focus={settingsAt} /> : <DataGate>{page(v)}</DataGate>}
+          {v === 'settings' ? (
+            <Settings focus={settingsAt} />
+          ) : v === 'desk' ? (
+            <Desk linked={route.deskAt} titled={mobile} />
+          ) : (
+            <DataGate>{page(v)}</DataGate>
+          )}
         </ViewFrame>
       ))}
     </div>
@@ -343,7 +383,7 @@ export function App() {
           <button className="rail-mark" aria-label={homeLabel} title={homeLabel} onClick={goHome}>
             <BlockMark />
           </button>
-          {NAV.map(({ view: v, label, Icon }) => (
+          {nav.map(({ view: v, label, Icon }) => (
             <button
               key={v}
               className={`rail-btn${view === v ? ' on' : ''}`}
@@ -353,6 +393,7 @@ export function App() {
               onClick={v === 'list' ? toggleExplorer : () => setView(v)}
             >
               <Icon size={18} />
+              {v === 'desk' && <DeskMark />}
             </button>
           ))}
           <span className="spacer" />
@@ -523,7 +564,7 @@ function BottomNav({
   home: { label: string; on: boolean; go: () => void }
 }) {
   // A home that has its own place in the bar is lit there, never twice.
-  const homeOn = home.on && (view === 'home' || view === 'reports')
+  const homeOn = home.on && ['home', 'reports', 'desk'].includes(view)
   const item = (v: View, label: string, Icon: typeof CalendarDays, go = () => onView(v)) => (
     <button
       className={`bn-btn${view === v ? ' on' : ''}`}
@@ -571,13 +612,18 @@ function HeaderMenu({
 }) {
   const [open, setOpen] = useState(false)
   const btn = useRef<HTMLButtonElement>(null)
-  const place = (v: View, label: string, Icon: typeof CalendarDays, go = () => onView(v)) => ({
+  const place = (
+    v: View,
+    label: string,
+    Icon: (typeof NAV)[number]['Icon'],
+    go = () => onView(v),
+  ) => ({
     label,
     icon: <Icon size={16} />,
     check: view === v,
     onClick: go,
   })
-  const places = NAV.flatMap(({ view: v, label, Icon }) =>
+  const places = useNav().flatMap(({ view: v, label, Icon }) =>
     v === 'list'
       ? [place(v, label, Icon, onFolders), place('timer', 'Timer', Timer)]
       : [place(v, label, Icon)],
@@ -586,7 +632,7 @@ function HeaderMenu({
     <>
       <button
         ref={btn}
-        className={`loc-btn${view === 'reports' || overviewAway ? ' on' : ''}`}
+        className={`loc-btn${view === 'reports' || view === 'desk' || overviewAway ? ' on' : ''}`}
         aria-label="Menu"
         title="Menu"
         aria-haspopup="menu"
@@ -594,6 +640,7 @@ function HeaderMenu({
         onClick={() => setOpen(true)}
       >
         <Menu size={20} />
+        <DeskMark />
       </button>
       {open && (
         <ActionMenu
