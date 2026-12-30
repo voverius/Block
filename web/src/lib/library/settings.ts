@@ -53,7 +53,7 @@ export function webAddress(text: string): string | null {
   return `${url.origin}${url.pathname}`.replace(/\/+$/, '')
 }
 
-/** Jellyseerr's search for exactly this title: it knows IMDb's ids but not its own page for them. */
+/** Jellyseerr's search for exactly this title: its own pages do not go by IMDb's ids. */
 export const jellyseerrLink = (base: string, imdbId: string) =>
   `${base}/search?query=${encodeURIComponent(`imdb:${imdbId}`)}`
 

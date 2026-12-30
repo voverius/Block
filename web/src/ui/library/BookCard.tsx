@@ -65,6 +65,8 @@ function chips(b: Title, { books, today }: LibraryData, showState: boolean) {
   const isNew = b.state === 'owned' && !!b.added_on && daysFrom(b.added_on, today) < NEW_DAYS
   const opener = series?.position != null && series.position <= 1 && b.state !== 'finished'
   const later = opener ? series.later : null
+  const next = later?.rating ? ` · next ${later.rating.toFixed(2)}★` : ''
+  const rest = later?.count ? ` of ${later.count + 1}${next}` : ''
   return (
     <>
       {shelf !== null && <Chip tone="genre">{shelfText(shelf)}</Chip>}
@@ -78,7 +80,7 @@ function chips(b: Title, { books, today }: LibraryData, showState: boolean) {
       {series && (
         <Chip>
           {opener
-            ? `Book 1${later?.count ? ` of ${later.count + 1}` : ''}${later?.count && later.rating !== null ? ` · next ${later.rating.toFixed(2)}★` : ''}`
+            ? `Book 1${rest}`
             : `${series.name}${series.position === null ? '' : ` #${series.position}`}`}
         </Chip>
       )}

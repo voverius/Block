@@ -293,7 +293,9 @@ function Discovery({ data }: { data: LibraryData }) {
   const [open, setOpen] = useState(false)
   const btn = useRef<HTMLButtonElement>(null)
   const queued = searchQueued(settings, run)
-  const last = run.discovered_at ? dateText(run.discovered_at, dateFormat) : null
+  const last = run.discovered_at
+    ? `Last search ${dateText(run.discovered_at, dateFormat)}.`
+    : 'Never searched yet.'
   return (
     <>
       <Button
@@ -313,7 +315,7 @@ function Discovery({ data }: { data: LibraryData }) {
             <p className="muted">
               {queued
                 ? 'The next daily run searches for books like your best rated ones.'
-                : `Searches for books like your best rated ones. ${last ? `Last search ${last}.` : 'Never searched yet.'}`}
+                : `Searches for books like your best rated ones. ${last}`}
             </p>
             <NumberRow data={data} name="minRating" label="Lowest rating" step={0.05} unit="★" />
             <NumberRow data={data} name="minVotes" label="Fewest ratings" step={100} />
