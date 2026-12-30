@@ -17,7 +17,8 @@ this page at `GET /api/agent`.
 2. Collect the catalogue as before.
 3. `PUT` the whole files. Block works out what changed and writes only that, so sending the same
    file twice changes nothing.
-4. `PATCH` the facts you looked up for titles listed as missing some.
+4. `PATCH` the facts you looked up for titles listed as missing some, and the owner's reviews of
+   finished books.
 5. If something failed on the way, `POST` an alert instead. The owner sees it in the app.
 
 ```sh
@@ -103,6 +104,10 @@ shown to the owner.
 `{"facts": [{"id": "1", "about": "...", "year": 1999, "pages": 320, "hours": 11.5}]}`. Only the
 facts sent are changed. They last: a later file without them does not clear them. `unknown` in the
 answer lists ids Block does not have.
+
+`review` is the owner's own text on a book they finished, as plain text with line breaks. The Read
+page shows it under the book. An empty one takes the stored one away. It is private: read it
+from the owner's notes with a script and send it only to Block.
 
 ### `POST /api/agent/library/alert`
 

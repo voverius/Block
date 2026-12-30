@@ -2,12 +2,11 @@ import { useMemo, useState } from 'react'
 import { usePersisted } from '../../app'
 import type { LibraryData } from '../../data/library'
 import { FILM_SORTS, type FilmKind, type FilmPage, type FilmSort } from '../../lib/library/films'
-import { count, genreHue, votesText } from '../../lib/library/text'
+import { count, genreHue, matches, votesText } from '../../lib/library/text'
 import type { Title } from '../../lib/types'
 import { Select } from '../controls'
-import { SearchField } from './BookPages'
 import { FilmCard } from './FilmCard'
-import { Fold, Paged, Segments, SortButton } from './ListTools'
+import { Fold, Paged, SearchField, Segments, SortButton } from './ListTools'
 
 const KINDS = [
   ['all', 'All'],
@@ -40,6 +39,7 @@ export function FilmList({ page, data }: { page: FilmPage; data: LibraryData }) 
   const [query, setQuery] = useState('')
   const [open, setOpen] = useState<string | null>(null)
   const search = page === 'tv' ? query.trim() : ''
+  const words = page === 'watched' ? query.trim() : ''
 
   const pool = useMemo(() => films.list(page, kind), [films, page, kind])
   const genres = useMemo(() => {
@@ -58,13 +58,17 @@ export function FilmList({ page, data }: { page: FilmPage; data: LibraryData }) 
       />
     </li>
   )
-  const field = page === 'tv' && (
-    <SearchField label="Search all movies and shows" value={query} onChange={setQuery} />
+  const field = (page === 'tv' || page === 'watched') && (
+    <SearchField
+      label={page === 'tv' ? 'Search all titles' : 'Search what you watched'}
+      value={query}
+      onChange={setQuery}
+    />
   )
   if (search.length >= 2)
     return (
       <>
-        {field}
+        <div className="lb-tools">{field}</div>
         <Paged
           rows={films.search(search)}
           first={40}
@@ -75,7 +79,7 @@ export function FilmList({ page, data }: { page: FilmPage; data: LibraryData }) 
     )
 
   const list = films.sorted(
-    pool.filter((f) => !genre || f.genres.includes(genre)),
+    pool.filter((f) => (!genre || f.genres.includes(genre)) && (!words || matches(f, words))),
     sort,
   )
   if (reversed) list.reverse()
@@ -87,8 +91,8 @@ export function FilmList({ page, data }: { page: FilmPage; data: LibraryData }) 
       : `${settings.filmWorthMin.toFixed(1)}★`
   return (
     <>
-      {field}
       <div className="lb-tools">
+        {field}
         <Segments label="Movies or shows" options={KINDS} value={kind} onChange={setKind} />
         <Select
           label="Genre"
@@ -121,7 +125,13 @@ export function FilmList({ page, data }: { page: FilmPage; data: LibraryData }) 
         key={`${kind}/${genre}/${sort}`}
         rows={top}
         first={page === 'tv' ? 20 : 50}
-        empty={list.length ? `Nothing here reaches ${bar}.` : EMPTY[page]}
+        empty={
+          words
+            ? 'Nothing you watched matches.'
+            : list.length
+              ? `Nothing here reaches ${bar}.`
+              : EMPTY[page]
+        }
         render={(f, i) => card(f, page === 'tv' ? { pos: i + 1 } : {})}
       />
       {low.length > 0 && (

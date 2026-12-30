@@ -1,17 +1,17 @@
-import { Fragment, useMemo, useRef, useState, type ReactNode } from 'react'
+import { Fragment, useRef, useState } from 'react'
 import { usePersisted } from '../../app'
 import { library, withUndo, type LibraryData } from '../../data/library'
 import { NO_FILTER, type BookFilter, type BookSort, type Format } from '../../lib/library/books'
 import { searchQueued } from '../../lib/library/settings'
-import type { Parts } from '../../lib/library/taste'
-import { count, daysFrom, genreHue, NEW_DAYS, SHELVES, shortName } from '../../lib/library/text'
+import { count, daysFrom, NEW_DAYS, shortName } from '../../lib/library/text'
 import { dateText } from '../../lib/settings'
 import { useSettings } from '../../data/settings'
 import type { Title } from '../../lib/types'
-import { Button, Popover, Select } from '../controls'
-import { ChevronRight, Filter, GripVertical, Search } from '../icons'
+import { Button, Popover } from '../controls'
+import { ChevronRight, GripVertical, Telescope } from '../icons'
 import { BookCard, type BookCardProps } from './BookCard'
-import { Fold, Paged, Segments, SortButton } from './ListTools'
+import { Check, FilterButton, GenreSelect } from './BookTools'
+import { Fold, Paged, SearchField, Segments, SortButton } from './ListTools'
 import { NumberRow } from './Ranking'
 import { useReorder } from './useReorder'
 
@@ -19,11 +19,6 @@ const FORMATS = [
   ['all', 'All'],
   ['audio', 'Audio'],
   ['ebook', 'Ebook'],
-] as const
-const KINDS = [
-  ['', 'All'],
-  ['f', 'Fiction'],
-  ['n', 'Non-fiction'],
 ] as const
 const SORTS: readonly (readonly [BookSort, string])[] = [
   ['queue', 'Recommended'],
@@ -34,15 +29,6 @@ const SORTS: readonly (readonly [BookSort, string])[] = [
   ['added', 'Newest'],
   ['genre', 'Genre'],
 ]
-const PARTS: readonly (readonly [keyof Parts, string])[] = [
-  ['author', 'Author'],
-  ['genres', 'Genres'],
-  ['votes', 'Number of ratings'],
-]
-
-/** Taste parts left out of what cards show, kept on this device. */
-export const useTasteOff = () => usePersisted<(keyof Parts)[]>('block.library.tasteOff', [])
-
 /** Which card is open: one at a time per page. */
 function useOpen(data: LibraryData) {
   const [open, setOpen] = useState<string | null>(null)
@@ -85,7 +71,7 @@ export function BooksHome({
     </section>
   )
   return (
-    <div className="lb-home">
+    <>
       <section>
         <h2>Reading now</h2>
         {books.reading.length ? (
@@ -95,9 +81,10 @@ export function BooksHome({
         )}
       </section>
       {books.queue.length > 0 && <Queue data={data} card={card} />}
-      {picks('audio', 'Audiobooks for you')}
-      {picks('ebook', 'Ebooks for you')}
-    </div>
+      <p className="lb-split">Recommendations</p>
+      {picks('audio', 'Audiobooks')}
+      {picks('ebook', 'Ebooks')}
+    </>
   )
 }
 
@@ -113,11 +100,10 @@ function Queue({ data, card }: { data: LibraryData; card: ReturnType<typeof useO
       <h2>
         Your queue <span className="muted">{queue.length}</span>
       </h2>
-      <ul className="lb-list lb-queue" ref={reorder.list}>
+      <ul className="lb-list" ref={reorder.list}>
         {queue.map((b, i) => (
           <li key={b.id} {...reorder.row(i)}>
             {card(b, {
-              pos: i + 1,
               grip: (
                 <button
                   type="button"
@@ -133,118 +119,6 @@ function Queue({ data, card }: { data: LibraryData; card: ReturnType<typeof useO
         ))}
       </ul>
     </section>
-  )
-}
-
-/** Fiction or not, the genre shelf, what taste counts, and the sort. */
-function BookTools({
-  pool,
-  data,
-  filter,
-  onFilter,
-  sort,
-  children,
-}: {
-  pool: Title[]
-  data: LibraryData
-  filter: BookFilter
-  onFilter: (f: BookFilter) => void
-  sort: ReactNode
-  /** Extra switches in the filter menu. */
-  children?: ReactNode
-}) {
-  const [off, setOff] = useTasteOff()
-  const [open, setOpen] = useState(false)
-  const btn = useRef<HTMLButtonElement>(null)
-  const { books } = data
-  const shelves = useMemo(() => {
-    const sizes = new Map<number, number>()
-    for (const b of pool.filter(books.passes({ ...filter, shelf: null }))) {
-      const shelf = books.shelfOf(b)
-      if (shelf !== null) sizes.set(shelf, (sizes.get(shelf) ?? 0) + 1)
-    }
-    return [...sizes].sort(([a], [b]) => a - b)
-  }, [pool, books, filter])
-  return (
-    <div className="lb-tools">
-      <Segments
-        label="Fiction or non-fiction"
-        options={KINDS}
-        value={filter.kind}
-        onChange={(kind) => onFilter({ kind, shelf: null })}
-      />
-      <Select
-        label="Genre"
-        hideLabel
-        className="lb-genre"
-        value={String(filter.shelf ?? '')}
-        options={[
-          { value: '', label: 'All genres' },
-          ...shelves.map(([shelf, n]) => ({
-            value: String(shelf),
-            label: SHELVES[shelf] ?? String(shelf),
-            hint: String(n),
-            dot: `var(--block-${genreHue(shelf)})`,
-          })),
-        ]}
-        onChange={(v) => onFilter({ ...filter, shelf: v ? Number(v) : null })}
-      />
-      <Button
-        ref={btn}
-        className="lb-filter"
-        icon={<Filter size={16} />}
-        aria-haspopup="dialog"
-        aria-expanded={open}
-        onClick={() => setOpen(!open)}
-      >
-        <span>Filter</span>
-      </Button>
-      {open && (
-        <Popover label="Filter" anchor={btn} onClose={() => setOpen(false)}>
-          <div className="lb-checks">
-            {children}
-            <p className="muted">Taste counts</p>
-            {PARTS.map(([key, name]) => (
-              <Check
-                key={key}
-                name={name}
-                on={!off.includes(key)}
-                onChange={(on) => setOff(on ? off.filter((k) => k !== key) : [...off, key])}
-              />
-            ))}
-          </div>
-        </Popover>
-      )}
-      {sort}
-    </div>
-  )
-}
-
-const Check = (p: { name: string; on: boolean; onChange: (on: boolean) => void }) => (
-  <label>
-    <input type="checkbox" checked={p.on} onChange={(e) => p.onChange(e.target.checked)} />
-    {p.name}
-  </label>
-)
-
-export function SearchField({
-  label,
-  value,
-  onChange,
-}: {
-  label: string
-  value: string
-  onChange: (q: string) => void
-}) {
-  return (
-    <input
-      type="search"
-      className="ui-input lb-search"
-      placeholder={label}
-      aria-label={label}
-      value={value}
-      onChange={(e) => onChange(e.target.value)}
-    />
   )
 }
 
@@ -265,11 +139,12 @@ export function BookShelves({
   const [nextOnly, setNextOnly] = usePersisted('block.library.books.nextOnly', true)
   const [query, setQuery] = useState('')
   const search = query.trim()
+  const field = <SearchField label="Search all books" value={query} onChange={setQuery} />
 
   if (search.length >= 2) {
     return (
       <>
-        <SearchField label="Search all books" value={query} onChange={setQuery} />
+        <div className="lb-tools">{field}</div>
         <Paged
           rows={books.search(search)}
           first={40}
@@ -314,29 +189,23 @@ export function BookShelves({
   ]
   return (
     <>
-      <SearchField label="Search all books" value={query} onChange={setQuery} />
       <div className="lb-tools">
+        {field}
         <Segments label="Format" options={FORMATS} value={format} onChange={onFormat} />
+        <GenreSelect pool={pool} data={data} value={filter} onChange={setFilter} />
+        <FilterButton>
+          <Check name="Next in series only" on={nextOnly} onChange={setNextOnly} />
+        </FilterButton>
+        <SortButton
+          options={SORTS}
+          value={sort}
+          reversed={reversed}
+          onChange={(v, r) => {
+            setSort(v)
+            setReversed(r)
+          }}
+        />
       </div>
-      <BookTools
-        pool={pool}
-        data={data}
-        filter={filter}
-        onFilter={setFilter}
-        sort={
-          <SortButton
-            options={SORTS}
-            value={sort}
-            reversed={reversed}
-            onChange={(v, r) => {
-              setSort(v)
-              setReversed(r)
-            }}
-          />
-        }
-      >
-        <Check name="Next in series only" on={nextOnly} onChange={setNextOnly} />
-      </BookTools>
       <p className="lb-count muted">{facts.filter(Boolean).join(' · ')}</p>
       <Paged
         key={`${format}/${filter.kind}/${filter.shelf}/${sort}`}
@@ -372,24 +241,20 @@ export function BooksWorth({ data }: { data: LibraryData }) {
   const row = (b: Title) => <li key={b.id}>{card(b)}</li>
   return (
     <>
-      <Discovery data={data} />
-      <BookTools
-        pool={books.getting}
-        data={data}
-        filter={filter}
-        onFilter={setFilter}
-        sort={
-          <SortButton
-            options={SORTS.filter(([v]) => v !== 'added')}
-            value={sort}
-            reversed={reversed}
-            onChange={(v, r) => {
-              setSort(v)
-              setReversed(r)
-            }}
-          />
-        }
-      />
+      <div className="lb-tools">
+        <GenreSelect pool={books.getting} data={data} value={filter} onChange={setFilter} />
+        <FilterButton />
+        <SortButton
+          options={SORTS.filter(([v]) => v !== 'added')}
+          value={sort}
+          reversed={reversed}
+          onChange={(v, r) => {
+            setSort(v)
+            setReversed(r)
+          }}
+        />
+        <Discovery data={data} />
+      </div>
       <Paged
         rows={top}
         first={50}
@@ -413,39 +278,49 @@ export function BooksWorth({ data }: { data: LibraryData }) {
 function Discovery({ data }: { data: LibraryData }) {
   const { settings, run } = data
   const { dateFormat } = useSettings()
+  const [open, setOpen] = useState(false)
+  const btn = useRef<HTMLButtonElement>(null)
   const queued = searchQueued(settings, run)
   const last = run.discovered_at ? dateText(run.discovered_at, dateFormat) : null
   return (
-    <section className="lb-panel">
-      <div className="lb-find">
-        <div>
-          <b>Find new books</b>
-          <p className="muted">
-            {queued
-              ? 'The next daily run searches for books like your best rated ones.'
-              : last
-                ? `Last search ${last}.`
-                : 'Never searched yet.'}
-          </p>
-        </div>
-        <Button
-          icon={<Search size={16} />}
-          disabled={queued}
-          onClick={() =>
-            void withUndo(
-              'Search asked for',
-              library.saveSettings({ discoverRequested: Date.now() }),
-            )
-          }
-        >
-          {queued ? 'Search asked for' : 'Search on the next run'}
-        </Button>
-      </div>
-      <Fold title="What to look for">
-        <NumberRow data={data} name="minRating" label="Lowest rating" step={0.05} unit="★" />
-        <NumberRow data={data} name="minVotes" label="Fewest ratings" step={100} />
-        <NumberRow data={data} name="findCount" label="Books per search" step={1} />
-      </Fold>
-    </section>
+    <>
+      <Button
+        ref={btn}
+        className="lb-tool lb-find"
+        icon={<Telescope size={16} />}
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        aria-label="Find new books"
+        onClick={() => setOpen(!open)}
+      >
+        <span>Find new books</span>
+      </Button>
+      {open && (
+        <Popover label="Find new books" anchor={btn} onClose={() => setOpen(false)}>
+          <div className="lb-finder">
+            <p className="muted">
+              {queued
+                ? 'The next daily run searches for books like your best rated ones.'
+                : `Searches for books like your best rated ones. ${last ? `Last search ${last}.` : 'Never searched yet.'}`}
+            </p>
+            <NumberRow data={data} name="minRating" label="Lowest rating" step={0.05} unit="★" />
+            <NumberRow data={data} name="minVotes" label="Fewest ratings" step={100} />
+            <NumberRow data={data} name="findCount" label="Books per search" step={1} />
+            <Button
+              variant="primary"
+              disabled={queued}
+              onClick={() =>
+                void withUndo(
+                  'Search asked for',
+                  library.saveSettings({ discoverRequested: Date.now() }),
+                )
+              }
+            >
+              {queued ? 'Search asked for' : 'Search on the next run'}
+            </Button>
+          </div>
+        </Popover>
+      )}
+    </>
   )
 }

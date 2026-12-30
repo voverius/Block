@@ -19,6 +19,8 @@ type Row = Map<String, Value>;
 
 /// Facts a run's file usually lacks: once known, a file without them does not clear them.
 const LASTING: [&str; 4] = ["about", "year", "pages", "hours"];
+/// What a file never holds and must not lose: the owner's review of a finished title.
+const REVIEW: &str = "review";
 /// A file with fewer titles than this share of the stored ones is refused as incomplete.
 const MIN_SHARE: f64 = 0.9;
 const STAMPS: [&str; 4] = ["created_at", "updated_at", "deleted_at", "rev"];
@@ -79,9 +81,9 @@ fn is_known(value: Option<&Value>) -> bool {
     value.is_some_and(|v| !v.is_null())
 }
 
-/// Pages and hours live in `facts`, the other lasting facts are columns.
+/// Pages, hours and the review live in `facts`, the other lasting facts are columns.
 fn holder<'a>(row: &'a mut Row, key: &str) -> &'a mut Row {
-    if key != "pages" && key != "hours" {
+    if !["pages", "hours", REVIEW].contains(&key) {
         return row;
     }
     let facts = row.entry("facts").or_insert_with(|| json!({}));
@@ -141,7 +143,7 @@ async fn replace(
         let before = old.get(id.as_str()).copied();
         if let Some(before) = before {
             let mut before = before.clone();
-            for key in LASTING {
+            for key in LASTING.into_iter().chain([REVIEW]) {
                 let known = holder(&mut before, key).get(key).cloned();
                 let into = holder(&mut row, key);
                 if !is_known(into.get(key)) && is_known(known.as_ref()) {
@@ -224,6 +226,8 @@ pub struct Facts {
     year: Option<i64>,
     pages: Option<i64>,
     hours: Option<f64>,
+    /// The owner's own words on a title they finished; empty takes a stored one away.
+    review: Option<String>,
 }
 
 #[derive(Debug, PartialEq, Serialize)]
@@ -262,6 +266,7 @@ pub async fn put_facts(
             ("year", json!(facts.year)),
             ("pages", json!(facts.pages)),
             ("hours", json!(facts.hours)),
+            (REVIEW, json!(facts.review)),
         ];
         for (key, value) in values {
             if !value.is_null() {

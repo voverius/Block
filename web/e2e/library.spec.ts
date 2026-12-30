@@ -53,3 +53,24 @@ test('a run sent by an agent shows up, and the queue reaches the server', async 
   await page.getByRole('button', { name: /^Undo/ }).last().click()
   await expect(main(page).getByText(film)).toBeVisible()
 })
+
+test('Read shows the stars and the review of each finished book', async ({ page, request }) => {
+  const [liked, other] = [unique('Liked'), unique('Other')]
+  const read = (t: string, my: number, dr: string) => ({ id: t, t, a: 'Ann', st: 'read', my, dr })
+  await request.put('/api/agent/library/books?allow_shrink=true', {
+    data: {
+      catalogue: { a: { books: [read(liked, 5, '2021-03-04'), read(other, 2, '2020-01-02')] } },
+    },
+  })
+  const review = 'Slow start, great end.'
+  await request.patch('/api/agent/library/facts', { data: { facts: [{ id: liked, review }] } })
+
+  await page.goto('/#/library')
+  await main(page).getByRole('button', { name: 'Read', exact: true }).click()
+  await expect(page).toHaveURL(/#\/library\/read$/)
+  const card = main(page).locator('.lb-card', { hasText: liked })
+  await expect(card).toContainText('2021-03-04')
+  await expect(card).toContainText(review)
+  await main(page).getByPlaceholder('Search titles').fill(liked)
+  await expect(main(page).locator('.lb-card')).toHaveCount(1)
+})

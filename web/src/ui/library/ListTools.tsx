@@ -2,6 +2,27 @@ import { useRef, useState, type ReactNode } from 'react'
 import { Button, Menu } from '../controls'
 import { ArrowDown, ArrowUp, ArrowUpDown } from '../icons'
 
+export function SearchField({
+  label,
+  value,
+  onChange,
+}: {
+  label: string
+  value: string
+  onChange: (q: string) => void
+}) {
+  return (
+    <input
+      type="search"
+      className="ui-input lb-search"
+      placeholder={label}
+      aria-label={label}
+      value={value}
+      onChange={(e) => onChange(e.target.value)}
+    />
+  )
+}
+
 /** One choice out of a few, all in sight. */
 export function Segments<T extends string>({
   label,
@@ -51,13 +72,14 @@ export function SortButton<T extends string>({
     <>
       <Button
         ref={btn}
+        className="lb-tool lb-sort"
         icon={<ArrowUpDown size={16} />}
         aria-haspopup="menu"
         aria-expanded={open}
         aria-label={`Sort: ${name}${reversed ? ', reversed' : ''}`}
         onClick={() => setOpen(true)}
       >
-        {name}
+        <span>{name}</span>
         <Arrow size={14} aria-hidden />
       </Button>
       {open && (

@@ -20,6 +20,7 @@ export const LIBRARY_PAGES = [
   'home',
   'books',
   'get',
+  'read',
   'tv',
   'tv-get',
   'tv-new',

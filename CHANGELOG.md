@@ -10,6 +10,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - `library` - a page for books, movies and shows: what to read next, your queue, what is worth
   getting, new releases, what you watched, and every number of the ranking
+- `library` - Read lists every finished book by year, with your stars, your review and the
+  Goodreads rating
 - `agents` - `/api/agent` lets a daily run send its files, see what is missing and look up titles,
   and explains itself at that address
 - `agents` - `BLOCK_AGENT_TOKEN` closes that address to anyone without the token

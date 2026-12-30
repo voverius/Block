@@ -9,8 +9,8 @@ export interface Score {
   votes: number
   /** Null when there is no guess to show. */
   taste: number | null
-  /** The owner's rating out of 10: shown big, with the public one small under it. */
-  mine?: number | null
+  /** The owner's own rating: shown big, with the public one small under it. */
+  mine?: { value: string; of: 5 | 10 } | null | 0
 }
 
 export const TasteValue = ({ value }: { value: number }) => {
@@ -27,15 +27,18 @@ function ScoreBox({ rating, source, votes, taste, mine }: Score) {
     return (
       <span className="lb-score">
         <span className="sr-only">
-          Your rating {mine} of 10, {source} {shown}
+          Your rating {mine.value} of {mine.of}, {source} {shown}
         </span>
         <span className="lb-big" aria-hidden>
-          {mine}
-          <small>/10</small>
+          {mine.value}
+          {mine.of === 10 ? (
+            <small>/10</small>
+          ) : (
+            <Star className="lb-star" fill="currentColor" aria-hidden />
+          )}
         </span>
         <span className="lb-votes" aria-hidden>
-          {shown}
-          {star}
+          {source} {shown}
         </span>
       </span>
     )
@@ -68,7 +71,7 @@ function ScoreBox({ rating, source, votes, taste, mine }: Score) {
 
 export interface CardProps {
   name: string
-  by: string
+  by: ReactNode
   /** Shelf number or film genre: it colours the card's edge. */
   genre: string | number | null
   /** The place in a numbered list. */
@@ -78,6 +81,8 @@ export interface CardProps {
   link: { href: string; site: string }
   /** Buttons under the link, in one column. */
   actions?: ReactNode
+  /** The owner's own words, cut to two lines while the card is closed. */
+  quote?: string
   /** The drag handle of a list that can be reordered. */
   grip?: ReactNode
   open: boolean
@@ -98,6 +103,7 @@ export function TitleCard(p: CardProps) {
           <span className="lb-chips">{p.chips}</span>
         </span>
         <ScoreBox {...p.score} />
+        {p.quote && !p.open && <span className="lb-quote">{p.quote}</span>}
       </button>
       <div className="lb-side">
         <a

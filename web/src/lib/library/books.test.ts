@@ -164,3 +164,26 @@ describe('worth getting', () => {
     expect(ids(plan([found('no', { name: 'Zébra' })]).search('ZEBRA author'))).toEqual(['no'])
   })
 })
+
+describe('books read', () => {
+  const done = (id: string, more: Partial<Title>) => title(id, { state: 'finished', ...more })
+  const books = [
+    done('old', { finished_on: '2024-03-01', my_rating: 5, rating: 3.9 }),
+    done('new', { finished_on: '2026-05-01', my_rating: 3, rating: 4.4, name: 'Second Dawn' }),
+    done('mid', { finished_on: '2025-01-01', my_rating: 3 }),
+    title('quit', { state: 'dropped', facts: { shelf: 102 } }),
+    title('owned'),
+  ]
+  const { read } = plan(books, marksOf({ new: { my_rating: 3.5 } }))
+
+  it('starts with the last one finished, and puts one without a date last', () => {
+    expect(ids(read(NO_FILTER, '', 'read'))).toEqual(['new', 'mid', 'old', 'quit'])
+  })
+  it('sorts by the owner’s stars, halves included', () => {
+    expect(ids(read(NO_FILTER, '', 'mine'))).toEqual(['old', 'new', 'mid', 'quit'])
+  })
+  it('narrows by words and genre', () => {
+    expect(ids(read(NO_FILTER, 'dawn', 'read'))).toEqual(['new'])
+    expect(ids(read({ kind: '', shelf: 102 }, '', 'read'))).toEqual(['quit'])
+  })
+})

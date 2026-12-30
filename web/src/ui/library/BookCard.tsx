@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react'
 import { library, withUndo, type LibraryData } from '../../data/library'
+import { dateText } from '../../lib/settings'
 import { myStars, readsBy, tellingGenres } from '../../lib/library/taste'
 import {
   count,
@@ -13,6 +14,7 @@ import {
   starsText,
   tenth,
 } from '../../lib/library/text'
+import { useSettings } from '../../data/settings'
 import type { Title, TitleState } from '../../lib/types'
 import { Button, IconButton } from '../controls'
 import { CircleUser, Headphones, Hourglass, ListChecks, ListPlus, Tag, Users } from '../icons'
@@ -37,13 +39,12 @@ export const Chip = ({
   tone?: 'genre' | 'new' | 'warn'
 }) => <span className={`lb-chip${tone ? ` ${tone}` : ''}`}>{children}</span>
 
-function chips(b: Title, { books, marks, today }: LibraryData, showState: boolean) {
+function chips(b: Title, { books, today }: LibraryData, showState: boolean) {
   const shelf = books.shelfOf(b)
   const series = b.facts.series
   const wait = books.waitsFor(b)
   const back = books.snoozeLeft(b)
   const isNew = b.state === 'owned' && !!b.added_on && daysFrom(b.added_on, today) < NEW_DAYS
-  const stars = b.state === 'finished' ? myStars(b, marks) : null
   const opener = series?.position != null && series.position <= 1 && b.state !== 'finished'
   const later = opener ? series.later : null
   return (
@@ -70,12 +71,7 @@ function chips(b: Title, { books, marks, today }: LibraryData, showState: boolea
       {b.state === 'owned' && books.untracked(b) && books.isFiction(b) && (
         <Chip>Earlier books not tracked</Chip>
       )}
-      {showState && (
-        <Chip>
-          {STATE[b.state]}
-          {stars ? ` ${starsText(stars)}★` : ''}
-        </Chip>
-      )}
+      {(showState || b.state === 'dropped') && <Chip>{STATE[b.state]}</Chip>}
       {back > 0 && <Chip>Back in {count(back, 'book')}</Chip>}
       {b.state === 'owned' && !b.facts.audio && !b.facts.ebook && <Chip>No files</Chip>}
     </>
@@ -103,7 +99,6 @@ function Detail({ b, data }: { b: Title; data: LibraryData }) {
   const taste = tenth(blind ?? books.shownTaste(b))
   const parts = splitTenths(books.shownParts(b), taste)
   const length = audio && hours ? lengthText(hours * 60) : pages ? `${pages} pages` : null
-  const mine = b.state === 'finished' ? myStars(b, marks) : null
   const reads = readsBy(b, books.model, marks)
   const genres = otherGenres(b, books.shelfOf(b))
   const later = series?.later
@@ -132,8 +127,8 @@ function Detail({ b, data }: { b: Title; data: LibraryData }) {
             )}
           </span>
         )}
-        {mine && <span>You: {starsText(mine)}★</span>}
       </div>
+      {b.facts.review && <p className="lb-review">{b.facts.review}</p>}
       {(b.about || subtitle) && <p className="lb-about">{b.about || subtitle}</p>}
       {why.length > 0 && (
         <div className="lb-why" aria-label="Why this taste">
@@ -182,7 +177,7 @@ function QueueButton({ b, data }: { b: Title; data: LibraryData }) {
     <IconButton
       label={queued ? `Remove ${name} from your queue` : `Add ${name} to your queue`}
       icon={queued ? <ListChecks size={16} /> : <ListPlus size={16} />}
-      className={queued ? 'lb-on' : undefined}
+      className={queued ? 'lb-queued' : 'lb-add'}
       aria-pressed={queued}
       onClick={() =>
         void (queued
@@ -208,13 +203,29 @@ export interface BookCardProps {
 }
 
 export function BookCard({ b, data, pos, showState = false, grip, open, onToggle }: BookCardProps) {
+  const { dateFormat } = useSettings()
   const name = shortName(b.name)
   const mark = data.marks.get(b.id)
+  const done = b.state === 'finished' || b.state === 'dropped'
+  const stars = done ? myStars(b, data.marks) : null
+  const read =
+    done && b.finished_on ? dateText(Date.parse(`${b.finished_on}T12:00`), dateFormat) : ''
   const offered = ['want', 'unavailable', 'found'].includes(b.state)
   return (
     <TitleCard
       name={name}
-      by={b.creators[0] ?? ''}
+      by={
+        <>
+          {b.creators[0]}
+          {read && (
+            <>
+              {'\u00a0· '}
+              <span className="lb-day">{read}</span>
+            </>
+          )}
+        </>
+      }
+      quote={b.facts.review}
       genre={data.books.shelfOf(b)}
       pos={pos}
       chips={chips(b, data, showState)}
@@ -222,7 +233,8 @@ export function BookCard({ b, data, pos, showState = false, grip, open, onToggle
         rating: b.rating,
         source: 'Goodreads',
         votes: b.votes,
-        taste: data.books.shownTaste(b),
+        taste: done ? null : data.books.shownTaste(b),
+        mine: stars && { value: starsText(stars), of: 5 },
       }}
       link={{ href: `https://www.goodreads.com/book/show/${b.id}`, site: 'Goodreads' }}
       actions={

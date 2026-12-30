@@ -8,7 +8,9 @@ import { dateTimeText } from '../../lib/settings'
 import { IconButton } from '../controls'
 import { SlidersHorizontal } from '../icons'
 import { PageHeader } from '../PageHeader'
-import { BooksHome, BookShelves, BooksWorth, useTasteOff } from './BookPages'
+import { BooksHome, BookShelves, BooksWorth } from './BookPages'
+import { BooksRead } from './BooksRead'
+import { useTasteOff } from './BookTools'
 import { FilmList } from './FilmPages'
 import { Segments } from './ListTools'
 import { Ranking } from './Ranking'
@@ -18,6 +20,7 @@ const PAGES = {
     ['home', 'For you'],
     ['books', 'Library'],
     ['get', 'Worth getting'],
+    ['read', 'Read'],
   ],
   tv: [
     ['tv', 'Library'],
@@ -100,6 +103,8 @@ export function Library({ page }: { page: LibraryPage }) {
         <BookShelves data={data} format={format} onFormat={setFormat} />
       ) : page === 'get' ? (
         <BooksWorth data={data} />
+      ) : page === 'read' ? (
+        <BooksRead data={data} />
       ) : page === 'ranking' ? (
         <Ranking data={data} />
       ) : (

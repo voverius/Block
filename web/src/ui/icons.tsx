@@ -45,6 +45,7 @@ export {
   SquarePen,
   Star,
   Tag,
+  Telescope,
   Timer,
   Trash2,
   X,

@@ -1,11 +1,14 @@
 /** The lists of the book pages: the queue, the picks per format, the shelves, worth getting. */
 import type { Title } from '../types'
 import type { LibrarySettings } from './settings'
-import { NO_PARTS, tasteOf, type Marks, type Parts, type TasteModel } from './taste'
+import { myStars, NO_PARTS, tasteOf, type Marks, type Parts, type TasteModel } from './taste'
 import { matches, norm, shortName, tenth } from './text'
 
 export type Format = 'all' | 'audio' | 'ebook'
 export type BookSort = 'queue' | 'rating' | 'sum' | 'taste' | 'votes' | 'added' | 'genre'
+
+/** The sorts of the books read; `read` is newest first. */
+export type ReadSort = 'read' | 'mine' | 'rating' | 'votes'
 
 export interface BookFilter {
   /** 'f' fiction, 'n' non-fiction. */
@@ -231,6 +234,20 @@ export function planBooks(
     return keyed.map((x) => x.b)
   }
 
+  /** The finished and dropped books that pass the filter and match the words, if any. */
+  const read = (filter: BookFilter, query: string, sort: ReadSort) => {
+    const day = (b: Title) => b.finished_on ?? ''
+    const by: Record<ReadSort, (b: Title) => number> = {
+      read: () => 0,
+      mine: (b) => myStars(b, marks) ?? 0,
+      rating: (b) => b.rating ?? 0,
+      votes: (b) => b.votes,
+    }
+    return all
+      .filter((b) => isDone(b) && passes(filter)(b) && (!query || matches(b, query)))
+      .sort((a, b) => by[sort](b) - by[sort](a) || day(b).localeCompare(day(a)))
+  }
+
   /**
    * The best first, with each waiting volume right after the one it waits for. `above` are the
    * books already shown over this list; a volume that waits for one of them comes first here. One
@@ -285,6 +302,7 @@ export function planBooks(
     isWorth,
     search,
     sorted,
+    read,
     recommended,
     passes,
     shelfOf,

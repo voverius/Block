@@ -434,3 +434,19 @@ async fn importing_the_old_page_never_undoes_a_choice_made_in_block() {
     let mark = marks.iter().find(|row| row["title_id"] == "0").unwrap();
     assert_eq!(mark["queue_pos"], Value::Null);
 }
+
+#[tokio::test]
+async fn a_review_stays_until_an_empty_one_takes_it_away() {
+    let app = app().await;
+    let file = books(json!([{"id": "1", "t": "Done", "st": "read", "my": 4}]));
+    app.ok("PUT", "/books", Some(file.clone())).await;
+    let send = |text: &str| Some(json!({"facts": [{"id": "1", "review": text}]}));
+    app.ok("PATCH", "/facts", send("Slow start.\nGreat end."))
+        .await;
+    let report = app.ok("PUT", "/books", Some(file)).await;
+    assert_eq!(counts(&report), [0, 0, 0, 1], "a file knows no reviews");
+    let shown = app.ok("GET", "/titles?fields=review", None).await;
+    assert_eq!(shown["titles"][0]["review"], "Slow start.\nGreat end.");
+    app.ok("PATCH", "/facts", send("")).await;
+    assert_eq!(app.title("1").await["facts"]["review"], "");
+}

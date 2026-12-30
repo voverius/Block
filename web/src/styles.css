@@ -12001,9 +12001,20 @@ body.dnd-active * {
 }
 
 /* Library: books, movies and shows (ui/library) */
+/* one reading column in the middle, with the page's bars on its edges */
+.view-library {
+  --lb-column: 760px;
+  --lb-edge: max(var(--s-5), calc((100% - var(--lb-column)) / 2));
+}
+.view-library > :is(.page-bar, .page-sub) {
+  padding-inline: var(--lb-edge);
+}
 .lb-page {
-  max-width: 860px;
-  padding: var(--s-4) var(--s-5) var(--s-7);
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  min-height: 100%;
+  padding: var(--s-4) var(--lb-edge) var(--s-5);
   font-size: var(--fs-body);
   line-height: var(--lh-body);
 }
@@ -12032,10 +12043,33 @@ body.dnd-active * {
   border-radius: var(--r-sm);
   background: var(--surface-1);
 }
-.lb-empty,
-.lb-updated {
+.lb-empty {
   margin: var(--s-4) 0;
   color: var(--text-2);
+}
+/* at the foot of the window, or after the list when that is longer */
+.lb-updated {
+  margin: auto 0 0;
+  padding-top: var(--s-6);
+  font-size: var(--fs-secondary);
+}
+.lb-split {
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+  margin: var(--s-6) 0 0;
+  color: var(--text-2);
+  font-weight: var(--fw-bold);
+}
+.lb-split::before,
+.lb-split::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: var(--line-strong);
+}
+.lb-split + section > h2 {
+  margin-top: var(--s-3);
 }
 .lb-goto {
   display: inline-flex;
@@ -12074,8 +12108,9 @@ body.dnd-active * {
   justify-content: center;
 }
 .lb-divider {
-  margin: var(--s-3) 0 var(--s-2);
-  color: var(--text-2);
+  margin: var(--s-4) 0 var(--s-0);
+  font-size: var(--fs-page-title);
+  line-height: var(--lh-page-title);
   font-weight: var(--fw-bold);
 }
 .lb-list > .lb-divider:first-child {
@@ -12114,9 +12149,9 @@ body.dnd-active * {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
   border: 1px solid var(--line);
-  border-left: 4px solid var(--lb);
+  border-left: 6px solid var(--lb);
   border-radius: var(--r-md);
-  background: var(--surface-1);
+  background: color-mix(in srgb, var(--lb) 7%, var(--surface-1));
 }
 .lb-grip {
   grid-column: 1;
@@ -12133,7 +12168,8 @@ body.dnd-active * {
 .lb-main {
   grid-column: 2;
   display: flex;
-  gap: var(--s-3);
+  flex-wrap: wrap;
+  gap: var(--s-2) var(--s-3);
   min-width: 0;
   padding: var(--s-3);
   border: 0;
@@ -12142,23 +12178,26 @@ body.dnd-active * {
   font: inherit;
   text-align: left;
 }
-.lb-grip + .lb-main {
+.lb-grip + .lb-main,
+.lb-main:has(> .lb-pos) {
   padding-left: 0;
 }
-.lb-main:hover .lb-name {
-  text-decoration: underline;
-  text-underline-offset: 2px;
+@media (hover: hover) {
+  .lb-main:hover {
+    background: rgba(255, 255, 255, 0.04);
+  }
 }
 .lb-pos {
   flex: none;
   align-self: center;
-  min-width: 20px;
+  width: var(--icon-btn);
+  margin-right: calc(-1 * var(--s-3));
   color: var(--text-3);
   text-align: center;
   font-variant-numeric: tabular-nums;
 }
 .lb-text {
-  flex: 1;
+  flex: 1 1 0;
   display: flex;
   flex-direction: column;
   gap: var(--s-0);
@@ -12173,12 +12212,14 @@ body.dnd-active * {
 .lb-by {
   color: var(--text-2);
 }
+.lb-day {
+  white-space: nowrap;
+}
 .lb-chips {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--s-1);
-  margin-top: auto;
   padding-top: var(--s-1);
 }
 .lb-chip {
@@ -12189,10 +12230,14 @@ body.dnd-active * {
   font-size: var(--fs-caption);
   line-height: var(--lh-caption);
 }
-.lb-chip.genre {
-  background: none;
-  box-shadow: inset 0 0 0 1px var(--line-strong);
-  color: var(--lb);
+.lb-chip.genre::before {
+  content: '';
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-right: 5px;
+  border-radius: 50%;
+  background: var(--lb);
 }
 .lb-chip.new {
   background: var(--accent-tint);
@@ -12215,18 +12260,20 @@ body.dnd-active * {
   font-variant-numeric: tabular-nums;
 }
 .lb-big {
-  font-size: var(--fs-kpi);
+  font-size: var(--fs-total);
   line-height: var(--lh-kpi);
+  letter-spacing: -0.02em;
   font-weight: var(--fw-bold);
 }
 .lb-big small {
   color: var(--text-3);
   font-size: var(--fs-secondary);
   font-weight: var(--fw-regular);
+  letter-spacing: 0;
 }
 .lb-star {
-  width: 0.7em;
-  height: 0.7em;
+  width: 0.6em;
+  height: 0.6em;
   margin-left: 3px;
   color: var(--warn);
 }
@@ -12248,18 +12295,56 @@ body.dnd-active * {
   font-variant-numeric: tabular-nums;
 }
 .lb-taste.up {
-  color: var(--saturday);
+  color: var(--accent-text);
 }
 .lb-taste.down {
-  color: var(--sunday);
+  color: var(--block-orange);
+}
+.lb-score .lb-taste {
+  font-size: var(--fs-page-title);
+  line-height: var(--lh-page-title);
 }
 .lb-side {
   grid-column: 3;
   display: flex;
   flex-direction: column;
-  justify-content: center;
   gap: var(--s-0);
   padding: var(--s-1);
+}
+/* three buttons fit beside three lines of text */
+.lb-side:has(> .lb-yes) .btn {
+  height: 28px;
+  min-height: 0;
+}
+.lb-side .btn {
+  color: var(--text-2);
+}
+.lb-side .lb-add {
+  color: var(--accent-text);
+}
+.lb-side .lb-queued {
+  background: color-mix(in srgb, var(--block-green) 16%, transparent);
+  color: var(--block-green);
+}
+.lb-side .lb-yes {
+  color: var(--block-green);
+}
+.lb-side .lb-no {
+  color: var(--block-rose);
+}
+/* the owner's own words: two lines on a closed card, whole on an open one */
+.lb-quote {
+  flex: 1 0 100%;
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  color: var(--text-2);
+}
+.lb-review {
+  max-width: 68ch;
+  white-space: pre-line;
+  text-wrap: pretty;
 }
 .lb-detail {
   grid-column: 1 / -1;
@@ -12312,20 +12397,23 @@ body.dnd-active * {
   align-items: center;
 }
 
-/* above a list: search, segments, genre, filter and sort */
-.lb-search {
-  width: 100%;
-  margin-bottom: var(--s-3);
-}
+/* above a list, in one row: search, segments, genre, filter and sort */
 .lb-tools {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
   gap: var(--s-2);
   margin-bottom: var(--s-3);
 }
+.lb-search {
+  flex: 1 1 0;
+  min-width: 0;
+  max-width: 320px;
+}
 .lb-genre {
-  width: 176px;
+  flex: 0 0 160px;
+}
+.lb-find {
+  margin-left: auto;
 }
 .lb-checks {
   display: flex;
@@ -12362,7 +12450,7 @@ body.dnd-active * {
   transform: rotate(90deg) translateY(4px);
 }
 
-/* the search for new books and the Ranking page */
+/* the search for new books, and the Ranking page */
 .lb-panel {
   margin-bottom: var(--s-4);
   padding: var(--s-4);
@@ -12376,18 +12464,20 @@ body.dnd-active * {
 .lb-panel p {
   margin: 0 0 var(--s-3);
 }
-.lb-panel > .lb-fold {
-  margin-top: 0;
-}
-.lb-find {
+.lb-finder {
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--s-3);
+  flex-direction: column;
+  align-items: stretch;
+  width: 320px;
+  max-width: 100%;
+  padding: var(--s-3);
 }
-.lb-find p {
-  margin: 0;
+.lb-finder p {
+  margin: 0 0 var(--s-2);
+}
+.lb-finder > .btn {
+  margin-top: var(--s-3);
+  justify-content: center;
 }
 .lb-number {
   width: 88px;
@@ -12438,75 +12528,63 @@ body.dnd-active * {
   gap: var(--s-3);
   padding: var(--s-1) 0;
 }
-/* a desktop shows the sections, cards and settings side by side; the queue keeps one column
-   so it can be dragged */
-@media (min-width: 1240px) {
-  .lb-page {
-    max-width: 2480px;
-  }
-  .lb-home {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(500px, 1fr));
-    gap: 0 var(--s-5);
-  }
-  .lb-home h2 {
-    display: flex;
-    align-items: center;
-    gap: var(--s-2);
-    min-height: 32px;
-    margin-top: 0;
-  }
-  .lb-home section {
-    margin-bottom: var(--s-5);
-  }
-  .lb-page > .lb-list,
-  .lb-page > .lb-fold .lb-list,
-  .lb-ranking {
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(560px, 1fr));
-    align-items: start;
-    gap: var(--s-2) var(--s-4);
-  }
-  .lb-page .lb-divider {
-    grid-column: 1 / -1;
-  }
-  .lb-ranking > .btn {
-    justify-self: start;
-  }
-}
 @media (max-width: 767px) {
+  .view-library {
+    --lb-edge: var(--s-3);
+  }
   .lb-page {
-    padding: var(--s-3) var(--s-3) calc(var(--bottom-bar-h) + var(--s-7));
+    padding-bottom: calc(var(--bottom-bar-h) + var(--s-5));
+  }
+  /* search with filter and sort beside it, then one row of filters */
+  .lb-tools:has(> .seg-tabs):has(> .lb-search) {
+    flex-wrap: wrap;
+  }
+  .lb-tools:has(> .seg-tabs):has(> .lb-search) > .lb-tool {
+    order: 1;
+  }
+  .lb-tools:has(> .seg-tabs):has(> .lb-search) > :is(.seg-tabs, .lb-genre) {
+    order: 2;
+  }
+  .lb-search {
+    max-width: none;
+  }
+  .lb-tools:has(> .seg-tabs) > .lb-search {
+    flex: 1 1 calc(100% - 3 * (var(--icon-btn) + var(--s-2)));
   }
   .lb-tools > .seg-tabs {
-    width: 100%;
+    flex: none;
   }
-  .lb-tools > .seg-tabs .tbtn {
-    flex: 1;
-  }
-  .lb-genre {
-    flex: 1 1 100px;
-    width: auto;
+  .lb-search ~ .lb-genre {
+    flex: 0 0 136px;
+    width: 136px;
     min-width: 0;
   }
-  /* genre, filter and sort share one row */
-  .lb-filter {
+  .lb-tools > .seg-tabs ~ .lb-genre,
+  .lb-tools:not(:has(> .lb-search)) > .lb-genre {
+    flex: 1 1 0;
+    min-width: 0;
+  }
+  .lb-tools > .btn.lb-tool {
+    flex: none;
     width: var(--icon-btn);
     padding: 0;
     justify-content: center;
   }
-  .lb-filter > span {
+  .btn.lb-tool > span,
+  .btn.lb-tool > span ~ svg {
     position: absolute;
     clip-path: inset(50%);
   }
-  .lb-find .btn {
-    width: 100%;
-    justify-content: center;
+  .lb-finder {
+    width: auto;
   }
   .lb-main {
     padding-right: var(--s-1);
   }
   .lb-side {
     padding: 0;
+  }
+  .lb-side:has(> .lb-yes) .btn {
+    height: 36px;
   }
 }

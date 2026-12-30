@@ -90,7 +90,7 @@ export function FilmCard({
         source: 'IMDb',
         votes: f.votes,
         taste: seen ? null : (f.facts.taste ?? null),
-        mine: f.my_rating,
+        mine: f.my_rating && { value: String(f.my_rating), of: 10 },
       }}
       link={{ href: `https://www.imdb.com/title/${f.id}/`, site: 'IMDb' }}
       actions={offered && <Verdict id={f.id} name={f.name} />}

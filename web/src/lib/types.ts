@@ -297,6 +297,8 @@ export interface TitleFacts {
   source?: string
   pages?: number
   hours?: number
+  /** The owner's own words on a finished book. */
+  review?: string
   // Movies and shows
   on_drive?: boolean
   minutes?: number

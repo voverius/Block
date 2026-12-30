@@ -44,6 +44,7 @@ describe('routes', () => {
     expect(parseRoute('#/nonsense').dest).toBe('today')
     expect(parseRoute('#/today').dest).toBe('today')
     expect(parseRoute('#/timer/task/T1')).toMatchObject({ dest: 'timer', taskId: 'T1' })
+    expect(parseRoute('#/library/read')).toMatchObject({ libraryAt: 'read' })
     expect(parseRoute('#/library/tv-new')).toMatchObject({ libraryAt: 'tv-new' })
     expect(formatRoute({ dest: 'library', libraryAt: 'home' })).toBe('#/library')
     expect(parseRoute('#/settings/sync')).toMatchObject({ dest: 'settings', settingsAt: 'sync' })
