@@ -2,6 +2,101 @@
 This page is for the person who runs Block: how to reach it from outside, keep its data safe, move
 it and fill it from ClickUp. The [README](../README.md#install) covers the installation itself.
 
+## Google sign-in
+Block has no login until you set one up. With it, one Google account (or one for each of
+[several people](#several-people)) can read and change the data and everyone else gets only the
+empty app. It needs an https address (the Tailscale or tunnel one
+below), and `http://localhost:<port>` works for trying it out.
+
+**Sync every device first.** Once sign-in is on, a browser can sign in only at `BLOCK_PUBLIC_URL`.
+At any other address that is not [listed as a home address](#home-addresses), such as
+`http://<machine>:8080`, its queued changes can no longer be sent. Each address also has its own
+browser copy, which starts empty at a new one. So open each device at the address it uses now and
+wait until Settings, under Sync, shows 0 pending changes. Then block notifications for that address
+in the browser, or its reminders keep coming next to those of the new one.
+
+1. In the Google Cloud console create an OAuth client of type "Web application" with the authorized
+   redirect address `<BLOCK_PUBLIC_URL>/api/auth/callback`
+2. Set all four in `.env`, then run `docker compose up -d`:
+   ```bash
+   BLOCK_PUBLIC_URL=https://block.example.com
+   BLOCK_GOOGLE_CLIENT_ID=your-client-id
+   BLOCK_GOOGLE_CLIENT_SECRET=your-client-secret
+   BLOCK_LOGIN_EMAIL=owner@example.com
+   ```
+3. Open `BLOCK_PUBLIC_URL` and press Sign in
+
+`BLOCK_LOGIN_EMAIL` is the owner's. [Other people](#several-people) sign in with the email they were
+added with. If the Google consent screen is in testing, add every person's account there as a test
+user.
+
+With only some of the four set, the server does not start and names the missing ones. Only
+`BLOCK_LOGIN_EMAIL` may be left out, once someone has an email in `block people`.
+`BLOCK_LOGIN_REQUIRED=true` also stops it when none is set; the tunnel and cloud overlays set it,
+so an install that used one before this existed needs the four values before its next start.
+
+A sign-in lasts 400 days and renews itself with use. Sign out is in the menu of the avatar and in
+Settings, under Account.
+Changing or removing an email ends that account's sessions.
+
+### Home addresses
+To never be asked to sign in at home, list the addresses you open Block at there:
+```bash
+BLOCK_OPEN_HOSTS=localhost:8080,192.168.1.10:8080
+```
+Each entry is `localhost` or a loopback or private IP address, with the port typed in the browser
+(none means 80); write IPv6 as `[::1]:8080`. With sign-in on, any other entry stops the server from
+starting. These addresses use plain `http` and behave as with sign-in off. A request that came
+through a proxy, such as the Cloudflare tunnel or Tailscale's https address, still needs sign-in.
+
+**Anyone who can reach the port can read and change everything**, of every person, because the
+address a request asks for is whatever its sender writes. Set this only where the port is
+reachable from your own network alone: never on a public server or with the port forwarded on your
+router. Do not put a proxy of your own in front that rewrites the `Host` to a listed address
+without adding a forwarding header such as `X-Forwarded-For`. With the Tailscale overlay this
+includes every device on your tailnet. The tunnel and cloud overlays ignore the setting.
+
+## Several people
+One install can serve several people, each with data of their own: their tasks, time, budget and
+reminders never mix. Whoever was there first is the owner and keeps the data there is. The list is
+kept in the database and changed from the shell, and a running server follows at once.
+
+See who is there, each with their id
+```bash
+docker compose exec block block people list
+```
+
+Name the owner, which has to come first, with the id from that list or in Settings, under Account
+```bash
+docker compose exec block block people rename <id> Alex
+```
+
+Add someone
+```bash
+docker compose exec block block people add Sam --email sam@example.com
+```
+
+Change an email, or remove it by leaving it out
+```bash
+docker compose exec block block people email <id> sam@example.com
+```
+
+- With [Google sign-in](#google-sign-in), each person signs in with their own email and gets only
+  their own data. Without an email, a person can use Block only at a
+  [home address](#home-addresses). The owner's email is `BLOCK_LOGIN_EMAIL` when that is set
+- At a home address a device asks once who is using it. The devices the owner already uses ask too,
+  from the moment there is a second person: choosing the owner keeps their data and unsent changes
+- The avatar under Settings, or in the header of a phone, shows who is using a device and switches
+  to someone else. Everyone changes their own name and colour in Settings, under Account
+- There they can also give themselves a picture, by tapping their avatar. Only a small copy without
+  the place it was taken is sent
+- Budget, Reports, the [Library](#library), the [Desk](#desk), the ClickUp import and the Sync
+  button are the owner's. Everyone else has Overview, Calendar, Folders, Timer and Settings
+- A browser that is subscribed to reminders gets those of the person it last subscribed as
+
+**At home addresses, and without sign-in, the data is separate but not private:** whoever reaches
+the app there can pick any person and read and change everything of theirs.
+
 ## Remote access
 Both ways need `COMPOSE_FILE` in `.env`, which adds an overlay to every `docker compose` command.
 
@@ -25,8 +120,13 @@ Use the name your base file has there (such as `compose.yaml`) and your own zone
 02:30 in `TZ`, now UTC by default. `data/`, `backups/` and `tailscale/` stay as they are.
 
 ### Cloudflare tunnel
-Create a tunnel, protect the hostname on your domain with Cloudflare Access **first**, and set the
-tunnel's token as `TUNNEL_TOKEN`. No port is published.
+The order matters: turn on [Google sign-in](#google-sign-in) **first**, then add the public
+hostname to the tunnel. Cloudflare Access is then not needed in front. `BLOCK_PUBLIC_URL` is that
+hostname. Sync every device at its old address to 0 pending changes before this: the new address
+starts with an empty browser copy, and an old one that is not
+[listed as a home address](#home-addresses) can no longer sync.
+
+Create a tunnel and set its token as `TUNNEL_TOKEN`. No port is published.
 
 Without Tailscale, point the tunnel at `http://block:8080`, set this and run
 `docker compose up -d`:
@@ -40,24 +140,80 @@ COMPOSE_FILE=docker-compose.yml:docker-compose.tailscale.yml:docker-compose.clou
 ```
 
 ## Backups
-Every night the `backup` service writes `backups/block-YYYYMMDD-HHMMSS.db` (UTC). It keeps the
-newest one of each of the last 30 days and the first of every month. Make one now:
+Every night the `backup` service writes `backups/block-YYYYMMDD-HHMMSS.db` (UTC), which holds
+everyone's data. It keeps the newest one of each of the last 30 days and the first of every month.
+Make one now:
 ```bash
 docker compose exec backup block backup --dir /backups
 ```
 
 ### Restore
-This replaces the current database, so make a backup first. Put the chosen name in the second line:
+This replaces the data of everyone, and the list of people. With several, note that list first:
+```bash
+docker compose exec block block people list
+```
+Then stop the server, restore, and start it again, with the chosen name in the second command:
 ```bash
 docker compose down
-docker compose run --rm --no-deps --entrypoint sh init -ec \
-  'rm -f /data/block.db*; cp /backups/block-YYYYMMDD-HHMMSS.db /data/block.db'
+docker compose run --rm --no-deps --entrypoint block backup \
+  restore /backups/block-YYYYMMDD-HHMMSS.db
+docker compose up -d
+```
+The database that was there stays beside the new one as `data/replaced-block-YYYYMMDD-HHMMSS.db`,
+until you delete it. Every device then downloads the restored data and sends what it had not sent
+yet.
+
+Someone added after the backup was made is not in it, and neither is their data. Add them again
+under the id they had, and their devices send their unsent changes there:
+```bash
+docker compose exec block block people add Sam --id <id> --email sam@example.com
+```
+
+The database that was replaced still has the ids and emails. Looking there changes nothing in it:
+```bash
+docker compose exec block block people list --db /data/replaced-block-YYYYMMDD-HHMMSS.db
+```
+
+**The server does not start and says sign-in is only partly configured?** With `BLOCK_LOGIN_EMAIL`
+left out, someone in `people` needs an email, and the backup is from before anyone had one. See the
+ids and give the owner theirs while the server is stopped:
+```bash
+docker compose stop
+docker compose run --rm --no-deps --entrypoint block backup people list
+docker compose run --rm --no-deps --entrypoint block backup people email <id> alex@example.com
 docker compose up -d
 ```
 
+### Go back to the version before an upgrade
+Before a new version changes the database, it copies it to `data/before-<number>.db`, and it does
+not start when it cannot. An older version refuses a changed database, so going back needs that
+copy. What was entered after the upgrade is not in it. The number is that of the newest change the
+database lacked, so it depends on the version you came from. List the copies with
+`docker compose exec block ls /data`.
+
+**Sync every device first.** Open Block on each until Settings, under Sync, shows 0 pending
+changes, then close it. A change of a setting that still waits means nothing to an older version,
+and can stop that device from syncing there.
+
+Restore the copy while the newer version is still installed, then start the older one:
+```bash
+docker compose down
+docker compose run --rm --no-deps --entrypoint block backup restore /data/before-<number>.db
+git checkout <older version>
+docker compose up -d --build
+```
+With `BLOCK_IMAGE` set, name the older image there instead of the last two lines, and run
+`docker compose up -d`. The copy is as large as the database: delete it once you are happy with the
+new version.
+
+A version from before [several people](#several-people) knows only the owner. The devices of
+everyone else send it nothing and take nothing from it. Once they load that older version they show
+the owner's data, while their own copy and unsent changes stay on the device for when the newer
+version returns.
+
 ### Copies on another machine
 `deploy/pull-backup.sh` runs on the machine that keeps the copies and fetches them over SSH, so the
-server holds no key to it. It checks the newest copy, fails when that is over 36 hours old, and
+server holds no key to it. It checks the newest one, fails when that is over 36 hours old, and
 prunes on its own, so an emptied server cannot empty the copies.
 ```bash
 deploy/pull-backup.sh server:/path/to/block/backups /path/to/backups
@@ -96,8 +252,8 @@ agent what to send.
 
 To let only that agent in, put a long random text in `.env` as `BLOCK_AGENT_TOKEN` (for example from
 `openssl rand -hex 32`), run `docker compose up -d` and give the agent the same text. Without it,
-`/api/agent` is as open as the rest of Block. It does not protect the rest: the
-[remote access](#remote-access) you chose does.
+`/api/agent` is as open as the rest of Block, [sign-in](#google-sign-in) included. The token does
+not protect the rest: sign-in or the [remote access](#remote-access) you chose does.
 
 ### Import the old Recommendations page
 ```sh
@@ -112,7 +268,9 @@ The Desk shows what your coding agents do and which of their questions wait for 
 on your computer beside a small server of their own, and `deploy/desk-sender.py` connects that
 server with Block. It only makes calls to Block, so nothing on your computer has to be reachable.
 
-Anyone who can open Block can read the Desk and answer for you. Turn it on only where that is you.
+With [several people](#several-people) only the owner sees the Desk, answers there and gets its
+notifications. Who opens Block without signing in, at home or with sign-in off, can choose the
+owner, though, and then read the Desk and answer for you. Turn it on only where that is fine.
 
 1. In Block's `.env`, set `BLOCK_DESK=true` and `BLOCK_AGENT_TOKEN` to a long random text, for
    example from `openssl rand -hex 32`. Then run `docker compose up -d`
@@ -152,7 +310,8 @@ under Settings, Notifications, App icon badges.
 ### Threads of a Claude project
 
 Threads run in the cloud, so they report to Block themselves. For that Block must be reachable from
-the internet over https, behind a sign-in.
+the internet over https, behind a [sign-in](#google-sign-in). The token is all they need there: it
+opens `/api/agent`, the Desk's agent side and the [Library](#library)'s, and nothing else.
 
 1. In the settings of the project's cloud environment, allow Block's host under network access and
    set `BLOCK_URL` and `BLOCK_AGENT_TOKEN`. Every session in that environment can read the token

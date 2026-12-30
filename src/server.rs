@@ -3,12 +3,13 @@ use std::path::{Path, PathBuf};
 
 use axum::body::Bytes;
 use axum::extract::{DefaultBodyLimit, Query, Request, State};
-use axum::http::{HeaderValue, Method, StatusCode, header};
+use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{any, get, post};
+use axum::routing::{any, get, patch, post, put};
 use axum::{Extension, Json, Router};
 use serde::Deserialize;
+use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use sqlx::SqlitePool;
 use tower_http::compression::CompressionLayer;
@@ -17,6 +18,9 @@ use tower_http::services::{ServeDir, ServeFile};
 use crate::clickup_sync::{self, ClickupSync};
 use crate::desk::{self, Desk};
 use crate::library;
+use crate::login::{self, Current, Login};
+use crate::people::{People, Refused};
+use crate::picture;
 use crate::push;
 use crate::sync::{self, SyncError};
 
@@ -30,21 +34,38 @@ impl IntoResponse for ApiError {
     }
 }
 
+impl From<sqlx::Error> for ApiError {
+    fn from(error: sqlx::Error) -> Self {
+        tracing::error!("database error: {error}");
+        Self(StatusCode::INTERNAL_SERVER_ERROR, "internal error".into())
+    }
+}
+
 impl From<SyncError> for ApiError {
     fn from(error: SyncError) -> Self {
         match error {
             SyncError::BadRequest(message) => Self(StatusCode::BAD_REQUEST, message),
             SyncError::Conflict(message) => Self(StatusCode::CONFLICT, message),
-            SyncError::Db(error) => {
-                tracing::error!("database error: {error}");
-                Self(StatusCode::INTERNAL_SERVER_ERROR, "internal error".into())
-            }
+            SyncError::Db(error) => error.into(),
+        }
+    }
+}
+
+impl From<Refused> for ApiError {
+    fn from(error: Refused) -> Self {
+        match error {
+            // A code of its own: 409 `person` means that the request is for nobody.
+            Refused::NameTaken(_) => Self(StatusCode::CONFLICT, "name".into()),
+            Refused::Db(error) => error.into(),
+            other => Self(StatusCode::BAD_REQUEST, other.to_string()),
         }
     }
 }
 
 /// Header the web client sends with its build number (a unix timestamp from the web build).
 pub const BUILD_HEADER: &str = "x-block-build";
+/// Header naming the database a push is meant for (the `db_id` of an earlier pull).
+pub const DB_HEADER: &str = "x-block-db";
 
 /// The oldest web build allowed to write: `BLOCK_MIN_BUILD` when set, else the id in the
 /// `build.json` of the bundle being served (so a deploy locks out every older client), else 0
@@ -62,15 +83,16 @@ pub fn min_build(static_dir: Option<&Path>, env: Option<&str>) -> u64 {
 
 /// The JSON API, plus the single-page app from `static_dir` when that directory exists.
 pub fn router(pool: SqlitePool, static_dir: Option<PathBuf>) -> Router {
-    router_with_clickup(pool, static_dir, None, None)
+    router_serve(pool, static_dir, None, None, None)
 }
 
-/// `router` with the ClickUp sync endpoint configured (without it the endpoint answers 503) and,
-/// when there is one, the Desk.
-pub fn router_with_clickup(
+/// What `block serve` runs: ClickUp, Google sign-in and the Desk as configured. Without ClickUp
+/// its endpoint answers 503, and without a Desk the app shows none.
+pub fn router_serve(
     pool: SqlitePool,
     static_dir: Option<PathBuf>,
     clickup: Option<ClickupSync>,
+    login: Option<Login>,
     desk: Option<Desk>,
 ) -> Router {
     let min = min_build(
@@ -78,7 +100,7 @@ pub fn router_with_clickup(
         std::env::var("BLOCK_MIN_BUILD").ok().as_deref(),
     );
     let token = std::env::var("BLOCK_AGENT_TOKEN").ok();
-    router_full(pool, static_dir, min, clickup, desk, token)
+    router_login(pool, static_dir, min, clickup, login, desk, token)
 }
 
 /// `router` with an explicit minimum web build for writes.
@@ -86,17 +108,40 @@ pub fn router_with(pool: SqlitePool, static_dir: Option<PathBuf>, min_build: u64
     router_full(pool, static_dir, min_build, None, None, None)
 }
 
-/// Everything explicit: the minimum web build for writes, the ClickUp sync configuration and the
-/// Desk, without which the app shows none, and the token agents must send (without one the
-/// Library's side of `/api/agent` is as open as the rest of the API).
+/// Everything explicit but login: the minimum web build for writes, the ClickUp sync
+/// configuration, the Desk, without which the app shows none, and the token agents must send
+/// (without one the Library's side of `/api/agent` is as open as the rest of the API).
 pub fn router_full(
     pool: SqlitePool,
     static_dir: Option<PathBuf>,
     min_build: u64,
     clickup: Option<ClickupSync>,
-    desk_on: Option<Desk>,
+    desk: Option<Desk>,
     agent_token: Option<String>,
 ) -> Router {
+    router_login(
+        pool,
+        static_dir,
+        min_build,
+        clickup,
+        None,
+        desk,
+        agent_token,
+    )
+}
+
+/// Everything explicit. Every data route works on the rows of one person (see `login::guard`).
+/// With `login`, the whole API needs a session, except at the listed home addresses.
+pub fn router_login(
+    pool: SqlitePool,
+    static_dir: Option<PathBuf>,
+    min_build: u64,
+    clickup: Option<ClickupSync>,
+    login: Option<Login>,
+    desk: Option<Desk>,
+    agent_token: Option<String>,
+) -> Router {
+    let people = People::new(pool.clone(), login.as_ref().and_then(Login::email));
     let clickup =
         clickup.unwrap_or_else(|| ClickupSync::new(None, clickup_sync::DEFAULT_BASE_URL, None));
     let api = Router::new()
@@ -108,17 +153,63 @@ pub fn router_full(
             }),
         )
         .route("/api/sync", get(pull).post(push))
+        .route("/api/me", patch(change_me))
+        .route(
+            "/api/me/picture",
+            put(picture::set)
+                .delete(picture::remove)
+                .layer(DefaultBodyLimit::max(picture::MAX_BYTES)),
+        )
         .route(
             "/api/clickup/sync",
             post(clickup_sync::handler).layer(Extension(clickup)),
         )
         .merge(push::routes())
-        .merge(desk_on.map_or_else(desk::off, |desk| desk.routes(pool.clone())))
-        .merge(library::api::routes(agent_token))
+        .merge(match &desk {
+            Some(desk) => desk.page_routes(pool.clone()),
+            None => desk::off(),
+        })
+        .merge(login::routes(login.clone()))
         .route("/api/{*rest}", any(not_found))
+        .layer(DefaultBodyLimit::max(MAX_BODY_BYTES));
+    // The last layer runs first: an outdated client gets its 426 before the guard's 401.
+    let guarded = (login, people.clone());
+    let pictures = Router::new()
+        .route("/api/people/{id}/picture", get(picture::show))
+        .route_layer(middleware::from_fn_with_state(
+            guarded.clone(),
+            login::picture_guard,
+        ));
+    // The Library's side of `/api/agent`: the token alone where there is one, as for the Desk,
+    // else whoever the guard lets in, if that is the owner.
+    let token = agent_token.map(|token| token.trim().to_string());
+    let library = library::api::routes();
+    let library = match token.filter(|token| !token.is_empty()) {
+        Some(token) => {
+            library.route_layer(middleware::from_fn_with_state(token, desk::token::require))
+        }
+        None => desk::owners(library).route_layer(middleware::from_fn_with_state(
+            guarded.clone(),
+            login::agent_guard,
+        )),
+    };
+    let library = library
         .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
+        .with_state(pool.clone());
+    let api = api
+        .layer(middleware::from_fn_with_state(guarded, login::guard))
         .layer(middleware::from_fn_with_state(min_build, require_build))
-        .with_state(pool);
+        .with_state(people)
+        .merge(pictures)
+        .merge(library);
+    // Beside the guard, not through it: agents have a token and are nobody. Only these routes.
+    let api = match desk {
+        Some(desk) => api.merge(
+            desk.agent_routes(pool)
+                .layer(DefaultBodyLimit::max(MAX_BODY_BYTES)),
+        ),
+        None => api,
+    };
     let app = match static_dir.filter(|dir| dir.is_dir()) {
         Some(dir) => {
             let index = ServeFile::new(dir.join("index.html"));
@@ -175,7 +266,7 @@ async fn not_found() -> ApiError {
 }
 
 async fn pull(
-    State(pool): State<SqlitePool>,
+    Extension(Current { pool, person }): Extension<Current>,
     Query(params): Query<HashMap<String, String>>,
 ) -> Result<Json<Value>, ApiError> {
     let since = params
@@ -187,7 +278,33 @@ async fn pull(
                 "since must be an integer rev".into(),
             )
         })?;
-    Ok(Json(sync::pull(&pool, since).await?))
+    Ok(Json(sync::pull(&pool, &person.id, since).await?))
+}
+
+/// What people change of themselves. Anything else is refused, above all an email: where nobody
+/// signs in, it would let someone in from outside.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Me {
+    name: Option<String>,
+    color: Option<String>,
+}
+
+async fn change_me(
+    State(people): State<People>,
+    Extension(Current { person, .. }): Extension<Current>,
+    body: Bytes,
+) -> Result<Json<Value>, ApiError> {
+    let me: Me = from_json(&body)?;
+    let changed = people
+        .change(&person.id, me.name.as_deref(), me.color.as_deref())
+        .await?;
+    Ok(Json(json!({"person": login::shown(&changed)})))
+}
+
+fn from_json<T: DeserializeOwned>(body: &[u8]) -> Result<T, ApiError> {
+    serde_json::from_slice(body)
+        .map_err(|error| ApiError(StatusCode::BAD_REQUEST, format!("invalid body: {error}")))
 }
 
 #[derive(Deserialize)]
@@ -195,9 +312,16 @@ struct PushBody {
     changes: BTreeMap<String, Value>,
 }
 
-async fn push(State(pool): State<SqlitePool>, body: Bytes) -> Result<Json<Value>, ApiError> {
-    let body: PushBody = serde_json::from_slice(&body)
-        .map_err(|error| ApiError(StatusCode::BAD_REQUEST, format!("invalid body: {error}")))?;
-    let (rev, db_id) = sync::push(&pool, body.changes).await?;
+async fn push(
+    Extension(Current { pool, person }): Extension<Current>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<Json<Value>, ApiError> {
+    // The database the client believes it writes to; an unreadable header matches none.
+    let expected = headers
+        .get(DB_HEADER)
+        .map(|value| value.to_str().unwrap_or_default());
+    let body: PushBody = from_json(&body)?;
+    let (rev, db_id) = sync::push(&pool, &person.id, expected, body.changes).await?;
     Ok(Json(json!({"rev": rev, "db_id": db_id})))
 }

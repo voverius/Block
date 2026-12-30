@@ -90,7 +90,11 @@ export function resetLiveCache(): void {
   last.clear()
 }
 
-const NONE: never[] = []
+/** What `useTable` returns until the database has answered. */
+export const NONE: never[] = []
+
+/** Whether `rows` of `useTable` are the table's own: an empty one is then really empty. */
+export const isRead = (rows: unknown[]): boolean => rows !== NONE
 
 /** Every row of a synced table, kept for the whole session (see `useShared`). */
 export function useTable<T extends TableName>(name: T): TableMap[T][] {

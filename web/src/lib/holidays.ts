@@ -1,3 +1,5 @@
+import type { Holidays } from './settings'
+
 /**
  * Bundled public holidays of Málaga (municipality, Andalucía, Spain), a versioned data set.
  * Holidays never move tasks; they only mark the day.
@@ -89,8 +91,9 @@ const BY_DATE = new Map<string, Holiday>(
   ]),
 )
 
-/** The holiday on a local day `YYYY-MM-DD`, if any. */
-export const holidayOn = (date: string): Holiday | undefined => BY_DATE.get(date)
+/** The holiday on a local day `YYYY-MM-DD`, if any, for someone who chose these `holidays`. */
+export const holidayOn = (date: string, holidays: Holidays): Holiday | undefined =>
+  holidays === 'malaga' ? BY_DATE.get(date) : undefined
 
 /** The holidays from `from` up to but not including `to` (both `YYYY-MM-DD`), in order. */
 export const holidaysBetween = (from: string, to: string): Holiday[] =>
@@ -103,7 +106,8 @@ export const unverifiedYear = (date: string): number | null => {
 }
 
 /** Note for a range that includes an uncovered year. */
-export const holidayNote = (from: string, to: string): string | null => {
+export const holidayNote = (from: string, to: string, holidays: Holidays): string | null => {
+  if (holidays === 'none') return null
   const last = unverifiedYear(to) !== null ? to : from
   const year = unverifiedYear(from) ?? unverifiedYear(last)
   return year === null ? null : `Holiday dates not yet verified for ${year}`

@@ -1,24 +1,32 @@
 //! Web Push: a VAPID key persisted in the database, browser subscriptions, and a scheduler that
 //! pushes due reminders (read from the synced `reminders` table) even when the app is closed.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum::routing::{get, post};
-use axum::{Json, Router};
+use axum::{Extension, Json, Router};
 use base64ct::{Base64UrlUnpadded, Encoding};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sqlx::{Row, SqlitePool};
+use tokio::task::JoinHandle;
+use tokio::time::MissedTickBehavior;
 use web_push_native::jwt_simple::algorithms::{ECDSAP256PublicKeyLike, ES256KeyPair};
 use web_push_native::p256::PublicKey;
 use web_push_native::{Auth, WebPushBuilder};
 
+use crate::login::Current;
+use crate::people::People;
+
 /// Reminders overdue by more than this are not pushed any more.
 const MAX_LATE_MS: i64 = 7 * 86_400_000;
 const TTL: Duration = Duration::from_secs(24 * 60 * 60);
+/// How long one push service request may take.
+const SEND_TIMEOUT: Duration = Duration::from_secs(10);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Subscription {
@@ -77,15 +85,21 @@ pub async fn vapid(pool: &SqlitePool, now: i64) -> anyhow::Result<(ES256KeyPair,
 
 // --- Subscriptions -------------------------------------------------------------------------
 
+/// Stores a browser as this person's. It gets one person's reminders, so it leaves whoever had
+/// it before.
 pub async fn save_subscription(
     pool: &SqlitePool,
+    person: &str,
     sub: &Subscription,
     now: i64,
 ) -> Result<(), sqlx::Error> {
     sqlx::query(
-        "INSERT INTO push_subscriptions (endpoint, p256dh, auth, created_at) VALUES (?, ?, ?, ?)
-         ON CONFLICT (endpoint) DO UPDATE SET p256dh = excluded.p256dh, auth = excluded.auth",
+        "INSERT INTO push_subscriptions (person_id, endpoint, p256dh, auth, created_at)
+         VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT (endpoint) DO UPDATE SET person_id = excluded.person_id,
+             p256dh = excluded.p256dh, auth = excluded.auth, created_at = excluded.created_at",
     )
+    .bind(person)
     .bind(&sub.endpoint)
     .bind(&sub.p256dh)
     .bind(&sub.auth)
@@ -95,18 +109,44 @@ pub async fn save_subscription(
     Ok(())
 }
 
-pub async fn delete_subscription(pool: &SqlitePool, endpoint: &str) -> Result<(), sqlx::Error> {
-    sqlx::query("DELETE FROM push_subscriptions WHERE endpoint = ?")
+pub async fn delete_subscription(
+    pool: &SqlitePool,
+    person: &str,
+    endpoint: &str,
+) -> Result<(), sqlx::Error> {
+    sqlx::query("DELETE FROM push_subscriptions WHERE person_id = ? AND endpoint = ?")
+        .bind(person)
         .bind(endpoint)
         .execute(pool)
         .await?;
     Ok(())
 }
 
-pub async fn subscriptions(pool: &SqlitePool) -> Result<Vec<Subscription>, sqlx::Error> {
-    let rows = sqlx::query("SELECT endpoint, p256dh, auth FROM push_subscriptions ORDER BY rowid")
-        .fetch_all(pool)
-        .await?;
+async fn still_subscribed(
+    pool: &SqlitePool,
+    person: &str,
+    endpoint: &str,
+) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM push_subscriptions WHERE person_id = ? AND endpoint = ?)",
+    )
+    .bind(person)
+    .bind(endpoint)
+    .fetch_one(pool)
+    .await
+}
+
+pub async fn subscriptions(
+    pool: &SqlitePool,
+    person: &str,
+) -> Result<Vec<Subscription>, sqlx::Error> {
+    let rows = sqlx::query(
+        "SELECT endpoint, p256dh, auth FROM push_subscriptions WHERE person_id = ?
+         ORDER BY rowid",
+    )
+    .bind(person)
+    .fetch_all(pool)
+    .await?;
     Ok(rows
         .iter()
         .map(|row| Subscription {
@@ -119,8 +159,9 @@ pub async fn subscriptions(pool: &SqlitePool) -> Result<Vec<Subscription>, sqlx:
 
 // --- Scheduler -----------------------------------------------------------------------------
 
-/// Reminders whose trigger time has passed (at most a week ago) and that nobody showed yet.
-pub async fn due(pool: &SqlitePool, now: i64) -> Result<Vec<Due>, sqlx::Error> {
+/// This person's reminders whose trigger time has passed (at most a week ago) and that nobody
+/// showed yet.
+pub async fn due(pool: &SqlitePool, person: &str, now: i64) -> Result<Vec<Due>, sqlx::Error> {
     let rows = sqlx::query(
         "SELECT id, item_id, title, name FROM (
              SELECT r.id, r.item_id, r.title, i.name,
@@ -128,14 +169,16 @@ pub async fn due(pool: &SqlitePool, now: i64) -> Result<Vec<Due>, sqlx::Error> {
                                 WHEN 'before_start' THEN i.start_at - r.offset_ms
                                 ELSE i.due_at - r.offset_ms END AS t
              FROM reminders r
-             LEFT JOIN items i ON i.id = r.item_id AND i.deleted_at IS NULL
-             WHERE r.deleted_at IS NULL AND r.fired_at IS NULL
+             LEFT JOIN items i ON i.person_id = r.person_id AND i.id = r.item_id
+                 AND i.deleted_at IS NULL
+             WHERE r.person_id = ?3 AND r.deleted_at IS NULL AND r.fired_at IS NULL
                AND (r.item_id IS NULL OR i.id IS NOT NULL)
          ) WHERE t IS NOT NULL AND t <= ?1 AND t > ?1 - ?2
          ORDER BY t",
     )
     .bind(now)
     .bind(MAX_LATE_MS)
+    .bind(person)
     .fetch_all(pool)
     .await?;
     Ok(rows
@@ -156,17 +199,23 @@ pub async fn due(pool: &SqlitePool, now: i64) -> Result<Vec<Due>, sqlx::Error> {
         .collect())
 }
 
-/// Sends a message to every subscription and drops those that are gone. True when one took it.
+/// Sends a message to each browser of this person and drops those that are gone. True when one
+/// took it.
 pub async fn deliver<S: Sender>(
     pool: &SqlitePool,
     sender: &S,
+    person: &str,
     payload: &str,
 ) -> Result<bool, sqlx::Error> {
     let mut delivered = false;
-    for sub in &subscriptions(pool).await? {
+    for sub in &subscriptions(pool, person).await? {
+        // A browser can have moved to another person since the list was read.
+        if !still_subscribed(pool, person, &sub.endpoint).await? {
+            continue;
+        }
         match sender.send(sub, payload).await {
             Ok(()) => delivered = true,
-            Err(SendError::Gone) => delete_subscription(pool, &sub.endpoint).await?,
+            Err(SendError::Gone) => delete_subscription(pool, person, &sub.endpoint).await?,
             Err(SendError::Failed(error)) => {
                 tracing::warn!("push to {} failed: {error}", sub.endpoint);
             }
@@ -175,11 +224,16 @@ pub async fn deliver<S: Sender>(
     Ok(delivered)
 }
 
-/// Pushes every due reminder to every subscription and marks it fired (which syncs to the
-/// clients, so they do not notify again). With no subscription nothing is marked: the open app
-/// shows its own notification. Returns how many reminders were marked fired.
-pub async fn tick<S: Sender>(pool: &SqlitePool, sender: &S, now: i64) -> anyhow::Result<usize> {
-    let due = due(pool, now).await?;
+/// Pushes every due reminder of this person to each of their browsers and marks it fired (which
+/// syncs to the clients, so they do not notify again). With no subscription nothing is marked:
+/// the open app shows its own notification. Returns how many reminders were marked fired.
+pub async fn tick<S: Sender>(
+    pool: &SqlitePool,
+    sender: &S,
+    person: &str,
+    now: i64,
+) -> anyhow::Result<usize> {
+    let due = due(pool, person, now).await?;
     let mut fired = 0;
     for reminder in due {
         let payload = json!({
@@ -188,27 +242,58 @@ pub async fn tick<S: Sender>(pool: &SqlitePool, sender: &S, now: i64) -> anyhow:
             "tag": reminder.id,
         })
         .to_string();
-        if deliver(pool, sender, &payload).await? {
-            sqlx::query("UPDATE reminders SET fired_at = ?1, updated_at = ?1 WHERE id = ?2")
-                .bind(now)
-                .bind(&reminder.id)
-                .execute(pool)
-                .await?;
+        if deliver(pool, sender, person, &payload).await? {
+            sqlx::query(
+                "UPDATE reminders SET fired_at = ?1, updated_at = ?1
+                 WHERE person_id = ?2 AND id = ?3",
+            )
+            .bind(now)
+            .bind(person)
+            .bind(&reminder.id)
+            .execute(pool)
+            .await?;
             fired += 1;
         }
     }
     Ok(fired)
 }
 
-/// Runs `tick` forever, every `every`.
-pub async fn run<S: Sender>(pool: SqlitePool, sender: S, every: Duration) {
+/// Everyone who has a browser to push to.
+async fn subscribed(pool: &SqlitePool) -> Result<Vec<String>, sqlx::Error> {
+    sqlx::query_scalar("SELECT DISTINCT person_id FROM push_subscriptions")
+        .fetch_all(pool)
+        .await
+}
+
+/// Every `every`, forever, starts a `tick` for each person whose last one is over: neither a
+/// failure nor a push service that hangs holds up anyone else.
+pub async fn run<S>(pool: SqlitePool, sender: Arc<S>, every: Duration)
+where
+    S: Sender + Send + Sync + 'static,
+{
+    let mut ticks: HashMap<String, JoinHandle<()>> = HashMap::new();
     let mut timer = tokio::time::interval(every);
+    timer.set_missed_tick_behavior(MissedTickBehavior::Delay);
     loop {
         timer.tick().await;
-        match tick(&pool, &sender, now_ms()).await {
-            Ok(0) => {}
-            Ok(count) => tracing::info!("pushed {count} reminders"),
-            Err(error) => tracing::error!("push tick failed: {error}"),
+        ticks.retain(|_, tick| !tick.is_finished());
+        let people = subscribed(&pool).await.unwrap_or_else(|error| {
+            tracing::error!("push failed: {error}");
+            Vec::new()
+        });
+        for person in people {
+            if ticks.contains_key(&person) {
+                continue;
+            }
+            let (pool, sender, whose) = (pool.clone(), sender.clone(), person.clone());
+            let tick = async move {
+                match tick(&pool, sender.as_ref(), &whose, now_ms()).await {
+                    Ok(0) => {}
+                    Ok(count) => tracing::info!("pushed {count} reminders"),
+                    Err(error) => tracing::error!("push tick failed: {error}"),
+                }
+            };
+            ticks.insert(person, tokio::spawn(tick));
         }
     }
 }
@@ -231,7 +316,10 @@ pub struct WebPushSender {
 impl WebPushSender {
     pub fn new(key: ES256KeyPair, subject: String) -> Self {
         Self {
-            client: reqwest::Client::new(),
+            client: reqwest::Client::builder()
+                .timeout(SEND_TIMEOUT)
+                .build()
+                .expect("an HTTP client"),
             key: Arc::new(key),
             subject,
         }
@@ -275,7 +363,7 @@ impl Sender for WebPushSender {
 
 // --- HTTP API ------------------------------------------------------------------------------
 
-pub fn routes() -> Router<SqlitePool> {
+pub fn routes() -> Router<People> {
     Router::new()
         .route("/api/push/key", get(key))
         .route("/api/push/subscribe", post(subscribe))
@@ -294,8 +382,9 @@ fn bad_request(message: &str) -> (StatusCode, Json<Value>) {
     (StatusCode::BAD_REQUEST, Json(json!({"error": message})))
 }
 
-async fn key(State(pool): State<SqlitePool>) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    let (_, public) = vapid(&pool, now_ms()).await.map_err(internal)?;
+/// The one key of the install, the same for everyone.
+async fn key(State(people): State<People>) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let (_, public) = vapid(&people.pool, now_ms()).await.map_err(internal)?;
     Ok(Json(json!({"key": public})))
 }
 
@@ -312,7 +401,7 @@ struct SubscribeBody {
 }
 
 async fn subscribe(
-    State(pool): State<SqlitePool>,
+    Extension(Current { pool, person }): Extension<Current>,
     body: Result<Json<SubscribeBody>, axum::extract::rejection::JsonRejection>,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     let Json(body) = body.map_err(|_| bad_request("endpoint and keys are required"))?;
@@ -327,7 +416,7 @@ async fn subscribe(
         p256dh: body.keys.p256dh,
         auth: body.keys.auth,
     };
-    save_subscription(&pool, &sub, now_ms())
+    save_subscription(&pool, &person.id, &sub, now_ms())
         .await
         .map_err(internal)?;
     Ok(Json(json!({"ok": true})))
@@ -339,11 +428,11 @@ struct UnsubscribeBody {
 }
 
 async fn unsubscribe(
-    State(pool): State<SqlitePool>,
+    Extension(Current { pool, person }): Extension<Current>,
     body: Result<Json<UnsubscribeBody>, axum::extract::rejection::JsonRejection>,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     let Json(body) = body.map_err(|_| bad_request("endpoint is required"))?;
-    delete_subscription(&pool, &body.endpoint)
+    delete_subscription(&pool, &person.id, &body.endpoint)
         .await
         .map_err(internal)?;
     Ok(Json(json!({"ok": true})))

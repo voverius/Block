@@ -1,5 +1,6 @@
 # Architecture
-Block is one Rust server with a SQLite file and a web app that keeps its own full copy of the data.
+Block is one Rust server with one SQLite database and a web app that keeps its own full copy of the
+data.
 This page explains how the parts fit together and why, for whoever changes them.
 
 ## Parts
@@ -10,12 +11,14 @@ why the app works without a connection.
 | --- | --- | --- |
 | Server | `src/server.rs`, `src/sync.rs` | JSON API, sync and the static web app (Axum) |
 | Database | `src/db.rs`, `migrations/` | opens the SQLite file and brings its schema up to date |
+| Sign-in | `src/login.rs` | Google sign-in, sessions, the guard over `/api` and whose request |
+| People | `src/people.rs`, `src/picture.rs` | who this install is for, and how they show |
 | Reminders | `src/push.rs` | sends due reminders to subscribed browsers through Web Push |
-| Backup | `src/backup.rs` | consistent copy with `VACUUM INTO`, and which copies to keep |
+| Backup | `src/backup.rs` | consistent copy with `VACUUM INTO`, which copies to keep, and restore |
 | ClickUp | `src/clickup/`, `src/clickup_sync.rs` | the importer and the Sync button |
 | Library | `src/library/` | what agents write and read, and the import of the old page |
 | Desk | `src/desk/`, `deploy/desk-sender.py` | what the owner's coding agents do and ask |
-| Commands | `src/cli.rs` | `block serve`, `backup`, `import clickup` and `import reading` |
+| Commands | `src/cli.rs` | `block serve`, `backup`, `restore`, `people` and both imports |
 | Web data | `web/src/data/` | the browser's database (Dexie), local writes and the sync client |
 | Web logic | `web/src/lib/` | pure functions with their unit tests: dates, recurrence, reports |
 | Web screens | `web/src/ui/` | React components |
@@ -33,8 +36,104 @@ Imported rows carry a `clickup_id`, which is NULL for rows made in Block, and ev
 is kept verbatim in `clickup_raw`. That table never leaves the server.
 
 The schema lives in `migrations/` and is applied when a command opens the database. An applied file
-is never edited: a change is a new file. A new synced table needs a `rev` column with the triggers
-of migration 0002 and an entry in `sync::TABLES`.
+is never edited: a change is a new file. When a database that is in use needs one, `db::open` first
+copies it to `before-<version>.db` beside it, and stops when that fails.
+
+A new synced table needs a `person_id`, a `rev` column with the triggers of migration 0030 and an
+entry in `sync::TABLES`. `tests/schema.rs` fails for a table that is neither somebody's nor on its
+list of the server's own.
+
+### Pages
+`web/src/lib/pages.ts` lists every page and says which are the owner's alone: Budget, Reports, the
+Library and the Desk. The navigation, the search palette, Settings, the choice of home and every
+link read that list, so a new page is one line there. Anyone else's link or stored home that leads
+to such a page opens Overview, and nothing they stored is deleted. What belongs to one elsewhere
+asks `mayOpen`, such as the Labour settings, Billable on a time entry and the Money type of a new
+field.
+
+Hiding Budget, Reports and the Library protects nothing, as each person has rows of their own. The
+Desk is different: the server refuses it.
+
+### Settings
+What a person chose in the app is a row of the synced table `settings` for each choice, so two
+devices can change different ones without undoing each other. The id is the name of a field of
+`Settings` in `web/src/lib/settings.ts`; a later part of Block puts its own name before it, as in
+`food.kcal`. Values that only make sense together, such as the two ends of the working day, share a
+row.
+
+Only a changed setting is written. A default never is, so a missing row means the default of
+the version that reads it, and a row that a version does not know or cannot read is left as it is.
+The one value a device adds by itself is the time zone of its browser, once it has everything the
+server holds and no zone is among it.
+
+Until a device has pulled everything once with this version, it does not know what the server
+holds, so Settings and Budget wait and nothing of them can be changed (`web/src/data/pulled.ts`).
+An open tab of an older version shares the browser database: how far the pull has come is kept under
+keys that it does not move, and what it still changes in its own settings row is taken over.
+
+Defaults suit anyone. A value that is right for one person only belongs in their rows, never in the
+code. Labour rates and scope, expense categories, subscriptions and lists organised by year are
+data of their own in `budget_settings`. Zoom, open panels and sorting stay on the device.
+
+## People
+Everyone who uses an install is a row of `people`, one of them the owner. The row is there from the
+start, without a name, so an install for one person has the same shape as one for ten. The server
+reads the table on every request. `block people` ([Hosting](hosting.md#several-people)) adds people
+and is the only way to change an email: where nobody signs in, changing it in the app could let
+someone in from outside. Everyone changes their own name and colour in the app, with
+`PATCH /api/me`. Colours are the six of `COLORS` in `src/people.rs`, which are also the accents.
+
+A picture takes the place of the letter on that colour. The browser cuts out the middle, makes it
+256 pixels wide and encodes it anew (`web/src/lib/picture.ts`), so what a camera adds, above all the
+place, never leaves the device. Every answer with a person has its hash, which is also in its
+address, so a picture can be kept for good and shows without a connection.
+
+At home the table is told without a sign-in, so it holds only what identifies someone. Anything
+else about them, such as measurements or units, is a setting.
+
+Every synced table is keyed by `(person_id, <its key>)`, and its foreign keys include the person, so
+a row cannot point at someone else's. Two people may therefore hold the same id. `person_id` has no
+default and never travels: a push is stamped with the person of the request, and a pull gives only
+their rows. **Every statement on such a table names the person**, updates and lookups by id
+included.
+
+The rest belongs to the server: `people`, `login_sessions`, `push_vapid`, `rev_counter`, `db_meta`,
+`clickup_raw`, `desk_threads` and `desk_told`. All people share one revision counter and one
+`db_id`.
+
+The guard of `src/login.rs` picks the person of every data route:
+
+- With a session, it is the person of the signed-in email. An email that is nobody's any more ends
+  the session at its next request
+- At a home address or with login off, it is the one in the `X-Block-Person: <id>` header
+- With several people the header is required everywhere, session or not. A missing or unknown id,
+  or one other than the session's, answers 409 `{"error": "person"}` with nothing read or written.
+  With one person it may be left out
+- An `<img>` cannot send that header, so for a picture alone the address names the person. A session
+  still opens only its own
+
+So a session can never read or write another person, while at a home address the header is only a
+choice, not a protection.
+
+On a device each person has a browser database of their own, `block` for the owner and `block-<id>`
+for anyone else. A page belongs to one person until it reloads (`web/src/lib/person.ts`), while
+their name and colour follow the server, asked when the page is shown and every few minutes. When
+the person a device knew is gone, it asks who is
+using it and opens nobody's data by itself.
+
+Switch user asks the same over the running app, which goes on syncing until someone else is chosen.
+Then unsent changes are sent and the browser gives up its reminders, for 3 seconds at most, before
+the page loads again as the other person. What could not be sent stays in the copy of who made it.
+
+A server from before people ignores the header and would mix the owner's data with anyone else's.
+So a page of someone who is not the owner asks `/api/auth/session` before every sync, and pushes,
+pulls and registers for reminders only while the answer names them (`isServed` in
+`web/src/lib/person.ts`). Without that answer it works like offline, and goes on by itself later.
+
+ClickUp is imported for the owner (403 for others). The reminder push runs for each person on its
+own, with a 10 second limit on each request, and joins their reminders with their own
+subscriptions only. A browser has one row, which goes to whoever subscribed last, and a tick checks
+before each send that it is still there.
 
 ### Library
 Books, movies and shows sync like everything else, in three tables with one writer each:
@@ -42,8 +141,11 @@ Books, movies and shows sync like everything else, in three tables with one writ
 | Table | Written by | Holds |
 | --- | --- | --- |
 | `titles` | the agent's daily run | facts: name, rating, state, genres, about |
-| `title_marks` | the app | the owner's queue and answers to recommendations |
-| `library_state` | both, a row each | `settings` of the owner, `run` of the agent |
+| `title_marks` | the app | the person's queue and answers to recommendations |
+| `library_state` | both, a row each | `settings` of the person, `run` of the agent |
+
+Every row belongs to a person. The page is the owner's alone, and agents and `block import reading`
+read and write the owner's rows.
 
 So a run can never undo a choice, and a choice never waits for a run. A run sends its whole file;
 the server writes only the rows that differ, so a device pulls only those. Ranking is computed in
@@ -53,6 +155,10 @@ the browser (`web/src/lib/library/`), which is why a changed setting shows at on
 The Desk shows agents that run on the owner's computer, which Block cannot reach. So the sender on
 that computer makes every call: it sends the state, and waits in a long request for presses.
 
+- It is the owner's alone. `/api/desk` and `/api/desk/press` answer anyone else 403
+  `{"error": "owner"}`, notifications go to the owner's browsers, and other people's pages never ask
+- An agent is no person and has no session. The routes under `/api/agent/desk` therefore stand
+  beside the login guard and not behind it, closed by `BLOCK_AGENT_TOKEN`, which opens nothing but `/api/agent`
 - The state lives in the server's memory only. It is never in the database, a backup or `/api/sync`,
   and the sender fills it again within seconds of a restart
 - A press waits for the computer's own answer before the page calls it saved. One that nobody took
@@ -84,6 +190,14 @@ two steps:
 2. **Pull:** the server returns every row whose `rev` is above the last one the device saw. The
    database raises `rev` on each write, so a change made by the importer travels the same way.
 
+### Same name from two devices
+Tag names, and status names within a list, are unique, yet two devices can each make the same one
+before they sync. The row the server already has keeps the name, and a live newcomer is applied to
+it as an ordinary write: the newer one wins and its empty values are ignored. The newcomer's id is
+stored as a deleted row under a reserved name (`sync::RETIRED`), and links to that tag id, then or
+later, go to the one that stayed. The pull brings the device in line. A push refused with any 409
+but `person` still pulls.
+
 ### Outdated clients
 A tab left open for days could overwrite new data with an old idea of it. Each web build therefore
 carries the time it was built, sends it as `X-Block-Build`, and the server refuses writes from a
@@ -92,18 +206,65 @@ and sends them again. `BLOCK_MIN_BUILD` overrides that minimum.
 
 This number is not the version: two builds of one version differ in it.
 
-## API
-The web app and the owner's agents are the only clients, so the API is small and has no login of its
-own.
+## Login
+Login is off unless the values of [Hosting](hosting.md#google-sign-in) are set, and then nothing
+asks to sign in. An email in the table `people` can stand in for `BLOCK_LOGIN_EMAIL`. With login
+on, a guard denies the whole `/api` router by default: only
+`/api/health` and `/api/auth/*` are open, so a new route is covered without doing anything. Only the
+[agents' routes](#api) are not behind it when they have a token instead. The
+static app stays open, as it holds no data. A state-changing request whose `Origin` is not
+`BLOCK_PUBLIC_URL` is refused (403), because sibling subdomains count as the same site for cookies.
 
+`BLOCK_OPEN_HOSTS` lists [home addresses](hosting.md#home-addresses) that need no session. A
+request is open only if its one `Host` header (or HTTP/2 authority) equals an entry, port included,
+and it has none of `CF-Connecting-IP`, `CF-Ray`, `CF-Visitor`, `CDN-Loop`, `Forwarded`,
+`X-Forwarded-For`, `X-Forwarded-Host` and `X-Real-IP`. Only `localhost` and loopback or private IPs
+can be listed, and matching that list, never "any host but the public one", is what stops DNS
+rebinding. An open request still gets the 426 check, its writes must have no `Origin` or
+`http://<that host>`, and `/api/auth/session` answers as with login off.
+
+Sign-in is the OAuth code flow with state, nonce and PKCE. The redirect address is built from
+`BLOCK_PUBLIC_URL`, never from request headers. A session is 32 random bytes in a `__Host-` cookie;
+`login_sessions` keeps only their SHA-256, is not synced, and expires 400 days after last use.
+The server never holds its single database connection while it waits for Google.
+
+The routes are under `/api/` because the service worker answers
+every other navigation with the app.
+
+### 401 and 426
+An outdated client gets 426 before the guard can answer 401, so it updates first. On a 401 the app
+enters its "signed out" state: local data and the outbox stay, nothing is retried on a timer, and a
+Sign in control takes the page to the `login_url` of the answer. It asks again when the page is
+shown, the connection returns or a sync is requested. A network failure remains "offline".
+
+## API
+The web app and the owner's agents are the only clients, so the API is small.
+
+- `GET /api/auth/login` and `/api/auth/callback` run the sign-in, `GET /api/auth/session` says
+  whether login is on (never at a home address) and who is signed in, and `POST /api/auth/logout`
+  ends the session. The session answer also has `person` (`{id, name, owner, color, picture}` or
+  null, `picture` being a hash or null) and
+  `people`:
+  everyone where no sign-in is needed, else only the signed-in person, none when signed out. While
+  the owner has no name they are null and empty
+- `PATCH /api/me` takes `{"name", "color"}`, either or both, for the person of the request and
+  returns `{"person"}` as they are then. A name of someone else answers 409 `{"error": "name"}`,
+  and anything else that cannot be, an email above all, 400
+- `PUT /api/me/picture` takes a PNG, JPEG or WebP of at most 200 KB, told by its first bytes, and
+  `DELETE` removes it. Both answer like `PATCH /api/me`. `GET /api/people/<id>/picture?v=<hash>`
+  gives it, and 404 for any other hash
 - `GET /api/health` returns `ok`, the `version` and `min_build`, the oldest build allowed to write
 - `GET /api/sync?since=<rev>` returns `{"rev", "db_id", "changes": {table: [rows]}}` with deleted
   rows included
-- `POST /api/sync` takes `{"changes": {table: [rows]}}` and ignores `clickup_id` and `rev`
+- `POST /api/sync` takes `{"changes": {table: [rows]}}` and ignores `clickup_id` and `rev`. With
+  an `X-Block-Db` header other than the database's `db_id` it answers 409
+  `{"error": "database"}` and writes nothing
 - `POST /api/clickup/sync` takes in what is new in ClickUp (503 without a token)
 - `/api/agent` is for agents; [Block for agents](agents.md) describes it. With `BLOCK_AGENT_TOKEN`
-  set, it needs that token
-- `GET /api/desk` returns the Desk's state, `POST /api/desk/press` an answer of the owner. Without
+  set, it needs that token and is not behind the login guard. Without it, it is behind the guard
+  like the rest of the API, and someone who is not the owner gets 403 `{"error": "owner"}`
+- `GET /api/desk` returns the Desk's state, `POST /api/desk/press` takes an answer, both for the
+  owner only. Without
   `BLOCK_DESK` the first says `{"on": false}` and the app shows no Desk
 - `/api/agent/desk` is for the agents and their computer, with `BLOCK_AGENT_TOKEN`. Its
   [guide](../src/desk/guide.md) is what `GET /api/agent/desk` answers
@@ -133,10 +294,11 @@ audit     known vulnerabilities in dependencies       ─┼─ ci ── releas
 compose   every supported overlay combination         ─┤
 e2e       install  │ sync, restart, backup, restore   ─┤
           desktop  │ browser tests                    ─┤
-          phone    │ browser tests                    ─┘
+          phone    │ browser tests                    ─┤
+          people   │ browser tests, several people    ─┘
 ```
 
-The three `e2e` parts take longest, so they are the ones split up. Each builds the production image
+The four `e2e` parts take longest, so they are the ones split up. Each builds the production image
 from shared cached layers and runs its part of `scripts/smoke.sh` on a fresh stack.
 
 ## Versions

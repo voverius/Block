@@ -9,14 +9,7 @@ test.afterEach(async ({ server }) => {
   await setHome(server, 'overview')
 })
 
-async function setHome(server: Server, home: string) {
-  const rows = await server.rows('budget_settings')
-  const value = rows.find((row) => row.id === 'app')?.value as object | undefined
-  const res = await server.push({
-    budget_settings: [{ id: 'app', value: { ...value, home } }],
-  })
-  expect(res.status()).toBe(200)
-}
+const setHome = (server: Server, home: string) => server.set('home', home)
 
 /** What this device would read before its first paint. */
 const cachedHome = (page: Page) =>
@@ -34,10 +27,7 @@ test('the page picked as home is where the bare address leads', async ({ page, s
   await page.goto('/#/settings')
   await page.getByRole('button', { name: /^Home/ }).click()
   await page.getByRole('option', { name: 'Calendar', exact: true }).click()
-  await server.waitFor(
-    'budget_settings',
-    (row) => (row.value as { home?: string }).home === 'calendar',
-  )
+  await server.waitFor('settings', (row) => row.id === 'home' && row.value === 'calendar')
   await launch(page)
   await expect(page).toHaveURL(/#\/calendar/)
   // A reload stays where it is.

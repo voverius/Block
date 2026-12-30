@@ -16,6 +16,7 @@ import {
   typeDraft,
 } from '../lib/trackTime'
 import type { EntryTimes } from '../lib/timer'
+import { mayOpen } from '../lib/pages'
 import * as zone from '../lib/zone'
 import type { TimeEntry } from '../lib/types'
 import { Button, DateInput, IconButton, Popover, TimeInput } from './controls'
@@ -311,19 +312,21 @@ function TrackTimeForm({ itemId, entry, running, now, onDone }: FormProps) {
         </div>
       )}
       <div className="tt2-foot">
-        <button
-          type="button"
-          role="switch"
-          aria-checked={billable === 1}
-          aria-label="Billable"
-          title="Billable"
-          className={`tt2-switch${billable ? ' on' : ''}`}
-          onClick={() => setBillable(billable ? 0 : 1)}
-        >
-          <span className="tt2-knob">
-            <DollarSign size={11} aria-hidden />
-          </span>
-        </button>
+        {mayOpen('budget') && (
+          <button
+            type="button"
+            role="switch"
+            aria-checked={billable === 1}
+            aria-label="Billable"
+            title="Billable"
+            className={`tt2-switch${billable ? ' on' : ''}`}
+            onClick={() => setBillable(billable ? 0 : 1)}
+          >
+            <span className="tt2-knob">
+              <DollarSign size={11} aria-hidden />
+            </span>
+          </button>
+        )}
         <span className="spacer" />
         <Button type="submit" variant="primary" pending={pending} disabled={!savable}>
           {pending ? 'Saving…' : 'Save'}

@@ -2,27 +2,18 @@
  * Hash routes: every destination, location and open task has an address, so a reload keeps the
  * place, links work and the browser or Android Back button steps back through the app.
  *
- *   #/calendar  #/today  #/timer (phones)  #/budget  #/reports  #/settings[/calendar|labour|sync]
+ *   #/calendar  #/today  #/timer (phones)  #/budget  #/reports  #/settings[/<section>]
  *   #/library[/<page>]
  *   #/desk[/<questionId>]
  *   #/folders[/<kind>/<containerId>[/view/<viewId>]]
  *   any of them followed by /task/<itemId> for the task panel opened over it
  */
-import { HOME_PAGES } from './settings'
+import { mayOpen, PAGES, type Dest } from './pages'
+import { isOwner } from './person'
 import { buildContainerTree, containerKind, type ContainerKind, type ContainerNode } from './tree'
 import type { Container } from './types'
 
-export type Dest =
-  | 'calendar'
-  | 'today'
-  | 'timer'
-  | 'folders'
-  | 'budget'
-  | 'reports'
-  | 'library'
-  | 'desk'
-  | 'settings'
-export type SettingsAt = 'calendar' | 'labour' | 'sync'
+export type SettingsAt = 'calendar' | 'labour' | 'sync' | 'account'
 
 /** The Library's pages; `home` has no name in the address. */
 export const LIBRARY_PAGES = [
@@ -52,18 +43,13 @@ export interface Route {
   taskId: string | null
 }
 
-const DESTS: Dest[] = [
-  'calendar',
-  'today',
-  'timer',
-  'folders',
-  'budget',
-  'reports',
-  'library',
-  'desk',
-  'settings',
+/** The sections of Settings that have an address, and the page that one belongs to. */
+const SECTIONS: { at: SettingsAt; page: Dest }[] = [
+  { at: 'calendar', page: 'settings' },
+  { at: 'labour', page: 'budget' },
+  { at: 'sync', page: 'settings' },
+  { at: 'account', page: 'settings' },
 ]
-const SECTIONS: SettingsAt[] = ['calendar', 'labour', 'sync']
 const KINDS = ['space', 'folder', 'list']
 
 export const ROOT: Route = {
@@ -85,19 +71,32 @@ const dec = (s: string) => {
   }
 }
 
-/** The route of a location hash; anything unknown lands on Home. */
-export function parseRoute(hash: string): Route {
-  const parts = hash.replace(/^#\/?/, '').split('?')[0]!.split('/').filter(Boolean).map(dec)
+const partsOf = (hash: string) =>
+  hash.replace(/^#\/?/, '').split('?')[0]!.split('/').filter(Boolean).map(dec)
+const destIn = (parts: string[]) => PAGES.find((p) => p.dest === parts[0])?.dest
+
+/** Whether an address leads to a page that this person does not have. */
+export function closedPage(hash: string, owner = isOwner): boolean {
+  const dest = destIn(partsOf(hash))
+  return !!dest && !mayOpen(dest, owner)
+}
+
+/** The route of a location hash; anything unknown, or not for this person, lands on Overview. */
+export function parseRoute(hash: string, owner = isOwner): Route {
+  const parts = partsOf(hash)
   const r: Route = { ...ROOT }
   const t = parts.indexOf('task')
   if (t >= 0) {
     r.taskId = parts[t + 1] ?? null
     parts.splice(t, 2)
   }
-  const dest = DESTS.find((d) => d === parts[0])
-  if (!dest) return r
+  const dest = destIn(parts)
+  if (!dest || !mayOpen(dest, owner)) return r
   r.dest = dest
-  if (dest === 'settings') r.settingsAt = SECTIONS.find((s) => s === parts[1]) ?? null
+  if (dest === 'settings') {
+    const section = SECTIONS.find((s) => s.at === parts[1])
+    if (section && mayOpen(section.page, owner)) r.settingsAt = section.at
+  }
   if (dest === 'library') r.libraryAt = LIBRARY_PAGES.find((p) => p === parts[1]) ?? null
   if (dest === 'desk') r.deskAt = parts[1] ?? null
   if (dest === 'folders') {
@@ -139,29 +138,25 @@ export function homePlaces(containers: Container[]) {
   return out
 }
 
-const PAGE_DEST = {
-  overview: 'today',
-  calendar: 'calendar',
-  budget: 'budget',
-  reports: 'reports',
-  library: 'library',
-  desk: 'desk',
-}
-
 /**
- * Where the `home` setting leads, and its name. A location that is gone or archived means
- * Overview; `null` containers (not loaded yet) keep the location until that can be told.
+ * Where the `home` setting leads, and its name. A page that this person does not have, the Desk
+ * where there is none (`hasDesk`), or a location that is gone or archived, means Overview; `null`
+ * containers (not loaded yet) keep the location until that can be told.
  */
 export function homeTarget(
   home: string,
   containers: Container[] | null,
+  hasDesk: boolean,
+  owner = isOwner,
 ): { to: Partial<Route> & { dest: Dest }; name: string } {
-  const page = HOME_PAGES.find((p) => p.value === home)
-  if (page) return { to: { dest: PAGE_DEST[page.value] as Dest }, name: page.label }
+  const overview = { to: { dest: 'today' as const }, name: 'Overview' }
+  const page = PAGES.find((p) => p.home === home)
+  const there = page && mayOpen(page.dest, owner) && (page.dest !== 'desk' || hasDesk)
+  if (page) return there ? { to: { dest: page.dest }, name: page.label } : overview
   const id = home.slice('loc:'.length)
   if (!containers) return { to: { dest: 'folders', locationId: id, kind: 'list' }, name: '' }
   const place = homePlaces(containers).find((p) => p.id === id)
-  if (!place) return { to: { dest: 'today' }, name: 'Overview' }
+  if (!place) return overview
   return { to: { dest: 'folders', locationId: id, kind: place.kind }, name: place.container.name }
 }
 

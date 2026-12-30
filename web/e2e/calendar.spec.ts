@@ -97,16 +97,13 @@ test.describe('desktop', () => {
   })
 
   test('opens on 6:00 to 20:00 whatever the working hours', async ({ page, server }) => {
-    const app = (await server.rows('budget_settings')).find((row) => row.id === 'app')
-    const value = app?.value as object | undefined
-    const hours = (workStart: number, workEnd: number) =>
-      server.push({ budget_settings: [{ id: 'app', value: { ...value, workStart, workEnd } }] })
+    const hours = (start: number, end: number) => server.set('workHours', { start, end })
     try {
       for (const [from, to] of [
         [540, 1020],
         [420, 1080],
       ] as const) {
-        expect((await hours(from, to)).status()).toBe(200)
+        await hours(from, to)
         await page.goto('about:blank')
         await page.goto('/#/calendar')
         const edges = main(page).locator('.fc-timegrid-slot-label.wk-edge')
@@ -287,7 +284,11 @@ test('a phone opens the calendar at now with the top bar in place', async ({ pag
   await expect(page.getByRole('banner')).not.toHaveClass(/\baway\b/)
 })
 
-test('Month colours weekends and public holidays like Week does', async ({ page }) => {
+test('Month colours weekends and chosen public holidays like Week does', async ({
+  page,
+  server,
+}) => {
+  await server.set('holidays', 'none')
   await page.clock.setFixedTime(Date.parse('2027-01-13T12:00:00+01:00'))
   await page.goto('/#/calendar')
   await expect(main(page).locator('.fc')).toBeVisible()
@@ -295,6 +296,11 @@ test('Month colours weekends and public holidays like Week does', async ({ page 
   const number = (day: string) =>
     main(page).locator(`.fc-daygrid-day[data-date="${day}"] .fc-daygrid-day-number`)
   const colour = (day: string) => number(day).evaluate((el) => getComputedStyle(el).color)
+  await expect(number('2027-01-06')).toBeVisible()
+  await expect(number('2027-01-06')).not.toHaveAttribute('title')
+  // Chosen on another device, while the calendar is open here.
+  await server.set('holidays', 'malaga')
+  await page.evaluate(() => window.dispatchEvent(new Event('online')))
   await expect(number('2027-01-06')).toHaveAttribute('title', 'Reyes')
   const [plain, holiday, saturday, sunday] = await Promise.all(
     ['2027-01-07', '2027-01-06', '2027-01-09', '2027-01-10'].map(colour),

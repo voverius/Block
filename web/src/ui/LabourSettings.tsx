@@ -6,7 +6,7 @@ import {
   RATE_KEY,
   SCOPE_KEY,
   checkState,
-  madridDay,
+  dayIn,
   isDay,
   parseMoney,
   parseRates,
@@ -92,7 +92,8 @@ function RateHistory() {
 }
 
 function AddRate({ rates, onDone }: { rates: Rate[]; onDone: () => void }) {
-  const [from, setFrom] = useState<string | null>(() => madridDay(Date.now()))
+  const { timeZone } = useSettings()
+  const [from, setFrom] = useState<string | null>(() => dayIn(Date.now(), timeZone))
   const [rate, setRate] = useState('')
   const cents = parseMoney(rate)
   const bad = rate !== '' && (cents === null || cents <= 0)

@@ -29,7 +29,7 @@ beforeEach(() => {
 describe('report card persistence', () => {
   it('seeds the defaults once, also after every card was deleted', async () => {
     expect(await seedDefaultCards(store)).toBe(true)
-    expect(await store.db.report_cards.count()).toBe(20)
+    expect(await store.db.report_cards.count()).toBe(8)
     expect(await seedDefaultCards(store)).toBe(false)
     for (const c of await liveCards(store.db)) await cards.remove(c.id)
     expect(await seedDefaultCards(store)).toBe(false)
@@ -37,7 +37,7 @@ describe('report card persistence', () => {
   })
   it('queues every change for sync', async () => {
     await seedDefaultCards(store)
-    expect(await store.db.outbox.count()).toBe(20)
+    expect(await store.db.outbox.count()).toBe(8)
     await store.db.outbox.clear()
     const [first] = await liveCards(store.db)
     await cards.remove(first!.id)
@@ -63,14 +63,15 @@ describe('report card persistence', () => {
     expect(pairs.find((p) => p.title === 'Last Year')!.cards).toHaveLength(2)
     await cards.removePeriod(periodKey({ kind: 'preset', preset: 'lastYear' }))
     expect(pairsOf(await liveCards(store.db)).map((p) => p.title)).not.toContain('Last Year')
-    expect(await liveCards(store.db)).toHaveLength(18)
+    expect(await liveCards(store.db)).toHaveLength(6)
   })
   it('merges into an existing period instead of doubling it', async () => {
     await seedDefaultCards(store)
+    await cards.addPeriod(yearSpec(2026))
     await cards.changePeriod(periodKey({ kind: 'preset', preset: 'month' }), yearSpec(2026))
     const pairs = pairsOf(await liveCards(store.db))
     expect(pairs.filter((p) => p.title === '2026')).toHaveLength(1)
-    expect(await liveCards(store.db)).toHaveLength(18)
+    expect(await liveCards(store.db)).toHaveLength(8)
   })
   it('fills in the missing half of a pair', async () => {
     const c = await cards.add('Solo', { levels: ['space', 'task'], date: yearSpec(2018) }, 's1')
@@ -82,7 +83,7 @@ describe('report card persistence', () => {
   it('removes a year that has no stored cards by remembering the removal', async () => {
     const now = Date.parse('2028-06-01T00:00:00Z')
     const titles = async () =>
-      sectionsOf(await allCards(store.db), now, 'Europe/Madrid').map((s) => s.title)
+      sectionsOf(await allCards(store.db), now, 'Europe/Madrid', 'iso', 2026).map((s) => s.title)
     expect(await titles()).toEqual(['2028', '2027', '2026'])
     await cards.removeSection([], yearSpec(2027))
     expect(await titles()).toEqual(['2028', '2026'])
@@ -92,10 +93,13 @@ describe('report card persistence', () => {
   it('removes a stored year the same way', async () => {
     await seedDefaultCards(store)
     const now = Date.parse('2027-02-01T00:00:00Z')
-    const s = sectionsOf(await allCards(store.db), now, 'Europe/Madrid')
+    await cards.addPeriod(yearSpec(2026))
+    const s = sectionsOf(await allCards(store.db), now, 'Europe/Madrid', 'iso', 2026)
     const y26 = s.find((x) => x.title === '2026')!
     await cards.removeSection(y26.keys, y26.spec)
-    const after = sectionsOf(await allCards(store.db), now, 'Europe/Madrid').map((x) => x.title)
+    const after = sectionsOf(await allCards(store.db), now, 'Europe/Madrid', 'iso', 2026).map(
+      (x) => x.title,
+    )
     expect(after).not.toContain('2026')
     expect(after).toContain('2027')
   })

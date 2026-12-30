@@ -29,6 +29,7 @@ import {
   containerContents,
   containerKind,
   containerPath,
+  hasSpaces,
   liveContainerIds,
   planMove,
   type ContainerNode,
@@ -36,11 +37,12 @@ import {
 } from '../lib/tree'
 import { store } from '../data/store'
 import { makeActions } from '../data/actions'
-import { usePersisted, useContainers, useItems } from '../app'
+import { usePersisted, useContainers, useItems, useKnownContainers } from '../app'
+import { takeNewSpace } from '../lib/newSpace'
 import type { Container } from '../lib/types'
 import { ContextMenu, type MenuItem } from './ContextMenu'
 import { pillColors } from './controls/contrast'
-import { ConfirmDialog } from './controls'
+import { Button, ConfirmDialog } from './controls'
 import { isTouch } from '../lib/touch'
 import { StatusEditor } from './StatusEditor'
 import { Caret, Ellipsis, Folder, ListChecks, PanelLeftClose, Plus } from './icons'
@@ -162,6 +164,11 @@ export function Sidebar({ selected, onSelect, onCollapse }: Props) {
   const [drop, setDrop] = useState<Drop>(null)
   const [deleting, setDeleting] = useState<Deleting | null>(null)
   const [statusesOf, setStatusesOf] = useState<string | null>(null)
+  const known = useKnownContainers()
+  // Asked for on another page: taken when the tree appears.
+  useEffect(() => {
+    if (takeNewSpace()) setAdding({ parentId: null, kind: 'space' })
+  }, [])
 
   const tree = useMemo(() => buildContainerTree(containers), [containers])
   // A location opened from elsewhere (search, a breadcrumb) is revealed and scrolled to, once.
@@ -541,6 +548,14 @@ export function Sidebar({ selected, onSelect, onCollapse }: Props) {
           {tree.map((n) => renderNode(n, 0))}
           {addRow(null, 0)}
         </ul>
+        {known && !hasSpaces(known) && !adding && (
+          <div className="lv-empty">
+            <p>No spaces yet</p>
+            <Button variant="primary" onClick={() => startAdd({ parentId: null, kind: 'space' })}>
+              New space
+            </Button>
+          </div>
+        )}
       </div>
       {menu && menuTarget && (
         <ContextMenu

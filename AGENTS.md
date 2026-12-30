@@ -1,7 +1,8 @@
 # Block Agent Guide
-Operational notes for agents in this repository. Block is a single-user calendar time blocking and
-time tracking app that replaces ClickUp. Requirements and design decisions live in the owner's
-project knowledge outside this repository.
+Operational notes for agents in this repository. Block is a calendar time blocking and
+time tracking app that replaces ClickUp, for one person or a few with separate data.
+Requirements and design decisions live in the owner's project knowledge outside this
+repository.
 
 ## Prime Directives
 - Keep every line under 100 characters.
