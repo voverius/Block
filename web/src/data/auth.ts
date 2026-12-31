@@ -25,7 +25,7 @@ const REFUSED: Record<string, string> = {
   name: 'Add your name first',
   owner: 'The owner has to set a password first',
   https: 'Open Block at its https address to do this',
-  password: 'Set a password first, or you could not sign in any more',
+  password: 'Set a password first, or you could not sign in any more', // pragma: allowlist secret
   server: 'This account is set on the server',
   'sign in': 'Sign in first',
   'sign in required': 'Sign in first',

@@ -72,7 +72,7 @@ describe('changing how one signs in', () => {
     const [url, init] = server.mock.calls[0] as unknown as [string, RequestInit]
     expect([url, init.method]).toEqual(['/api/me/password', 'PUT'])
     expect(JSON.parse(init.body as string)).toEqual({
-      password: 'a new long one',
+      password: 'a new long one', // pragma: allowlist secret
       current: 'the old one',
     })
   })

@@ -473,7 +473,7 @@ async fn changing_a_password_takes_the_old_one_and_signs_out_the_other_devices()
             "current",
         ),
         (
-            json!({"password": "short", "current": SAM}),
+            json!({"password": "short", "current": SAM}), // pragma: allowlist secret
             StatusCode::BAD_REQUEST,
             "length",
         ),

@@ -53,7 +53,7 @@ pub async fn matches(password: String, hash: Option<String>) -> anyhow::Result<b
 
 /// 16 letters and digits that are hard to mix up, in groups: 80 random bits.
 pub fn generated() -> anyhow::Result<String> {
-    const LETTERS: &[u8; 32] = b"abcdefghijkmnpqrstuvwxyz23456789";
+    const LETTERS: &[u8; 32] = b"abcdefghijkmnpqrstuvwxyz23456789"; // pragma: allowlist secret
     let mut bytes = [0u8; 16];
     getrandom::fill(&mut bytes).map_err(|error| anyhow!("no random bytes: {error}"))?;
     let letters: Vec<char> = bytes
