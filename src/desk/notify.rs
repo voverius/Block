@@ -1,7 +1,9 @@
-//! Tells the owner's devices about each question that waits on the Desk, and takes the notice back
-//! once it is answered. Phones count notices on the app's icon, so there is one for each question.
+//! Tells the owner's devices, and nobody else's, about each question that waits on the Desk, and
+//! takes the notice back once it is answered. Phones count notices on the app's icon, so there is
+//! one for each question.
 
 use std::collections::HashSet;
+use std::sync::Arc;
 use std::time::Duration;
 
 use serde_json::{Value, json};
@@ -9,6 +11,7 @@ use sqlx::SqlitePool;
 use tokio::time::Instant;
 
 use super::{Desk, threads};
+use crate::people::owner_id;
 use crate::push::{self, Sender};
 
 /// Between two looks. A question is told once two looks in a row saw it.
@@ -125,9 +128,10 @@ impl Notifier {
             .map(Question::tag)
             .take(MOST)
             .collect();
+        let owner = owner_id(pool).await?;
         for question in &new {
             // With nobody to tell, it stays new for the device that signs up later.
-            if !push::deliver(pool, sender, &question.message(&waiting)).await? {
+            if !push::deliver(pool, sender, &owner, &question.message(&waiting)).await? {
                 return Ok(());
             }
             sqlx::query("INSERT OR REPLACE INTO desk_told (id, since) VALUES (?, ?)")
@@ -137,7 +141,7 @@ impl Notifier {
                 .await?;
         }
         if new.is_empty() {
-            push::deliver(pool, sender, &json!({"desk": waiting}).to_string()).await?;
+            push::deliver(pool, sender, &owner, &json!({"desk": waiting}).to_string()).await?;
         }
         for id in gone {
             sqlx::query("DELETE FROM desk_told WHERE id = ?")
@@ -150,12 +154,12 @@ impl Notifier {
 }
 
 /// Looks forever.
-pub async fn run<S: Sender>(desk: Desk, pool: SqlitePool, sender: S) {
+pub async fn run<S: Sender>(desk: Desk, pool: SqlitePool, sender: Arc<S>) {
     let mut notifier = Notifier::default();
     let mut timer = tokio::time::interval(EVERY);
     loop {
         timer.tick().await;
-        if let Err(error) = notifier.look(&desk, &pool, &sender).await {
+        if let Err(error) = notifier.look(&desk, &pool, sender.as_ref()).await {
             tracing::error!("telling about the Desk failed: {error}");
         }
     }

@@ -1,20 +1,14 @@
-import {
-  Activity,
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  type ComponentType,
-  type ReactNode,
-} from 'react'
-import { formatRoute, homeTarget, router } from './lib/route'
+import { Activity, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { closedPage, formatRoute, homeTarget, router } from './lib/route'
+import { destOf, mayOpen, PAGES, viewOf, type Page, type View } from './lib/pages'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { cachedSettings, useSettings } from './data/settings'
 import { db } from './data/db'
 import { useRoute } from './lib/useRoute'
-import type { Dest } from './lib/route'
+import { focusSection } from './lib/settings'
 import { useContainers, useDataState, useIsMobile, usePersisted } from './app'
+import { isOwner } from './lib/person'
+import { askNewSpace } from './lib/newSpace'
 import { Home } from './ui/Home'
 import { CalendarView } from './ui/CalendarView'
 import { Globals, openPalette } from './ui/Globals'
@@ -23,11 +17,15 @@ import { Reports } from './ui/Reports'
 import { Budget } from './ui/Budget'
 import { Library } from './ui/library/Library'
 import { Desk, DeskMark } from './ui/desk/Desk'
-import { DeskIcon, DeskTitle, useDeskName } from './ui/desk/DeskTitle'
+import { DeskTitle, useDeskName } from './ui/desk/DeskTitle'
 import { desk } from './data/desk'
+import { keepNotices } from './lib/deskNotices'
 import { useDesk } from './data/useDesk'
+import { usePages } from './ui/usePages'
 import { DataGate } from './ui/DataGate'
 import { Settings } from './ui/Settings'
+import { AccountButton } from './ui/AccountButton'
+import { SwitchPerson } from './ui/Chooser'
 import { isTouchDevice } from './lib/touch'
 import { Sidebar, SpaceAvatar } from './ui/Sidebar'
 import { TaskPanel } from './ui/TaskPanel'
@@ -52,79 +50,31 @@ import { useFieldAutomation } from './data/fieldAuto'
 import type { SettingsSection } from './ui/Settings'
 import {
   CalendarDays,
-  ChartColumn,
   Folder,
   FolderTree,
-  House,
-  LibraryBig,
   ListChecks,
   Menu,
   Repeat,
   Search,
   Settings as Gear,
-  Timer,
   Wallet,
 } from './ui/icons'
 
-const TITLES: Partial<Record<View, string>> = {
-  home: 'Overview',
-  timer: 'Track time',
-  calendar: 'Calendar',
-  reports: 'Reports',
-  budget: 'Budget',
-  library: 'Library',
-  desk: 'Desk',
-  settings: 'Settings',
-}
+/** What the header calls a page, where that is not its name in the navigation. */
+const TITLES: Partial<Record<View, string | null>> = { timer: 'Track time', list: null }
+const titleOf = (view: View) =>
+  view in TITLES ? TITLES[view] : PAGES.find((p) => p.view === view)!.label
 
-const VIEW_OF: Record<Dest, View> = {
-  calendar: 'calendar',
-  today: 'home',
-  timer: 'timer',
-  folders: 'list',
-  budget: 'budget',
-  reports: 'reports',
-  library: 'library',
-  desk: 'desk',
-  settings: 'settings',
-}
-const DEST_OF: Record<View, Dest> = {
-  calendar: 'calendar',
-  home: 'today',
-  timer: 'timer',
-  list: 'folders',
-  budget: 'budget',
-  reports: 'reports',
-  library: 'library',
-  desk: 'desk',
-  settings: 'settings',
-}
-
-/** 'list' is the selected location with its imported views; the rest open from the rail. */
-type View =
-  'home' | 'calendar' | 'timer' | 'list' | 'reports' | 'budget' | 'library' | 'desk' | 'settings'
-
-/** The rail's destinations, in its order; the phone menu follows it. */
-const NAV: { view: View; label: string; Icon: ComponentType<{ size?: number }> }[] = [
-  { view: 'home', label: 'Overview', Icon: House },
-  { view: 'calendar', label: 'Calendar', Icon: CalendarDays },
-  { view: 'list', label: 'Folders', Icon: FolderTree },
-  { view: 'budget', label: 'Budget', Icon: Wallet },
-  { view: 'reports', label: 'Reports', Icon: ChartColumn },
-  { view: 'library', label: 'Library', Icon: LibraryBig },
-  { view: 'desk', label: 'Desk', Icon: DeskIcon },
-]
-
-/** The places this install has: only one whose owner runs coding agents has a Desk. */
+/** The rail's pages, which the phone menu follows. The Desk has the name its owner gave it. */
 const useNav = () => {
-  const { on } = useDesk()
+  const pages = usePages()
   const name = useDeskName()
   return useMemo(
     () =>
-      NAV.filter((n) => on || n.view !== 'desk').map((n) =>
-        n.view === 'desk' ? { ...n, label: name } : n,
-      ),
-    [on, name],
+      pages
+        .filter((p) => p.place !== 'foot')
+        .map((p) => (p.dest === 'desk' ? { ...p, label: name } : p)),
+    [pages, name],
   )
 }
 
@@ -136,7 +86,7 @@ function openAtHome(): string | null {
   const { hash, pathname, search } = window.location
   // An old `?task=` link has its own way in.
   if (hash || new URLSearchParams(search).has('task')) return null
-  const { to } = homeTarget(cachedSettings().home, null)
+  const { to } = homeTarget(cachedSettings().home, null, desk.view().on)
   history.replaceState(null, '', pathname + search + formatRoute(to))
   return to.locationId ?? null
 }
@@ -145,13 +95,22 @@ const launchedAt = openAtHome()
 export function App() {
   const mobile = useIsMobile()
   const nav = useNav()
-  useEffect(() => desk.start(), [])
+  const rail = nav.filter((p) => !p.place)
+  // The Desk is the owner's: nobody else's page asks for it, or keeps a notice of it on screen.
+  useEffect(() => {
+    if (mayOpen('desk')) return desk.start()
+    void keepNotices([])
+  }, [])
   const containers = useContainers()
   // The address says where we are; Home is where the app opens.
   const route = useRoute()
+  // A link to a page that this person does not have opens Overview, and the address says so.
+  useEffect(() => {
+    if (closedPage(window.location.hash)) router.go({ dest: 'today', taskId: route.taskId }, true)
+  }, [route])
   // Track time is a page on phones and a popover on the desktop, opened over the Overview.
   const misplaced = !mobile && route.dest === 'timer'
-  const view = misplaced ? 'home' : VIEW_OF[route.dest]
+  const view = misplaced ? 'home' : viewOf(route.dest)
   useEffect(() => {
     if (!misplaced) return
     router.go({ dest: 'today' }, true)
@@ -165,6 +124,7 @@ export function App() {
   const holding = launch !== null && route.locationId === launch
   const openId = route.taskId
   const [routines, setRoutines] = useState(false)
+  const [switching, setSwitching] = useState(false)
   // The spaces explorer is a panel of the explorer view only; its open state is remembered.
   const [explorerOpen, setExplorerOpen] = usePersisted('block.explorerOpen', true)
   const [notice, setNotice] = useState<string | null>(null)
@@ -174,7 +134,7 @@ export function App() {
     else router.closeTask()
   }, [])
   const setView = useCallback((v: View) => {
-    router.go({ dest: DEST_OF[v] })
+    router.go({ dest: destOf(v) })
   }, [])
   const [pageTitle, setPageTitle] = useState<string | null>(null)
   // Every view stays built once made, and the others are made while the app idles: switching
@@ -190,14 +150,14 @@ export function App() {
     if (launch === null) return
     if (route.locationId === launch) {
       if (!stored || !dataReady) return
-      const { to } = homeTarget(`loc:${launch}`, stored)
+      const { to } = homeTarget(`loc:${launch}`, stored, false)
       if (to.locationId) router.patch({ kind: to.kind })
       else router.go(to, true)
     }
     setLaunch(null)
   }, [launch, route.locationId, stored, dataReady])
   useEffect(() => {
-    const next = dataReady ? nav.find((n) => !built.has(n.view)) : undefined
+    const next = dataReady ? nav.find((n) => !n.place && !built.has(n.view)) : undefined
     if (!next) return
     const id = window.setTimeout(() => setBuilt((b) => new Set([...b, next.view])), 400)
     return () => window.clearTimeout(id)
@@ -233,11 +193,6 @@ export function App() {
     return () => window.removeEventListener('block:track-time', go)
   }, [mobile, setView])
   useEffect(() => {
-    const go = () => setView('reports')
-    window.addEventListener('block:go-reports', go)
-    return () => window.removeEventListener('block:go-reports', go)
-  })
-  useEffect(() => {
     const go = (e: Event) => {
       router.go({
         dest: 'settings',
@@ -263,9 +218,10 @@ export function App() {
     })
   }
   const { home } = useSettings()
+  const { on: hasDesk } = useDesk()
   const homeAt = useMemo(
-    () => homeTarget(home, containers.length ? containers : null),
-    [home, containers],
+    () => homeTarget(home, containers.length ? containers : null, hasDesk),
+    [home, containers, hasDesk],
   )
   const homeLabel = `Block, open ${homeAt.name || 'home'}`
   const goHome = () => {
@@ -274,11 +230,20 @@ export function App() {
   }
   const atHome = homeAt.to.locationId
     ? view === 'list' && route.locationId === homeAt.to.locationId
-    : view === VIEW_OF[homeAt.to.dest]
+    : view === viewOf(homeAt.to.dest)
   const openSettings = (at?: SettingsSection) => {
+    // Already there by its address, and perhaps scrolled away.
+    if (view === 'settings' && at && at === settingsAt) focusSection(document, at)
     router.go({ dest: 'settings', settingsAt: at ?? null })
   }
+  const askWho = () => setSwitching(true)
   const goFolders = () => (selected ? select(selected) : setView('list'))
+  /** The first space, asked for from the Overview: the Folders tree with its name field. */
+  const newSpace = () => {
+    askNewSpace()
+    setExplorerOpen(true)
+    router.go({ dest: 'folders' })
+  }
   /** The Folders button: enter the explorer (panel open), or show and hide the panel in it. */
   const toggleExplorer = () => {
     if (mobile) {
@@ -297,7 +262,7 @@ export function App() {
 
   const title =
     pageTitle ??
-    TITLES[view] ??
+    titleOf(view) ??
     (treePage || (showPanel && !selected) || !selected ? 'Folders' : null)
   const crumbs = view === 'list' && !treePage && !holding && selected && pageTitle === null
   const header = (
@@ -319,11 +284,12 @@ export function App() {
       onFolders={toggleExplorer}
       onRoutines={() => setRoutines(true)}
       onSettings={openSettings}
+      onSwitch={askWho}
       onOpen={setOpenId}
     />
   )
   const page = (v: View): ReactNode => {
-    if (v === 'home') return <Home onOpen={setOpenId} onNotice={setNotice} />
+    if (v === 'home') return <Home onOpen={setOpenId} onNotice={setNotice} onNewSpace={newSpace} />
     if (v === 'calendar') return <CalendarView onOpen={setOpenId} onNotice={setNotice} />
     if (v === 'reports') return <Reports />
     if (v === 'budget') return <Budget />
@@ -337,11 +303,18 @@ export function App() {
         </div>
       )
     if (!selected)
-      return <p className="empty-view">Pick a space, folder or list in the explorer.</p>
+      return (
+        <p className="empty-view">
+          {containers.length
+            ? 'Pick a space, folder or list in the explorer.'
+            : 'Add a space in the explorer to start.'}
+        </p>
+      )
     return (
       <LocationView
         selected={selected}
         onOpen={setOpenId}
+        onSelect={select}
         viewId={route.viewId}
         onViewChange={(viewId, replace) =>
           router.go(
@@ -373,11 +346,11 @@ export function App() {
           lead={mobile && crumbs ? <Crumbs selected={selected} onSelect={select} lastOnly /> : null}
         >
           {v === 'settings' ? (
-            <Settings focus={settingsAt} />
+            <Settings focus={settingsAt} onSwitch={askWho} />
           ) : v === 'desk' ? (
             <Desk linked={route.deskAt} titled={mobile} />
           ) : (
-            <DataGate>{page(v)}</DataGate>
+            <DataGate full={v === 'budget'}>{page(v)}</DataGate>
           )}
         </ViewFrame>
       ))}
@@ -391,7 +364,7 @@ export function App() {
           <button className="rail-mark" aria-label={homeLabel} title={homeLabel} onClick={goHome}>
             <BlockMark />
           </button>
-          {nav.map(({ view: v, label, Icon }) => (
+          {rail.map(({ view: v, label, Icon }) => (
             <button
               key={v}
               className={`rail-btn${view === v ? ' on' : ''}`}
@@ -414,6 +387,11 @@ export function App() {
           >
             <Gear size={18} />
           </button>
+          <AccountButton
+            className="rail-btn"
+            onProfile={() => openSettings('account')}
+            onSwitch={askWho}
+          />
         </nav>
       )}
       <div className="app-col">
@@ -424,6 +402,7 @@ export function App() {
             view={view}
             onView={setView}
             onFolders={toggleExplorer}
+            onRoutines={() => setRoutines(true)}
             home={{ label: homeLabel, on: atHome, go: goHome }}
           />
         )}
@@ -450,6 +429,7 @@ export function App() {
         onNotice={setNotice}
       />
       {routines && <RoutineDialogs onClose={() => setRoutines(false)} onOpenTask={setOpenId} />}
+      {switching && <SwitchPerson onClose={() => setSwitching(false)} />}
       <ReminderHost />
       <ToastHost />
       <Tooltips />
@@ -559,21 +539,26 @@ function Crumbs({
   )
 }
 
-/** Phone navigation: five places with the logo, which opens Home, in the middle. */
+/**
+ * Phone navigation: five places with the logo, which opens Home, in the middle. Without a Budget
+ * the routines take its place, so the logo stays there.
+ */
 function BottomNav({
   view,
   onView,
   onFolders,
+  onRoutines,
   home,
 }: {
   view: View
   onView: (v: View) => void
   onFolders: () => void
+  onRoutines: () => void
   home: { label: string; on: boolean; go: () => void }
 }) {
   // A home that has its own place in the bar is lit there, never twice.
-  const homeOn = home.on && ['home', 'reports', 'library', 'desk'].includes(view)
-  const item = (v: View, label: string, Icon: typeof CalendarDays, go = () => onView(v)) => (
+  const homeOn = home.on && !['list', 'calendar', 'timer', 'budget'].includes(view)
+  const item = (v: View, label: string, Icon: Page['Icon'], go = () => onView(v)) => (
     <button
       className={`bn-btn${view === v ? ' on' : ''}`}
       aria-current={view === v ? 'page' : undefined}
@@ -596,12 +581,19 @@ function BottomNav({
         <BlockMark />
       </button>
       <TimerBarItem on={view === 'timer'} onClick={() => onView('timer')} />
-      {item('budget', 'Budget', Wallet)}
+      {mayOpen('budget') ? (
+        item('budget', 'Budget', Wallet)
+      ) : (
+        <button className="bn-btn" aria-haspopup="dialog" onClick={onRoutines}>
+          <Repeat size={20} />
+          <span>Routines</span>
+        </button>
+      )}
     </nav>
   )
 }
 
-/** The phone header's menu: every place, in the rail's order, with Timer after Folders. */
+/** The phone header's menu: every place, in the rail's order. */
 function HeaderMenu({
   view,
   overviewAway,
@@ -620,21 +612,14 @@ function HeaderMenu({
 }) {
   const [open, setOpen] = useState(false)
   const btn = useRef<HTMLButtonElement>(null)
-  const place = (
-    v: View,
-    label: string,
-    Icon: (typeof NAV)[number]['Icon'],
-    go = () => onView(v),
-  ) => ({
+  const place = (v: View, label: string, Icon: Page['Icon'], go = () => onView(v)) => ({
     label,
     icon: <Icon size={16} />,
     check: view === v,
     onClick: go,
   })
-  const places = useNav().flatMap(({ view: v, label, Icon }) =>
-    v === 'list'
-      ? [place(v, label, Icon, onFolders), place('timer', 'Timer', Timer)]
-      : [place(v, label, Icon)],
+  const places = useNav().map(({ view: v, label, Icon }) =>
+    place(v, label, Icon, v === 'list' ? onFolders : undefined),
   )
   return (
     <>
@@ -668,8 +653,8 @@ function HeaderMenu({
 
 /**
  * The 56px app header right of the rail (design-r8 B): the view title left, search 480×36
- * centred on the window, the timer button right. Phones: the menu,
- * the search field centred and Settings; the bottom nav names the view.
+ * centred on the window, the timer button right. Phones: the menu, the search field between,
+ * Settings and the account; the bottom nav names the view.
  */
 function AppHeader({
   mobile,
@@ -681,6 +666,7 @@ function AppHeader({
   onFolders,
   onRoutines,
   onSettings,
+  onSwitch,
   onOpen,
 }: {
   mobile: boolean
@@ -693,6 +679,7 @@ function AppHeader({
   onFolders: () => void
   onRoutines: () => void
   onSettings: (at?: SettingsSection) => void
+  onSwitch: () => void
   onOpen: (id: string) => void
 }) {
   const hint = isTouchDevice((q) => window.matchMedia(q))
@@ -725,18 +712,25 @@ function AppHeader({
       <div className="ah-side ah-right">
         <SyncIndicator onClick={() => onSettings('sync')} />
         {mobile ? (
-          <button
-            className="loc-btn"
-            aria-label="Settings"
-            title="Settings"
-            onClick={() => onSettings()}
-          >
-            <Gear size={18} />
-          </button>
+          <>
+            <button
+              className="loc-btn"
+              aria-label="Settings"
+              title="Settings"
+              onClick={() => onSettings()}
+            >
+              <Gear size={18} />
+            </button>
+            <AccountButton
+              className="loc-btn"
+              onProfile={() => onSettings('account')}
+              onSwitch={onSwitch}
+            />
+          </>
         ) : (
           <>
             <TimerControl onOpen={onOpen} />
-            <ClickUpSync />
+            {isOwner && <ClickUpSync />}
           </>
         )}
       </div>

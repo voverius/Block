@@ -1,13 +1,18 @@
-/** General app settings: one synced JSON value (budget_settings, key `app`). */
+/** General app settings: a synced row of the table `settings` for each that was changed. */
 
 import { NO_LAYOUT, normalizeLayout, type ReportLayout } from './reportLayout'
 import { DEFAULT_ACCENT, isAccent, type Accent } from './accent'
-import { DEFAULT_ZONE, isZone, wall } from './zone'
+import { PAGES } from './pages'
+import { browserZone, isZone, wall } from './zone'
+import type { SettingsAt } from './route'
+import type { SettingRow } from './types'
 
 export type TimeFormat = '24h' | '12h'
 /** iso = 2026-12-19, ymd = 2026/12/19, dmy = 19/12/2026. Never month first. */
 export type DateFormat = 'iso' | 'ymd' | 'dmy'
 export type ColorBy = 'space' | 'list' | 'status'
+/** Whose public holidays the calendar marks (lib/holidays.ts). */
+export type Holidays = 'none' | 'malaga'
 
 /** The date formats in the order Settings offers them. */
 export const DATE_FORMATS: { value: DateFormat; label: string }[] = [
@@ -21,7 +26,7 @@ export interface Settings {
   weekStart: 0 | 1
   timeFormat: TimeFormat
   dateFormat: DateFormat
-  /** IANA zone every day boundary uses (default Europe/Madrid, the ClickUp workspace zone). */
+  /** IANA zone every day boundary uses; the browser's until one is stored. */
   timeZone: string
   /** 0 = Sunday ... 6 = Saturday. */
   workDays: number[]
@@ -39,31 +44,25 @@ export interface Settings {
   accent: Accent
   /** The owner's arrangement of the Reports dashboard. */
   reportLayout: ReportLayout
-  /** Where the logo and the bare address lead: a page of `HOME_PAGES` or `loc:<containerId>`. */
+  /** Where the logo and the bare address lead: the `home` of a page or `loc:<containerId>`. */
   home: string
+  /** The list whose year views are on without being asked for; '' for none. */
+  yearList: string
+  holidays: Holidays
+  /** Keys of the repeating series that were offered and turned down. */
+  dismissedSeries: string[]
 }
 
-/** The pages that can be home, in the order Settings offers them. */
-export const HOME_PAGES = [
-  { value: 'overview', label: 'Overview' },
-  { value: 'calendar', label: 'Calendar' },
-  { value: 'budget', label: 'Budget' },
-  { value: 'reports', label: 'Reports' },
-  { value: 'library', label: 'Library' },
-  { value: 'desk', label: 'Desk' },
-] as const
-
-// Shape only: whether a location still exists is decided where the containers are loaded.
+// Shape only: whether a location still exists, or a page is for this person, is decided where it
+// is opened.
 const isHome = (v: unknown): v is string =>
-  typeof v === 'string' && (HOME_PAGES.some((p) => p.value === v) || /^loc:./.test(v))
-
-export const SETTINGS_KEY = 'app'
+  typeof v === 'string' && (PAGES.some((p) => p.home === v) || /^loc:./.test(v))
 
 export const DEFAULT_SETTINGS: Settings = {
   weekStart: 1,
   timeFormat: '24h',
   dateFormat: 'iso',
-  timeZone: DEFAULT_ZONE,
+  timeZone: browserZone(),
   workDays: [1, 2, 3, 4, 5],
   workStart: 7 * 60,
   workEnd: 18 * 60,
@@ -75,6 +74,9 @@ export const DEFAULT_SETTINGS: Settings = {
   accent: DEFAULT_ACCENT,
   reportLayout: NO_LAYOUT,
   home: 'overview',
+  yearList: '',
+  holidays: 'none',
+  dismissedSeries: [],
 }
 
 const isMin = (v: unknown): v is number =>
@@ -112,7 +114,36 @@ export function normalizeSettings(raw: unknown): Settings {
     accent: isAccent(r.accent) ? r.accent : d.accent,
     reportLayout: normalizeLayout(r.reportLayout),
     home: isHome(r.home) ? r.home : d.home,
+    yearList: typeof r.yearList === 'string' ? r.yearList : d.yearList,
+    holidays: r.holidays === 'malaga' ? r.holidays : d.holidays,
+    dismissedSeries: Array.isArray(r.dismissedSeries)
+      ? [...new Set(r.dismissedSeries.filter((k) => typeof k === 'string'))]
+      : d.dismissedSeries,
   }
+}
+
+/** The settings that stored rows give; a row unknown or unreadable here counts as not there. */
+export function settingsOf(rows: SettingRow[]): Settings {
+  const r = Object.fromEntries(
+    rows.filter((x) => x.deleted_at === null).map((x) => [x.id, x.value]),
+  )
+  const hours = r.workHours as { start?: unknown; end?: unknown } | null | undefined
+  return normalizeSettings({ ...r, workStart: hours?.start, workEnd: hours?.end })
+}
+
+/** The value of each row by its id. The ends of the working day only make sense together. */
+export function settingValues(settings: Settings): Record<string, unknown> {
+  const { workStart, workEnd, ...rest } = settings
+  return { ...rest, workHours: { start: workStart, end: workEnd } }
+}
+
+/** The rows of the one value that held all settings before; migration 0030 does the same. */
+export function splitSettings(value: unknown): Record<string, unknown> {
+  if (!value || typeof value !== 'object') return {}
+  const { workStart, workEnd, ...rest } = value as Record<string, unknown>
+  if (workStart == null && workEnd == null) return rest
+  const { workStart: start, workEnd: end } = DEFAULT_SETTINGS
+  return { ...rest, workHours: { start: workStart ?? start, end: workEnd ?? end } }
 }
 
 const p2 = (n: number) => String(n).padStart(2, '0')
@@ -206,7 +237,7 @@ export function dayText(day: string, format: DateFormat): string {
 export const weekOrder = (weekStart: 0 | 1): number[] =>
   weekStart === 1 ? [1, 2, 3, 4, 5, 6, 0] : [0, 1, 2, 3, 4, 5, 6]
 
-export type SettingsSection = 'calendar' | 'labour' | 'sync'
+export type SettingsSection = SettingsAt
 
 /** Scrolls the settings section `section` into view; false when there is none to show. */
 export function focusSection(

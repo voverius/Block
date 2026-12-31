@@ -4,13 +4,11 @@
  * browser's and follows the synced setting once it is read (data/settings.ts calls `setZone`).
  */
 
-export const DEFAULT_ZONE = 'Europe/Madrid'
-
-const browserZone = (): string => {
+export const browserZone = (): string => {
   try {
-    return Intl.DateTimeFormat().resolvedOptions().timeZone || DEFAULT_ZONE
+    return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
   } catch {
-    return DEFAULT_ZONE
+    return 'UTC'
   }
 }
 
@@ -174,12 +172,15 @@ export function zoneMsOfDay(day: string, tz: string = getZone()): number | null 
   return zoneDayKey(t, tz) === day ? t : null
 }
 
-/** The zones offered in Settings: the browser's list, or a short fallback. */
-export function zoneNames(): string[] {
+/**
+ * The zones offered in Settings: the browser's list, or a short fallback, and always the one in
+ * use, which another browser may have named.
+ */
+export function zoneNames(current: string): string[] {
   const intl = Intl as unknown as { supportedValuesOf?: (k: string) => string[] }
   const all = intl.supportedValuesOf?.('timeZone') ?? []
   const base = all.length
     ? all
     : ['UTC', 'Europe/London', 'Europe/Madrid', 'America/New_York', 'Asia/Tokyo']
-  return [...new Set([DEFAULT_ZONE, ...base])].sort()
+  return [...new Set([current, ...base])].sort()
 }

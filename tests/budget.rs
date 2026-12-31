@@ -20,8 +20,9 @@ async fn fixture() -> (tempfile::TempDir, SqlitePool) {
     let pool = block::db::open(&dir.path().join("block.db")).await.unwrap();
     exec(
         &pool,
-        "INSERT INTO containers (id, name, source_kind, clickup_id, created_at, updated_at) \
-         VALUES ('l1', 'Budget', 'list', 'cl1', 1, 1)",
+        "INSERT INTO containers (person_id, id, name, source_kind, clickup_id, created_at, \
+         updated_at) \
+         VALUES ((SELECT id FROM people), 'l1', 'Budget', 'list', 'cl1', 1, 1)",
         &[],
     )
     .await;
@@ -58,15 +59,16 @@ async fn fixture() -> (tempfile::TempDir, SqlitePool) {
     ] {
         exec(
             &pool,
-            "INSERT INTO field_defs (id, name, type, config, created_at, updated_at) \
-             VALUES (?, ?, ?, ?, 1, 1)",
+            "INSERT INTO field_defs (person_id, id, name, type, config, created_at, updated_at) \
+             VALUES ((SELECT id FROM people), ?, ?, ?, ?, 1, 1)",
             &[id, name, kind, config],
         )
         .await;
         exec(
             &pool,
-            "INSERT INTO field_locations (field_def_id, container_id, created_at, updated_at) \
-             VALUES (?, 'l1', 1, 1)",
+            "INSERT INTO field_locations (person_id, field_def_id, container_id, created_at, \
+             updated_at) \
+             VALUES ((SELECT id FROM people), ?, 'l1', 1, 1)",
             &[id],
         )
         .await;
@@ -85,8 +87,10 @@ async fn item(
 ) {
     let status = if source == "paid" { "complete" } else { "todo" };
     sqlx::query(
-        "INSERT INTO items (id, container_id, parent_item_id, name, status, source_status, \
-         clickup_id, created_at, updated_at) VALUES (?, 'l1', ?, ?, ?, ?, ?, 1, 1)",
+        "INSERT INTO items (person_id, id, container_id, parent_item_id, name, status, \
+         source_status, \
+         clickup_id, created_at, updated_at) \
+         VALUES ((SELECT id FROM people), ?, 'l1', ?, ?, ?, ?, ?, 1, 1)",
     )
     .bind(id)
     .bind(parent)
@@ -101,8 +105,9 @@ async fn item(
         if let Some(value) = value {
             exec(
                 pool,
-                "INSERT INTO field_values (item_id, field_def_id, value, created_at, updated_at) \
-                 VALUES (?, ?, ?, 1, 1)",
+                "INSERT INTO field_values (person_id, item_id, field_def_id, value, created_at, \
+                 updated_at) \
+                 VALUES ((SELECT id FROM people), ?, ?, ?, 1, 1)",
                 &[id, def, value],
             )
             .await;
@@ -351,8 +356,8 @@ async fn a_rerun_changes_nothing_and_keeps_user_fields_and_rows() {
     .await;
     exec(
         &pool,
-        "INSERT INTO expenses (id, date, category, name, created_at, updated_at) \
-         VALUES ('own', '2026-01-01', 'Software', 'Mine', 1, 1)",
+        "INSERT INTO expenses (person_id, id, date, category, name, created_at, updated_at) \
+         VALUES ((SELECT id FROM people), 'own', '2026-01-01', 'Software', 'Mine', 1, 1)",
         &[],
     )
     .await;

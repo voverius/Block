@@ -4,6 +4,8 @@ use anyhow::{Context, bail};
 use serde_json::Value;
 use sqlx::SqlitePool;
 
+use crate::people;
+
 use super::client::{ApiError, Client};
 use super::parse;
 use super::store::{
@@ -58,7 +60,7 @@ pub async fn run(
     pool: &SqlitePool,
     options: &ImportOptions,
 ) -> anyhow::Result<Summary> {
-    let mut importer = Importer::new(client, pool, options.now_ms, false);
+    let mut importer = Importer::new(client, pool, options.now_ms, false).await?;
     let team = importer.team(options).await?;
     if options.views_only {
         importer.load_hierarchy().await?;
@@ -108,7 +110,7 @@ pub async fn sync_latest(
     team: Option<String>,
     now_ms: i64,
 ) -> anyhow::Result<SyncStats> {
-    let mut importer = Importer::new(client, pool, now_ms, true);
+    let mut importer = Importer::new(client, pool, now_ms, true).await?;
     let options = ImportOptions {
         team,
         since: None,
@@ -117,16 +119,20 @@ pub async fn sync_latest(
     };
     let team = importer.team(&options).await?;
     importer.load_hierarchy().await?;
-    let newest: Option<i64> = sqlx::query_scalar("SELECT MAX(source_updated_at) FROM items")
-        .fetch_one(pool)
-        .await?;
+    let newest: Option<i64> =
+        sqlx::query_scalar("SELECT MAX(source_updated_at) FROM items WHERE person_id = ?")
+            .bind(&importer.store.person)
+            .fetch_one(pool)
+            .await?;
     let since = newest.map_or(0, |newest| (newest - DAY_MS).max(0));
     importer.latest_tasks(&team, since).await?;
     importer.store.unite_repeats().await?;
-    let last_entry: Option<i64> =
-        sqlx::query_scalar("SELECT MAX(start_at) FROM time_entries WHERE clickup_id IS NOT NULL")
-            .fetch_one(pool)
-            .await?;
+    let last_entry: Option<i64> = sqlx::query_scalar(
+        "SELECT MAX(start_at) FROM time_entries WHERE person_id = ? AND clickup_id IS NOT NULL",
+    )
+    .bind(&importer.store.person)
+    .fetch_one(pool)
+    .await?;
     let window = ImportOptions {
         since: last_entry
             .map(|last| last - CHUNK_MS)
@@ -176,11 +182,17 @@ struct Listed {
 }
 
 impl<'a> Importer<'a> {
-    fn new(client: &'a Client, pool: &SqlitePool, now_ms: i64, incremental: bool) -> Self {
-        Self {
+    async fn new(
+        client: &'a Client,
+        pool: &SqlitePool,
+        now_ms: i64,
+        incremental: bool,
+    ) -> anyhow::Result<Self> {
+        Ok(Self {
             client,
             store: Store {
                 pool: pool.clone(),
+                person: people::owner_id(pool).await?,
                 now_ms,
                 insert_only: incremental,
             },
@@ -196,7 +208,7 @@ impl<'a> Importer<'a> {
             parent_of: HashMap::new(),
             spaces: Vec::new(),
             folders: HashSet::new(),
-        }
+        })
     }
 }
 
@@ -1213,9 +1225,10 @@ impl Importer<'_> {
     async fn load_hierarchy(&mut self) -> anyhow::Result<()> {
         let rows: Vec<(String, String, String)> = sqlx::query_as(
             "SELECT source_kind, clickup_id, id FROM containers \
-             WHERE source_kind IN ('space', 'folder', 'list') AND clickup_id IS NOT NULL \
-             ORDER BY position, clickup_id",
+             WHERE person_id = ? AND source_kind IN ('space', 'folder', 'list') \
+             AND clickup_id IS NOT NULL ORDER BY position, clickup_id",
         )
+        .bind(&self.store.person)
         .fetch_all(&self.store.pool)
         .await?;
         for (kind, clickup_id, block_id) in rows {
@@ -1233,18 +1246,8 @@ impl Importer<'_> {
     /// Imports the views of the workspace and of every space, folder and list. Field and
     /// container ids are mapped to Block's, so this runs after the field definitions.
     async fn views(&self, team: &str) -> anyhow::Result<()> {
-        let fields: HashMap<String, String> =
-            sqlx::query_as("SELECT clickup_id, id FROM field_defs WHERE clickup_id IS NOT NULL")
-                .fetch_all(&self.store.pool)
-                .await?
-                .into_iter()
-                .collect();
-        let containers: HashMap<String, String> =
-            sqlx::query_as("SELECT clickup_id, id FROM containers WHERE clickup_id IS NOT NULL")
-                .fetch_all(&self.store.pool)
-                .await?
-                .into_iter()
-                .collect();
+        let fields = self.store.block_ids("field_defs").await?;
+        let containers = self.store.block_ids("containers").await?;
         let mut places: Vec<(&str, &str, Option<&String>)> = vec![("team", "team", None)];
         places.extend(self.spaces.iter().map(|id| ("space", "space", Some(id))));
         let mut folders: Vec<&String> = self.folders.iter().collect();
@@ -1338,10 +1341,7 @@ impl Importer<'_> {
     async fn summary(&self) -> anyhow::Result<Summary> {
         let mut counts = BTreeMap::new();
         for table in TABLES {
-            let count: i64 =
-                sqlx::query_scalar(sqlx::AssertSqlSafe(format!("SELECT COUNT(*) FROM {table}")))
-                    .fetch_one(&self.store.pool)
-                    .await?;
+            let count = self.store.count(table).await?;
             counts.insert(table.to_string(), count);
         }
         for (table, count) in &counts {

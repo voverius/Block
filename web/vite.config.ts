@@ -57,6 +57,18 @@ export default defineConfig({
         importScripts: ['push-sw.js'],
         navigateFallback: '/index.html',
         navigateFallbackDenylist: [/^\/api\//],
+        // The address of a picture has its hash, so what was seen once is right for good.
+        runtimeCaching: [
+          {
+            urlPattern: /\/api\/people\/[^/]+\/picture\?v=/,
+            handler: 'CacheFirst',
+            options: {
+              cacheName: 'block-pictures',
+              cacheableResponse: { statuses: [200] },
+              expiration: { maxEntries: 20 },
+            },
+          },
+        ],
         globPatterns: ['**/*.{js,css,html,svg,png,webmanifest}'],
       },
     }),

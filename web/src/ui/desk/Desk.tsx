@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { useNow } from '../../app'
-import { desk } from '../../data/desk'
+import { desk, type Refused } from '../../data/desk'
 import { useDesk } from '../../data/useDesk'
 import { useSettings } from '../../data/settings'
 import { agentTree, doneAsks, glance, LEVELS, openAsks, stopped } from '../../lib/desk'
@@ -12,6 +12,11 @@ import { Calm } from './Calm'
 import { DeskTitle, since } from './DeskTitle'
 import { Done } from './Done'
 
+const REFUSED: Record<Refused, string> = {
+  'signed-out': 'You are signed out. Sign in to see the Desk.',
+  person: 'Block does not know who is using it. Reload the page.',
+}
+
 /** What the coding agents need from the owner, and whether they work. */
 export function Desk({ linked, titled }: { linked: string | null; titled: boolean }) {
   const view = useDesk()
@@ -19,7 +24,7 @@ export function Desk({ linked, titled }: { linked: string | null; titled: boolea
   const settings = useSettings()
   useEffect(() => desk.watch(), [])
 
-  const { state, stale, at, held, failed, returned, lost } = view
+  const { state, stale, at, refused, held, failed, returned, lost } = view
   const asks = openAsks(state?.asks ?? [])
   const agents = state?.agents ?? []
   const sum = glance({ asks: state?.asks ?? [], agents })
@@ -165,7 +170,7 @@ export function Desk({ linked, titled }: { linked: string | null; titled: boolea
           />
         ))}
         {/* Nothing may read as all clear unless it is known to be. */}
-        {!state ? (
+        {!state && refused ? null : !state ? (
           <p className="dk-none">
             {stale ? 'Nothing has arrived from your computer yet.' : 'Loading'}
           </p>
@@ -209,10 +214,17 @@ export function Desk({ linked, titled }: { linked: string | null; titled: boolea
             )}
           </div>
         )}
-        {stale && at && (
+        {refused ? (
           <p className="dk-stale" role="alert">
-            Your computer does not answer. This is from {since(at, now, settings)}.
+            {REFUSED[refused]}
           </p>
+        ) : (
+          stale &&
+          at && (
+            <p className="dk-stale" role="alert">
+              Your computer does not answer. This is from {since(at, now, settings)}.
+            </p>
+          )
         )}
       </div>
     </div>

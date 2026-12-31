@@ -13,6 +13,7 @@ import {
   labourMonths,
   ledger,
   monthLabel,
+  BUILD_CATEGORY,
   parseRates,
   parseScope,
   rateAt,
@@ -81,10 +82,8 @@ import { downloadCsv } from './ReportsCard'
 import { PageHeader } from './PageHeader'
 import { SortHeader, useTableSort } from './controls/DataTable'
 import { sortRows } from '../lib/table'
+import { useCategories } from './useCategories'
 
-/** The three categories in display order; there is no Other (screens §6). */
-const CATS = ['Labour', 'Software', 'Hardware'] as const
-const LEDGER_CATS = ['Software', 'Hardware'] as const
 const SOURCE = { recorded: 'Recorded', auto: 'Automatic', adjusted: 'Adjusted' } as const
 const MS_HOUR = 3_600_000
 
@@ -130,6 +129,9 @@ export function Budget() {
   const today = dayIn(now, tz)
   const thisYear = yearOf(today)
   const [year, setYear] = useState(thisYear)
+  const categories = useCategories()
+  // Labour first, as computed; then the chosen categories. There is no Other (screens §6).
+  const cats = useMemo(() => ['Labour', ...categories], [categories])
   const [category, setCategory] = useState('All')
   const [editing, setEditing] = useState<Editing>(null)
   const [adjusting, setAdjusting] = useState<LabourMonth | null>(null)
@@ -198,9 +200,9 @@ export function Budget() {
         }))
         // a future year that only holds planned projections has nothing recorded to compare yet
         .filter(
-          (r) => r.year <= thisYear || r.year === year || CATS.some((c) => (r.totals[c] ?? 0) > 0),
+          (r) => r.year <= thisYear || r.year === year || cats.some((c) => (r.totals[c] ?? 0) > 0),
         ),
-    [years, all, tracked, rates, thisYear, year],
+    [years, all, tracked, rates, thisYear, year, cats],
   )
   const [pay, setPay] = useState<{
     series: Series
@@ -320,7 +322,7 @@ export function Budget() {
   const exportCsv = () =>
     downloadCsv(`budget-${year}.csv`, budgetCsv(category, groups, showLabour ? labour : []))
 
-  const total = CATS.reduce((s, c) => s + (totals[c] ?? 0), 0)
+  const total = cats.reduce((s, c) => s + (totals[c] ?? 0), 0)
 
   // The page toolbar (design-r8 B): the year's TimeNav and the category filter left; the
   // labour rate and Export right. The same frame on phones.
@@ -364,13 +366,13 @@ export function Budget() {
       label="Category"
       hideLabel
       value={category}
-      options={['All', ...CATS].map((c) => ({ value: c, label: c === 'All' ? 'All costs' : c }))}
+      options={['All', ...cats].map((c) => ({ value: c, label: c === 'All' ? 'All costs' : c }))}
       onChange={setCategory}
       className="bd-catsel"
     />
   ) : (
     <div className="bd-chips" role="group" aria-label="Category">
-      {['All', ...CATS].map((c) => (
+      {['All', ...cats].map((c) => (
         <button
           key={c}
           type="button"
@@ -395,7 +397,11 @@ export function Budget() {
           onExpense={() =>
             setEditing({ kind: 'expense', expense: null, preset: lastUsedCategory(expenses) })
           }
-          onBuild={() => setEditing({ kind: 'build', build: null })}
+          onBuild={
+            categories.includes(BUILD_CATEGORY)
+              ? () => setEditing({ kind: 'build', build: null })
+              : undefined
+          }
         />
       )}
     </>
@@ -415,11 +421,11 @@ export function Budget() {
             <RateLink rate={rateAt(rates, today)} />
           </div>
         ) : (
-          <Kpis year={year} totals={totals} total={total} />
+          <Kpis cats={cats} year={year} totals={totals} total={total} />
         )}
-        <StackBar year={year} totals={totals} total={total} />
+        <StackBar cats={cats} year={year} totals={totals} total={total} />
       </Sticky>
-      {mobile && <Kpis year={year} totals={totals} total={total} noTotal />}
+      {mobile && <Kpis cats={cats} year={year} totals={totals} total={total} noTotal />}
 
       {showLabour && (
         <LabourMatrix months={labour} today={today} onAdjust={setAdjusting} onReset={resetMonth} />
@@ -451,7 +457,7 @@ export function Budget() {
             onSubscription={setSub}
             onSplit={startSplit}
             onConvert={startConvert}
-            categories={LEDGER_CATS.filter((c) => category === 'All' || category === c)}
+            categories={categories.filter((c) => category === 'All' || category === c)}
             onEdit={(expense) => setEditing({ kind: 'expense', expense })}
             onEditBuild={(build) => setEditing({ kind: 'build', build })}
             onDelete={removeExpense}
@@ -464,7 +470,12 @@ export function Budget() {
           />
         )}
         <div className="bd-right">
-          <YearComparison rows={byYear} thisYear={thisYear} onPick={setYear} />
+          <YearComparison
+            categories={categories}
+            rows={byYear}
+            thisYear={thisYear}
+            onPick={setYear}
+          />
         </div>
       </div>
 
@@ -589,11 +600,13 @@ function RateLink({ rate }: { rate: number }) {
 const share = (v: number, total: number) => (total > 0 ? `${Math.round((v / total) * 100)}%` : '')
 
 function Kpis({
+  cats,
   year,
   totals,
   total,
   noTotal = false,
 }: {
+  cats: string[]
   year: number
   totals: Record<string, number>
   total: number
@@ -610,7 +623,7 @@ function Kpis({
           </span>
         </div>
       )}
-      {CATS.map((c) => (
+      {cats.map((c) => (
         <div className="bd-kpi" key={c}>
           <span className="bd-kl">
             <Dot c={c} />
@@ -627,21 +640,23 @@ function Kpis({
 }
 
 function StackBar({
+  cats,
   year,
   totals,
   total,
 }: {
+  cats: string[]
   year: number
   totals: Record<string, number>
   total: number
 }) {
-  const parts = CATS.map((c) => [c, totals[c] ?? 0] as const).filter(([, v]) => v > 0)
+  const parts = cats.map((c) => [c, totals[c] ?? 0] as const).filter(([, v]) => v > 0)
   const pct = (c: string) => share(totals[c] ?? 0, total) || '0%'
   return (
     <div
       className="bd-stack"
       role="img"
-      aria-label={`${year} by category: ${CATS.map((c) => `${c} ${pct(c)}`).join(', ')}`}
+      aria-label={`${year} by category: ${cats.map((c) => `${c} ${pct(c)}`).join(', ')}`}
     >
       {parts.map(([c, v]) => (
         <span
@@ -985,7 +1000,7 @@ function Expenses({
   )
   const [deleting, setDeleting] = useState<Build | null>(null)
   const catOf = (g: LedgerGroup) =>
-    g.build ? 'Hardware' : (g.series?.category ?? g.rows[0]!.category)
+    g.build ? BUILD_CATEGORY : (g.series?.category ?? g.rows[0]!.category)
   // A category without rows that year shows no group shell; the heading's Add expense adds.
   const shown = categories.filter((c) => groups.some((g) => catOf(g) === c))
 
@@ -1532,29 +1547,28 @@ function Upcoming({
   )
 }
 
+const SHORT: Record<string, string> = { Hardware: 'HW', Software: 'SW' }
+
 function YearComparison({
   rows,
+  categories,
   thisYear,
   onPick,
 }: {
+  categories: string[]
   rows: { year: number; totals: Record<string, number> }[]
   thisYear: number
   onPick: (y: number) => void
 }) {
-  const data = useMemo(() => yearRows(rows), [rows])
+  const data = useMemo(() => yearRows(rows, categories), [rows, categories])
   // Phones narrow the headers to fit 375px.
   const compact = useIsMobile()
-  const money = (key: 'hardware' | 'software' | 'labour' | 'total') => (r: YearRow) => r[key]
-  const col = (
-    key: 'hardware' | 'software' | 'labour' | 'total',
-    label: string,
-    short?: string,
-  ): DataColumn<YearRow> => ({
+  const col = (key: string, label: string, value: (r: YearRow) => number): DataColumn<YearRow> => ({
     key,
-    label: compact && short ? short : label,
+    label: compact ? (SHORT[label] ?? label) : label,
     kind: 'number',
-    value: money(key),
-    render: (r) => <Money cents={r[key]} />,
+    value,
+    render: (r) => <Money cents={value(r)} />,
   })
   const columns: DataColumn<YearRow>[] = [
     {
@@ -1564,10 +1578,15 @@ function YearComparison({
       value: (r) => r.year,
       render: (r) => (r.year === null ? r.label : <span className="bd-yearcell">{r.label}</span>),
     },
-    col('hardware', 'Hardware', 'HW'),
-    col('software', 'Software', 'SW'),
-    col('labour', 'Labour'),
-    col('total', 'Total'),
+    ...[...categories]
+      .reverse()
+      .concat('Labour')
+      .map((c) => {
+        const lower = c.toLowerCase()
+        const twin = categories.some((o) => o < c && o.toLowerCase() === lower)
+        return col(twin ? c : lower, c, (r) => r.amounts[c]!)
+      }),
+    col('total', 'Total', (r) => r.total),
   ]
   return (
     <section className="bd-card bd-yoy" aria-label="By year">

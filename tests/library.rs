@@ -1,5 +1,7 @@
 use std::io::Write;
 
+mod common;
+
 use axum::Router;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
@@ -57,7 +59,10 @@ impl App {
     }
 
     async fn rows(&self, table: &str) -> Vec<Value> {
-        block::sync::table_rows(&self.pool, table).await.unwrap()
+        let owner = common::owner(&self.pool).await;
+        block::sync::table_rows(&self.pool, &owner, table)
+            .await
+            .unwrap()
     }
 
     async fn title(&self, id: &str) -> Value {
@@ -72,7 +77,14 @@ impl App {
 
     async fn mark(&self, mark: Value) {
         let rows = [("title_marks".to_string(), json!([mark]))];
-        block::sync::push(&self.pool, rows.into()).await.unwrap();
+        self.push(rows.into()).await;
+    }
+
+    /// A push of the owner's device.
+    async fn push(&self, rows: std::collections::BTreeMap<String, Value>) {
+        let owner = common::owner(&self.pool).await;
+        let pushed = block::sync::push(&self.pool, &owner, None, rows);
+        pushed.await.unwrap();
     }
 }
 
@@ -288,7 +300,7 @@ async fn the_overview_tells_a_run_what_to_do() {
     let settings = json!([{"id": "settings", "updated_at": 1,
         "value": {"minRating": 4.3, "discoverRequested": later, "worthNew": true}}]);
     let rows = [("library_state".to_string(), settings)];
-    block::sync::push(&app.pool, rows.into()).await.unwrap();
+    app.push(rows.into()).await;
     let view = app.ok("GET", "", None).await;
     assert_eq!(view["discovery"]["requested"], true);
     assert_eq!(view["discovery"]["min_rating"], 4.3);

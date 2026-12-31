@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import { BlockDB } from './db'
 import { makeStore, type Store } from './store'
 import { makeBudget } from './budget'
+import { NotReady } from './pulled'
 
 let store: Store
 let budget: ReturnType<typeof makeBudget>
@@ -85,4 +86,15 @@ describe('cancelling a repeating expense', () => {
     expect((await store.db.expenses.get(b.id))!.repeat).toBe('yearly')
     expect(await store.db.expenses.get(f.id)).toMatchObject({ repeat: 'yearly', deleted_at: null })
   })
+})
+
+it('changes no rate, scope or category before everything was pulled once', async () => {
+  const rates = [{ valid_from: '2026-01-01', rate: 60 }]
+  await expect(budget.saveRates(rates)).rejects.toThrow(NotReady)
+  await expect(budget.saveScope(['a'])).rejects.toThrow(NotReady)
+  await expect(budget.saveCategories(['Rent'])).rejects.toThrow(NotReady)
+  expect(await store.db.outbox.count()).toBe(0)
+  await store.db.setMeta('pulledRev', 0)
+  await budget.saveCategories(['Rent'])
+  expect((await store.db.budget_settings.get('budget_categories'))?.value).toEqual(['Rent'])
 })

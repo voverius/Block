@@ -10,7 +10,7 @@ import type { Container, FieldDef, FieldLocation } from '../lib/types'
 import { ConfirmDialog, IconButton } from './controls'
 import { trapTab, useFocusReturn, useLayer } from './controls/layers'
 import { FieldForm } from './FieldsPanelForm'
-import { FP_TYPES, fpTypeLabel, fpTypeOf, type FpType } from './FieldsPanelTypes'
+import { NEW_TYPES, fpTypeLabel, fpTypeOf, type FpType } from './FieldsPanelTypes'
 import { Minus, Pencil, Search, Trash2, X } from './icons'
 
 interface Props {
@@ -168,7 +168,7 @@ export function FieldsPanel({ containerId, onClose, editDefId }: Props) {
     setView({ kind: 'tabs' })
   }
 
-  const types = q.trim() ? rankMatches(q, FP_TYPES, (t) => t.label) : FP_TYPES
+  const types = q.trim() ? rankMatches(q, NEW_TYPES, (t) => t.label) : NEW_TYPES
   const search = <T extends FieldDef>(defs: T[]) =>
     q.trim() ? rankMatches(q, defs, (d) => d.name) : defs
   const valuesOf = (d: FieldDef) => data?.usage.get(d.id)?.count ?? 0

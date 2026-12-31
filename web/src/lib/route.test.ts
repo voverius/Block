@@ -92,7 +92,9 @@ describe('tabs', () => {
     }) as Record<string, string>
     expect(Object.keys(files).length).toBeGreaterThan(50)
     for (const [path, src] of Object.entries(files)) {
-      expect(src, path).not.toMatch(/addEventListener\(\s*['"]storage['"]/)
+      // Except for who is using Block: every tab has to reload when that changes.
+      if (path !== '../data/session.ts')
+        expect(src, path).not.toMatch(/addEventListener\(\s*['"]storage['"]/)
       expect(src, path).not.toMatch(/\bBroadcastChannel\b/)
       expect(src, path).not.toMatch(/\bonstorage\b/)
     }
@@ -177,29 +179,32 @@ describe('home', () => {
   ]
 
   it('opens the four pages', () => {
-    expect(homeTarget('overview', tree)).toEqual({ to: { dest: 'today' }, name: 'Overview' })
-    expect(homeTarget('calendar', tree)).toEqual({ to: { dest: 'calendar' }, name: 'Calendar' })
-    expect(homeTarget('budget', null)).toEqual({ to: { dest: 'budget' }, name: 'Budget' })
-    expect(homeTarget('reports', [])).toEqual({ to: { dest: 'reports' }, name: 'Reports' })
+    expect(homeTarget('overview', tree, true)).toEqual({ to: { dest: 'today' }, name: 'Overview' })
+    expect(homeTarget('calendar', tree, true)).toEqual({
+      to: { dest: 'calendar' },
+      name: 'Calendar',
+    })
+    expect(homeTarget('budget', null, true)).toEqual({ to: { dest: 'budget' }, name: 'Budget' })
+    expect(homeTarget('reports', [], true)).toEqual({ to: { dest: 'reports' }, name: 'Reports' })
   })
 
   it('opens a space, folder or list with its kind', () => {
-    expect(homeTarget('loc:Ideas', tree)).toEqual({
+    expect(homeTarget('loc:Ideas', tree, true)).toEqual({
       to: { dest: 'folders', locationId: 'Ideas', kind: 'list' },
       name: 'Ideas',
     })
-    expect(homeTarget('loc:Studio', tree).to).toMatchObject({ kind: 'space' })
-    expect(homeTarget('loc:Drafts', tree).to).toMatchObject({ kind: 'folder' })
+    expect(homeTarget('loc:Studio', tree, true).to).toMatchObject({ kind: 'space' })
+    expect(homeTarget('loc:Drafts', tree, true).to).toMatchObject({ kind: 'folder' })
   })
 
   it('is Overview for a location that is gone or archived, also through its parent', () => {
     for (const id of ['nowhere', 'Gone', 'Old', 'Inside']) {
-      expect(homeTarget(`loc:${id}`, tree).to).toEqual({ dest: 'today' })
+      expect(homeTarget(`loc:${id}`, tree, true).to).toEqual({ dest: 'today' })
     }
   })
 
   it('keeps the location while the containers are not loaded yet', () => {
-    expect(homeTarget('loc:Ideas', null).to).toMatchObject({
+    expect(homeTarget('loc:Ideas', null, true).to).toMatchObject({
       dest: 'folders',
       locationId: 'Ideas',
     })

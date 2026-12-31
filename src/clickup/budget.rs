@@ -9,6 +9,8 @@ use anyhow::Context;
 use serde_json::Value;
 use sqlx::SqlitePool;
 
+use crate::people;
+
 use super::import::Summary;
 use super::parse;
 use super::store::new_id;
@@ -105,12 +107,16 @@ async fn run(
     now_ms: i64,
     only: Option<&HashSet<String>>,
 ) -> anyhow::Result<Summary> {
+    let person = &people::owner_id(pool).await?;
     let lists: Vec<String> = sqlx::query_scalar(
-        "SELECT c.id FROM containers c WHERE c.source_kind = 'list' AND c.deleted_at IS NULL \
+        "SELECT c.id FROM containers c \
+         WHERE c.person_id = ? AND c.source_kind = 'list' AND c.deleted_at IS NULL \
          AND (SELECT COUNT(DISTINCT d.name) FROM field_locations l JOIN field_defs d \
-              ON d.id = l.field_def_id WHERE l.container_id = c.id AND l.deleted_at IS NULL \
-              AND d.deleted_at IS NULL AND d.name IN (?, ?)) = 2",
+              ON d.person_id = l.person_id AND d.id = l.field_def_id \
+              WHERE l.person_id = c.person_id AND l.container_id = c.id \
+              AND l.deleted_at IS NULL AND d.deleted_at IS NULL AND d.name IN (?, ?)) = 2",
     )
+    .bind(person)
     .bind(REQUIRED[0])
     .bind(REQUIRED[1])
     .fetch_all(pool)
@@ -118,7 +124,7 @@ async fn run(
     let mut seen = Seen::default();
     let mut skipped = 0;
     for list in &lists {
-        skipped += import_list(pool, list, now_ms, &mut seen, only).await?;
+        skipped += import_list(pool, person, list, now_ms, &mut seen, only).await?;
     }
     if only.is_some() {
         return Ok(Summary {
@@ -127,47 +133,60 @@ async fn run(
     }
     // Rows whose ClickUp item vanished or lost its amount stop counting; user rows are untouched.
     let live: Vec<String> = sqlx::query_scalar(
-        "SELECT clickup_id FROM expenses WHERE clickup_id IS NOT NULL AND deleted_at IS NULL",
+        "SELECT clickup_id FROM expenses \
+         WHERE person_id = ? AND clickup_id IS NOT NULL AND deleted_at IS NULL",
     )
+    .bind(person)
     .fetch_all(pool)
     .await?;
     for clickup_id in live.iter().filter(|id| !seen.expenses.contains(*id)) {
-        sqlx::query("UPDATE expenses SET deleted_at = ?1, updated_at = ?1 WHERE clickup_id = ?2")
-            .bind(now_ms)
-            .bind(clickup_id)
-            .execute(pool)
-            .await?;
+        sqlx::query(
+            "UPDATE expenses SET deleted_at = ?1, updated_at = ?1 \
+             WHERE person_id = ?3 AND clickup_id = ?2",
+        )
+        .bind(now_ms)
+        .bind(clickup_id)
+        .bind(person)
+        .execute(pool)
+        .await?;
     }
     let builds: Vec<String> = sqlx::query_scalar(
-        "SELECT clickup_id FROM builds WHERE clickup_id IS NOT NULL AND deleted_at IS NULL",
+        "SELECT clickup_id FROM builds \
+         WHERE person_id = ? AND clickup_id IS NOT NULL AND deleted_at IS NULL",
     )
+    .bind(person)
     .fetch_all(pool)
     .await?;
     for clickup_id in builds.iter().filter(|id| !seen.builds.contains(*id)) {
-        sqlx::query("UPDATE builds SET deleted_at = ?1, updated_at = ?1 WHERE clickup_id = ?2")
-            .bind(now_ms)
-            .bind(clickup_id)
-            .execute(pool)
-            .await?;
+        sqlx::query(
+            "UPDATE builds SET deleted_at = ?1, updated_at = ?1 \
+             WHERE person_id = ?3 AND clickup_id = ?2",
+        )
+        .bind(now_ms)
+        .bind(clickup_id)
+        .bind(person)
+        .execute(pool)
+        .await?;
     }
     let mut counts = BTreeMap::new();
     for (key, sql) in [
         (
             "expenses",
-            "SELECT COUNT(*) FROM expenses WHERE deleted_at IS NULL",
+            "SELECT COUNT(*) FROM expenses WHERE person_id = ? AND deleted_at IS NULL",
         ),
         (
             "labour_recorded",
-            "SELECT COUNT(*) FROM expenses WHERE deleted_at IS NULL AND kind = 'labour_recorded'",
+            "SELECT COUNT(*) FROM expenses \
+             WHERE person_id = ? AND deleted_at IS NULL AND kind = 'labour_recorded'",
         ),
         (
             "builds",
-            "SELECT COUNT(*) FROM builds WHERE deleted_at IS NULL",
+            "SELECT COUNT(*) FROM builds WHERE person_id = ? AND deleted_at IS NULL",
         ),
     ] {
         counts.insert(
             key.to_string(),
-            sqlx::query_scalar(sql).fetch_one(pool).await?,
+            sqlx::query_scalar(sql).bind(person).fetch_one(pool).await?,
         );
     }
     counts.insert("skipped".to_string(), skipped);
@@ -183,6 +202,7 @@ struct Seen {
 
 async fn import_list(
     pool: &SqlitePool,
+    person: &str,
     list: &str,
     now_ms: i64,
     seen: &mut Seen,
@@ -191,9 +211,11 @@ async fn import_list(
     let insert_only = only.is_some();
     let defs = sqlx::query_as::<_, (String, String, String)>(
         "SELECT d.name, d.id, d.config FROM field_locations l JOIN field_defs d \
-         ON d.id = l.field_def_id WHERE l.container_id = ? AND l.deleted_at IS NULL \
+         ON d.person_id = l.person_id AND d.id = l.field_def_id \
+         WHERE l.person_id = ? AND l.container_id = ? AND l.deleted_at IS NULL \
          AND d.deleted_at IS NULL",
     )
+    .bind(person)
     .bind(list)
     .fetch_all(pool)
     .await?;
@@ -213,18 +235,22 @@ async fn import_list(
         ),
     >(
         "SELECT i.id, i.clickup_id, i.name, i.status, i.source_status, p.clickup_id \
-         FROM items i LEFT JOIN items p ON p.id = i.parent_item_id \
-         WHERE i.container_id = ? AND i.deleted_at IS NULL AND i.clickup_id IS NOT NULL \
-         ORDER BY i.position, i.clickup_id",
+         FROM items i LEFT JOIN items p \
+         ON p.person_id = i.person_id AND p.id = i.parent_item_id \
+         WHERE i.person_id = ? AND i.container_id = ? AND i.deleted_at IS NULL \
+         AND i.clickup_id IS NOT NULL ORDER BY i.position, i.clickup_id",
     )
+    .bind(person)
     .bind(list)
     .fetch_all(pool)
     .await?;
     let mut parsed = Vec::new();
     for (id, clickup_id, name, status, source, parent) in items {
         let values: HashMap<String, Value> = sqlx::query_as::<_, (String, String)>(
-            "SELECT field_def_id, value FROM field_values WHERE item_id = ? AND deleted_at IS NULL",
+            "SELECT field_def_id, value FROM field_values \
+             WHERE person_id = ? AND item_id = ? AND deleted_at IS NULL",
         )
+        .bind(person)
         .bind(&id)
         .fetch_all(pool)
         .await?
@@ -333,18 +359,13 @@ async fn import_list(
         };
         if only.is_some_and(|new| !new.contains(&p.clickup_id)) {
             // Not new: its row stays as Block has it; parts of a build still need its id.
-            if is_build
-                && let Some(id) = sqlx::query_scalar("SELECT id FROM builds WHERE clickup_id = ?")
-                    .bind(&p.clickup_id)
-                    .fetch_optional(pool)
-                    .await?
-            {
+            if is_build && let Some(id) = build_id(pool, person, &p.clickup_id).await? {
                 builds.insert(p.clickup_id.clone(), id);
             }
             continue;
         }
         let build = if is_build {
-            let id = upsert_build(pool, p, &date, now_ms, insert_only).await?;
+            let id = upsert_build(pool, person, p, &date, now_ms, insert_only).await?;
             builds.insert(p.clickup_id.clone(), id.clone());
             seen.builds.insert(p.clickup_id.clone());
             // A build has no amount; a cost on the ClickUp parent is kept as a part of it.
@@ -358,14 +379,36 @@ async fn import_list(
                 .and_then(|c| builds.get(c))
                 .cloned()
         };
-        upsert(pool, p, &date, build.as_deref(), now_ms, insert_only).await?;
+        upsert(
+            pool,
+            person,
+            p,
+            &date,
+            build.as_deref(),
+            now_ms,
+            insert_only,
+        )
+        .await?;
         seen.expenses.insert(p.clickup_id.clone());
     }
     Ok(skipped)
 }
 
+async fn build_id(
+    pool: &SqlitePool,
+    person: &str,
+    clickup_id: &str,
+) -> sqlx::Result<Option<String>> {
+    sqlx::query_scalar("SELECT id FROM builds WHERE person_id = ? AND clickup_id = ?")
+        .bind(person)
+        .bind(clickup_id)
+        .fetch_optional(pool)
+        .await
+}
+
 async fn upsert_build(
     pool: &SqlitePool,
+    person: &str,
     p: &Parsed,
     date: &str,
     now_ms: i64,
@@ -380,9 +423,10 @@ async fn upsert_build(
          WHERE name IS NOT excluded.name OR date IS NOT excluded.date OR deleted_at IS NOT NULL"
     };
     sqlx::query(sqlx::AssertSqlSafe(format!(
-        "INSERT INTO builds (id, clickup_id, name, date, created_at, updated_at) \
-         VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (clickup_id) {conflict}"
+        "INSERT INTO builds (person_id, id, clickup_id, name, date, created_at, updated_at) \
+         VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (clickup_id) {conflict}"
     )))
+    .bind(person)
     .bind(new_id())
     .bind(&p.clickup_id)
     .bind(&p.name)
@@ -391,15 +435,14 @@ async fn upsert_build(
     .bind(now_ms)
     .execute(pool)
     .await?;
-    sqlx::query_scalar("SELECT id FROM builds WHERE clickup_id = ?")
-        .bind(&p.clickup_id)
-        .fetch_one(pool)
-        .await
+    build_id(pool, person, &p.clickup_id)
+        .await?
         .context("build row")
 }
 
 async fn upsert(
     pool: &SqlitePool,
+    person: &str,
     p: &Parsed,
     date: &str,
     build: Option<&str>,
@@ -422,10 +465,12 @@ async fn upsert(
     };
     sqlx::query(sqlx::AssertSqlSafe(format!(
         "INSERT INTO expenses \
-         (id, clickup_id, date, amount, currency, category, name, status, build_id, repeat, \
-          kind, hours, created_at, updated_at) \
-         VALUES (?, ?, ?, ?, 'EUR', ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (clickup_id) {conflict}"
+         (person_id, id, clickup_id, date, amount, currency, category, name, status, build_id, \
+          repeat, kind, hours, created_at, updated_at) \
+         VALUES (?, ?, ?, ?, ?, 'EUR', ?, ?, ?, ?, ?, ?, ?, ?, ?) \
+         ON CONFLICT (clickup_id) {conflict}"
     )))
+    .bind(person)
     .bind(new_id())
     .bind(&p.clickup_id)
     .bind(date)

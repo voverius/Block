@@ -71,6 +71,7 @@ import { foldPill } from '../lib/foldPill'
 import { blockHue, blockState, type BlockLook } from '../lib/colors'
 import { statusLabel, statusPillColor } from '../lib/status'
 import { holidayNote, holidayOn, type Holiday } from '../lib/holidays'
+import type { Holidays } from '../lib/settings'
 import { businessHours, minutesToClock, type ColorBy } from '../lib/settings'
 import { saveSettings, useSettings } from '../data/settings'
 import { calendarBus, type Action } from '../lib/shortcuts'
@@ -254,6 +255,14 @@ const mins = (s: { start: number; end: number }) => (s.end - s.start) / 60_000
 const sentence = (s: string) => s.charAt(0) + s.slice(1).toLowerCase()
 
 /** The planner shows every block; only the Overview narrows it, to the space picked there. */
+/** Puts the holiday of a day of Month in the tooltip of its number. */
+function nameHoliday(day: HTMLElement, date: string, holidays: Holidays) {
+  const number = day.querySelector('.fc-daygrid-day-number')
+  const holiday = holidayOn(date, holidays)
+  if (holiday) number?.setAttribute('title', holiday.label)
+  else number?.removeAttribute('title')
+}
+
 export function CalendarView({ onOpen, onNotice, embed }: Props) {
   const mobile = useIsMobile()
   const ref = useRef<FullCalendar>(null)
@@ -449,7 +458,7 @@ export function CalendarView({ onOpen, onNotice, embed }: Props) {
     // Public holidays are chips in the All day band of Day and Week; they are never tasks.
     if (view.startsWith('timeGrid')) {
       for (let d = zoneDayStart(range.start, cfg.timeZone); d < range.end;) {
-        const hol = holidayOn(zoneDayKey(d, cfg.timeZone))
+        const hol = holidayOn(zoneDayKey(d, cfg.timeZone), cfg.holidays)
         const next = zoneAddDays(d, 1, cfg.timeZone)
         if (hol) {
           out.push({
@@ -509,10 +518,19 @@ export function CalendarView({ onOpen, onNotice, embed }: Props) {
   // Day and Week always show the All day band, with or without all-day items.
   const hasAllDay = true
   const kindOf = (at: number) =>
-    dayKind(wall(at, cfg.timeZone).wd, !!holidayOn(zoneDayKey(at, cfg.timeZone)))
+    dayKind(wall(at, cfg.timeZone).wd, !!holidayOn(zoneDayKey(at, cfg.timeZone), cfg.holidays))
+  // Month's cells are named as they are made; the choice of holidays may come or change later.
+  useEffect(() => {
+    const days = bodyRef.current?.querySelectorAll<HTMLElement>('.fc-daygrid-day[data-date]') ?? []
+    for (const day of days) nameHoliday(day, day.dataset.date!, cfg.holidays)
+  }, [cfg.holidays])
   const [holidayAt, setHolidayAt] = useState<{ h: Holiday; x: number; y: number } | null>(null)
   const uncovered = view.startsWith('timeGrid')
-    ? holidayNote(zoneDayKey(range.start, cfg.timeZone), zoneDayKey(range.end - 1, cfg.timeZone))
+    ? holidayNote(
+        zoneDayKey(range.start, cfg.timeZone),
+        zoneDayKey(range.end - 1, cfg.timeZone),
+        cfg.holidays,
+      )
     : null
 
   const api = () => ref.current?.getApi()
@@ -1338,17 +1356,15 @@ export function CalendarView({ onOpen, onNotice, embed }: Props) {
               const kind = kindOf(a.date.getTime())
               return kind ? [`day-${kind}`] : []
             }}
-            dayCellDidMount={(a) => {
-              const hol = holidayOn(zoneDayKey(a.date.getTime(), cfg.timeZone))
-              if (hol)
-                a.el.querySelector('.fc-daygrid-day-number')?.setAttribute('title', hol.label)
-            }}
+            dayCellDidMount={(a) =>
+              nameHoliday(a.el, zoneDayKey(a.date.getTime(), cfg.timeZone), cfg.holidays)
+            }
             dayHeaderContent={(a) => {
               if (a.view.type === 'dayGridMonth')
                 return <span className={`dow ${dayKind(a.dow, false)}`}>{a.text}</span>
               const w = wall(a.date.getTime(), cfg.timeZone)
               const dow = (narrow ? SHORT_DAYS : LONG_DAYS)[w.wd]
-              const hol = holidayOn(zoneDayKey(a.date.getTime(), cfg.timeZone))
+              const hol = holidayOn(zoneDayKey(a.date.getTime(), cfg.timeZone), cfg.holidays)
               const kind = kindOf(a.date.getTime())
               return (
                 <div

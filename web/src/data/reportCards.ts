@@ -23,7 +23,7 @@ export async function liveCards(db: BlockDB): Promise<ReportCard[]> {
 /** Every card, deleted ones included: a removed year is remembered by its deleted cards. */
 export const allCards = (db: BlockDB): Promise<ReportCard[]> => db.report_cards.toArray()
 
-/** Puts ClickUp's default card set in when the table has no row at all (deleted ones count). */
+/** Puts the default card set in when the table has no row at all (deleted ones count). */
 export async function seedDefaultCards(store: Store, now = Date.now()): Promise<boolean> {
   if ((await store.db.report_cards.count()) > 0) return false
   await store.put(

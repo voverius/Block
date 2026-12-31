@@ -1,4 +1,6 @@
+import { dbName } from '../lib/person'
 import Dexie, { type Table } from 'dexie'
+import { splitAppRow } from './oldSettings'
 import { TABLES, type TableMap, type TableName } from '../lib/types'
 
 export interface OutboxEntry {
@@ -40,6 +42,7 @@ export class BlockDB extends Dexie {
   declare builds: Tables['builds']
   declare expenses: Tables['expenses']
   declare budget_settings: Tables['budget_settings']
+  declare settings: Tables['settings']
   declare routines: Tables['routines']
   declare routine_targets: Tables['routine_targets']
   declare routine_checkins: Tables['routine_checkins']
@@ -47,7 +50,7 @@ export class BlockDB extends Dexie {
   declare title_marks: Tables['title_marks']
   declare library_state: Tables['library_state']
 
-  constructor(name = 'block') {
+  constructor(name = dbName) {
     super(name)
     this.version(1).stores({
       containers: 'id, parent_id',
@@ -94,6 +97,7 @@ export class BlockDB extends Dexie {
     this.version(25)
       .stores({ titles: 'id, kind', title_marks: 'title_id', library_state: 'id' })
       .upgrade((tx) => tx.table('meta').put({ key: 'rev', value: 0 }))
+    this.version(26).stores({ settings: 'id' }).upgrade(splitAppRow)
   }
 
   tbl<T extends TableName>(name: T): Table<TableMap[T]> {

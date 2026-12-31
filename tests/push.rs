@@ -14,11 +14,14 @@ use tower::ServiceExt;
 const NOW: i64 = 1_797_552_000_000;
 const MIN: i64 = 60_000;
 
+mod common;
+
 async fn pool() -> (SqlitePool, tempfile::TempDir) {
     let dir = tempfile::tempdir().unwrap();
     let pool = block::db::open(&dir.path().join("block.db")).await.unwrap();
     sqlx::query(
-        "INSERT INTO containers (id, name, created_at, updated_at) VALUES ('c', 'C', 1, 1)",
+        "INSERT INTO containers (person_id, id, name, created_at, updated_at) \
+         VALUES ((SELECT id FROM people), 'c', 'C', 1, 1)",
     )
     .execute(&pool)
     .await
@@ -28,8 +31,9 @@ async fn pool() -> (SqlitePool, tempfile::TempDir) {
 
 async fn item(pool: &SqlitePool, id: &str, start: Option<i64>, due: Option<i64>) {
     sqlx::query(
-        "INSERT INTO items (id, container_id, name, start_at, due_at, created_at, updated_at)
-         VALUES (?, 'c', ?, ?, ?, 1, 1)",
+        "INSERT INTO items (person_id, id, container_id, name, start_at, due_at, created_at, \
+         updated_at)
+         VALUES ((SELECT id FROM people), ?, 'c', ?, ?, ?, 1, 1)",
     )
     .bind(id)
     .bind(format!("Task {id}"))
@@ -49,8 +53,9 @@ async fn reminder(
     off: i64,
 ) {
     sqlx::query(
-        "INSERT INTO reminders (id, item_id, title, kind, at_ms, offset_ms, created_at, updated_at)
-         VALUES (?, ?, '', ?, ?, ?, 1, 1)",
+        "INSERT INTO reminders (person_id, id, item_id, title, kind, at_ms, offset_ms, \
+         created_at, updated_at)
+         VALUES ((SELECT id FROM people), ?, ?, '', ?, ?, ?, 1, 1)",
     )
     .bind(id)
     .bind(item)
@@ -65,6 +70,7 @@ async fn reminder(
 async fn subscribe(pool: &SqlitePool, endpoint: &str) {
     push::save_subscription(
         pool,
+        &common::owner(pool).await,
         &Subscription {
             endpoint: endpoint.into(),
             p256dh: "k".into(),
@@ -133,7 +139,7 @@ async fn selects_absolute_and_relative_reminders_that_are_due() {
     reminder(&pool, "bs_early", Some("a"), "before_start", None, 5 * MIN).await;
     reminder(&pool, "bd", Some("a"), "before_due", None, 60 * MIN).await;
     reminder(&pool, "bd_early", Some("a"), "before_due", None, 15 * MIN).await;
-    let mut ids: Vec<String> = push::due(&pool, NOW)
+    let mut ids: Vec<String> = push::due(&pool, &common::owner(&pool).await, NOW)
         .await
         .unwrap()
         .into_iter()
@@ -165,7 +171,12 @@ async fn skips_fired_deleted_stale_and_orphaned_reminders() {
     reminder(&pool, "stale", None, "at", Some(NOW - 8 * 86_400_000), 0).await;
     reminder(&pool, "dead_task", Some("gone"), "before_start", None, 0).await;
     reminder(&pool, "no_date", Some("a"), "before_due", None, 0).await;
-    assert!(push::due(&pool, NOW).await.unwrap().is_empty());
+    assert!(
+        push::due(&pool, &common::owner(&pool).await, NOW)
+            .await
+            .unwrap()
+            .is_empty()
+    );
 }
 
 #[tokio::test]
@@ -176,7 +187,12 @@ async fn tick_pushes_to_every_subscription_and_marks_fired() {
     subscribe(&pool, "https://push/1").await;
     subscribe(&pool, "https://push/2").await;
     let fake = Fake::default();
-    assert_eq!(push::tick(&pool, &fake, NOW).await.unwrap(), 1);
+    assert_eq!(
+        push::tick(&pool, &fake, &common::owner(&pool).await, NOW)
+            .await
+            .unwrap(),
+        1
+    );
     {
         let sent = fake.sent.lock().unwrap();
         assert_eq!(sent.len(), 2);
@@ -185,7 +201,12 @@ async fn tick_pushes_to_every_subscription_and_marks_fired() {
         assert_eq!(sent[0].1["tag"], "r");
     }
     assert_eq!(fired(&pool, "r").await, Some(NOW));
-    assert_eq!(push::tick(&pool, &fake, NOW + MIN).await.unwrap(), 0);
+    assert_eq!(
+        push::tick(&pool, &fake, &common::owner(&pool).await, NOW + MIN)
+            .await
+            .unwrap(),
+        0
+    );
     assert_eq!(fake.sent.lock().unwrap().len(), 2);
 }
 
@@ -198,7 +219,9 @@ async fn a_firing_is_synced_to_clients_through_a_new_rev() {
         .await
         .unwrap();
     subscribe(&pool, "https://push/1").await;
-    push::tick(&pool, &Fake::default(), NOW).await.unwrap();
+    push::tick(&pool, &Fake::default(), &common::owner(&pool).await, NOW)
+        .await
+        .unwrap();
     let after: i64 = sqlx::query_scalar("SELECT rev FROM reminders WHERE id = 'r'")
         .fetch_one(&pool)
         .await
@@ -211,7 +234,12 @@ async fn without_subscriptions_nothing_is_marked_so_the_app_can_notify() {
     let (pool, _dir) = pool().await;
     reminder(&pool, "r", None, "at", Some(NOW), 0).await;
     let fake = Fake::default();
-    assert_eq!(push::tick(&pool, &fake, NOW).await.unwrap(), 0);
+    assert_eq!(
+        push::tick(&pool, &fake, &common::owner(&pool).await, NOW)
+            .await
+            .unwrap(),
+        0
+    );
     assert_eq!(fired(&pool, "r").await, None);
 }
 
@@ -221,16 +249,43 @@ async fn gone_subscriptions_are_removed_and_failures_are_retried() {
     reminder(&pool, "r", None, "at", Some(NOW), 0).await;
     subscribe(&pool, "https://push/dead").await;
     let fake = Fake::failing("https://push/dead", SendError::Gone);
-    assert_eq!(push::tick(&pool, &fake, NOW).await.unwrap(), 0);
-    assert_eq!(push::subscriptions(&pool).await.unwrap().len(), 0);
+    assert_eq!(
+        push::tick(&pool, &fake, &common::owner(&pool).await, NOW)
+            .await
+            .unwrap(),
+        0
+    );
+    assert_eq!(
+        push::subscriptions(&pool, &common::owner(&pool).await)
+            .await
+            .unwrap()
+            .len(),
+        0
+    );
     assert_eq!(fired(&pool, "r").await, None);
 
     subscribe(&pool, "https://push/flaky").await;
     let fake = Fake::failing("https://push/flaky", SendError::Failed("503".into()));
-    assert_eq!(push::tick(&pool, &fake, NOW).await.unwrap(), 0);
-    assert_eq!(push::subscriptions(&pool).await.unwrap().len(), 1);
+    assert_eq!(
+        push::tick(&pool, &fake, &common::owner(&pool).await, NOW)
+            .await
+            .unwrap(),
+        0
+    );
+    assert_eq!(
+        push::subscriptions(&pool, &common::owner(&pool).await)
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
     assert_eq!(fired(&pool, "r").await, None);
-    assert_eq!(push::tick(&pool, &fake, NOW + MIN).await.unwrap(), 1);
+    assert_eq!(
+        push::tick(&pool, &fake, &common::owner(&pool).await, NOW + MIN)
+            .await
+            .unwrap(),
+        1
+    );
     assert_eq!(fired(&pool, "r").await, Some(NOW + MIN));
 }
 
@@ -241,8 +296,19 @@ async fn one_working_subscription_is_enough_to_mark_fired() {
     subscribe(&pool, "https://push/dead").await;
     subscribe(&pool, "https://push/ok").await;
     let fake = Fake::failing("https://push/dead", SendError::Gone);
-    assert_eq!(push::tick(&pool, &fake, NOW).await.unwrap(), 1);
-    assert_eq!(push::subscriptions(&pool).await.unwrap().len(), 1);
+    assert_eq!(
+        push::tick(&pool, &fake, &common::owner(&pool).await, NOW)
+            .await
+            .unwrap(),
+        1
+    );
+    assert_eq!(
+        push::subscriptions(&pool, &common::owner(&pool).await)
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
 }
 
 #[tokio::test]
@@ -277,6 +343,20 @@ async fn a_question_on_the_desk_is_told_once_and_taken_back_when_answered() {
 
     // Nobody to tell yet, so it is kept for the first device.
     assert_eq!(sent(&mut notifier).await.len(), 0);
+    assert_eq!(sent(&mut notifier).await.len(), 0);
+    // Someone else's browser is not told either.
+    let everyone = block::people::People::new(pool.clone(), None);
+    let owner = common::owner(&pool).await;
+    everyone.change(&owner, Some("Alex"), None).await.unwrap();
+    let sam = everyone.add("Sam", None, None).await.unwrap();
+    let theirs = Subscription {
+        endpoint: "https://push/sam".into(),
+        p256dh: "k".into(),
+        auth: "a".into(),
+    };
+    push::save_subscription(&pool, &sam, &theirs, NOW)
+        .await
+        .unwrap();
     assert_eq!(sent(&mut notifier).await.len(), 0);
     subscribe(&pool, "https://push/phone").await;
     let told = json!({"title": "Colour", "body": "Red?", "url": "/#/desk/D-1",
@@ -344,7 +424,9 @@ async fn subscribing_stores_and_replaces_by_endpoint() {
     let (status, _) = call(&pool, post("/api/push/subscribe", body("one"))).await;
     assert_eq!(status, StatusCode::OK);
     call(&pool, post("/api/push/subscribe", body("two"))).await;
-    let subs = push::subscriptions(&pool).await.unwrap();
+    let subs = push::subscriptions(&pool, &common::owner(&pool).await)
+        .await
+        .unwrap();
     assert_eq!(subs.len(), 1);
     assert_eq!(subs[0].auth, "two");
 }
@@ -360,7 +442,12 @@ async fn subscribing_rejects_incomplete_or_non_https_bodies() {
         let (status, _) = call(&pool, post("/api/push/subscribe", bad)).await;
         assert_eq!(status, StatusCode::BAD_REQUEST);
     }
-    assert!(push::subscriptions(&pool).await.unwrap().is_empty());
+    assert!(
+        push::subscriptions(&pool, &common::owner(&pool).await)
+            .await
+            .unwrap()
+            .is_empty()
+    );
 }
 
 #[tokio::test]
@@ -376,7 +463,12 @@ async fn unsubscribing_removes_the_endpoint() {
     )
     .await;
     assert_eq!(status, StatusCode::OK);
-    assert!(push::subscriptions(&pool).await.unwrap().is_empty());
+    assert!(
+        push::subscriptions(&pool, &common::owner(&pool).await)
+            .await
+            .unwrap()
+            .is_empty()
+    );
 }
 
 mod real_sender {
@@ -418,6 +510,18 @@ mod real_sender {
         assert_eq!(answer(410).await, Err(SendError::Gone));
         assert_eq!(answer(404).await, Err(SendError::Gone));
         assert!(matches!(answer(503).await, Err(SendError::Failed(_))));
+    }
+
+    #[tokio::test]
+    async fn a_push_service_that_never_answers_is_given_up_on() {
+        // Accepts the connection and then says nothing.
+        let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let server = MockServer::start().await;
+        let (sender, mut sub) = sender_and_sub(&server).await;
+        sub.endpoint = format!("http://{}/push", silent.local_addr().unwrap());
+        let limit = std::time::Duration::from_secs(20);
+        let sent = tokio::time::timeout(limit, sender.send(&sub, "{}")).await;
+        assert!(matches!(sent, Ok(Err(SendError::Failed(_)))), "{sent:?}");
     }
 
     #[tokio::test]

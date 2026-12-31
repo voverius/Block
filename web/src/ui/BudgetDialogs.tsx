@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { budget, seriesOps, type Undo } from '../data/budget'
 import { BUILD_CATEGORY, buildOptions, monthLabel, parseMoney, yearOf } from '../lib/budget'
+import { useCategories } from './useCategories'
 import { db } from '../data/db'
 import {
   isVirtual,
@@ -22,10 +23,6 @@ const STATUS = [
   { value: 'paid', label: 'Paid' },
   { value: 'planned', label: 'Planned' },
 ] as const satisfies { value: ExpenseStatus; label: string }[]
-const CATEGORY = [
-  { value: 'Software', label: 'Software' },
-  { value: 'Hardware', label: 'Hardware' },
-]
 const REPEAT = [
   { value: 'none', label: "Doesn't repeat" },
   { value: 'monthly', label: 'Monthly' },
@@ -128,7 +125,7 @@ function TextField({
 
 /**
  * Add and Edit share this dialog (screens §6): Name, Amount + Date, Status + Category,
- * Repeats (Software only), Build (Hardware only), Notes.
+ * Repeats (all but Hardware), Build (Hardware only), Notes.
  */
 export function ExpenseDialog({
   expense,
@@ -147,12 +144,13 @@ export function ExpenseDialog({
   builds: Build[]
   onClose: () => void
 }) {
+  const categories = useCategories()
   const start = {
     name: expense?.name ?? '',
     amount: expense ? amountText(expense.amount) : '',
     date: expense?.date ?? initialDate,
     status: expense?.status ?? 'paid',
-    category: expense?.category ?? (presetBuild ? BUILD_CATEGORY : (preset ?? 'Software')),
+    category: expense?.category ?? (presetBuild ? BUILD_CATEGORY : (preset ?? categories[0]!)),
     repeat: expense?.repeat ?? 'none',
     build: expense?.build_id ?? presetBuild ?? NO_BUILD,
     notes: expense?.notes ?? '',
@@ -229,7 +227,7 @@ export function ExpenseDialog({
           <Select
             label="Category"
             value={f.category}
-            options={CATEGORY}
+            options={categories.map((c) => ({ value: c, label: c }))}
             onChange={(v) => set('category', v)}
           />
           {!hardware && (

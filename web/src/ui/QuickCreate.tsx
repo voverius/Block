@@ -7,7 +7,7 @@ import { fmtRange, shortDay } from '../lib/calendar'
 import { formatDuration } from '../lib/format'
 import { blockHue } from '../lib/colors'
 import { containerLabel, listColor } from '../lib/tree'
-import { pickableContainers } from '../lib/picker'
+import { listMatches, pickableContainers } from '../lib/picker'
 import { useEscape } from './ContextMenu'
 import { PendingChips, usePending } from './PendingChips'
 import { SlashField } from './SlashField'
@@ -115,8 +115,8 @@ export function QuickCreate({
   const listPath = list?.parent_id ? containerLabel(live, list.parent_id) : ''
 
   const submit = async (listId = target) => {
-    if (!live.length) {
-      onNotice('Create a space and a list in the sidebar first.')
+    if (!listMatches(live, '', []).length) {
+      onNotice('Create a list in Folders first.')
       return
     }
     if (!listId) {

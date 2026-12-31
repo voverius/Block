@@ -1,12 +1,17 @@
-import { useState, useEffect, useMemo, type CSSProperties, type ReactNode } from 'react'
-import { ACCENTS, applyAccent } from '../lib/accent'
-import { syncer, useContainers, useSyncStatus } from '../app'
+import { useState, useEffect, useMemo, type ReactNode } from 'react'
+import { applyAccent } from '../lib/accent'
+import { syncer, useContainers, useDataState, useSyncStatus } from '../app'
+import { signIn } from '../data/auth'
+import { AccountSection } from './AccountSection'
+import { DataGate } from './DataGate'
 import { saveSettings, useSettings } from '../data/settings'
+import { budget } from '../data/budget'
+import { useTable } from '../lib/sharedLive'
+import { CATEGORY_KEY, categoriesOf } from '../lib/budget'
 import {
   DATE_FORMATS,
   dateTimeText,
   focusSection,
-  HOME_PAGES,
   weekOrder,
   type Settings as S,
   type SettingsSection,
@@ -14,39 +19,53 @@ import {
 import { homePlaces } from '../lib/route'
 import { zoneNames } from '../lib/zone'
 import { VERSION } from '../lib/build'
-import { useDesk } from '../data/useDesk'
-import { DeskIcon } from './desk/DeskTitle'
+import { mayOpen } from '../lib/pages'
+import { usePages } from './usePages'
 import { LabourSettings } from './LabourSettings'
+import { Swatches } from './Swatches'
 import { Button, ConfirmDialog, Select, TimeInput, showToast } from './controls'
 import { hoursPatch, toggleDay } from './settingsHours'
 import { SpaceAvatar } from './Sidebar'
-import {
-  CalendarDays,
-  ChartColumn,
-  ChevronRight,
-  Folder,
-  House,
-  LibraryBig,
-  ListChecks,
-  Wallet,
-} from './icons'
+import { ChevronRight, Folder, ListChecks } from './icons'
 
 export type { SettingsSection }
 
 const DAY = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
-const ZONES = zoneNames().map((z) => ({ value: z, label: z.replace(/_/g, ' ') }))
 
-export function Settings({ focus }: { focus?: SettingsSection }) {
+export function Settings({
+  focus,
+  onSwitch,
+}: {
+  focus?: SettingsSection
+  /** Asks who is using Block. */
+  onSwitch: () => void
+}) {
+  // The sections in between come once the settings are here: go there again.
+  const ready = useDataState(true) === 'ready'
   useEffect(() => {
     focusSection(document, focus)
-  }, [focus])
+  }, [focus, ready])
   return (
     <div className="settings">
-      <AppearanceSection />
-      <CalendarSection />
-      <Section id="labour" title="Labour" hint="What your time is worth and which lists count.">
-        <LabourSettings />
-      </Section>
+      <AccountSection onSwitch={onSwitch} />
+      <DataGate full>
+        <AppearanceSection />
+        <CalendarSection />
+        {mayOpen('budget') && (
+          <>
+            <Section
+              id="labour"
+              title="Labour"
+              hint="What your time is worth and which lists count."
+            >
+              <LabourSettings />
+            </Section>
+            <Section id="budget" title="Budget" hint="How your expenses are filed.">
+              <CategoriesRow />
+            </Section>
+          </>
+        )}
+      </DataGate>
       <SyncSection />
     </div>
   )
@@ -98,26 +117,16 @@ function Row({
   )
 }
 
-const PAGE_ICONS = {
-  overview: House,
-  calendar: CalendarDays,
-  budget: Wallet,
-  reports: ChartColumn,
-  library: LibraryBig,
-  desk: DeskIcon,
-}
-
 /** Where the logo and the bare address lead: a page, or any space, folder or list. */
 function HomeRow() {
-  const { on: hasDesk } = useDesk()
+  const pages = usePages()
   const { home } = useSettings()
   const containers = useContainers()
   const options = useMemo(
     () => [
-      ...HOME_PAGES.filter((p) => hasDesk || p.value !== 'desk').map(({ value, label }) => {
-        const Icon = PAGE_ICONS[value]
-        return { value: value as string, label, icon: <Icon size={14} aria-hidden /> }
-      }),
+      ...pages.flatMap(({ home: value, label, Icon }) =>
+        value ? [{ value, label, icon: <Icon size={14} /> }] : [],
+      ),
       ...homePlaces(containers).map(({ id, path, kind, container }) => ({
         value: `loc:${id}`,
         label: path,
@@ -131,10 +140,12 @@ function HomeRow() {
           ),
       })),
     ],
-    [containers, hasDesk],
+    [containers, pages],
   )
-  // A home that no longer exists opens Overview, so that is what the row says.
-  const gone = containers.length > 0 && !options.some((o) => o.value === home)
+  // A home that no longer exists, or is not for this person, opens Overview, so that is what the
+  // row says. A location may still be on its way.
+  const known = containers.length > 0 || !home.startsWith('loc:')
+  const gone = known && !options.some((o) => o.value === home)
   return (
     <Row label="Home" hint="Opened by the logo and when Block starts." named>
       <Select
@@ -161,32 +172,62 @@ function AppearanceSection() {
     >
       <HomeRow />
       <Row label="Accent" stack>
-        <div className="st-accents" role="group" aria-label="Accent">
-          {ACCENTS.map((a) => (
-            <button
-              key={a.id}
-              type="button"
-              aria-pressed={s.accent === a.id}
-              className="st-accent"
-              style={{ '--sw': a.swatch } as CSSProperties}
-              onClick={() => {
-                applyAccent(a.id)
-                void saveSettings({ accent: a.id })
-              }}
-            >
-              <i aria-hidden />
-              {a.label}
-            </button>
-          ))}
-        </div>
+        <Swatches
+          label="Accent"
+          value={s.accent}
+          onPick={(accent) => {
+            applyAccent(accent)
+            void saveSettings({ accent })
+          }}
+        />
       </Row>
     </Section>
+  )
+}
+
+/** The expense categories; Labour comes from tracked time and is not one of them. */
+function CategoriesRow() {
+  const rows = useTable('budget_settings')
+  const value = categoriesOf(rows.find((r) => r.id === CATEGORY_KEY)).join(', ')
+  return (
+    <Row label="Expense categories" hint="Separated by commas." named>
+      <input
+        key={value}
+        className="ui-input"
+        aria-label="Expense categories"
+        defaultValue={value}
+        onBlur={(e) =>
+          e.target.value.trim() !== value && void budget.saveCategories(e.target.value.split(','))
+        }
+      />
+    </Row>
+  )
+}
+
+/** The list whose year views are on without being asked for. */
+function YearListRow() {
+  const { yearList: name } = useSettings()
+  return (
+    <Row label="Year view list" hint="A list of this name opens with month and year views." named>
+      <input
+        key={name}
+        className="ui-input"
+        aria-label="Year view list"
+        placeholder="None"
+        defaultValue={name}
+        onBlur={(e) => void saveSettings({ yearList: e.target.value.trim() })}
+      />
+    </Row>
   )
 }
 
 function CalendarSection() {
   const s = useSettings()
   const save = (p: Partial<S>) => void saveSettings(p)
+  const zones = useMemo(
+    () => zoneNames(s.timeZone).map((z) => ({ value: z, label: z.replace(/_/g, ' ') })),
+    [s.timeZone],
+  )
   return (
     <Section
       id="calendar"
@@ -230,7 +271,7 @@ function CalendarSection() {
           searchable
           className="st-zone"
           value={s.timeZone}
-          options={ZONES}
+          options={zones}
           onChange={(v) => save({ timeZone: v })}
         />
       </Row>
@@ -266,6 +307,18 @@ function CalendarSection() {
           />
         </div>
       </Row>
+      <Row label="Public holidays" stack>
+        <SegBtn
+          label="Public holidays"
+          value={s.holidays}
+          options={[
+            { value: 'none', text: 'None' },
+            { value: 'malaga', text: 'Málaga' },
+          ]}
+          onChange={(v) => save({ holidays: v })}
+        />
+      </Row>
+      <YearListRow />
     </Section>
   )
 }
@@ -305,6 +358,7 @@ const STATE: Record<string, string> = {
   synced: 'Up to date',
   offline: 'Offline',
   error: 'Sync failed',
+  'signed-out': 'Signed out',
 }
 
 function SyncSection() {
@@ -345,6 +399,11 @@ function SyncSection() {
         <span>{VERSION}</span>
       </Row>
       <div className="st-actions">
+        {s.state === 'signed-out' && (
+          <Button variant="primary" onClick={() => signIn(s.loginUrl)}>
+            Sign in
+          </Button>
+        )}
         <Button onClick={() => void syncer.sync()} disabled={busy} pending={s.state === 'syncing'}>
           Sync now
         </Button>

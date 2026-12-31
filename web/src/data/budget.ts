@@ -1,5 +1,8 @@
+import { needPulled } from './pulled'
 import {
   DEFAULT_RATES,
+  CATEGORY_KEY,
+  parseCategories,
   RATE_KEY,
   SCOPE_KEY,
   planRenewal,
@@ -134,6 +137,7 @@ export function makeBudget(store: Store = defaultStore, now: () => number = Date
   }
 
   async function saveSetting(id: string, value: unknown) {
+    await needPulled(store.db)
     const t = now()
     const cur = await setting(id)
     await store.put('budget_settings', [
@@ -143,6 +147,7 @@ export function makeBudget(store: Store = defaultStore, now: () => number = Date
 
   const saveRates = (rates: Rate[]) => saveSetting(RATE_KEY, rates.length ? rates : DEFAULT_RATES)
   const saveScope = (container_ids: string[]) => saveSetting(SCOPE_KEY, { container_ids })
+  const saveCategories = (names: string[]) => saveSetting(CATEGORY_KEY, parseCategories(names))
 
   /** Sets or replaces the adjustment of a month; `month` is YYYY-MM. */
   async function adjust(
@@ -181,6 +186,7 @@ export function makeBudget(store: Store = defaultStore, now: () => number = Date
     setting,
     saveRates,
     saveScope,
+    saveCategories,
     adjust,
   }
 }

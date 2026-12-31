@@ -5,7 +5,10 @@ this page at `GET /api/agent`.
 
 - **Address**: the one Block is opened at, written as `$BLOCK` below.
 - **Token**: when the server has `BLOCK_AGENT_TOKEN` set, every request under `/api/agent` needs
-  `Authorization: Bearer <token>`; without it the answer is 401.
+  `Authorization: Bearer <token>`; without it the answer is 401. The token also works where Block
+  asks to sign in. Without one set, these routes are only as open as the rest of the API: sign-in
+  applies, and someone who is not the owner gets 403 `owner`.
+- **Whose rows**: the owner's.
 - **Errors**: any status of 400 or above, with the reason in the body. Nothing was written.
 - **Who writes what**: agents write titles and their facts. The queue, marks and settings belong to
   the owner. Agents can read them, and no route here changes them.

@@ -5,7 +5,7 @@
 # Usage: scripts/smoke.sh [--e2e | --only <part>] [--image <name>] [--keep]
 #   --e2e    also run the browser tests of web/e2e (needs `npm ci` in web/ and Playwright's browser)
 #   --only   one part on a stack of its own: `install` (the default), or the browser tests of
-#            `desktop` or `phone`. CI runs the three side by side
+#            `desktop`, `phone` or `people`. CI runs them side by side
 #   --image  test this local image instead of building one, and leave it in place
 #   --keep   leave the stack running and print how to remove it
 # Environment: SMOKE_PORT (default 8097), SMOKE_PROJECT (default block-smoke).
@@ -16,7 +16,7 @@ usage() { sed -n '2,12s/^# \{0,1\}//p' "$0" >&2; exit 2; }
 parts=install keep=false built=
 while [ $# -gt 0 ]; do
   case $1 in
-    --e2e) parts='install desktop phone' ;;
+    --e2e) parts='install desktop phone people' ;;
     --only) parts=${2:-}; shift ;;
     --image) built=${2:-}; [ -n "$built" ] || usage; shift ;;
     --keep) keep=true ;;
@@ -24,7 +24,10 @@ while [ $# -gt 0 ]; do
   esac
   shift || usage
 done
-case $parts in install | desktop | phone | 'install desktop phone') ;; *) usage ;; esac
+case $parts in
+  install | desktop | phone | people | 'install desktop phone people') ;;
+  *) usage ;;
+esac
 has_part() { [[ " $parts " == *" $1 "* ]]; }
 
 repo=$(cd "$(dirname "$0")/.." && pwd)
@@ -37,7 +40,8 @@ work=$(mktemp -d "${TMPDIR:-/tmp}/block-smoke.XXXXXX")
 # Settings of the caller's shell must not reach the stack under test.
 unset COMPOSE_FILE COMPOSE_PROFILES COMPOSE_PROJECT_NAME BLOCK_LAN_PORT BLOCK_IMAGE \
   BLOCK_DATA_DIR BLOCK_BACKUP_DIR BLOCK_BACKUP_TIME BLOCK_BACKUP_KEEP_DAYS PUID PGID TZ \
-  CLICKUP_TOKEN CLICKUP_TEAM BLOCK_AGENT_TOKEN BLOCK_DESK
+  CLICKUP_TOKEN CLICKUP_TEAM BLOCK_AGENT_TOKEN BLOCK_DESK BLOCK_PUBLIC_URL BLOCK_GOOGLE_CLIENT_ID \
+  BLOCK_GOOGLE_CLIENT_SECRET BLOCK_LOGIN_EMAIL BLOCK_LOGIN_REQUIRED BLOCK_OPEN_HOSTS
 
 step() { printf '\n== %s\n' "$*"; }
 fail() { printf 'FAILED: %s\n' "$*" >&2; exit 1; }
@@ -74,17 +78,35 @@ wait_healthy() {
   fail "block is $state after 90 seconds"
 }
 
-pull() { curl -fsS "$url/api/sync?since=0"; }
-# push <build> <json>: prints the HTTP status.
+people() { compose exec -T block block people "$@"; }
+# Names the person who is already there and prints their id.
+name_owner() {
+  local id
+  id=$(people list | sed -n '1s/ .*//p')
+  people rename "$id" "$1" >/dev/null
+  echo "$id"
+}
+# Puts the newest backup in the place of the database and starts again.
+restore_newest() {
+  compose down
+  compose run --rm --no-deps -T --entrypoint sh backup -ec \
+    'block restore "$(ls -t /backups/block-*.db | head -n 1)"'
+  compose up -d
+  wait_healthy
+}
+
+# The person is an id, needed once there are several.
+pull() { curl -fsS ${1:+-H "X-Block-Person: $1"} "$url/api/sync?since=0"; }
+# push <build> <json> [person]: prints the HTTP status.
 push() {
-  curl -sS -o /dev/null -w '%{http_code}' -X POST "$url/api/sync" \
+  curl -sS -o /dev/null -w '%{http_code}' -X POST "$url/api/sync" ${3:+-H "X-Block-Person: $3"} \
     -H 'Content-Type: application/json' -H "X-Block-Build: $1" --data-binary "$2"
 }
 space() {
   jq -cn --arg id "$1" --arg name "$2" --argjson now "$(date +%s)000" '{changes: {containers:
     [{id: $id, name: $name, source_kind: "space", position: 1, updated_at: $now}]}}'
 }
-has() { pull | jq -e --arg id "$1" 'any(.changes.containers[]?; .id == $id)' >/dev/null; }
+has() { pull "${2:-}" | jq -e --arg id "$1" 'any(.changes.containers[]?; .id == $id)' >/dev/null; }
 
 step "Copy the tree to $work"
 cd "$repo"
@@ -135,14 +157,37 @@ if has_part install; then
   step "Backup and restore"
   compose exec -T backup block backup --dir /backups
   [ "$(push "$build" "$(space smoke-2 'After the backup')")" = 200 ] || fail "push was refused"
-  compose down
-  folders 'rm -f /data/block.db*; cp "$(ls -t /backups/block-*.db | head -n 1)" /data/block.db'
-  compose up -d
-  wait_healthy
+  restore_newest
   has smoke-1 || fail "row missing from the restored backup"
   ! has smoke-2 || fail "the old database is still served"
   [ "$(push "$build" "$(space smoke-3 'After the restore')")" = 200 ] ||
     fail "the restored database is not writable"
+
+  step "Several people, and copies on another machine"
+  sleep 1 # backups are named by the second
+  compose exec -T backup block backup --dir /backups
+  "$work/deploy/pull-backup.sh" "$work/backups" "$work/copies"
+  compgen -G "$work/copies/block-*.db" >/dev/null || fail "no copy in $work/copies"
+  alex=$(name_owner Alex)
+  has smoke-1 || fail "naming the owner changed something for their devices"
+  people add Sam --id sam >/dev/null
+  for person in "$alex" sam; do
+    [ "$(push "$build" "$(space "smoke-$person" "$person")" "$person")" = 200 ] ||
+      fail "push as $person was refused"
+  done
+  [ "$(push "$build" "$(space smoke-nobody Nobody)")" = 409 ] || fail "nobody could write"
+  has smoke-1 "$alex" || fail "the owner lost the data there was"
+  ! has "smoke-$alex" sam || fail "one person sees another's row"
+  # The commands for a stopped server (docs/hosting.md).
+  compose down
+  compose run --rm --no-deps -T --entrypoint block backup \
+    people email sam sam@example.com >/dev/null || fail "no email could be given while stopped"
+  # Back to one unnamed owner, for what follows.
+  restore_newest
+  replaced=$(folders 'ls /data/replaced-*.db | tail -n 1')
+  people list --db "$replaced" | grep -qx 'sam  Sam  sam@example.com' ||
+    fail "the replaced database does not tell who was there"
+  has smoke-1 || fail "the owner's data is not in the backup"
 fi
 
 for part in desktop phone; do
@@ -152,5 +197,21 @@ for part in desktop phone; do
   (cd "$repo/web" && BLOCK_URL="$url" PLAYWRIGHT_HTML_OUTPUT_DIR="playwright-report/$part" \
     npm run test:e2e -- --project="$part" --output="test-results/$part")
 done
+
+# Last: from here on every request has to name a person.
+if has_part people; then
+  step "Browser tests, people"
+  # Kim is never seeded: the test of a person with no data.
+  name_owner Alex >/dev/null
+  people add Sam >/dev/null
+  people add Kim >/dev/null
+  # Alex has coding agents too, whose Desk is nobody else's.
+  token=$(python3 -c 'import secrets; print(secrets.token_hex(16))')
+  printf '%s\n' BLOCK_DESK=true "BLOCK_AGENT_TOKEN=$token" >>"$work/.env"
+  compose up -d --no-build
+  wait_healthy
+  (cd "$repo/web" && BLOCK_URL="$url" BLOCK_AGENT_TOKEN="$token" \
+    npm run test:e2e -- --project=people)
+fi
 
 step "All checks passed"

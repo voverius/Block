@@ -112,8 +112,8 @@ async fn pull_rejects_a_missing_or_bad_since() {
 async fn rows_written_outside_the_api_are_pulled_too_without_clickup_raw() {
     let app = app().await;
     sqlx::query(
-        "INSERT INTO containers (id, name, created_at, updated_at, clickup_id) \
-         VALUES ('x', 'X', 1, 1, 'cu1')",
+        "INSERT INTO containers (person_id, id, name, created_at, updated_at, clickup_id) \
+         VALUES ((SELECT id FROM people), 'x', 'X', 1, 1, 'cu1')",
     )
     .execute(&app.pool)
     .await
@@ -319,7 +319,8 @@ async fn compresses_responses_when_the_client_accepts_it() {
     let app = app().await;
     for n in 0..50 {
         sqlx::query(
-            "INSERT INTO containers (id, name, created_at, updated_at) VALUES (?, ?, 1, 1)",
+            "INSERT INTO containers (person_id, id, name, created_at, updated_at) \
+             VALUES ((SELECT id FROM people), ?, ?, 1, 1)",
         )
         .bind(format!("c{n}"))
         .bind(format!("A reasonably long container name number {n}"))
@@ -370,14 +371,45 @@ async fn every_new_database_gets_its_own_db_id() {
 }
 
 #[tokio::test]
+async fn a_push_for_another_database_writes_nothing() {
+    let app = app().await;
+    let body = json!({"changes": {"containers": [container("a", "A", 10)]}}).to_string();
+    let own = app.pull(0).await["db_id"].as_str().unwrap().to_string();
+    for (id, status, rows) in [
+        ("other", StatusCode::CONFLICT, 0),
+        (&own, StatusCode::OK, 1),
+    ] {
+        let request = Request::post("/api/sync")
+            .header("content-type", "application/json")
+            .header("x-block-db", id)
+            .body(Body::from(body.clone()))
+            .unwrap();
+        let (got, answer) = app.call(request).await;
+        assert_eq!(got, status, "{answer}");
+        if status == StatusCode::CONFLICT {
+            assert_eq!(answer, json!({"error": "database"}));
+        }
+        let stored: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM containers")
+            .fetch_one(&app.pool)
+            .await
+            .unwrap();
+        assert_eq!(stored, rows);
+    }
+}
+
+#[tokio::test]
 async fn db_id_survives_reopening_the_database() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("block.db");
     let before = block::db::open(&path).await.unwrap();
-    let first = block::sync::pull(&before, 0).await.unwrap()["db_id"].clone();
+    let owner = block::people::owner_id(&before).await.unwrap();
+    let first = block::sync::pull(&before, &owner, 0).await.unwrap()["db_id"].clone();
     before.close().await;
     let after = block::db::open(&path).await.unwrap();
-    assert_eq!(block::sync::pull(&after, 0).await.unwrap()["db_id"], first);
+    assert_eq!(
+        block::sync::pull(&after, &owner, 0).await.unwrap()["db_id"],
+        first
+    );
 }
 
 #[tokio::test]
@@ -404,8 +436,10 @@ async fn report_cards_sync_with_their_json_config_and_a_rev() {
 async fn a_view_edited_on_a_client_syncs_its_settings_and_keeps_its_clickup_id() {
     let app = app().await;
     sqlx::query(
-        "INSERT INTO views (id, clickup_id, location_kind, name, type, settings, created_at, \
-         updated_at) VALUES ('v1', 'cu-v1', 'team', 'Release', 'list', '{\"sorting\":[]}', 1, 1)",
+        "INSERT INTO views (person_id, id, clickup_id, location_kind, name, type, settings, \
+         created_at, \
+         updated_at) VALUES ((SELECT id FROM people), 'v1', 'cu-v1', 'team', 'Release', 'list', \
+         '{\"sorting\":[]}', 1, 1)",
     )
     .execute(&app.pool)
     .await
@@ -611,4 +645,156 @@ async fn a_check_in_with_an_unknown_state_or_bad_date_is_rejected() {
         let (status, _) = app.push(row).await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "{state} {date}");
     }
+}
+
+fn entry(id: &str) -> Value {
+    json!({"id": id, "start_at": 1, "updated_at": 10})
+}
+
+fn tag(id: &str, updated_at: i64) -> Value {
+    json!({"id": id, "name": "deep", "color_fg": null, "color_bg": null,
+        "updated_at": updated_at, "deleted_at": null})
+}
+
+fn entry_tag(entry: &str, tag: &str, updated_at: i64) -> Value {
+    json!({"time_entry_id": entry, "tag_id": tag, "updated_at": updated_at, "deleted_at": null})
+}
+
+/// The rows of a table that are not deleted, as the given columns joined by a space.
+async fn live(app: &App, table: &str, columns: &[&str]) -> Vec<String> {
+    let body = app.pull(0).await;
+    let mut rows: Vec<String> = body["changes"][table]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|row| row["deleted_at"].is_null())
+        .map(|row| {
+            let values: Vec<String> = columns
+                .iter()
+                .map(|column| match &row[*column] {
+                    Value::String(text) => text.clone(),
+                    other => other.to_string(),
+                })
+                .collect();
+            values.join(" ")
+        })
+        .collect();
+    rows.sort();
+    rows
+}
+
+const LINK: [&str; 2] = ["time_entry_id", "tag_id"];
+
+/// Two devices that each made the tag "deep" for an entry of their own before syncing.
+async fn two_devices_one_tag_name() -> App {
+    let app = app().await;
+    for (device, at) in [("a", 10), ("b", 20)] {
+        let entry_id = format!("entry-{device}");
+        let tag_id = format!("tag-{device}");
+        let (status, body) = app
+            .push(json!({
+                "time_entries": [entry(&entry_id)],
+                "tags": [tag(&tag_id, at)],
+                "time_entry_tags": [entry_tag(&entry_id, &tag_id, at)],
+            }))
+            .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+    }
+    app
+}
+
+#[tokio::test]
+async fn the_same_new_tag_from_two_devices_becomes_one_and_stays_on_both_entries() {
+    let app = two_devices_one_tag_name().await;
+    assert_eq!(live(&app, "tags", &["id", "name"]).await, ["tag-a deep"]);
+    assert_eq!(
+        live(&app, "time_entry_tags", &LINK).await,
+        ["entry-a tag-a", "entry-b tag-a"]
+    );
+    // The second device learns to drop its own: both of its rows come back deleted, with a
+    // time it takes over its own.
+    let changes = app.pull(0).await["changes"].clone();
+    for (table, column) in [("tags", "id"), ("time_entry_tags", "tag_id")] {
+        let rows = changes[table].as_array().unwrap();
+        let lost = rows.iter().find(|row| row[column] == "tag-b").unwrap();
+        assert_eq!(lost["deleted_at"], 20, "{table}");
+        assert_eq!(lost["updated_at"], 20, "{table}");
+    }
+}
+
+#[tokio::test]
+async fn a_tag_id_that_lost_its_name_still_leads_to_the_tag_that_kept_it() {
+    let app = two_devices_one_tag_name().await;
+    // Queued before the second device heard of it, and sent without the tag.
+    let (status, body) = app
+        .push(json!({
+            "time_entries": [entry("later")],
+            "time_entry_tags": [entry_tag("later", "tag-b", 30)],
+        }))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    // The page-hide send and the next sync carry the same rows twice.
+    let (status, body) = app.push(json!({"tags": [tag("tag-b", 20)]})).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(live(&app, "tags", &["id", "name"]).await, ["tag-a deep"]);
+    assert_eq!(
+        live(&app, "time_entry_tags", &LINK).await,
+        ["entry-a tag-a", "entry-b tag-a", "later tag-a"]
+    );
+}
+
+#[tokio::test]
+async fn a_new_tag_revives_the_deleted_one_of_its_name_and_keeps_its_colour() {
+    let app = app().await;
+    let mut old = tag("old", 5);
+    old["color_bg"] = json!("#123456");
+    old["deleted_at"] = json!(5);
+    let item = json!({"id": "i", "container_id": "c", "name": "T", "updated_at": 1});
+    let (status, body) = app
+        .push(json!({"containers": [container("c", "C", 1)], "items": [item], "tags": [old]}))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let link = json!({"item_id": "i", "tag_id": "new", "updated_at": 10, "deleted_at": null});
+    let (status, body) = app
+        .push(json!({"tags": [tag("new", 10)], "item_tags": [link]}))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        live(&app, "tags", &["id", "name", "color_bg"]).await,
+        ["old deep #123456"]
+    );
+    assert_eq!(
+        live(&app, "item_tags", &["item_id", "tag_id"]).await,
+        ["i old"]
+    );
+}
+
+fn status_row(id: &str, color: &str, updated_at: i64) -> Value {
+    json!({"id": id, "container_id": "c", "name": "Doing", "color": color,
+        "updated_at": updated_at, "deleted_at": null})
+}
+
+#[tokio::test]
+async fn the_same_status_from_two_devices_becomes_one_with_the_newer_values() {
+    let app = app().await;
+    let columns = ["id", "name", "color"];
+    let (status, body) = app
+        .push(json!({"containers": [container("c", "C", 1)],
+            "statuses": [status_row("a", "red", 20)]}))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    for (row, expected) in [
+        (status_row("older", "grey", 10), "a Doing red"),
+        (status_row("newer", "blue", 30), "a Doing blue"),
+    ] {
+        let (status, body) = app.push(json!({"statuses": [row]})).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(live(&app, "statuses", &columns).await, [expected]);
+    }
+    // Made and removed again on one device: the other one's status stays.
+    let mut gone = status_row("undone", "green", 40);
+    gone["deleted_at"] = json!(40);
+    let (status, body) = app.push(json!({"statuses": [gone]})).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(live(&app, "statuses", &columns).await, ["a Doing blue"]);
 }
