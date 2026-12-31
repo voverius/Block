@@ -97,9 +97,9 @@ default and never travels: a push is stamped with the person of the request, and
 their rows. **Every statement on such a table names the person**, updates and lookups by id
 included.
 
-The rest belongs to the server: `people`, `login_sessions`, `push_vapid`, `rev_counter`, `db_meta`,
-`clickup_raw`, `desk_threads` and `desk_told`. All people share one revision counter and one
-`db_id`.
+The rest belongs to the server: `people`, `login_sessions`, `known_devices`, `push_vapid`,
+`rev_counter`, `db_meta`, `clickup_raw`, `desk_threads` and `desk_told`. All people share one
+revision counter and one `db_id`.
 
 The guard of `src/login.rs` picks the person of every data route:
 
@@ -218,8 +218,14 @@ static app stays open, as it holds no data. A state-changing request whose `Orig
 `BLOCK_PUBLIC_URL` nor the very address it is sent to is refused (403), because sibling subdomains
 count as the same site for cookies.
 
-`people.password_hash` holds an Argon2id hash. Wrong passwords are counted by name, in memory and
-before they are checked, whoever sends them: an address can be made up. Hashing runs two at a time
+`people.password_hash` holds an Argon2id hash. Wrong passwords are counted in memory and
+before they are checked (`src/password.rs`). A stranger's count for the name, whoever sends them, and
+for their address, over all names. In a browser where the person has signed in before they have a
+count of its own instead, so strangers cannot keep someone out: `known_devices` holds the SHA-256 of
+a mark the session answer sets as a cookie, which opens nothing and outlives signing out. The
+address is that of the connection. Through a proxy it is `CF-Connecting-IP`, but only when
+`BLOCK_TUNNEL_FROM` lists the connection's address, because anyone else can write that header; else
+there is none and only the name counts (`src/login/visitor.rs`). Hashing runs two at a time
 at most. `/api/auth/login` is a page of the server (`src/login/signIn.html`) with a plain form and
 no script, so it works for every build of the app. It offers the form once someone has a password,
 Google once an account is linked, and leads who is signed in already to Block.

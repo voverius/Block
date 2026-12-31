@@ -26,6 +26,8 @@ use crate::people::{People, Person};
 use crate::push::now_ms;
 
 mod account;
+mod device;
+pub mod visitor;
 
 pub const GOOGLE_AUTH_URL: &str = "https://accounts.google.com/o/oauth2/v2/auth";
 pub const GOOGLE_TOKEN_URL: &str = "https://oauth2.googleapis.com/token";
@@ -550,6 +552,7 @@ struct Session {
     token_hash: Vec<u8>,
     /// A fresh cookie, when the session's expiry was just pushed back.
     renewal: Option<HeaderValue>,
+    cookie_name: String,
 }
 
 /// Where to sign in: a password works at any address, Google only at the public one.
@@ -619,6 +622,7 @@ async fn live(
         person,
         token_hash,
         renewal,
+        cookie_name: cookie_name.into(),
     }))
 }
 
@@ -977,7 +981,12 @@ async fn session(
                 "password": session.person.password, "google": google,
                 "person": person, "people": own});
             let mut response = Json(body).into_response();
-            if let Some(cookie) = session.renewal {
+            let renewed = session.renewal.is_some();
+            let (name, id) = (&session.cookie_name, &session.person.id);
+            // The app asks this whenever it opens, after either way of signing in.
+            let mark = device::remember(&people.pool, &headers, name, id, renewed).await;
+            // Whoever is signed in stays so, also when this fails; it is logged.
+            for cookie in session.renewal.into_iter().chain(mark.ok().flatten()) {
                 response.headers_mut().append(header::SET_COOKIE, cookie);
             }
             response

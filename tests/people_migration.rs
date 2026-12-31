@@ -477,10 +477,10 @@ async fn an_upgrade_leaves_a_copy_of_the_database_as_it_was() {
     let pool = block::db::open(&path).await.unwrap();
     pool.close().await;
 
-    let copy = dir.path().join("before-31.db");
+    let copy = dir.path().join("before-32.db");
     assert_eq!(one(&copy, NEWEST).await, 23);
     assert_eq!(one(&copy, "SELECT COUNT(*) FROM items").await, 2);
-    assert_eq!(one(&path, NEWEST).await, 31);
+    assert_eq!(one(&path, NEWEST).await, 32);
 
     #[cfg(unix)]
     {
@@ -491,7 +491,7 @@ async fn an_upgrade_leaves_a_copy_of_the_database_as_it_was() {
 
     // Nothing is pending any more: opening again makes no other copy.
     block::db::open(&path).await.unwrap().close().await;
-    assert_eq!(copies(dir.path()), ["before-31.db"]);
+    assert_eq!(copies(dir.path()), ["before-32.db"]);
 }
 
 fn copies(dir: &Path) -> Vec<String> {
@@ -518,9 +518,9 @@ async fn an_upgrade_stops_when_the_copy_cannot_be_made() {
     let dir = tempfile::tempdir().unwrap();
     let (path, _) = at_0023(dir.path()).await;
     // A folder sits where the copy is written first.
-    std::fs::create_dir_all(dir.path().join("before-31.db.part").join("x")).unwrap();
+    std::fs::create_dir_all(dir.path().join("before-32.db.part").join("x")).unwrap();
     let error = block::db::open(&path).await.unwrap_err();
-    assert!(format!("{error:#}").contains("before-31.db"), "{error:#}");
+    assert!(format!("{error:#}").contains("before-32.db"), "{error:#}");
     assert_eq!(one(&path, NEWEST).await, 23);
 }
 
@@ -530,12 +530,12 @@ async fn an_upgrade_stops_when_the_copy_cannot_be_made() {
 async fn a_copy_is_reused_only_when_it_is_of_this_database_as_it_is_now() {
     let dir = tempfile::tempdir().unwrap();
     let (path, _) = at_0023(dir.path()).await;
-    let copy = dir.path().join("before-31.db");
+    let copy = dir.path().join("before-32.db");
     std::fs::copy(&path, &copy).unwrap();
     let was = std::fs::metadata(&copy).unwrap().modified().unwrap();
     let undo = std::fs::read(&path).unwrap();
     block::db::open(&path).await.unwrap().close().await;
-    assert_eq!(copies(dir.path()), ["before-31.db"]);
+    assert_eq!(copies(dir.path()), ["before-32.db"]);
     assert_eq!(std::fs::metadata(&copy).unwrap().modified().unwrap(), was);
 
     std::fs::write(&path, undo).unwrap();
@@ -548,10 +548,10 @@ async fn a_copy_is_reused_only_when_it_is_of_this_database_as_it_is_now() {
         .unwrap();
     conn.close().await.unwrap();
     block::db::open(&path).await.unwrap().close().await;
-    assert_eq!(copies(dir.path()), ["before-31-2.db", "before-31.db"]);
+    assert_eq!(copies(dir.path()), ["before-32-2.db", "before-32.db"]);
     let written = "SELECT COUNT(*) FROM items WHERE name = 'written after going back'";
     assert_eq!(one(&copy, written).await, 0);
-    assert_eq!(one(&dir.path().join("before-31-2.db"), written).await, 2);
+    assert_eq!(one(&dir.path().join("before-32-2.db"), written).await, 2);
 }
 
 /// Going back to the version before the upgrade: the copy is put in place as it was, because the
@@ -565,7 +565,7 @@ async fn the_copy_from_before_goes_back_without_being_upgraded() {
     let first: String = sqlx::query_scalar(owner).fetch_one(&pool).await.unwrap();
     pool.close().await;
 
-    let copy = dir.path().join("before-31.db");
+    let copy = dir.path().join("before-32.db");
     let now = 1_797_567_906_000;
     block::backup::restore(&copy, &path, now).await.unwrap();
     assert_eq!(one(&path, NEWEST).await, 23);
@@ -611,8 +611,8 @@ async fn takes_in_people(had: impl Fn(u32) -> bool) {
     pool.close().await;
 
     let pool = block::db::open(&path).await.unwrap();
-    assert_eq!(copies(dir.path()), ["before-31.db"]);
-    let copy = dir.path().join("before-31.db");
+    assert_eq!(copies(dir.path()), ["before-32.db"]);
+    let copy = dir.path().join("before-32.db");
     let applied = "SELECT COUNT(*) FROM _sqlx_migrations";
     assert_eq!(one(&copy, applied).await, released.iter().count() as i64);
     assert_eq!(one(&copy, "SELECT COUNT(*) FROM items").await, 2);
@@ -657,11 +657,11 @@ async fn a_database_at_0017_takes_in_people_after_a_copy() {
 
 #[tokio::test]
 async fn a_database_that_has_the_desk_already_takes_in_people_after_a_copy() {
-    takes_in_people(|version| ![23, 25, 26, 27, 30, 31].contains(&version)).await;
+    takes_in_people(|version| ![23, 25, 26, 27, 30, 31, 32].contains(&version)).await;
 }
 
 /// v0.5.0: the Library's marks stay, also the one whose title is gone.
 #[tokio::test]
 async fn a_database_that_has_the_library_already_takes_in_people_after_a_copy() {
-    takes_in_people(|version| ![23, 30, 31].contains(&version)).await;
+    takes_in_people(|version| ![23, 30, 31, 32].contains(&version)).await;
 }

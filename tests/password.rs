@@ -1,9 +1,13 @@
 //! A name and a password for each person, with a Google account linked to it.
 
+use std::net::SocketAddr;
+
 use axum::Router;
 use axum::body::Body;
+use axum::extract::ConnectInfo;
 use axum::http::{HeaderMap, Method, Request, StatusCode, header};
 use base64ct::{Base64UrlUnpadded, Encoding};
+use block::login::visitor::{self, Tunnel};
 use block::login::{Endpoints, Login, Values};
 use block::people::People;
 use http_body_util::BodyExt;
@@ -120,6 +124,9 @@ struct Browser {
     cookie: String,
     /// Whom the page was loaded for.
     person: &'static str,
+    /// The address the server sees, and the one the proxy tells.
+    peer: Option<[u8; 4]>,
+    visitor: &'static str,
 }
 
 const HOME: Browser = Browser {
@@ -128,6 +135,8 @@ const HOME: Browser = Browser {
     proxied: false,
     cookie: String::new(),
     person: "",
+    peer: None,
+    visitor: "203.0.113.9",
 };
 const AWAY: Browser = Browser {
     host: HOST,
@@ -135,6 +144,8 @@ const AWAY: Browser = Browser {
     proxied: true,
     cookie: String::new(),
     person: "",
+    peer: None,
+    visitor: "203.0.113.9",
 };
 
 impl Browser {
@@ -149,12 +160,16 @@ impl Browser {
             request = request.header("origin", self.origin);
         }
         if self.proxied {
-            request = request.header("cf-connecting-ip", "203.0.113.9");
+            request = request.header("cf-connecting-ip", self.visitor);
         }
         if !self.person.is_empty() {
             request = request.header("x-block-person", self.person);
         }
-        let request = request.body(Body::from(body.to_string())).unwrap();
+        let mut request = request.body(Body::from(body.to_string())).unwrap();
+        if let Some(peer) = self.peer {
+            let peer = ConnectInfo(SocketAddr::from((peer, 50_000)));
+            request.extensions_mut().insert(peer);
+        }
         let response = app.clone().oneshot(request).await.unwrap();
         let (status, headers) = (response.status(), response.headers().clone());
         let bytes = response.into_body().collect().await.unwrap().to_bytes();
@@ -412,6 +427,140 @@ async fn guessing_is_slowed_down_for_that_name_alone_wherever_it_comes_from() {
         right.body
     );
     HOME.signed_in(&app, "sam", SAM).await;
+}
+
+#[tokio::test]
+async fn a_stranger_does_not_hold_up_a_browser_they_signed_in_with_before() {
+    for place in [HOME, AWAY] {
+        let env = Env::with_passwords().await;
+        let app = env.app();
+        let mut device = place.clone().signed_in(&app, "alex", ALEX).await;
+        // Opening the app marks the browser, once.
+        let opened = device.get(&app, "/api/auth/session").await;
+        let name = if place.proxied {
+            "__Host-block_device"
+        } else {
+            "block_device_8080"
+        };
+        let line = opened.set_cookie(name).unwrap();
+        assert!(line.contains("HttpOnly") && line.contains("SameSite=Lax"));
+        assert_eq!(line.contains("Secure"), place.proxied);
+        let mark = opened.cookie(name);
+        device.cookie = format!("{}; {mark}", device.cookie);
+        let again = device.get(&app, "/api/auth/session").await;
+        assert_eq!(again.set_cookie(name), None);
+        let out = device
+            .json(&app, Method::POST, "/api/auth/logout", json!({}))
+            .await;
+        assert_eq!(out.set_cookie(name), None);
+
+        for _ in 0..6 {
+            place.try_in(&app, "alex", "a wrong guess").await;
+        }
+        let stranger = place.try_in(&app, "alex", ALEX).await;
+        assert_eq!(stranger.status, StatusCode::TOO_MANY_REQUESTS);
+        assert_eq!(stranger.headers[header::RETRY_AFTER], "30");
+
+        // The mark alone opens nothing, and has a limit of its own.
+        device.cookie = mark.clone();
+        assert_eq!(device.status(&app).await, StatusCode::UNAUTHORIZED);
+        device.person = "";
+        for _ in 0..5 {
+            let wrong = device.try_in(&app, "alex", "a wrong guess").await;
+            assert_eq!(wrong.status, StatusCode::FORBIDDEN);
+        }
+        let held = device.try_in(&app, "alex", ALEX).await;
+        assert_eq!(held.status, StatusCode::TOO_MANY_REQUESTS);
+
+        // It counts for Alex alone, until Sam has signed in there too.
+        for _ in 0..6 {
+            place.try_in(&app, "sam", "a wrong guess").await;
+        }
+        let sam = device.try_in(&app, "sam", SAM).await;
+        assert_eq!(sam.status, StatusCode::TOO_MANY_REQUESTS);
+        // A made-up mark is no mark.
+        let mut forged = place.clone();
+        forged.cookie = format!("{name}=made-up");
+        let forged = forged.try_in(&app, "alex", ALEX).await;
+        assert_eq!(forged.status, StatusCode::TOO_MANY_REQUESTS);
+    }
+}
+
+#[tokio::test]
+async fn a_right_password_gets_in_on_a_known_browser_while_strangers_wait() {
+    let env = Env::with_passwords().await;
+    let app = env.app();
+    let mut shared = HOME.signed_in(&app, "alex", ALEX).await;
+    let mark = shared.get(&app, "/api/auth/session").await;
+    let mark = mark.cookie("block_device_8080");
+    // Sam signs in on the same browser, which keeps the one mark.
+    let mut sam = HOME;
+    sam.cookie = mark.clone();
+    let mut sam = sam.signed_in(&app, "sam", SAM).await;
+    sam.cookie = format!("{}; {mark}", sam.cookie);
+    let opened = sam.get(&app, "/api/auth/session").await;
+    assert_eq!(opened.cookie("block_device_8080"), mark);
+    for name in ["alex", "sam"] {
+        for _ in 0..6 {
+            AWAY.try_in(&app, name, "a wrong guess").await;
+        }
+    }
+    // Signed in, the password can be changed meanwhile.
+    let new = "a new one for sam";
+    let change = json!({"password": new, "current": SAM});
+    let changed = sam.json(&app, Method::PUT, "/api/me/password", change);
+    assert_eq!(changed.await.status, StatusCode::OK);
+    shared.cookie = mark;
+    shared.person = "";
+    for (name, password) in [("alex", ALEX), ("sam", new)] {
+        let out = AWAY.try_in(&app, name, password).await;
+        assert_eq!(out.status, StatusCode::TOO_MANY_REQUESTS);
+        shared.clone().signed_in(&app, name, password).await;
+    }
+}
+
+#[tokio::test]
+async fn one_visitor_cannot_go_on_with_other_names_and_cannot_pretend_to_be_others() {
+    let env = Env::with_passwords().await;
+    let tunnel = Tunnel::parse("192.168.1.5").unwrap();
+    let app = visitor::told_to(env.app(), tunnel);
+    let from = |peer, visitor| Browser {
+        peer: Some(peer),
+        visitor,
+        ..AWAY
+    };
+    let guess = async |who: &Browser, n: usize| {
+        let reply = who
+            .try_in(&app, &format!("nobody{n}"), "a wrong guess")
+            .await;
+        reply.status
+    };
+    let tunnelled = from([192, 168, 1, 5], "203.0.113.9");
+    for n in 0..20 {
+        assert_eq!(guess(&tunnelled, n).await, StatusCode::FORBIDDEN);
+    }
+    assert_eq!(guess(&tunnelled, 20).await, StatusCode::TOO_MANY_REQUESTS);
+    // Someone else through the same tunnel, or at home, goes on.
+    from([192, 168, 1, 5], "203.0.113.10")
+        .signed_in(&app, "sam", SAM)
+        .await;
+    let mut home = HOME;
+    home.peer = Some([192, 168, 1, 7]);
+    home.clone().signed_in(&app, "alex", ALEX).await;
+    // What someone else says about the visitor does not use up that visitor's tries.
+    let liar = from([192, 168, 1, 9], "203.0.113.10");
+    for n in 30..55 {
+        assert_eq!(guess(&liar, n).await, StatusCode::FORBIDDEN);
+    }
+    assert_eq!(
+        guess(&from([192, 168, 1, 5], "203.0.113.10"), 60).await,
+        StatusCode::FORBIDDEN
+    );
+    // Straight from home the address is the visitor's own.
+    for n in 0..20 {
+        assert_eq!(guess(&home, 100 + n).await, StatusCode::FORBIDDEN);
+    }
+    assert_eq!(guess(&home, 120).await, StatusCode::TOO_MANY_REQUESTS);
 }
 
 #[tokio::test]
