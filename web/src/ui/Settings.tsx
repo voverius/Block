@@ -286,7 +286,12 @@ function CategoriesRow() {
 function YearListRow() {
   const { yearList: name } = useSettings()
   return (
-    <Row label="Year view list" hint="A list of this name opens with month and year views." named>
+    <Row
+      label="Year view list"
+      hint="A list of this name opens with month and year views."
+      stack
+      named
+    >
       <input
         key={name}
         className="ui-input"
