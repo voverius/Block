@@ -36,7 +36,9 @@ async fn lower_numbered_migrations_still_apply_after_0023() {
             .unwrap();
     assert_eq!(
         applied,
-        [18, 19, 20, 21, 22, 23, 25, 26, 27, 28, 29, 30, 31, 32, 33]
+        [
+            18, 19, 20, 21, 22, 23, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39
+        ]
     );
 }
 

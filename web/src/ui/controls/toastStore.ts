@@ -25,11 +25,15 @@ export const toastDuration = (t: ToastInput) => (t.action ? 8000 : 5000)
 /** Most toasts on screen at once; a fourth pushes the oldest out. */
 export const MAX_TOASTS = 3
 
+/** The sports and food pages show one toast at a time. */
+export const onSportsPage = () =>
+  typeof document !== 'undefined' && document.body.classList.contains('sp-page')
+
 /**
  * Toasts stack (newest last, at most `MAX_TOASTS`), each with its own timer, so a second toast
  * never takes away another one's Undo. A toast pauses while hovered.
  */
-export function createToaster(clock: () => number = Date.now) {
+export function createToaster(clock: () => number = Date.now, single = onSportsPage) {
   interface Live {
     toast: Toast
     timer?: ReturnType<typeof setTimeout>
@@ -63,7 +67,7 @@ export function createToaster(clock: () => number = Date.now) {
     show(t: ToastInput): number {
       const l: Live = { toast: { ...t, id: ++seq }, left: 0, since: 0 }
       live.push(l)
-      while (live.length > MAX_TOASTS) {
+      while (live.length > (single() ? 1 : MAX_TOASTS)) {
         clearTimeout(live.shift()?.timer)
       }
       arm(l, toastDuration(t))

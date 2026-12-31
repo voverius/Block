@@ -83,6 +83,11 @@ async fn columns(pool: &SqlitePool, table: &str) -> Vec<String> {
 
 /// Gives sam a copy of every row of the owner. Only the ClickUp ids differ, as they must.
 async fn copy_to_sam(pool: &SqlitePool) {
+    // Sam was given the shipped catalogue when added: it makes way for the copy.
+    for table in TABLES.iter().rev() {
+        let name = table.name;
+        exec(pool, &format!("DELETE FROM {name} WHERE person_id = 'sam'")).await;
+    }
     for table in &TABLES {
         let columns = columns(pool, table.name).await;
         let values: Vec<String> = columns

@@ -72,7 +72,9 @@ async fn every_table_is_a_persons_or_on_the_list_of_the_servers() {
         .collect();
     assert_eq!(personal.len() + SERVER_ONLY.len(), tables.len());
     let mut synced: Vec<&str> = block::sync::TABLES.iter().map(|table| table.name).collect();
+    // Both only the server reads: nothing of them travels to a device.
     synced.push("push_subscriptions");
+    synced.push("food_requests");
     synced.sort();
     assert_eq!(
         personal, synced,

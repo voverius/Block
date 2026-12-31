@@ -1,0 +1,281 @@
+/* the Diet page: a summary, every field in a sheet */
+.dt-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-3);
+  width: 100%;
+  min-height: var(--touch-min);
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.dt-row > svg {
+  flex: none;
+  color: var(--text-2);
+}
+/* now on the left, the goal beside it */
+.dt-weights {
+  justify-content: flex-start;
+  align-items: baseline;
+  gap: var(--s-5);
+}
+.dt-weights span {
+  display: flex;
+  align-items: baseline;
+  gap: var(--s-1);
+  white-space: nowrap;
+}
+.dt-weights strong {
+  font-size: 32px;
+}
+.dt-weights b {
+  font-size: 20px;
+}
+.dt-weights small {
+  color: var(--text-2);
+  font-size: 13px;
+}
+.dt-weights > svg {
+  align-self: center;
+  margin-left: auto;
+}
+.dt-bar,
+.dt-band {
+  position: relative;
+  height: 8px;
+  border-radius: 4px;
+  background: var(--surface-3);
+}
+.dt-bar i {
+  display: block;
+  height: 100%;
+  border-radius: 4px;
+  background: var(--saturday);
+}
+.dt-band {
+  margin-block: var(--s-1);
+}
+.dt-band i {
+  position: absolute;
+  inset: 0 25%;
+  background: color-mix(in srgb, var(--saturday) 40%, transparent);
+}
+.dt-band b {
+  position: absolute;
+  top: 50%;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--text);
+  transform: translate(-50%, -50%);
+}
+.dt-band[data-state='holding'] b {
+  background: var(--saturday);
+}
+.sp-card.dt-goal p {
+  margin: 0;
+}
+.dt-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-3);
+}
+.dt-line .btn {
+  min-height: var(--touch-min);
+}
+.dt-holding {
+  color: var(--saturday);
+  font-weight: var(--fw-bold);
+}
+.dt-burn {
+  border-top: 1px solid var(--line);
+  padding-top: var(--s-2);
+  color: var(--text-2);
+}
+.sp-card.dt-list {
+  gap: var(--s-1);
+}
+.dt-diet {
+  justify-content: flex-start;
+  min-height: 52px;
+}
+.dt-diet > i {
+  flex: none;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+}
+.dt-diet > span {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+.dt-diet em {
+  margin-left: var(--s-2);
+  padding: 1px var(--s-2);
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  color: var(--text-2);
+  font-size: 13px;
+  font-style: normal;
+  font-weight: var(--fw-regular);
+}
+.dt-diet > b {
+  white-space: nowrap;
+}
+.sp .dt-list > .btn {
+  align-self: flex-start;
+  min-height: var(--touch-min);
+}
+.dt-strip {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: var(--s-1);
+}
+.dt-strip button {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--s-0);
+  min-height: 56px;
+  padding: var(--s-2) 0;
+  border: 0;
+  border-bottom: 4px solid var(--dt);
+  border-radius: var(--r-md);
+  background: color-mix(in srgb, var(--dt) 22%, transparent);
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+}
+.dt-strip small {
+  color: var(--text-2);
+  font-size: 13px;
+}
+.ui-sheet.dt-sheet {
+  position: relative;
+}
+.ui-sheet.dt-sheet .ui-sheet-title {
+  padding-right: var(--s-4);
+  padding-left: var(--s-4);
+}
+/* the bin stands left of the sheet's own X */
+.ui-sheet.dt-sheet:has(.dt-bin) .ui-sheet-heading {
+  padding-right: var(--touch-min);
+}
+.ui-sheet.dt-sheet .btn.ui-icon-btn.dt-bin {
+  position: absolute;
+  top: 18px;
+  right: calc(var(--s-2) + var(--touch-min) + var(--s-2));
+  width: var(--touch-min);
+  height: var(--touch-min);
+}
+.ui-sheet.fd-dialog.dt-sheet .btn.ui-icon-btn.dt-bin {
+  top: var(--s-2);
+}
+.dt-pair {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  align-items: start;
+  gap: var(--s-2);
+}
+.dt-sheet .ui-field input.ui-input,
+.dt-sheet .ui-field .ui-input {
+  width: 100%;
+  min-height: var(--touch-min);
+  font-size: 16px;
+}
+.dt-colours {
+  display: flex;
+  flex-wrap: wrap;
+}
+.dt-colours button {
+  display: grid;
+  place-items: center;
+  width: var(--touch-min);
+  height: var(--touch-min);
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+}
+.dt-colours i {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+}
+.dt-colours button[aria-pressed='true'] i {
+  outline: 2px solid var(--text);
+  outline-offset: 2px;
+}
+.dt-choice .dt-diet {
+  padding: 0 var(--s-2);
+  border-radius: var(--r-md);
+}
+.dt-choice .dt-diet[aria-checked='true'] {
+  background: var(--surface-3);
+}
+.dt-sheet .ui-field input.ui-input.dt-derived {
+  color: var(--text-3);
+}
+.dt-result {
+  margin: var(--s-2) 0 0;
+}
+/* 16 px above the save button, with the sheet's own gap */
+.dt-sheet .dt-save {
+  margin-top: var(--s-2);
+}
+/* one column; from 1100 px goal and diets left, days and fasting right */
+.dt-page,
+.dt-col {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: var(--s-4);
+}
+@media (min-width: 1100px) {
+  .dt-page {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: start;
+  }
+}
+.sp.fd-limit > .sp-scroll:has(> .dt-page) {
+  max-width: 1500px;
+}
+.sp-card.dt-goal .dt-line p,
+.ui-sheet.dt-sheet .dt-sum {
+  margin: 0;
+}
+@media (min-width: 640px) {
+  .sp-card.dt-goal > .btn.sp-big {
+    align-self: flex-start;
+  }
+}
+
+/* on Overview the card stays one line, not a stack */
+.sp .sp-card.dt-reached {
+  flex-direction: row;
+  flex: none;
+}
+.sp .sp-card.dt-reached p {
+  margin: 0;
+}
+
+.dt-late {
+  color: var(--block-rose);
+}
+
+.dt-diet strong,
+.dt-diet > span,
+.dt-sheet .ui-sheet-heading {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}

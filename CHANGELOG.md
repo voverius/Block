@@ -6,6 +6,29 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 
+## [v0.9.0] - 2026-12-31
+### Added
+- `sports` - an overview with the next workout, food, calories burnt, history, weight and lifts, in
+  an order you choose
+- `sports` - push, pull and legs workouts that rotate, and own ones built from the exercises
+- `sports` - logging one exercise at a time, with a swap for a machine that is taken
+- `sports` - a list of exercises by muscle and equipment, with drawings and a link to a guide
+- `sports` - cardio of any kind added after it is done, and a calendar of all workouts
+- `sports` - a finished workout fills the Gym block of that day
+- `food` - meals, drinks and big days logged with a few taps, with rings for calories, protein, carbs
+  and fat
+- `food` - half of what a workout burnt is added to the day's calories, with the sum shown on demand
+- `food` - meals sorted by breakfast, lunch, dinner, snacks and dessert, with names of four words at
+  most
+- `food` - a goal to lose, maintain or build, own diets, and a plan for the next 14 days
+- `food` - weigh-ins with the expected weight and a forecast of two weeks
+- `garmin` - `BLOCK_GARMIN_DB` reads days, activities and weight of the owner from a Garmin database
+- `import` - `block import food` loads the owner's own recipes, and `block drawings` fetches the
+  exercise pictures ahead
+
+### Changed
+- `navigation` - Sports stands in the phone's bottom bar, and Budget and Routines are under More
+
 ## [v0.8.0] - 2026-12-31
 ### Added
 - `account` - your Google picture shows in Block once you link or sign in with Google, unless you

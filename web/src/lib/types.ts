@@ -1,3 +1,6 @@
+import type { Ingredient, MealType } from './mealTypes'
+import type { DietRule } from './targets'
+
 export type Status = 'todo' | 'in_progress' | 'cancelled' | 'complete'
 export type Flag = 0 | 1
 
@@ -364,6 +367,283 @@ export interface LibraryState extends Stamped {
   value: unknown
 }
 
+/** How an exercise is logged. */
+export type Measure = 'weight_reps' | 'reps' | 'seconds'
+export type Variant = 'machine' | 'free'
+
+export type ExerciseDay = 'Push' | 'Pull' | 'Legs' | 'Core'
+export type ExerciseHalf = 'Upper' | 'Lower' | 'Core'
+export type ExerciseLevel = 'main' | 'small'
+export const EXERCISE_KITS = [
+  'Machine',
+  'Smith machine',
+  'Cable',
+  'Dumbbell',
+  'Barbell',
+  'Kettlebell',
+  'Bodyweight',
+  'Other',
+] as const
+export type ExerciseKit = (typeof EXERCISE_KITS)[number]
+
+/** A seeded or typed exercise. `movement` groups those that do the same job. */
+export interface Exercise extends Stamped {
+  id: string
+  movement: string
+  name: string
+  variant: Variant
+  measure: Measure
+  rest_seconds: number
+  weight_step: number
+  start_weight: number | null
+  image: string | null
+  guide_url: string | null
+  /** Plain words, the main muscle first. */
+  muscles: string[]
+  day: ExerciseDay
+  half: ExerciseHalf
+  kit: ExerciseKit
+  level: ExerciseLevel
+  /** 1 to 10 for the lifts shown first, else 0. */
+  top: number
+}
+
+export interface WorkoutPlan extends Stamped {
+  id: string
+  name: string
+  position: number
+}
+
+/** A workout to start, e.g. Push 2; `position` is its place in the plan's rotation. */
+export interface WorkoutTemplate extends Stamped {
+  id: string
+  plan_id: string
+  /** The group: Push, Pull, Legs, Full body or any own word. */
+  type: string
+  name: string
+  muscles: string
+  position: number
+  /** 0 for an own workout: never "Up next". */
+  in_rotation: Flag
+}
+
+export interface TemplateExercise extends Stamped {
+  id: string
+  template_id: string
+  /** The machine exercise; the movement picks the free-weight one. */
+  exercise_id: string
+  position: number
+  sets: number
+  reps_min: number
+  reps_max: number
+  weight: number | null
+  auto_raise: Flag
+}
+
+/** `weights`, else the cardio kind: any word. */
+export type WorkoutType = string
+
+/** An exercise of a started workout. `slot` is what `WorkoutSet.position` holds. */
+export interface SnapshotSlot {
+  slot: number
+  exercise_id: string
+  sets: number
+  reps_min: number
+  reps_max: number
+  weight: number | null
+  /** Swapped out after a set was done: keeps its sets, takes no more. */
+  closed?: boolean
+}
+
+export interface WorkoutSnapshot {
+  name: string
+  group: string
+  /** The next free slot number: one is never used twice. */
+  next: number
+  /** In the order shown. */
+  slots: SnapshotSlot[]
+}
+
+export interface CardioSettings {
+  speed?: number
+  incline?: number
+  resistance?: number
+}
+
+/** A logged workout on a task, or a cardio added by hand or brought by Garmin. */
+export interface Workout extends Stamped {
+  id: string
+  task_id: string
+  time_entry_id: string | null
+  template_id: string | null
+  type: WorkoutType
+  note: string | null
+  /** Start made the task, so Discard may remove it. */
+  created_task: Flag
+  /** Chosen exercise per movement (machine or free weights). */
+  variants: Record<string, string> | null
+  settings: CardioSettings | null
+  /** The exercises as they were at Start; null on cardio and older rows. */
+  snapshot: WorkoutSnapshot | null
+  /** Local day, minutes, metres and kcal of a cardio not logged here. */
+  day: string | null
+  minutes: number | null
+  distance_m: number | null
+  kcal: number | null
+  garmin_activity_id: string | null
+  source: 'manual' | 'garmin' | null
+  energy: number | null
+  tired: number | null
+  /** Null while the workout runs. */
+  finished_at: number | null
+}
+
+/** A done set; a set not done yet has no row. */
+export interface WorkoutSet extends Stamped {
+  id: string
+  workout_id: string
+  exercise_id: string
+  /** The workout's slot number. */
+  position: number
+  set_no: number
+  weight: number | null
+  reps: number | null
+  seconds: number | null
+  target: number | null
+  done_at: number
+}
+
+/** Energy and macros; null where a figure is not known. */
+export interface Figures {
+  kcal: number | null
+  protein: number | null
+  carbs: number | null
+  fat: number | null
+  fibre: number | null
+}
+
+/** A food with its figures per 100 g. */
+export interface Food extends Stamped, Figures {
+  id: string
+  name: string
+  aliases: string[] | null
+  aisle: string | null
+  staple: Flag
+  g_per_piece: number | null
+  g_per_ml: number | null
+  imported_at: number | null
+}
+
+export type MealSlot = 'breakfast' | 'lunch' | 'dinner'
+/** 'estimated' is a guess for one portion, shown with "~". */
+export type FiguresBasis = 'stated' | 'calculated' | 'unknown' | 'estimated'
+
+/** A meal's tags: its type first, then its main ingredient (lib/mealTypes). */
+export type MealTag = MealType | Ingredient
+
+/** A saved recipe; its figures are per portion. */
+export interface Recipe extends Stamped, Figures {
+  id: string
+  title: string
+  url: string | null
+  own: Flag
+  /** The meals it suits. */
+  slots: string[] | null
+  phase: string | null
+  portions: number | null
+  minutes: number | null
+  figures_basis: FiguresBasis
+  favourite: Flag
+  suggestable: Flag
+  imported_at: number | null
+  /** A protein add-on to a day, not a meal of its own. */
+  addon: Flag
+  tags: MealTag[]
+}
+
+export interface RecipeIngredient extends Stamped {
+  id: string
+  recipe_id: string
+  position: number
+  food_id: string | null
+  name: string
+  amount: number | null
+  unit: string | null
+  grams: number | null
+  aisle: string | null
+  staple: Flag
+  optional: Flag
+}
+
+export interface FoodPhase extends Stamped, Figures {
+  id: string
+  /** The diet's id. */
+  kind: string
+  start_date: string
+  days: number
+  /** The diet as the stretch was made; a row without one counts as none. */
+  rule: DietRule | null
+}
+
+/** One thing eaten; its figures are its own, for all its portions. */
+export interface FoodEntry extends Stamped, Figures {
+  id: string
+  date: string
+  /** HH:MM on that day, when known. */
+  time: string | null
+  slot: MealSlot | null
+  name: string
+  portions: number
+  kcal: number
+  alcohol: number | null
+  recipe_id: string | null
+  source: 'hand' | 'agent'
+  note: string | null
+  /** The figures are still a guess. */
+  estimated?: 0 | 1
+}
+
+/** A day with something logged: the targets it had then, and a yolo total if set. */
+export interface FoodDay extends Stamped, Figures {
+  id: string
+  date: string
+  yolo_kcal: number | null
+}
+
+/** One local day from Garmin, written by the server only. `id` is the date. */
+export interface GarminDay extends Stamped {
+  id: string
+  date: string
+  steps: number | null
+  resting_kcal: number | null
+  active_kcal: number | null
+  total_kcal: number | null
+  weight_kg: number | null
+}
+
+/** A recorded Garmin activity, written by the server only. */
+export interface GarminActivity extends Stamped {
+  id: string
+  date: string
+  type: string | null
+  /** Local start, YYYY-MM-DD HH:MM:SS. */
+  start: string
+  seconds: number | null
+  kcal: number | null
+  /** The resting part of `kcal`. */
+  bmr_kcal: number | null
+  distance_m: number | null
+  avg_hr: number | null
+  max_hr: number | null
+}
+
+/** Body weight typed by hand, one a day. `id` is the date. */
+export interface WeighInRow extends Stamped {
+  id: string
+  date: string
+  kg: number
+}
+
 export interface TableMap {
   containers: Container
   items: Item
@@ -394,6 +674,21 @@ export interface TableMap {
   titles: Title
   title_marks: TitleMark
   library_state: LibraryState
+  exercises: Exercise
+  workout_plans: WorkoutPlan
+  workout_templates: WorkoutTemplate
+  template_exercises: TemplateExercise
+  workouts: Workout
+  workout_sets: WorkoutSet
+  foods: Food
+  recipes: Recipe
+  recipe_ingredients: RecipeIngredient
+  food_phases: FoodPhase
+  food_entries: FoodEntry
+  food_days: FoodDay
+  garmin_days: GarminDay
+  garmin_activities: GarminActivity
+  weigh_ins: WeighInRow
 }
 export type TableName = keyof TableMap
 
@@ -427,6 +722,21 @@ export const TABLES: TableName[] = [
   'titles',
   'title_marks',
   'library_state',
+  'exercises',
+  'workout_plans',
+  'workout_templates',
+  'template_exercises',
+  'workouts',
+  'workout_sets',
+  'foods',
+  'recipes',
+  'recipe_ingredients',
+  'food_phases',
+  'food_entries',
+  'food_days',
+  'garmin_days',
+  'garmin_activities',
+  'weigh_ins',
 ]
 
 // Primary key columns per table; junction tables use a composite key.
@@ -460,6 +770,21 @@ export const KEY_COLUMNS: Record<TableName, string[]> = {
   titles: ['id'],
   title_marks: ['title_id'],
   library_state: ['id'],
+  exercises: ['id'],
+  workout_plans: ['id'],
+  workout_templates: ['id'],
+  template_exercises: ['id'],
+  workouts: ['id'],
+  workout_sets: ['id'],
+  foods: ['id'],
+  recipes: ['id'],
+  recipe_ingredients: ['id'],
+  food_phases: ['id'],
+  food_entries: ['id'],
+  food_days: ['id'],
+  garmin_days: ['id'],
+  garmin_activities: ['id'],
+  weigh_ins: ['id'],
 }
 
 /** The rows each row hangs under, as `[column, table]`: the server's foreign keys. */
@@ -511,6 +836,21 @@ export const PARENTS: Partial<Record<TableName, [string, TableName][]>> = {
   ],
   routine_targets: [['routine_id', 'routines']],
   routine_checkins: [['routine_id', 'routines']],
+  workout_templates: [['plan_id', 'workout_plans']],
+  template_exercises: [
+    ['template_id', 'workout_templates'],
+    ['exercise_id', 'exercises'],
+  ],
+  workouts: [['template_id', 'workout_templates']],
+  workout_sets: [
+    ['workout_id', 'workouts'],
+    ['exercise_id', 'exercises'],
+  ],
+  recipe_ingredients: [
+    ['recipe_id', 'recipes'],
+    ['food_id', 'foods'],
+  ],
+  food_entries: [['recipe_id', 'recipes']],
 }
 
 export type AnyRow = Stamped & Record<string, unknown>

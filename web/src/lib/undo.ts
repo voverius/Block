@@ -10,6 +10,7 @@ export interface UndoEntry {
 export function createUndo(limit = 50) {
   const stack: UndoEntry[] = []
   const listeners = new Set<(e: UndoEntry | null) => void>()
+  const removed = new Set<(id: number) => void>()
   let seq = 0
   return {
     push(label: string, run: () => Promise<void>, loud = false) {
@@ -17,6 +18,20 @@ export function createUndo(limit = 50) {
       stack.push(e)
       if (stack.length > limit) stack.shift()
       listeners.forEach((l) => l(e))
+      return e.id
+    },
+    /** Withdraws an entry that no longer means anything. */
+    remove(id: number) {
+      const i = stack.findIndex((e) => e.id === id)
+      if (i < 0) return
+      stack.splice(i, 1)
+      removed.forEach((l) => l(id))
+    },
+    onRemove(fn: (id: number) => void) {
+      removed.add(fn)
+      return () => {
+        removed.delete(fn)
+      }
     },
     async undo(): Promise<UndoEntry | null> {
       const e = stack.pop()

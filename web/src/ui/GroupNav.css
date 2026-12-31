@@ -1,0 +1,118 @@
+/* One list of groups beside a page, or two rows of chips above it. See GroupNav.tsx. */
+.gn {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+}
+.gn-row {
+  display: flex;
+  gap: var(--s-2);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.gn-group {
+  display: contents;
+}
+.gn-children {
+  display: none;
+}
+.sp .gn-item,
+.gn-item {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  min-height: var(--touch-min);
+  padding: 0 var(--s-3);
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: none;
+  color: var(--text);
+  font: inherit;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.gn-count {
+  color: var(--text-3);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.sp .gn-item[aria-current],
+.gn-item[aria-current],
+.sp .gn-parent,
+.gn-parent {
+  border-color: transparent;
+  background: var(--accent-tint);
+  color: var(--accent-text);
+}
+.gn-item[aria-current] .gn-count {
+  color: inherit;
+}
+
+@media (min-width: 900px) {
+  /* a page puts this on the box holding the list and what it picks */
+  .gn-layout {
+    display: grid;
+    grid-template-columns: 220px minmax(0, 1fr);
+    align-items: start;
+    gap: var(--s-4);
+  }
+  .gn:not(.gn-flat) {
+    width: 220px;
+    position: sticky;
+    top: 0;
+    align-self: start;
+    max-height: 100%;
+    overflow-y: auto;
+  }
+  .gn:not(.gn-flat) .gn-row {
+    flex-direction: column;
+    gap: 2px;
+    overflow: visible;
+  }
+  .gn:not(.gn-flat) .gn-group,
+  .gn:not(.gn-flat) .gn-children {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .gn:not(.gn-flat) .gn-second {
+    display: none;
+  }
+  .sp .gn:not(.gn-flat) .gn-item,
+  .gn:not(.gn-flat) .gn-item {
+    width: 100%;
+    min-height: 36px;
+    border-color: transparent;
+    text-align: left;
+  }
+  .sp .gn:not(.gn-flat) .gn-item:hover:not([aria-current]),
+  .gn:not(.gn-flat) .gn-item:hover:not([aria-current]) {
+    background: var(--surface-2);
+  }
+  .sp .gn:not(.gn-flat) .gn-parent,
+  .gn:not(.gn-flat) .gn-parent {
+    background: none;
+    color: var(--text);
+    font-weight: 600;
+  }
+  .sp .gn:not(.gn-flat) .gn-children .gn-item,
+  .gn:not(.gn-flat) .gn-children .gn-item {
+    padding-left: var(--s-5);
+    color: var(--text-2);
+  }
+  .sp .gn:not(.gn-flat) .gn-children .gn-item[aria-current],
+  .gn:not(.gn-flat) .gn-children .gn-item[aria-current] {
+    color: var(--accent-text);
+  }
+  .gn:not(.gn-flat) .gn-count {
+    margin-left: auto;
+  }
+}
+@media (min-width: 900px) and (pointer: coarse) {
+  .sp .gn:not(.gn-flat) .gn-item,
+  .gn:not(.gn-flat) .gn-item {
+    min-height: var(--touch-min);
+  }
+}

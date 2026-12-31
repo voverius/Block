@@ -1,0 +1,40 @@
+/* A colour for each type of meal, used on Meals and + Food. --mt is read by what carries the class. */
+:root {
+  --meal-Breakfast: #f2994a;
+  --meal-Lunch: #a6d84e;
+  --meal-Dinner: #7b8cf5;
+  --meal-Snack: #d2bc90;
+  --meal-Dessert: #d47fd8;
+}
+.mt-Breakfast {
+  --mt: var(--meal-Breakfast);
+}
+.mt-Lunch {
+  --mt: var(--meal-Lunch);
+}
+.mt-Dinner {
+  --mt: var(--meal-Dinner);
+}
+.mt-Snack {
+  --mt: var(--meal-Snack);
+}
+.mt-Dessert {
+  --mt: var(--meal-Dessert);
+}
+.mt-Usual {
+  --mt: var(--block-yellow);
+}
+
+.mi {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: var(--mi, 44px);
+  height: var(--mi, 44px);
+  border-radius: var(--r-md);
+  background: color-mix(in srgb, var(--mt) 18%, transparent);
+  color: var(--mt);
+}
+.mi.mi-plain {
+  --mt: var(--block-yellow);
+}

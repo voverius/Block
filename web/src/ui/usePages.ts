@@ -10,7 +10,7 @@ export function usePages(): Page[] {
   return useMemo(
     () =>
       pagesOf(isOwner)
-        .filter((p) => on || p.dest !== 'desk')
+        .filter((p) => p.place !== 'none' && (on || p.dest !== 'desk'))
         .map((p) => (p.dest === 'desk' ? { ...p, Icon: DeskIcon } : p)),
     [on],
   )

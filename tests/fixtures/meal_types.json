@@ -1,0 +1,20 @@
+[
+  {"title": "Invented chocolate cake", "meal": "snack", "kcal": 100, "tags": ["Dessert"]},
+  {"title": "Invented cheesecake", "meal": "snack", "kcal": 100, "tags": ["Dessert"]},
+  {"title": "Invented pancakes", "meal": "snack", "kcal": 300, "tags": ["Breakfast", "Bread & pancakes"]},
+  {"title": "Invented porridge", "meal": "snack", "kcal": 350, "tags": ["Breakfast", "Oats & yoghurt"]},
+  {"title": "Invented omelette", "meal": "lunch", "kcal": 600, "tags": ["Breakfast", "Eggs"]},
+  {"title": "Invented egg pot", "meal": "lunch", "kcal": 600, "tags": ["Breakfast", "Eggs"]},
+  {"title": "Invented egg salad", "meal": "lunch", "kcal": 600, "tags": ["Lunch", "Soups & veg"]},
+  {"title": "Invented chicken soup", "meal": "dinner", "kcal": 450, "tags": ["Lunch", "Soups & veg"]},
+  {"title": "Invented beef wrap", "meal": "dinner", "kcal": 650, "tags": ["Lunch", "Meat"]},
+  {"title": "Invented hummus", "meal": null, "kcal": 200, "tags": ["Snack"]},
+  {"title": "Invented chicken pasta", "meal": "dinner", "kcal": 700, "tags": ["Dinner", "Pasta & rice"]},
+  {"title": "Invented salmon", "meal": "dinner", "kcal": 300, "tags": ["Lunch", "Fish"]},
+  {"title": "Invented chicken", "meal": "lunch", "kcal": 650, "tags": ["Dinner", "Chicken"]},
+  {"title": "Invented ham roll", "meal": "lunch", "kcal": 500, "tags": ["Dinner", "Meat"]},
+  {"title": "Invented mushrooms", "meal": "dinner", "kcal": 450, "tags": ["Lunch", "Soups & veg"]},
+  {"title": "Invented veg pot", "meal": "dinner", "kcal": 520, "tags": ["Dinner", "Soups & veg"]},
+  {"title": "Invented bowl", "meal": "breakfast", "kcal": 300, "tags": ["Breakfast"]},
+  {"title": "Invented graham thing", "meal": "snack", "kcal": null, "tags": ["Dinner"]}
+]

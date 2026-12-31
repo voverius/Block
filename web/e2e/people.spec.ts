@@ -245,8 +245,8 @@ for (const [size, use] of Object.entries(sizes)) {
         const shared = ['Overview', 'Calendar', 'Folders']
         expect(await pages(page)).toEqual(
           size === 'desktop'
-            ? [...shared, 'Settings']
-            : [...shared, 'Timer', 'Routines', 'Settings'],
+            ? [...shared, 'Sports', 'Settings']
+            : [...shared, 'Timer', 'Sports', 'Routines', 'Settings'],
         )
         for (const at of ['budget', 'reports', 'library', 'library/read', 'desk/Q-1']) {
           await page.goto(`/#/${at}`)
@@ -303,7 +303,8 @@ for (const [size, use] of Object.entries(sizes)) {
       await expect(bar.getByRole('button')).toHaveCount(5)
       const logo = (await bar.getByRole('button', { name: /^Block, open/ }).boundingBox())!
       expect(Math.abs(logo.x + logo.width / 2 - 375 / 2)).toBeLessThan(1)
-      await bar.getByRole('button', { name: 'Routines' }).click()
+      await button(page, 'Menu').click()
+      await page.getByRole('menuitem', { name: 'Routines' }).click()
       await expect(page.getByRole('dialog', { name: 'Routines' })).toBeVisible()
       await page.keyboard.press('Escape')
       await expect(page.getByRole('dialog', { name: 'Routines' })).toHaveCount(0)

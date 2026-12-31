@@ -1,5 +1,8 @@
 /** General app settings: a synced row of the table `settings` for each that was changed. */
 
+import { normalizeBurn, normalizeGoal, type Burn, type Goal } from './goal'
+import { dietsFrom, type Diet } from './targets'
+import { NO_SPORTS_LAYOUT, normalizeSportsLayout, type SportsLayout } from './sportsLayout'
 import { NO_LAYOUT, normalizeLayout, type ReportLayout } from './reportLayout'
 import { DEFAULT_ACCENT, isAccent, type Accent } from './accent'
 import { PAGES } from './pages'
@@ -42,6 +45,16 @@ export interface Settings {
   colorBy: ColorBy
   /** Settings › Appearance: the accent of current and selected things (design-r8 A). */
   accent: Accent
+  /** The diets to pick from, the first one the usual. */
+  diets: Diet[]
+  /** The weight to lose to, hold or build to; null until one is set. */
+  goal: Goal | null
+  /** Where the figure for what a day burns comes from. */
+  burn: Burn
+  /** Eating only from `eatFrom` to `eatTo` (minutes after midnight), which may cross midnight. */
+  fasting: boolean
+  eatFrom: number
+  eatTo: number
   /** The owner's arrangement of the Reports dashboard. */
   reportLayout: ReportLayout
   /** Where the logo and the bare address lead: the `home` of a page or `loc:<containerId>`. */
@@ -51,6 +64,7 @@ export interface Settings {
   holidays: Holidays
   /** Keys of the repeating series that were offered and turned down. */
   dismissedSeries: string[]
+  sportsLayout: SportsLayout
 }
 
 // Shape only: whether a location still exists, or a page is for this person, is decided where it
@@ -72,11 +86,18 @@ export const DEFAULT_SETTINGS: Settings = {
   showRecurring: true,
   colorBy: 'space',
   accent: DEFAULT_ACCENT,
+  diets: dietsFrom(undefined),
+  goal: null,
+  burn: normalizeBurn(undefined),
   reportLayout: NO_LAYOUT,
   home: 'overview',
   yearList: '',
   holidays: 'none',
   dismissedSeries: [],
+  sportsLayout: NO_SPORTS_LAYOUT,
+  fasting: false,
+  eatFrom: 12 * 60,
+  eatTo: 22 * 60,
 }
 
 const isMin = (v: unknown): v is number =>
@@ -93,6 +114,9 @@ export function normalizeSettings(raw: unknown): Settings {
   let end = isMin(r.workEnd) ? r.workEnd : d.workEnd
   if (end <= start) [start, end] = [d.workStart, d.workEnd]
   return {
+    fasting: r.fasting === true,
+    eatFrom: isMin(r.eatFrom) && r.eatFrom < 1440 ? r.eatFrom : d.eatFrom,
+    eatTo: isMin(r.eatTo) && r.eatTo < 1440 ? r.eatTo : d.eatTo,
     weekStart: r.weekStart === 0 ? 0 : 1,
     timeFormat: r.timeFormat === '12h' ? '12h' : '24h',
     // A stored mm/dd/yyyy (the removed American option) reads as day first.
@@ -112,6 +136,9 @@ export function normalizeSettings(raw: unknown): Settings {
     showRecurring: typeof r.showRecurring === 'boolean' ? r.showRecurring : d.showRecurring,
     colorBy: r.colorBy === 'list' || r.colorBy === 'status' ? r.colorBy : d.colorBy,
     accent: isAccent(r.accent) ? r.accent : d.accent,
+    diets: dietsFrom(r.diets),
+    goal: normalizeGoal(r.goal),
+    burn: normalizeBurn(r.burn),
     reportLayout: normalizeLayout(r.reportLayout),
     home: isHome(r.home) ? r.home : d.home,
     yearList: typeof r.yearList === 'string' ? r.yearList : d.yearList,
@@ -119,6 +146,7 @@ export function normalizeSettings(raw: unknown): Settings {
     dismissedSeries: Array.isArray(r.dismissedSeries)
       ? [...new Set(r.dismissedSeries.filter((k) => typeof k === 'string'))]
       : d.dismissedSeries,
+    sportsLayout: normalizeSportsLayout(r.sportsLayout),
   }
 }
 

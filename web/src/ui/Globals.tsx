@@ -23,6 +23,7 @@ import { QuickCreate } from './QuickCreate'
 import { usePages } from './usePages'
 import type { View } from '../lib/pages'
 import { showToast, toaster } from './controls/toastStore'
+import { undoToasts } from './undoToasts'
 
 interface Props {
   view: string
@@ -79,17 +80,7 @@ export function Globals(p: Props) {
       window.removeEventListener('block:create-task', add)
     }
   }, [])
-  useEffect(
-    () =>
-      undoStack.subscribe((e) => {
-        if (e?.loud)
-          showToast({
-            text: e.label,
-            action: { label: 'Undo', keys: 'Ctrl Z', run: () => undo(e.id) },
-          })
-      }),
-    [],
-  )
+  useEffect(() => undoToasts(undoStack, toaster), [])
 
   useEffect(() => {
     const run = async (a: Action) => {

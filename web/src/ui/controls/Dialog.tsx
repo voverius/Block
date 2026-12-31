@@ -2,7 +2,8 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { useIsMobile } from '../../app'
 import { isTouch } from '../../lib/touch'
-import { Button } from './Button'
+import { Trash2, X } from '../icons'
+import { Button, IconButton } from './Button'
 import { FOCUSABLE, trapTab, useFocusReturn, useLayer } from './layers'
 
 export interface DialogAction {
@@ -18,10 +19,22 @@ export interface DialogAction {
 
 export interface DialogProps {
   title: string
+  /** Shown in the header instead of the title; the title stays the dialog's name. */
+  heading?: ReactNode
   onClose: () => void
   children: ReactNode
   /** The one primary action, right of Cancel. */
   primary?: DialogAction
+  /** At the left of the footer, apart from Cancel; on phones it is all the footer holds. */
+  footStart?: ReactNode
+  /** Without a primary: an X at the top right is the way out, instead of Cancel or Close. */
+  closeX?: boolean
+  /** With a primary, on phones: an X at the top right, and the primary at the foot. */
+  phoneX?: boolean
+  /** A red bin at the top right; the caller closes and offers Undo. With no primary, an X too. */
+  onDelete?: () => void
+  /** The bin's accessible name, "Delete ..." */
+  deleteLabel?: string
   cancelLabel?: string
   /** Unsaved edits: closing asks "Discard changes?" first. */
   dirty?: boolean
@@ -40,9 +53,15 @@ export interface DialogProps {
  */
 export function Dialog({
   title,
+  heading,
   onClose,
   children,
   primary,
+  footStart,
+  closeX = false,
+  phoneX = false,
+  onDelete,
+  deleteLabel = 'Delete',
   cancelLabel = 'Cancel',
   dirty = false,
   error,
@@ -94,6 +113,23 @@ export function Dialog({
       {cancelLabel}
     </Button>
   )
+  const footPrimary = phone && phoneX && !!primary
+  const showX = footPrimary || (!primary && (closeX || !!onDelete))
+  const bin = onDelete && (
+    <IconButton
+      label={deleteLabel}
+      icon={<Trash2 size={20} />}
+      className="ui-dialog-bin"
+      onClick={onDelete}
+    />
+  )
+  /** Cancel and the primary sit in the foot on wide screens only. */
+  const buttons = !phone && !showX
+  const name = heading ? (
+    <div className="ui-dialog-title">{heading}</div>
+  ) : (
+    <h2 className="ui-dialog-title">{title}</h2>
+  )
   return createPortal(
     <div className="ui-dialog-scrim">
       <form
@@ -111,22 +147,31 @@ export function Dialog({
           submit?.()
         }}
       >
-        {phone ? (
+        {showX ? (
+          <header className="ui-dialog-head has-x">
+            {name}
+            {bin}
+            <IconButton label="Close" icon={<X size={20} />} onClick={request} />
+          </header>
+        ) : phone ? (
           <header className="ui-dialog-head">
             {cancel}
-            <h2 className="ui-dialog-title">{title}</h2>
+            {name}
+            {bin}
             {primaryButton ?? <span />}
           </header>
         ) : (
           <header className="ui-dialog-head">
-            <h2 className="ui-dialog-title">{title}</h2>
+            {name}
+            {bin}
           </header>
         )}
         <div className="ui-dialog-body">{children}</div>
-        {!phone && (
+        {(footStart || buttons || footPrimary) && (
           <footer className="ui-dialog-foot">
-            {cancel}
-            {primaryButton}
+            {footStart && <div className="ui-foot-start">{footStart}</div>}
+            {buttons && cancel}
+            {(buttons || footPrimary) && primaryButton}
           </footer>
         )}
         {error && (

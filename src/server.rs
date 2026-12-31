@@ -23,6 +23,7 @@ use crate::people::{People, Refused};
 use crate::picture;
 use crate::push;
 use crate::sync::{self, SyncError};
+use crate::{drawings, food};
 
 const MAX_BODY_BYTES: usize = 256 * 1024 * 1024;
 
@@ -110,7 +111,8 @@ pub fn router_with(pool: SqlitePool, static_dir: Option<PathBuf>, min_build: u64
 
 /// Everything explicit but login: the minimum web build for writes, the ClickUp sync
 /// configuration, the Desk, without which the app shows none, and the token agents must send
-/// (without one the Library's side of `/api/agent` is as open as the rest of the API).
+/// (without one the Library's side of `/api/agent` and `/api/food` are as open as the rest of the
+/// API).
 pub fn router_full(
     pool: SqlitePool,
     static_dir: Option<PathBuf>,
@@ -144,6 +146,7 @@ pub fn router_login(
     let people = People::new(pool.clone(), login.as_ref().and_then(Login::email));
     let clickup =
         clickup.unwrap_or_else(|| ClickupSync::new(None, clickup_sync::DEFAULT_BASE_URL, None));
+    let drawings_store = drawings::Drawings::beside(pool.connect_options().get_filename());
     let api = Router::new()
         .route(
             "/api/health",
@@ -180,11 +183,17 @@ pub fn router_login(
         .route_layer(middleware::from_fn_with_state(
             guarded.clone(),
             login::picture_guard,
-        ));
-    // The Library's side of `/api/agent`: the token alone where there is one, as for the Desk,
+        ))
+        .merge(
+            drawings::routes(drawings_store).route_layer(middleware::from_fn_with_state(
+                guarded.clone(),
+                login::drawing_guard,
+            )),
+        );
+    // The Library's side of `/api/agent`, and the food log: the token alone where there is one, as for the Desk,
     // else whoever the guard lets in, if that is the owner.
     let token = agent_token.map(|token| token.trim().to_string());
-    let library = library::api::routes();
+    let library = library::api::routes().merge(food::routes());
     let library = match token.filter(|token| !token.is_empty()) {
         Some(token) => {
             library.route_layer(middleware::from_fn_with_state(token, desk::token::require))

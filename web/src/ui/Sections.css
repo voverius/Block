@@ -1,0 +1,55 @@
+/* Headed groups of cards. See Sections.tsx. */
+.sc {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-6, 32px);
+  min-width: 0;
+}
+.sc-group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-3);
+}
+.sc-head {
+  min-height: var(--touch-min);
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+}
+.sp .sc .sc-head h2 {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  margin: 0;
+  font-size: 20px;
+  font-weight: 700;
+  line-height: 1.2;
+  color: var(--tone, var(--text));
+}
+.sc-count {
+  color: var(--text-3);
+  font-size: 15px;
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+.sp .sc-more {
+  margin-left: auto;
+  min-height: var(--touch-min);
+  padding: 0 var(--s-3);
+  border: 0;
+  border-radius: var(--r-md);
+  background: none;
+  color: var(--accent-text);
+  font: inherit;
+  cursor: pointer;
+}
+.sp .sc-group > .sc-more {
+  align-self: flex-end;
+}
+.sp .sc-more:hover {
+  background: var(--surface-2);
+}
+.sc-items {
+  display: grid;
+  gap: var(--s-3);
+}

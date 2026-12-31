@@ -1,16 +1,16 @@
 import { describe, expect, it } from 'vitest'
-import { mayOpen, pagesOf } from './pages'
+import { destOf, mayOpen, PAGES, pagesOf, viewOf } from './pages'
 import { closedPage, homeTarget, parseRoute } from './route'
 import { normalizeSettings } from './settings'
 
 const OWNERS = ['budget', 'reports', 'library', 'desk'] as const
-const EVERYONES = ['today', 'calendar', 'folders', 'timer', 'settings'] as const
+const EVERYONES = ['today', 'calendar', 'folders', 'timer', 'sports', 'food', 'settings'] as const
 
 describe('pages', () => {
   it('has every page for the owner and the shared ones for anyone else', () => {
     const all = pagesOf(true).map((p) => p.dest)
     expect(all).toEqual([
-      ...['today', 'calendar', 'folders', 'timer'],
+      ...['today', 'calendar', 'folders', 'timer', 'sports', 'food'],
       ...['budget', 'reports', 'library', 'desk', 'settings'],
     ])
     expect(pagesOf(false).map((p) => p.dest)).toEqual(EVERYONES)
@@ -33,6 +33,12 @@ describe('pages', () => {
       expect(closedPage(`#/${dest}`, false)).toBe(false)
     }
     expect(closedPage('', false)).toBe(false)
+  })
+
+  it('keeps Food on the Sports screen, with no entry of its own', () => {
+    expect(viewOf('food')).toBe('sports')
+    expect(destOf('sports')).toBe('sports')
+    expect(PAGES.filter((p) => p.place !== 'none').map((p) => p.dest)).not.toContain('food')
   })
 
   it('has no page of the Library for anyone else', () => {

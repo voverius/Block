@@ -158,6 +158,7 @@ impl People {
         .bind(now_ms())
         .fetch_one(&mut *tx)
         .await?;
+        crate::db::seed_catalogue(&mut tx).await?;
         tx.commit().await?;
         Ok(id)
     }

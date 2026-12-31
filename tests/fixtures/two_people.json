@@ -1,0 +1,694 @@
+[
+ {
+  "who": "Ana: watch, g/kg protein, the rest as carbs",
+  "burn": {
+   "source": "garmin",
+   "height": null,
+   "birthYear": null,
+   "sex": null,
+   "typed": null
+  },
+  "goal": {
+   "mode": "lose",
+   "kg": 55,
+   "by": "2026-09-01",
+   "band": 1,
+   "start": 60
+  },
+  "diets": [
+   {
+    "id": "cut",
+    "name": "Cut",
+    "colour": "#5b8def",
+    "kcal": 1700,
+    "protein": {
+     "value": 2,
+     "unit": "g_kg"
+    },
+    "carbs": "rest",
+    "fat": {
+     "value": 1,
+     "unit": "g_kg"
+    },
+    "fibre": {
+     "value": 25,
+     "unit": "g"
+    }
+   }
+  ],
+  "tables": {
+   "food_phases": [
+    {
+     "id": "ana-cut",
+     "kind": "cut",
+     "start_date": "2026-03-05",
+     "days": 20,
+     "kcal": 1700,
+     "protein": null,
+     "carbs": null,
+     "fat": null,
+     "fibre": 25,
+     "rule": {
+      "name": "Cut",
+      "colour": "#5b8def",
+      "protein": {
+       "value": 2,
+       "unit": "g_kg"
+      },
+      "carbs": "rest",
+      "fat": {
+       "value": 1,
+       "unit": "g_kg"
+      },
+      "fibre": {
+       "value": 25,
+       "unit": "g"
+      }
+     },
+     "created_at": 1,
+     "updated_at": 1,
+     "deleted_at": null
+    }
+   ],
+   "weigh_ins": [
+    {
+     "id": "2026-03-01",
+     "date": "2026-03-01",
+     "kg": 60,
+     "created_at": 1,
+     "updated_at": 1,
+     "deleted_at": null
+    },
+    {
+     "id": "2026-03-08",
+     "date": "2026-03-08",
+     "kg": 58,
+     "created_at": 1,
+     "updated_at": 1,
+     "deleted_at": null
+    },
+    {
+     "id": "2026-04-01",
+     "date": "2026-04-01",
+     "kg": 58,
+     "created_at": 1,
+     "updated_at": 1,
+     "deleted_at": null
+    },
+    {
+     "id": "2026-04-15",
+     "date": "2026-04-15",
+     "kg": 57,
+     "created_at": 1,
+     "updated_at": 1,
+     "deleted_at": null
+    }
+   ],
+   "garmin_days": [
+    {
+     "id": "2026-03-01",
+     "date": "2026-03-01",
+     "steps": null,
+     "resting_kcal": null,
+     "active_kcal": null,
+     "total_kcal": 2100,
+     "weight_kg": null,
+     "created_at": 1,
+     "updated_at": 1,
+     "deleted_at": null
+    },
+    {
+     "id": "2026-03-02",
+     "date": "2026-03-02",
+     "steps": null,
+     "resting_kcal": null,
+     "active_kcal": null,
+     "total_kcal": 2100,
+     "weight_kg": null,
+     "created_at": 1,
+     "updated_at": 1,
+     "deleted_at": null
+    },
+    {
+     "id": "2026-03-03",
+     "date": "2026-03-03",
+     "steps": null,
+     "resting_kcal": null,
+     "active_kcal": null,
+     "total_kcal": 2100,
+     "weight_kg": null,
+     "created_at": 1,
+     "updated_at": 1,
+     "deleted_at": null
+    },
+    {
+     "id": "2026-03-04",
+     "date": "2026-03-04",
+     "steps": null,
+     "resting_kcal": null,
+     "active_kcal": null,
+     "total_kcal": 2100,
+     "weight_kg": null,
+     "created_at": 1,
+     "updated_at": 1,
+     "deleted_at": null
+    },
+    {
+     "id": "2026-03-05",
+     "date": "2026-03-05",
+     "steps": null,
+     "resting_kcal": null,
+     "active_kcal": null,
+     "total_kcal": 2100,
+     "weight_kg": null,
+     "created_at": 1,
+     "updated_at": 1,
+     "deleted_at": null
+    },
+    {
+     "id": "2026-03-06",
+     "date": "2026-03-06",
+     "steps": null,
+     "resting_kcal": null,
+     "active_kcal": null,
+     "total_kcal": 2100,
+     "weight_kg": null,
+     "created_at": 1,
+     "updated_at": 1,
+     "deleted_at": null
+    },
+    {
+     "id": "2026-03-07",
+     "date": "2026-03-07",
+     "steps": null,
+     "resting_kcal": null,
+     "active_kcal": null,
+     "total_kcal": 2100,
+     "weight_kg": null,
+     "created_at": 1,
+     "updated_at": 1,
+     "deleted_at": null
+    },
+    {
+     "id": "2026-03-08",
+     "date": "2026-03-08",
+     "steps": null,
+     "resting_kcal": null,
+     "active_kcal": null,
+     "total_kcal": 2100,
+     "weight_kg": null,
+     "created_at": 1,
+     "updated_at": 1,
+     "deleted_at": null
+    },
+    {
+     "id": "2026-03-09",
+     "date": "2026-03-09",
+     "steps": null,
+     "resting_kcal": null,
+     "active_kcal": null,
+     "total_kcal": 2100,
+     "weight_kg": null,
+     "created_at": 1,
+     "updated_at": 1,
+     "deleted_at": null
+    },
+    {
+     "id": "2026-03-10",
+     "date": "2026-03-10",
+     "steps": null,
+     "resting_kcal": null,
+     "active_kcal": null,
+     "total_kcal": 2100,
+     "weight_kg": null,
+     "created_at": 1,
+     "updated_at": 1,
+     "deleted_at": null
+    }
+   ],
+   "garmin_activities": [
+    {
+     "id": "a1",
+     "date": "2026-03-09",
+     "type": "running",
+     "kcal": 400,
+     "bmr_kcal": 40,
+     "seconds": 1800,
+     "created_at": 1,
+     "updated_at": 1,
+     "deleted_at": null
+    }
+   ],
+   "food_entries": [
+    {
+     "id": "e1",
+     "date": "2026-04-01",
+     "time": null,
+     "slot": null,
+     "name": "Food",
+     "portions": 1,
+     "kcal": 2000,
+     "protein": null,
+     "carbs": null,
+     "fat": null,
+     "fibre": null,
+     "alcohol": null,
+     "recipe_id": null,
+     "source": "hand",
+     "note": null,
+     "created_at": 1,
+     "updated_at": 1,
+     "deleted_at": null
+    },
+    {
+     "id": "e2",
+     "date": "2026-04-02",
+     "time": null,
+     "slot": null,
+     "name": "Food",
+     "portions": 1,
+     "kcal": 2000,
+     "protein": null,
+     "carbs": null,
+     "fat": null,
+     "fibre": null,
+     "alcohol": null,
+     "recipe_id": null,
+     "source": "hand",
+     "note": null,
+     "created_at": 1,
+     "updated_at": 1,
+     "deleted_at": null
+    },
+    {
+     "id": "e3",
+     "date": "2026-04-03",
+     "time": null,
+     "slot": null,
+     "name": "Food",
+     "portions": 1,
+     "kcal": 2000,
+     "protein": null,
+     "carbs": null,
+     "fat": null,
+     "fibre": null,
+     "alcohol": null,
+     "recipe_id": null,
+     "source": "hand",
+     "note": null,
+     "created_at": 1,
+     "updated_at": 1,
+     "deleted_at": null
+    },
+    {
+     "id": "e4",
+     "date": "2026-04-04",
+     "time": null,
+     "slot": null,
+     "name": "Food",
+     "portions": 1,
+     "kcal": 2000,
+     "protein": null,
+     "carbs": null,
+     "fat": null,
+     "fibre": null,
+     "alcohol": null,
+     "recipe_id": null,
+     "source": "hand",
+     "note": null,
+     "created_at": 1,
+     "updated_at": 1,
+     "deleted_at": null
+    },
+    {
+     "id": "e5",
+     "date": "2026-04-05",
+     "time": null,
+     "slot": null,
+     "name": "Food",
+     "portions": 1,
+     "kcal": 2000,
+     "protein": null,
+     "carbs": null,
+     "fat": null,
+     "fibre": null,
+     "alcohol": null,
+     "recipe_id": null,
+     "source": "hand",
+     "note": null,
+     "created_at": 1,
+     "updated_at": 1,
+     "deleted_at": null
+    },
+    {
+     "id": "e6",
+     "date": "2026-04-06",
+     "time": null,
+     "slot": null,
+     "name": "Food",
+     "portions": 1,
+     "kcal": 2000,
+     "protein": null,
+     "carbs": null,
+     "fat": null,
+     "fibre": null,
+     "alcohol": null,
+     "recipe_id": null,
+     "source": "hand",
+     "note": null,
+     "created_at": 1,
+     "updated_at": 1,
+     "deleted_at": null
+    },
+    {
+     "id": "e7",
+     "date": "2026-04-07",
+     "time": null,
+     "slot": null,
+     "name": "Food",
+     "portions": 1,
+     "kcal": 2000,
+     "protein": null,
+     "carbs": null,
+     "fat": null,
+     "fibre": null,
+     "alcohol": null,
+     "recipe_id": null,
+     "source": "hand",
+     "note": null,
+     "created_at": 1,
+     "updated_at": 1,
+     "deleted_at": null
+    },
+    {
+     "id": "e8",
+     "date": "2026-04-08",
+     "time": null,
+     "slot": null,
+     "name": "Food",
+     "portions": 1,
+     "kcal": 2000,
+     "protein": null,
+     "carbs": null,
+     "fat": null,
+     "fibre": null,
+     "alcohol": null,
+     "recipe_id": null,
+     "source": "hand",
+     "note": null,
+     "created_at": 1,
+     "updated_at": 1,
+     "deleted_at": null
+    },
+    {
+     "id": "e9",
+     "date": "2026-04-09",
+     "time": null,
+     "slot": null,
+     "name": "Food",
+     "portions": 1,
+     "kcal": 2000,
+     "protein": null,
+     "carbs": null,
+     "fat": null,
+     "fibre": null,
+     "alcohol": null,
+     "recipe_id": null,
+     "source": "hand",
+     "note": null,
+     "created_at": 1,
+     "updated_at": 1,
+     "deleted_at": null
+    },
+    {
+     "id": "e10",
+     "date": "2026-04-10",
+     "time": null,
+     "slot": null,
+     "name": "Food",
+     "portions": 1,
+     "kcal": 2000,
+     "protein": null,
+     "carbs": null,
+     "fat": null,
+     "fibre": null,
+     "alcohol": null,
+     "recipe_id": null,
+     "source": "hand",
+     "note": null,
+     "created_at": 1,
+     "updated_at": 1,
+     "deleted_at": null
+    },
+    {
+     "id": "e11",
+     "date": "2026-04-11",
+     "time": null,
+     "slot": null,
+     "name": "Food",
+     "portions": 1,
+     "kcal": 2000,
+     "protein": null,
+     "carbs": null,
+     "fat": null,
+     "fibre": null,
+     "alcohol": null,
+     "recipe_id": null,
+     "source": "hand",
+     "note": null,
+     "created_at": 1,
+     "updated_at": 1,
+     "deleted_at": null
+    },
+    {
+     "id": "e12",
+     "date": "2026-04-12",
+     "time": null,
+     "slot": null,
+     "name": "Food",
+     "portions": 1,
+     "kcal": 2000,
+     "protein": null,
+     "carbs": null,
+     "fat": null,
+     "fibre": null,
+     "alcohol": null,
+     "recipe_id": null,
+     "source": "hand",
+     "note": null,
+     "created_at": 1,
+     "updated_at": 1,
+     "deleted_at": null
+    },
+    {
+     "id": "e13",
+     "date": "2026-04-13",
+     "time": null,
+     "slot": null,
+     "name": "Food",
+     "portions": 1,
+     "kcal": 2000,
+     "protein": null,
+     "carbs": null,
+     "fat": null,
+     "fibre": null,
+     "alcohol": null,
+     "recipe_id": null,
+     "source": "hand",
+     "note": null,
+     "created_at": 1,
+     "updated_at": 1,
+     "deleted_at": null
+    }
+   ],
+   "food_days": [
+    {
+     "id": "2026-04-14",
+     "date": "2026-04-14",
+     "yolo_kcal": 2000,
+     "kcal": 1700,
+     "protein": 116,
+     "carbs": null,
+     "fat": null,
+     "fibre": null,
+     "created_at": 1,
+     "updated_at": 1,
+     "deleted_at": null
+    }
+   ]
+  },
+  "expect": [
+   {
+    "date": "2026-03-04",
+    "targets": {
+     "kcal": 2100,
+     "protein": 96,
+     "carbs": null,
+     "fat": null,
+     "fibre": null
+    },
+    "total": 2100
+   },
+   {
+    "date": "2026-03-06",
+    "targets": {
+     "kcal": 1700,
+     "protein": 120,
+     "carbs": 158,
+     "fat": 60,
+     "fibre": 25
+    },
+    "total": 1700
+   },
+   {
+    "date": "2026-03-09",
+    "targets": {
+     "kcal": 1700,
+     "protein": 116,
+     "carbs": 166,
+     "fat": 58,
+     "fibre": 25
+    },
+    "total": 1880
+   },
+   {
+    "date": "2026-04-15",
+    "targets": {
+     "kcal": 2550,
+     "protein": 91,
+     "carbs": null,
+     "fat": null,
+     "fibre": null
+    },
+    "total": 2550
+   }
+  ]
+ },
+ {
+  "who": "Bo: no watch, grams, the rest as fat",
+  "burn": {
+   "source": "body",
+   "height": 180,
+   "birthYear": 1986,
+   "sex": "male",
+   "typed": null
+  },
+  "goal": {
+   "mode": "maintain",
+   "kg": 89.5,
+   "by": null,
+   "band": 1,
+   "start": 89.5
+  },
+  "diets": [
+   {
+    "id": "even",
+    "name": "Even",
+    "colour": "#e8875a",
+    "kcal": 2200,
+    "protein": {
+     "value": 150,
+     "unit": "g"
+    },
+    "carbs": {
+     "value": 100,
+     "unit": "g"
+    },
+    "fat": "rest",
+    "fibre": null
+   }
+  ],
+  "tables": {
+   "food_phases": [
+    {
+     "id": "bo-even",
+     "kind": "even",
+     "start_date": "2026-03-06",
+     "days": 3,
+     "kcal": 2200,
+     "protein": 150,
+     "carbs": 100,
+     "fat": null,
+     "fibre": null,
+     "rule": {
+      "name": "Even",
+      "colour": "#5b8def",
+      "protein": {
+       "value": 150,
+       "unit": "g"
+      },
+      "carbs": {
+       "value": 100,
+       "unit": "g"
+      },
+      "fat": "rest",
+      "fibre": null
+     },
+     "created_at": 1,
+     "updated_at": 1,
+     "deleted_at": null
+    }
+   ],
+   "weigh_ins": [
+    {
+     "id": "2026-03-02",
+     "date": "2026-03-02",
+     "kg": 90,
+     "created_at": 1,
+     "updated_at": 1,
+     "deleted_at": null
+    }
+   ],
+   "garmin_days": [],
+   "garmin_activities": [],
+   "food_entries": [],
+   "food_days": []
+  },
+  "expect": [
+   {
+    "date": "2026-02-28",
+    "targets": {
+     "kcal": null,
+     "protein": null,
+     "carbs": null,
+     "fat": null,
+     "fibre": null
+    },
+    "total": null
+   },
+   {
+    "date": "2026-03-04",
+    "targets": {
+     "kcal": 2560,
+     "protein": 144,
+     "carbs": null,
+     "fat": null,
+     "fibre": null
+    },
+    "total": 2560
+   },
+   {
+    "date": "2026-03-07",
+    "targets": {
+     "kcal": 2200,
+     "protein": 150,
+     "carbs": 100,
+     "fat": 133,
+     "fibre": null
+    },
+    "total": 2200
+   },
+   {
+    "date": "2026-03-10",
+    "targets": {
+     "kcal": 2560,
+     "protein": 144,
+     "carbs": null,
+     "fat": null,
+     "fibre": null
+    },
+    "total": 2560
+   }
+  ]
+ }
+]

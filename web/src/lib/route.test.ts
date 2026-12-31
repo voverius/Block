@@ -101,6 +101,70 @@ describe('tabs', () => {
   })
 })
 
+describe('a page’s back arrow', () => {
+  const exercise = { dest: 'sports', sportsPage: 'exercise', exerciseId: 'E' } as const
+  const history = { dest: 'sports', sportsPage: 'history' } as const
+  const setup = (start: string) => {
+    const { env } = fakeEnv(start)
+    const r = makeRouter(env)
+    let fell = 0
+    return { env, r, back: () => r.back(() => fell++), fell: () => fell }
+  }
+
+  it('returns to where the page was opened from, also after it replaced itself', () => {
+    const { env, r, back, fell } = setup('#/sports')
+    r.go(history)
+    r.go(exercise)
+    r.go({ ...exercise, exerciseId: 'F' }, true)
+    r.openTask('T')
+    r.closeTask()
+    r.patch({ exerciseId: 'G' })
+    back()
+    expect([env.location.hash, fell()]).toEqual(['#/sports/history', 0])
+  })
+
+  it('takes the fallback for a page opened by its address', () => {
+    const { back, fell } = setup('#/sports/history')
+    back()
+    expect(fell()).toBe(1)
+  })
+
+  it('takes the fallback when what lies behind is the same place', () => {
+    const { r, back, fell } = setup('#/food')
+    r.go({ dest: 'food', foodPage: 'plan' })
+    r.go({ dest: 'food' }, true)
+    back()
+    expect(fell()).toBe(1)
+  })
+
+  it('finishes back onto the page behind, or in place when another one lies there', () => {
+    const view = { dest: 'sports', sportsPage: 'view', templateId: 'A' } as const
+    const change = { dest: 'sports', sportsPage: 'edit', templateId: 'A' } as const
+    const { env, r } = setup('#/sports')
+    r.go(view)
+    r.go(change)
+    r.backTo(view)
+    expect(env.location.hash).toBe('#/sports/workouts/A')
+    r.go({ ...change, templateId: 'B' })
+    r.backTo({ ...view, templateId: 'B' })
+    expect(env.location.hash).toBe('#/sports/workouts/B')
+    env.history.back()
+    expect(env.location.hash).toBe('#/sports/workouts/A')
+  })
+
+  it('leaves a pop-up without its history entry staying behind', () => {
+    const { env, r, back } = setup('#/sports')
+    r.go(history)
+    // What the back stack pushes for an open pop-up: the same address and state, marked.
+    env.history.pushState({ from: '#/sports', blockLayer: 1 }, '', '#/sports/history')
+    r.goFromPopup(exercise)
+    back()
+    expect(env.location.hash).toBe('#/sports/history')
+    back()
+    expect(env.location.hash).toBe('#/sports')
+  })
+})
+
 describe('Back button', () => {
   it('closes the task panel first, then goes to the previous place', () => {
     const { env, depth } = fakeEnv('#/calendar')
@@ -217,4 +281,62 @@ describe('home', () => {
       ['Ideas', 'Studio / Drafts / Ideas', 'list'],
     ])
   })
+})
+
+describe('sports routes', () => {
+  it('keeps the page and workout in the address', () => {
+    for (const hash of [
+      '#/sports',
+      '#/sports/workouts',
+      '#/sports/workouts/new',
+      '#/sports/workouts/T1',
+      '#/sports/workouts/T1/edit',
+      '#/sports/history',
+      '#/sports/exercises',
+      '#/sports/exercises/E1',
+      '#/sports/log/W1',
+      '#/sports/done/W1',
+    ])
+      expect(formatRoute(parseRoute(hash))).toBe(hash)
+    expect(parseRoute('#/sports/log/W1')).toMatchObject({ sportsPage: 'log', workoutId: 'W1' })
+    expect(parseRoute('#/sports/log')).toMatchObject({ dest: 'sports', sportsPage: null })
+  })
+
+  it('tells the workout pages apart, and the old chooser lands on Workouts', () => {
+    const at = (hash: string) => [parseRoute(hash).sportsPage, parseRoute(hash).templateId]
+    expect(at('#/sports/choose')).toEqual(['workouts', null])
+    expect(at('#/sports/workouts')).toEqual(['workouts', null])
+    expect(at('#/sports/workouts/new')).toEqual(['new', null])
+    expect(at('#/sports/workouts/T1')).toEqual(['view', 'T1'])
+    expect(at('#/sports/workouts/T1/edit')).toEqual(['edit', 'T1'])
+  })
+})
+
+describe('food routes', () => {
+  it('round-trips the food screen and its pages', () => {
+    for (const hash of [
+      '#/food',
+      '#/food/day/2026-03-09',
+      '#/food/recipes',
+      '#/food/new',
+      '#/food/new/2026-03-09',
+      '#/food/recipe/r1',
+      '#/food/edit/r1',
+      '#/food/entry/e1',
+      '#/food/plan',
+      '#/food/library',
+      '#/food/dishes',
+      '#/food/cook/r1',
+      '#/food/yolo/2026-03-09',
+    ])
+      expect(formatRoute(parseRoute(hash))).toBe(hash)
+    expect(parseRoute('#/food/dishes')).toMatchObject({ dest: 'food', foodPage: 'dishes' })
+    expect(formatRoute({ ...parseRoute('#/food'), foodPage: 'dishes' })).toBe('#/food/dishes')
+    expect(parseRoute('#/food/recipe/r1')).toMatchObject({ foodPage: 'recipe', foodId: 'r1' })
+    expect(parseRoute('#/food/recipe')).toMatchObject({ dest: 'food', foodPage: null })
+  })
+})
+
+it('lands the old address of the Shopping page on Food today', () => {
+  expect(parseRoute('#/food/shop')).toMatchObject({ dest: 'food', foodPage: null })
 })

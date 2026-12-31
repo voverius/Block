@@ -222,6 +222,16 @@ async fn contents_of(pool: &SqlitePool, tables: &[&str]) -> Vec<(String, Vec<Val
     all
 }
 
+/// Nothing that was there changes. The revision counter alone moves on, past what was there, as the
+/// shipped catalogue is added after the upgrade.
+fn same_as_before(table: &str, was: &[Value], is: &[Value]) {
+    if table == "rev_counter" {
+        assert!(is[0]["value"].as_i64() > was[0]["value"].as_i64());
+    } else {
+        assert_eq!(was, is, "{table}");
+    }
+}
+
 /// A database file at 0023 with rows in every table, closed again, and what it holds.
 async fn at_0023(dir: &Path) -> (PathBuf, Vec<(String, Vec<Value>)>) {
     let path = dir.join("block.db");
@@ -257,7 +267,7 @@ async fn everything_already_there_becomes_the_owners_and_keeps_its_rev() {
 
     for ((table, was), (_, mut is)) in before.iter().zip(contents(&pool).await) {
         is.retain(|row| !MISSING.iter().any(|id| row["id"] == *id));
-        assert_eq!(*was, is, "{table}");
+        same_as_before(table, was, &is);
     }
     let people: Vec<(String, String, Option<String>, bool, String)> =
         sqlx::query_as("SELECT id, name, email, is_owner, color FROM people")
@@ -477,10 +487,10 @@ async fn an_upgrade_leaves_a_copy_of_the_database_as_it_was() {
     let pool = block::db::open(&path).await.unwrap();
     pool.close().await;
 
-    let copy = dir.path().join("before-33.db");
+    let copy = dir.path().join("before-39.db");
     assert_eq!(one(&copy, NEWEST).await, 23);
     assert_eq!(one(&copy, "SELECT COUNT(*) FROM items").await, 2);
-    assert_eq!(one(&path, NEWEST).await, 33);
+    assert_eq!(one(&path, NEWEST).await, 39);
 
     #[cfg(unix)]
     {
@@ -491,7 +501,7 @@ async fn an_upgrade_leaves_a_copy_of_the_database_as_it_was() {
 
     // Nothing is pending any more: opening again makes no other copy.
     block::db::open(&path).await.unwrap().close().await;
-    assert_eq!(copies(dir.path()), ["before-33.db"]);
+    assert_eq!(copies(dir.path()), ["before-39.db"]);
 }
 
 fn copies(dir: &Path) -> Vec<String> {
@@ -518,9 +528,9 @@ async fn an_upgrade_stops_when_the_copy_cannot_be_made() {
     let dir = tempfile::tempdir().unwrap();
     let (path, _) = at_0023(dir.path()).await;
     // A folder sits where the copy is written first.
-    std::fs::create_dir_all(dir.path().join("before-33.db.part").join("x")).unwrap();
+    std::fs::create_dir_all(dir.path().join("before-39.db.part").join("x")).unwrap();
     let error = block::db::open(&path).await.unwrap_err();
-    assert!(format!("{error:#}").contains("before-33.db"), "{error:#}");
+    assert!(format!("{error:#}").contains("before-39.db"), "{error:#}");
     assert_eq!(one(&path, NEWEST).await, 23);
 }
 
@@ -530,12 +540,12 @@ async fn an_upgrade_stops_when_the_copy_cannot_be_made() {
 async fn a_copy_is_reused_only_when_it_is_of_this_database_as_it_is_now() {
     let dir = tempfile::tempdir().unwrap();
     let (path, _) = at_0023(dir.path()).await;
-    let copy = dir.path().join("before-33.db");
+    let copy = dir.path().join("before-39.db");
     std::fs::copy(&path, &copy).unwrap();
     let was = std::fs::metadata(&copy).unwrap().modified().unwrap();
     let undo = std::fs::read(&path).unwrap();
     block::db::open(&path).await.unwrap().close().await;
-    assert_eq!(copies(dir.path()), ["before-33.db"]);
+    assert_eq!(copies(dir.path()), ["before-39.db"]);
     assert_eq!(std::fs::metadata(&copy).unwrap().modified().unwrap(), was);
 
     std::fs::write(&path, undo).unwrap();
@@ -548,10 +558,10 @@ async fn a_copy_is_reused_only_when_it_is_of_this_database_as_it_is_now() {
         .unwrap();
     conn.close().await.unwrap();
     block::db::open(&path).await.unwrap().close().await;
-    assert_eq!(copies(dir.path()), ["before-33-2.db", "before-33.db"]);
+    assert_eq!(copies(dir.path()), ["before-39-2.db", "before-39.db"]);
     let written = "SELECT COUNT(*) FROM items WHERE name = 'written after going back'";
     assert_eq!(one(&copy, written).await, 0);
-    assert_eq!(one(&dir.path().join("before-33-2.db"), written).await, 2);
+    assert_eq!(one(&dir.path().join("before-39-2.db"), written).await, 2);
 }
 
 /// Going back to the version before the upgrade: the copy is put in place as it was, because the
@@ -565,7 +575,7 @@ async fn the_copy_from_before_goes_back_without_being_upgraded() {
     let first: String = sqlx::query_scalar(owner).fetch_one(&pool).await.unwrap();
     pool.close().await;
 
-    let copy = dir.path().join("before-33.db");
+    let copy = dir.path().join("before-39.db");
     let now = 1_797_567_906_000;
     block::backup::restore(&copy, &path, now).await.unwrap();
     assert_eq!(one(&path, NEWEST).await, 23);
@@ -596,7 +606,8 @@ async fn takes_in_people(had: impl Fn(u32) -> bool) {
         .connect_with(options)
         .await
         .unwrap();
-    let released = migrations(dir.path(), &had).await;
+    // Sports and food came after people, so no released database has them.
+    let released = migrations(dir.path(), |version| version <= 31 && had(version)).await;
     released.run(&pool).await.unwrap();
     let mut there = [&SYNCED[..], &["push_subscriptions", "clickup_raw"]].concat();
     if had(25) {
@@ -611,8 +622,8 @@ async fn takes_in_people(had: impl Fn(u32) -> bool) {
     pool.close().await;
 
     let pool = block::db::open(&path).await.unwrap();
-    assert_eq!(copies(dir.path()), ["before-33.db"]);
-    let copy = dir.path().join("before-33.db");
+    assert_eq!(copies(dir.path()), ["before-39.db"]);
+    let copy = dir.path().join("before-39.db");
     let applied = "SELECT COUNT(*) FROM _sqlx_migrations";
     assert_eq!(one(&copy, applied).await, released.iter().count() as i64);
     assert_eq!(one(&copy, "SELECT COUNT(*) FROM items").await, 2);
@@ -621,7 +632,7 @@ async fn takes_in_people(had: impl Fn(u32) -> bool) {
     let after = contents_of(&pool, &there).await;
     for ((table, was), (_, mut is)) in before.iter().zip(after) {
         is.retain(|row| !MISSING.iter().any(|id| row["id"] == *id));
-        assert_eq!(*was, is, "{table}");
+        same_as_before(table, was, &is);
     }
     let personal = |table: &&&str| !DESK.contains(table) && !SERVER.contains(table);
     for table in there.iter().filter(personal).chain(&["push_subscriptions"]) {
@@ -664,4 +675,86 @@ async fn a_database_that_has_the_desk_already_takes_in_people_after_a_copy() {
 #[tokio::test]
 async fn a_database_that_has_the_library_already_takes_in_people_after_a_copy() {
     takes_in_people(|version| ![23, 30, 31, 32, 33].contains(&version)).await;
+}
+
+/// A database of v0.7.0 with two people: the upgrade gives both the shipped catalogue, and what
+/// one of them deletes from it stays deleted at every later start.
+#[tokio::test]
+async fn an_upgrade_gives_everyone_the_catalogue_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("block.db");
+    let options = SqliteConnectOptions::new()
+        .filename(&path)
+        .create_if_missing(true)
+        .foreign_keys(true);
+    let pool = SqlitePoolOptions::new()
+        .max_connections(1)
+        .connect_with(options)
+        .await
+        .unwrap();
+    migrations_up_to(dir.path(), 31)
+        .await
+        .run(&pool)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO people (id, name, color, created_at) VALUES ('sam', 'Sam', 'teal', 1)",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    pool.close().await;
+
+    const TABLES: [&str; 4] = [
+        "exercises",
+        "workout_plans",
+        "workout_templates",
+        "template_exercises",
+    ];
+    let counts = async |pool: &SqlitePool| {
+        let mut counts = Vec::new();
+        for table in TABLES {
+            let sql = format!(
+                "SELECT COUNT(*) FROM {table} GROUP BY person_id ORDER BY person_id = 'sam'"
+            );
+            let each: Vec<i64> = sqlx::query_scalar(AssertSqlSafe(sql))
+                .fetch_all(pool)
+                .await
+                .unwrap();
+            assert_eq!(each.len(), 2, "{table}");
+            assert_eq!(each[0], each[1], "{table}");
+            counts.push(each[0]);
+        }
+        counts
+    };
+    let pool = block::db::open(&path).await.unwrap();
+    let first = counts(&pool).await;
+    assert_eq!(first, [132, 2, 12, 135]);
+    sqlx::query(
+        "UPDATE workout_plans SET deleted_at = 5, updated_at = 1800000000000
+         WHERE person_id = 'sam'",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let rev = "SELECT value FROM rev_counter";
+    let was: i64 = sqlx::query_scalar(rev).fetch_one(&pool).await.unwrap();
+    pool.close().await;
+
+    let pool = block::db::open(&path).await.unwrap();
+    assert_eq!(counts(&pool).await, first);
+    let is: i64 = sqlx::query_scalar(rev).fetch_one(&pool).await.unwrap();
+    assert_eq!(is, was, "nothing was written again");
+    let live: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM workout_plans WHERE person_id = 'sam' AND deleted_at IS NULL",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(live, 0);
+    let broken = sqlx::query("PRAGMA foreign_key_check")
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+    assert!(broken.is_empty());
 }

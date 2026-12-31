@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { ChevronLeft } from '../icons'
+import { ChevronLeft, X } from '../icons'
 import { trapTab, useFocusReturn, useLayer } from './layers'
 import { NestBody, useNested } from './nest'
 
@@ -14,6 +14,8 @@ interface SheetProps {
   onClose: () => void
   /** A page below the root (a submenu): shows a back arrow; Escape and Android Back go back. */
   onBack?: () => void
+  /** An X at the right of the title row. */
+  closeX?: boolean
   children: ReactNode
   className?: string
 }
@@ -32,6 +34,7 @@ export function Sheet({
   aside,
   onClose,
   onBack,
+  closeX,
   children,
   className = '',
 }: SheetProps) {
@@ -53,7 +56,9 @@ export function Sheet({
   useLayer({ ref, onEscape: back, onOutside: onClose, onBack: back })
   useFocusReturn(ref)
   useEffect(() => {
-    ref.current?.focus({ preventScroll: true })
+    // a field that asked for the focus keeps it
+    const inside = ref.current?.contains(document.activeElement)
+    if (!inside) ref.current?.focus({ preventScroll: true })
   }, [])
 
   const swipe = {
@@ -102,6 +107,17 @@ export function Sheet({
             )}
             <span className="ui-sheet-heading">{nested?.title ?? title}</span>
             {aside && <span onPointerDown={(e) => e.stopPropagation()}>{aside}</span>}
+            {closeX && (
+              <button
+                type="button"
+                className="btn ghost ui-icon-btn ui-sheet-x"
+                aria-label="Close"
+                onPointerDown={(e) => e.stopPropagation()}
+                onClick={onClose}
+              >
+                <X size={22} />
+              </button>
+            )}
           </div>
         )}
         <div className="ui-sheet-body">
