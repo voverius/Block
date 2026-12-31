@@ -47,8 +47,11 @@ test('a workout is started, logged and finished, and fills its Gym block', async
     'workouts',
     (row) => row.id === id && row.finished_at !== null,
   )
-  const task = await server.waitFor('items', (row) => row.id === workout.task_id)
-  expect(task).toMatchObject({ name: 'Gym', status: 'complete' })
+  const task = await server.waitFor(
+    'items',
+    (row) => row.id === workout.task_id && row.status === 'complete',
+  )
+  expect(task.name).toBe('Gym')
 })
 
 test('a deleted exercise leaves the lists, stays on the server and comes back with Undo', async ({
