@@ -17,7 +17,10 @@ address of Block, with or without https, and needs no other service.
   docker compose exec block block people password <id>
   ```
 - A new password signs that person out on their other devices
-- After five wrong ones the name has to wait, from 30 seconds up to 15 minutes. Google still works
+- After five wrong ones the name has to wait, from 30 seconds up to 15 minutes. Google still works,
+  and so does a browser where that person has signed in before: it has five tries of its own
+- After twenty wrong ones, for whatever names, the visitor has to wait too. Through a Cloudflare
+  tunnel this needs [`BLOCK_TUNNEL_FROM`](#cloudflare-tunnel)
 - Over plain `http` the password can be read by whoever listens on that network, so use the https
   address wherever the network is not yours
 - Whoever changes their name in Settings signs in with the new one
@@ -125,6 +128,9 @@ docker compose exec block block people email <id> sam@example.com
   menu signs out, or switches to someone else where nobody signs in. Everyone changes their own name and colour in Settings, under Account
 - There they can also give themselves a picture, by tapping their avatar. Only a small copy without
   the place it was taken is sent
+- Who has no picture gets that of their Google account when they link it or sign in with it. Block
+  keeps a copy, so browsers never ask Google for one. A picture they choose, or remove, is left
+  alone, and "Use Google picture" in the same menu brings Google's back
 - Budget, Reports, the [Library](#library), the [Desk](#desk), the ClickUp import and the Sync
   button are the owner's. Everyone else has Overview, Calendar, Folders, Timer and Settings
 - A browser that is subscribed to reminders gets those of the person it last subscribed as
@@ -172,6 +178,12 @@ Next to Tailscale, point it at `http://tailscale:8080`, set this and run
 `docker compose --profile tunnel up -d`:
 ```bash
 COMPOSE_FILE=docker-compose.yml:docker-compose.tailscale.yml:docker-compose.cloud.yml
+```
+When `cloudflared` runs elsewhere, or next to Tailscale, tell Block the IP address it connects from,
+so that wrong passwords are limited for each visitor and not only for each name. Block logs that
+address once, at the first visit through the tunnel. The first overlay needs no value:
+```bash
+BLOCK_TUNNEL_FROM=192.168.1.5
 ```
 
 ## Backups

@@ -129,6 +129,7 @@ mod routes {
             let endpoints = Endpoints {
                 auth: format!("{}/auth", self.google.uri()),
                 token: format!("{}/token", self.google.uri()),
+                pictures: None,
             };
             let values = Values {
                 email: email.map(Into::into),

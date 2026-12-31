@@ -9,11 +9,12 @@ use axum::{Extension, Json};
 use serde::Deserialize;
 use serde_json::json;
 
+use super::visitor::Visitor;
 use super::{
-    Began, Current, Door, GOOGLE_PATH, LOGIN_PATH, SignedIn, authenticate, begin_flow,
-    begin_session, cookie_here, has_password, internal, is_on, missing, session_cookie,
+    Began, Current, Door, GOOGLE_PATH, LOGIN_PATH, Login, SignedIn, authenticate, begin_flow,
+    begin_session, cookie_here, device, has_password, internal, is_on, missing, session_cookie,
 };
-use crate::password::{self, MIN_CHARS};
+use crate::password::{self, Count, MIN_CHARS};
 use crate::people::{People, Person};
 use crate::push::now_ms;
 
@@ -112,6 +113,7 @@ pub struct Typed {
 pub async fn sign_in(
     Extension(door): Extension<Door>,
     State(people): State<People>,
+    visitor: Option<Extension<Visitor>>,
     headers: HeaderMap,
     Form(typed): Form<Typed>,
 ) -> Response {
@@ -132,13 +134,30 @@ pub async fn sign_in(
             "Open Block at its https address to sign in.",
         );
     };
-    if let Err(wait) = door.brake.take(&typed.name, now_ms()) {
-        return again(StatusCode::TOO_MANY_REQUESTS, &slow_down(wait));
-    }
     let found = match people.by_name(&typed.name).await {
         Ok(found) => found,
         Err(error) => return internal(error),
     };
+    let known = match &found {
+        Some((person, _)) => match device::known(&people.pool, &headers, &person.id).await {
+            Ok(mark) => mark.map(|mark| Count::Device(mark, person.id.clone())),
+            Err(error) => return internal(error),
+        },
+        None => None,
+    };
+    // Where they have signed in before, no stranger can keep them waiting.
+    let counts = known.map_or_else(
+        || {
+            let visitor = visitor.map(|Extension(Visitor(ip))| Count::Visitor(ip));
+            let name = Count::name(&typed.name);
+            [name].into_iter().chain(visitor).collect()
+        },
+        |device| vec![device],
+    );
+    if let Err(wait) = door.brake.take(&counts, found.is_some(), now_ms()) {
+        let page = again(StatusCode::TOO_MANY_REQUESTS, &slow_down(wait));
+        return retry_after(wait, page);
+    }
     let (person, hash) = found.map_or((None, None), |(person, hash)| (Some(person), hash));
     let right = match password::matches(typed.password.clone(), hash).await {
         Ok(right) => right,
@@ -147,7 +166,7 @@ pub async fn sign_in(
     let Some(person) = person.filter(|_| right) else {
         return again(StatusCode::FORBIDDEN, "Wrong name or password.");
     };
-    door.brake.release(&typed.name);
+    door.brake.release(&counts);
     match begin_session(&people.pool, Began::Password(&person.id)).await {
         Ok(token) => (
             [(header::SET_COOKIE, session_cookie(&cookie_name, &token))],
@@ -156,6 +175,11 @@ pub async fn sign_in(
             .into_response(),
         Err(refusal) => refusal.into_response(),
     }
+}
+
+fn retry_after(wait_ms: i64, response: Response) -> Response {
+    let seconds = (wait_ms + 999) / 1000;
+    ([(header::RETRY_AFTER, seconds.to_string())], response).into_response()
 }
 
 fn slow_down(wait_ms: i64) -> String {
@@ -213,15 +237,20 @@ pub async fn change_password(
         return no(StatusCode::FORBIDDEN, "https");
     };
     if person.password {
-        if door.brake.take(&person.name, now_ms()).is_err() {
-            return no(StatusCode::TOO_MANY_REQUESTS, "wait");
+        let count = signed_in.as_ref().map_or_else(
+            || Count::name(&person.name),
+            |session| Count::Session(session.token_hash.clone()),
+        );
+        let counts = [count];
+        if let Err(wait) = door.brake.take(&counts, true, now_ms()) {
+            return retry_after(wait, no(StatusCode::TOO_MANY_REQUESTS, "wait"));
         }
         let hash = match people.by_name(&person.name).await {
             Ok(found) => found.and_then(|(_, hash)| hash),
             Err(error) => return internal(error),
         };
         match password::matches(new.current.unwrap_or_default(), hash).await {
-            Ok(true) => door.brake.release(&person.name),
+            Ok(true) => door.brake.release(&counts),
             Ok(false) => return no(StatusCode::FORBIDDEN, "current"),
             Err(error) => return broken(&error),
         }
@@ -247,8 +276,7 @@ pub async fn change_password(
     }
 }
 
-/// `POST /api/me/google`: where to go to link a Google account to whoever is signed in. Google
-/// comes back to the public address, so only a page there can start it.
+/// `POST /api/me/google`: where to go to link a Google account to whoever is signed in.
 pub async fn link(
     Extension(door): Extension<Door>,
     Extension(Current { person, .. }): Extension<Current>,
@@ -264,11 +292,35 @@ pub async fn link(
     if person.email.is_some() {
         return no(StatusCode::CONFLICT, "linked");
     }
+    to_google(login, &person, &headers)
+}
+
+/// `POST /api/me/google/picture`: where to go for the picture of the account they have linked.
+pub async fn google_picture(
+    Extension(door): Extension<Door>,
+    Extension(Current { person, .. }): Extension<Current>,
+    signed_in: Option<Extension<SignedIn>>,
+    headers: HeaderMap,
+) -> Response {
+    let Some(login) = &door.login else {
+        return missing();
+    };
+    if signed_in.is_none() {
+        return no(StatusCode::FORBIDDEN, "sign in");
+    }
+    if person.email.is_none() {
+        return no(StatusCode::CONFLICT, "not linked");
+    }
+    to_google(login, &person, &headers)
+}
+
+/// Google comes back to the public address, so only a page there can start this.
+fn to_google(login: &Login, person: &Person, headers: &HeaderMap) -> Response {
     let origin = headers.get(header::ORIGIN).map(HeaderValue::as_bytes);
     if origin != Some(login.0.origin.as_bytes()) {
         return no(StatusCode::CONFLICT, "address");
     }
-    match begin_flow(login, Some(&person.id)) {
+    match begin_flow(login, Some(person)) {
         Ok((url, flow)) => {
             ([(header::SET_COOKIE, flow)], Json(json!({"url": url}))).into_response()
         }

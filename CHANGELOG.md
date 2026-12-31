@@ -6,6 +6,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 
+## [v0.8.0] - 2026-12-31
+### Added
+- `account` - your Google picture shows in Block once you link or sign in with Google, unless you
+  chose or removed one yourself, and "Use Google picture" in Settings brings it back
+- `sign-in` - someone else guessing at your password no longer keeps you waiting in a browser where
+  you have signed in before
+- `sign-in` - after twenty wrong passwords a visitor has to wait, whatever names they try
+- `hosting` - `BLOCK_TUNNEL_FROM` says where the Cloudflare tunnel connects from, for that limit
+
+### Fixed
+- `sign-in` - trying thousands of made-up names no longer clears the wait of a real one
+
 ## [v0.7.0] - 2026-12-31
 ### Added
 - `sign-in` - everyone can sign in with their name and a password, at any address of Block
