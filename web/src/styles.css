@@ -7960,6 +7960,9 @@ body.dnd-active * {
   pointer-events: none;
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.4);
 }
+.tooltip.beside {
+  transform: translateY(-50%);
+}
 .cm-chips.top {
   border-top: 0;
   margin: 0 0 4px;
