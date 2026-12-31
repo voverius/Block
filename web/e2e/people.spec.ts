@@ -46,6 +46,57 @@ test('each person has data of their own, chosen on the device', async ({ page, s
   await sees(alexSpace, samSpace)
 })
 
+/** Meals are one list for all; what each ate of them is their own. */
+test('a meal someone else added can be edited, and stays theirs', async ({ page, server }) => {
+  const id = await ids(page.request)
+  const [alex, sam] = [server.as(id.Alex!), server.as(id.Sam!)]
+  const name = unique('Stew')
+  const meal = { id: name, title: name, own: 1, portions: 2, kcal: 600, protein: 40 }
+  const line = { recipe_id: name, amount: 100, unit: 'g', grams: 100 }
+  const date = new Date().toLocaleDateString('sv')
+  const eaten = { id: name, date, name, portions: 1, kcal: 600, recipe_id: name, source: 'hand' }
+  const pushed = await sam.push({
+    recipes: [{ ...meal, figures_basis: 'stated', suggestable: 1, tags: ['Dinner', 'Beef'] }],
+    recipe_ingredients: [
+      { ...line, id: `${name} 1`, name: 'Beef', position: 1 },
+      { ...line, id: `${name} 2`, name: 'Leek', position: 2 },
+    ],
+    food_entries: [eaten],
+  })
+  expect(pushed.status()).toBe(200)
+
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Alex', exact: true }).click()
+  await page.goto('/#/food/dishes')
+  const search = page.getByRole('searchbox', { name: 'Search meals' })
+  await search.fill(name)
+  await page.locator('.fd-mcard-open').filter({ hasText: name }).click()
+  const dialog = page.getByRole('dialog', { name })
+  await expect(dialog.getByText('by Sam')).toBeVisible()
+  await dialog.getByRole('button', { name: 'Edit', exact: true }).click()
+  await page.getByLabel('Name', { exact: true }).fill(`${name} mild`)
+  await page.getByRole('button', { name: 'Just the calories' }).click()
+  await page.getByLabel('kcal a portion').fill('450')
+  await page.getByRole('button', { name: 'Save', exact: true }).click()
+
+  // Sam gets the change, is still who added it, and ate what they ate.
+  const changed = await sam.waitFor('recipes', (r) => r.id === name && r.title !== name)
+  expect(changed).toMatchObject({ title: `${name} mild`, kcal: 450, created_by: id.Sam })
+  expect(await sam.rows('food_entries')).toContainEqual(expect.objectContaining(eaten))
+  expect((await alex.rows('food_entries')).some((e) => e.recipe_id === name)).toBe(false)
+  await search.fill(name)
+  const card = page.locator('.fd-mcard-open').filter({ hasText: `${name} mild` })
+  await expect(card.getByRole('img', { name: 'By Sam' })).toBeVisible()
+
+  await card.click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Edit', exact: true }).click()
+  await page.getByRole('button', { name: 'Remove Leek' }).click()
+  await page.getByRole('button', { name: 'Save', exact: true }).click()
+  const lines = async () =>
+    (await sam.rows('recipe_ingredients')).filter((i) => i.recipe_id === name).map((i) => i.name)
+  await expect.poll(lines).toEqual(['Beef'])
+})
+
 /** Kim is seeded by no test, so starts like a new person: every step leads to the next. */
 test('a new person gets from nothing to a first task', async ({ page, server }) => {
   // A retry finds what the attempt before made: take it away again.
