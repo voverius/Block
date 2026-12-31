@@ -108,6 +108,9 @@ pub struct ServeArgs {
     /// Google token endpoint
     #[arg(long, default_value = login::GOOGLE_TOKEN_URL)]
     pub google_token_url: String,
+    /// Where pictures of Google accounts may come from instead of Google
+    #[arg(long, hide = true)]
+    pub google_picture_url: Option<String>,
 }
 
 #[derive(Debug, Args)]
@@ -258,6 +261,7 @@ pub async fn run(cli: Cli) -> anyhow::Result<()> {
                 login::Endpoints {
                     auth: args.google_auth_url,
                     token: args.google_token_url,
+                    pictures: args.google_picture_url,
                 },
             )?;
             let tunnel = Tunnel::parse(&args.tunnel_from)?;

@@ -14,7 +14,7 @@ use http_body_util::BodyExt;
 use serde_json::{Value, json};
 use sqlx::SqlitePool;
 use tower::ServiceExt;
-use wiremock::matchers::method;
+use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 const PUBLIC: &str = "https://block.example.com";
@@ -71,6 +71,7 @@ impl Env {
         let endpoints = Endpoints {
             auth: format!("{}/auth", self.google.uri()),
             token: format!("{}/token", self.google.uri()),
+            pictures: Some(format!("{}/picture/", self.google.uri())),
         };
         let values = Values {
             public_url: Some(PUBLIC.into()),
@@ -241,7 +242,9 @@ impl Browser {
             let found = url.query_pairs().find(|(key, _)| key == name);
             found.unwrap().1.into_owned()
         };
+        let picture = format!("{}/picture/{email}=s96-c", env.google.uri());
         let claims = json!({
+            "picture": picture,
             "iss": "https://accounts.google.com", "aud": "fake-client-id",
             "exp": 9_999_999_999_i64, "nonce": param("nonce"), "email": email,
             "email_verified": true,
@@ -255,6 +258,15 @@ impl Browser {
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({"id_token": token})))
             .mount(&env.google)
             .await;
+        // Everyone has a picture of their own there, but for a stranger.
+        for who in ["sam@example.com", "alex@example.com"] {
+            let bytes = [b"\x89PNG\r\n\x1a\n", who.as_bytes()].concat();
+            Mock::given(method("GET"))
+                .and(path(format!("/picture/{who}=s256-c")))
+                .respond_with(ResponseTemplate::new(200).set_body_bytes(bytes))
+                .mount(&env.google)
+                .await;
+        }
         let mut there = self.clone();
         there.cookie = format!("{}; {flow}", self.cookie);
         there
@@ -657,6 +669,73 @@ async fn changing_a_password_takes_the_old_one_and_signs_out_the_other_devices()
     assert_eq!(here.status(&app).await, StatusCode::OK);
 }
 
+/// The picture of whoever is signed in, as Block serves it.
+async fn picture_of(who: &Browser, app: &Router) -> Option<String> {
+    let session = who.session(app).await;
+    let hash = session["person"]["picture"].as_str()?.to_string();
+    let url = format!("/api/people/{}/picture?v={hash}", who.person);
+    let reply = who.get(app, &url).await;
+    assert_eq!(reply.status, StatusCode::OK);
+    Some(reply.body)
+}
+
+#[tokio::test]
+async fn the_picture_of_google_is_taken_until_one_is_chosen_and_again_when_asked() {
+    let env = Env::with_passwords().await;
+    let app = env.google_app(None, None);
+    let sam = AWAY.signed_in(&app, "sam", SAM).await;
+    let ask = |email: &'static str| {
+        let (sam, app, env) = (&sam, &app, &env);
+        async move {
+            let start = sam
+                .json(app, Method::POST, "/api/me/google/picture", json!({}))
+                .await;
+            assert_eq!(start.status, StatusCode::OK, "{}", start.body);
+            let url = start.json()["url"].as_str().unwrap().to_string();
+            assert!(url.contains("login_hint=sam%40example.com") && !url.contains("prompt="));
+            let flow = start.cookie("__Host-block_login");
+            sam.come_back(app, env, &url, &flow, email).await
+        }
+    };
+    let early = sam
+        .json(&app, Method::POST, "/api/me/google/picture", json!({}))
+        .await;
+    assert_eq!(early.status, StatusCode::CONFLICT);
+
+    sam.link(&app, &env, "sam@example.com").await;
+    let google = picture_of(&sam, &app).await.unwrap();
+    assert!(google.contains("sam@example.com"), "{google}");
+
+    // Removed by hand, it stays away at the next sign-in, until it is asked for.
+    let gone = sam
+        .json(&app, Method::DELETE, "/api/me/picture", json!({}))
+        .await;
+    assert_eq!(gone.status, StatusCode::OK);
+    let start = AWAY.get(&app, "/api/auth/google").await;
+    let url = start.headers[header::LOCATION].to_str().unwrap();
+    let flow = start.cookie("__Host-block_login");
+    let back = AWAY
+        .come_back(&app, &env, url, &flow, "sam@example.com")
+        .await;
+    assert_eq!(back.headers[header::LOCATION], "/");
+    assert_eq!(picture_of(&sam, &app).await, None);
+
+    let other = ask("alex@example.com").await;
+    assert_eq!(other.status, StatusCode::CONFLICT);
+    assert!(other.body.contains("not the Google account"));
+    assert_eq!(picture_of(&sam, &app).await, None);
+    let taken = ask("sam@example.com").await;
+    assert_eq!(taken.headers[header::LOCATION], "/#/settings/account");
+    assert_eq!(picture_of(&sam, &app).await, Some(google));
+    // Nobody else's changed.
+    let alex = AWAY.signed_in(&app, "alex", ALEX).await;
+    assert_eq!(picture_of(&alex, &app).await, None);
+    // One whose picture cannot be had is linked all the same.
+    let linked = alex.link(&app, &env, "stranger@example.com").await;
+    assert_eq!(linked.headers[header::LOCATION], "/#/settings/account");
+    assert_eq!(picture_of(&alex, &app).await, None);
+}
+
 #[tokio::test]
 async fn google_opens_the_account_it_was_linked_to_and_no_other() {
     let env = Env::with_passwords().await;
@@ -679,7 +758,7 @@ async fn google_opens_the_account_it_was_linked_to_and_no_other() {
     assert_eq!(reply.json()["error"], "address");
 
     let linked = sam.link(&app, &env, "Sam@example.com").await;
-    assert_eq!(linked.headers[header::LOCATION], "/#/settings");
+    assert_eq!(linked.headers[header::LOCATION], "/#/settings/account");
     assert_eq!(sam.session(&app).await["email"], "sam@example.com");
     let taken = alex.link(&app, &env, "sam@example.com").await;
     assert_eq!(taken.status, StatusCode::CONFLICT);

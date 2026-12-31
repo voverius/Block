@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { MIN_PASSWORD, linkGoogle, savePassword, unlinkGoogle } from '../data/auth'
+import { atGoogleAddress } from '../lib/account'
 import { recheck } from '../data/session'
 import { isOwner, type Account } from '../lib/person'
 import { ensurePush } from '../lib/push'
@@ -22,7 +23,7 @@ export function SignInRows({ account, onNameless }: { account: Account; onNamele
   }
   const first = !login && isOwner
   if (!signedIn && !first) return null
-  const here = google?.url === window.location.origin
+  const here = atGoogleAddress(account)
   return (
     <>
       <div className="st-row">

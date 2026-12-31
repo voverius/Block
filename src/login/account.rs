@@ -11,7 +11,7 @@ use serde_json::json;
 
 use super::visitor::Visitor;
 use super::{
-    Began, Current, Door, GOOGLE_PATH, LOGIN_PATH, SignedIn, authenticate, begin_flow,
+    Began, Current, Door, GOOGLE_PATH, LOGIN_PATH, Login, SignedIn, authenticate, begin_flow,
     begin_session, cookie_here, device, has_password, internal, is_on, missing, session_cookie,
 };
 use crate::password::{self, Count, MIN_CHARS};
@@ -276,8 +276,7 @@ pub async fn change_password(
     }
 }
 
-/// `POST /api/me/google`: where to go to link a Google account to whoever is signed in. Google
-/// comes back to the public address, so only a page there can start it.
+/// `POST /api/me/google`: where to go to link a Google account to whoever is signed in.
 pub async fn link(
     Extension(door): Extension<Door>,
     Extension(Current { person, .. }): Extension<Current>,
@@ -293,11 +292,35 @@ pub async fn link(
     if person.email.is_some() {
         return no(StatusCode::CONFLICT, "linked");
     }
+    to_google(login, &person, &headers)
+}
+
+/// `POST /api/me/google/picture`: where to go for the picture of the account they have linked.
+pub async fn google_picture(
+    Extension(door): Extension<Door>,
+    Extension(Current { person, .. }): Extension<Current>,
+    signed_in: Option<Extension<SignedIn>>,
+    headers: HeaderMap,
+) -> Response {
+    let Some(login) = &door.login else {
+        return missing();
+    };
+    if signed_in.is_none() {
+        return no(StatusCode::FORBIDDEN, "sign in");
+    }
+    if person.email.is_none() {
+        return no(StatusCode::CONFLICT, "not linked");
+    }
+    to_google(login, &person, &headers)
+}
+
+/// Google comes back to the public address, so only a page there can start this.
+fn to_google(login: &Login, person: &Person, headers: &HeaderMap) -> Response {
     let origin = headers.get(header::ORIGIN).map(HeaderValue::as_bytes);
     if origin != Some(login.0.origin.as_bytes()) {
         return no(StatusCode::CONFLICT, "address");
     }
-    match begin_flow(login, Some(&person.id)) {
+    match begin_flow(login, Some(person)) {
         Ok((url, flow)) => {
             ([(header::SET_COOKIE, flow)], Json(json!({"url": url}))).into_response()
         }

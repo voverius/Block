@@ -128,6 +128,9 @@ docker compose exec block block people email <id> sam@example.com
   menu signs out, or switches to someone else where nobody signs in. Everyone changes their own name and colour in Settings, under Account
 - There they can also give themselves a picture, by tapping their avatar. Only a small copy without
   the place it was taken is sent
+- Who has no picture gets that of their Google account when they link it or sign in with it. Block
+  keeps a copy, so browsers never ask Google for one. A picture they choose, or remove, is left
+  alone, and "Use Google picture" in the same menu brings Google's back
 - Budget, Reports, the [Library](#library), the [Desk](#desk), the ClickUp import and the Sync
   button are the owner's. Everyone else has Overview, Calendar, Folders, Timer and Settings
 - A browser that is subscribed to reminders gets those of the person it last subscribed as

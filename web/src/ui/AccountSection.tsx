@@ -1,7 +1,7 @@
 import { useRef, useState, type FocusEvent } from 'react'
 import { leaveAccount, useAccount } from '../app'
 import { saveMe } from '../data/session'
-import { canChoose } from '../lib/account'
+import { atGoogleAddress, canChoose } from '../lib/account'
 import { PictureButton } from './PictureButton'
 import { SignInRows } from './SignInRows'
 import { Swatches } from './Swatches'
@@ -46,7 +46,11 @@ export function AccountSection({ onSwitch }: { onSwitch: () => void }) {
           <span aria-hidden>Name</span>
         </div>
         <div className="st-ctl">
-          <PictureButton person={person} onNameless={nameFirst} />
+          <PictureButton
+            person={person}
+            google={!!account.email && atGoogleAddress(account)}
+            onNameless={nameFirst}
+          />
           <input
             key={name}
             ref={field}

@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [v0.8.0] - 2026-12-31
 ### Added
+- `account` - your Google picture shows in Block once you link or sign in with Google, unless you
+  chose or removed one yourself, and "Use Google picture" in Settings brings it back
 - `sign-in` - someone else guessing at your password no longer keeps you waiting in a browser where
   you have signed in before
 - `sign-in` - after twenty wrong passwords a visitor has to wait, whatever names they try

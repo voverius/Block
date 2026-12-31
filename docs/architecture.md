@@ -87,6 +87,9 @@ A picture takes the place of the letter on that colour. The browser cuts out the
 256 pixels wide and encodes it anew (`web/src/lib/picture.ts`), so what a camera adds, above all the
 place, never leaves the device. Every answer with a person has its hash, which is also in its
 address, so a picture can be kept for good and shows without a connection.
+`people.picture_from` tells one that follows the Google account, renewed at each sign-in with it
+(`login/google_picture.rs`), from one the person chose or removed. The server fetches it itself, and
+only from `googleusercontent.com`.
 
 At home the table is told without a sign-in, so it holds only what identifies someone. Anything
 else about them, such as measurements or units, is a setting.

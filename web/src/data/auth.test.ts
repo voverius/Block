@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { linkGoogle, savePassword, signOut, unlinkGoogle } from './auth'
+import { googlePicture, linkGoogle, savePassword, signOut, unlinkGoogle } from './auth'
 
 const answer = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status })
 
@@ -83,6 +83,14 @@ describe('changing how one signs in', () => {
   ])('says why it was refused: %j', async (body, status, text) => {
     expect(await savePassword('x', 'y', async () => answer(body, status))).toBe(text)
     expect(await unlinkGoogle(async () => answer(body, status))).toBe(text)
+  })
+  it('asks for the picture of the linked account at Google', async () => {
+    const assign = vi.fn()
+    vi.stubGlobal('window', { location: { assign } })
+    const asked = vi.fn(async () => answer({ url: 'https://google.example/p' }))
+    expect(await googlePicture(asked)).toBeNull()
+    expect(asked).toHaveBeenCalledWith('/api/me/google/picture', expect.anything())
+    expect(assign).toHaveBeenCalledWith('https://google.example/p')
   })
   it('goes to Google at the address the server gives', async () => {
     const assign = vi.fn()

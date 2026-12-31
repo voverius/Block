@@ -62,6 +62,7 @@ impl Env {
         let endpoints = Endpoints {
             auth: format!("{}/auth", self.google.uri()),
             token: format!("{}/token", self.google.uri()),
+            pictures: None,
         };
         Login::configure(values, endpoints).unwrap()
     }
@@ -328,7 +329,7 @@ async fn login_sends_the_browser_to_google_with_state_nonce_and_pkce() {
     assert!(location.starts_with(&format!("{}/auth?", env.google.uri())));
     assert_eq!(param(&location, "response_type"), "code");
     assert_eq!(param(&location, "client_id"), "fake-client-id");
-    assert_eq!(param(&location, "scope"), "openid email");
+    assert_eq!(param(&location, "scope"), "openid email profile");
     assert_eq!(param(&location, "code_challenge_method"), "S256");
     assert_eq!(
         param(&location, "redirect_uri"),
@@ -524,6 +525,7 @@ async fn a_failing_or_unreachable_google_is_refused() {
     let endpoints = Endpoints {
         auth: "http://127.0.0.1:1/auth".into(),
         token: "http://127.0.0.1:1/token".into(),
+        pictures: None,
     };
     let app = env.app_with(Login::configure(values(), endpoints).unwrap(), 0);
     let (location, cookie) = start(&app).await;

@@ -1,17 +1,21 @@
 import { useRef, useState, type ChangeEvent } from 'react'
+import { googlePicture } from '../data/auth'
 import { savePicture } from '../data/session'
 import type { Person } from '../lib/person'
 import { smallPicture } from '../lib/picture'
 import { Avatar } from './Avatar'
 import { Menu, showToast } from './controls'
-import { Camera, Trash2 } from './icons'
+import { Camera, Trash2, UserRound } from './icons'
 
 /** The avatar in Settings, which a tap changes: a picture is chosen, or removed again. */
 export function PictureButton({
   person,
+  google,
   onNameless,
 }: {
   person: Person | null
+  /** Whether the picture of a linked Google account can be fetched from here. */
+  google: boolean
   /** Asks for a name, without which a picture has nobody to belong to. */
   onNameless: () => void
 }) {
@@ -20,10 +24,17 @@ export function PictureButton({
   const [open, setOpen] = useState(false)
   const [busy, setBusy] = useState(false)
   const has = !!person?.picture
+  const menu = has || google
   const choose = () => file.current?.click()
   const save = async (picture: Blob | null) => {
     const refused = await savePicture(picture)
     if (refused) showToast({ text: refused, tone: 'error' })
+  }
+  const fromGoogle = async () => {
+    setBusy(true)
+    const refused = await googlePicture()
+    if (refused) showToast({ text: refused, tone: 'error' })
+    setBusy(false)
   }
   const take = async (e: ChangeEvent<HTMLInputElement>) => {
     const chosen = e.target.files?.[0]
@@ -39,7 +50,7 @@ export function PictureButton({
   const tap = () => {
     if (busy) return
     if (!person) onNameless()
-    else if (has) setOpen(true)
+    else if (menu) setOpen(true)
     else choose()
   }
   const label = has ? 'Change picture' : 'Choose picture'
@@ -51,8 +62,8 @@ export function PictureButton({
         className="st-picture"
         aria-label={label}
         title={label}
-        aria-haspopup={has ? 'menu' : undefined}
-        aria-expanded={has ? open : undefined}
+        aria-haspopup={menu ? 'menu' : undefined}
+        aria-expanded={menu ? open : undefined}
         aria-busy={busy}
         onClick={tap}
       >
@@ -69,11 +80,24 @@ export function PictureButton({
           onClose={() => setOpen(false)}
           items={[
             { label: 'Choose picture', icon: <Camera size={16} />, onClick: choose },
-            {
-              label: 'Remove picture',
-              icon: <Trash2 size={16} />,
-              onClick: () => void save(null),
-            },
+            ...(google
+              ? [
+                  {
+                    label: 'Use Google picture',
+                    icon: <UserRound size={16} />,
+                    onClick: () => void fromGoogle(),
+                  },
+                ]
+              : []),
+            ...(has
+              ? [
+                  {
+                    label: 'Remove picture',
+                    icon: <Trash2 size={16} />,
+                    onClick: () => void save(null),
+                  },
+                ]
+              : []),
           ]}
         />
       )}
