@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { expect, test, unique, watch } from './block'
 
 const main = (page: Page) => page.locator('main.content:visible')
-const account = (page: Page) => page.getByRole('button', { name: /^Account/ })
+const account = (page: Page) => page.locator('button[aria-label^="Account"]')
 const entries = (page: Page) => page.getByRole('menu').getByRole('menuitem')
 /** Marks the page, so that a reload would show. */
 const mark = (page: Page) => page.evaluate(() => void Object.assign(window, { marked: true }))
@@ -28,7 +28,8 @@ test('the only person gives themselves a name and a colour from the avatar', asy
 
   const section = page.getByRole('region', { name: 'Account' })
   await expect(section).toBeInViewport()
-  await expect(section.getByRole('button', { name: 'Switch' })).toHaveCount(0)
+  // Nobody else is here and nobody signed in, so there is nothing to log out of.
+  await expect(page.getByRole('button', { name: 'Log out' })).toHaveCount(0)
   const name = section.getByLabel('Name')
   for (const next of ['alexandra', 'Alex']) {
     await name.fill(next)
@@ -67,6 +68,7 @@ test('the only person gives themselves a name and a colour from the avatar', asy
     await expect.poll(fill).toBe(rgb)
   }
   expect(await marked(page)).toBe(true)
+  await page.goto('/#/settings/calendar')
   // They go on under their name, and so does a device that opens Block for the first time.
   // The last of quick changes is the one that stays.
   for (const [last, value] of [
@@ -269,37 +271,48 @@ test('the menu works by keyboard', async ({ page, isMobile }) => {
   await expect(page).toHaveURL(/#\/settings\/account/)
 })
 
-test('Profile goes to the account again after scrolling away from it', async ({
-  page,
-  isMobile,
-}) => {
-  test.skip(isMobile, 'a phone hides the avatar while scrolled down')
-  await page.goto('/#/settings/account')
-  const section = page.getByRole('region', { name: 'Account' })
-  await expect(section).toBeInViewport()
-  // The page goes there once more when the sections below are in.
-  await expect(page.getByRole('region', { name: 'Budget' })).toBeAttached()
-  await page.getByRole('button', { name: 'Sync now' }).scrollIntoViewIfNeeded()
-  await expect(section).not.toBeInViewport()
-  await account(page).click()
-  await entries(page).filter({ hasText: 'Profile' }).click()
-  await expect(section).toBeInViewport()
-})
-
-test('Profile shows Settings from its top', async ({ page }) => {
+test('Settings shows one page at a time, each from its top', async ({ page, isMobile }) => {
+  await page.setViewportSize({ width: page.viewportSize()!.width, height: 420 })
   const top = () =>
     main(page)
       .locator('.view')
       .evaluate((view) => view.scrollTop)
+  const list = page.getByRole('navigation', { name: 'Settings' })
+  const region = (name: string) => page.getByRole('region', { name })
   await page.goto('/#/today')
-  await account(page).click()
-  await entries(page).filter({ hasText: 'Profile' }).click()
-  // The sections below come later and send the page there once more.
-  await expect(page.getByRole('region', { name: 'Calendar and time' })).toBeVisible()
-  expect(await top()).toBe(0)
-  await page.goto('/#/settings/sync')
+  await page.goto('/#/settings')
+  await expect(list.getByRole('button')).toHaveText([
+    /^Account/,
+    /^Appearance/,
+    /^Calendar and time/,
+    /^Money/,
+    /^Sync/,
+  ])
+  // A phone starts with the list, a desktop has the first page beside it.
+  await expect(main(page).getByRole('region')).toHaveCount(isMobile ? 0 : 1)
+  await list.getByRole('button', { name: 'Calendar and time' }).click()
+  await expect(page).toHaveURL(/#\/settings\/calendar/)
+  await expect(region('Calendar and time')).toBeVisible()
+  await expect(main(page).getByRole('region')).toHaveCount(1)
+  await expect(list).toHaveCount(isMobile ? 0 : 1)
+  // What is rarely changed is out of the way until it is asked for.
+  await expect(page.getByLabel('Year view list')).toBeHidden()
+  await page.getByText('More', { exact: true }).click()
+  await page.getByLabel('Year view list').scrollIntoViewIfNeeded()
   await expect.poll(top).toBeGreaterThan(0)
-  await page.goto('/#/settings/account')
+  if (isMobile) {
+    await page.goto('/#/settings/labour')
+    await page.goto('/#/settings')
+    await list.getByRole('button', { name: 'Money' }).click()
+    await page.getByRole('button', { name: 'All settings' }).click()
+    await expect(page).toHaveURL(/#\/settings$/)
+    await expect(list).toBeVisible()
+  } else {
+    await account(page).click()
+    await entries(page).filter({ hasText: 'Profile' }).click()
+    await expect(region('Account')).toBeVisible()
+    await expect(list.locator('[aria-current=page]')).toHaveText(/^Account/)
+  }
   await expect.poll(top).toBe(0)
 })
 
@@ -331,10 +344,10 @@ test('two devices change different settings and keep both', async ({
     await held
     await route.continue()
   })
-  await page.goto('/#/settings')
+  await page.goto('/#/settings/calendar')
   await expect(radio(page, 'dd/mm/yyyy')).toBeChecked()
-  await other.page.goto('/#/settings')
-  await expect(other.page.getByRole('region', { name: 'Account' })).toBeVisible()
+  await other.page.goto('/#/settings/calendar')
+  await expect(other.page.getByRole('region', { name: 'Calendar and time' })).toBeVisible()
   await expect(other.page.getByRole('radio')).toHaveCount(0)
   release()
   await expect(radio(other.page, 'dd/mm/yyyy')).toBeChecked()
@@ -449,8 +462,8 @@ test('a device of v0.3.1 with an unsent edit keeps it through the upgrade', asyn
   await page.goto('/#/budget')
   await expect(account(page)).toBeVisible()
   await expect(main(page)).not.toContainText('€')
-  await page.goto('/#/settings')
-  await expect(page.getByRole('region', { name: 'Account' })).toBeVisible()
+  await page.goto('/#/settings/calendar')
+  await expect(page.getByRole('region', { name: 'Calendar and time' })).toBeVisible()
   await expect(page.getByRole('radio')).toHaveCount(0)
   release()
   await expect(page.getByRole('radio', { name: 'Sunday' })).toBeChecked()

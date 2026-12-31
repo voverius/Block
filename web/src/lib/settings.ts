@@ -243,13 +243,3 @@ export const weekOrder = (weekStart: 0 | 1): number[] =>
   weekStart === 1 ? [1, 2, 3, 4, 5, 6, 0] : [0, 1, 2, 3, 4, 5, 6]
 
 export type SettingsSection = SettingsAt
-
-/** Scrolls the settings section `section` into view; false when there is none to show. */
-export function focusSection(
-  doc: { getElementById(id: string): { scrollIntoView(o?: { block: 'start' }): void } | null },
-  section: SettingsSection | undefined,
-): boolean {
-  const el = section ? doc.getElementById(`settings-${section}`) : null
-  el?.scrollIntoView({ block: 'start' })
-  return !!el
-}

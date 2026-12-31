@@ -317,6 +317,12 @@ export function switchTo(next: Person | 'single'): void {
   location.reload()
 }
 
+/** Logged out where nobody signs in: everything off the screen, and the choice of person instead. */
+export function askWho(): void {
+  hooks.stop()
+  hooks.choose(getAccount().people)
+}
+
 /**
  * Reloads this tab once another one has switched or signed out, before anything more shows; a
  * frozen tab, or a page the Back button brings back, hears of it when shown.

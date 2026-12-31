@@ -134,9 +134,10 @@ their name and colour follow the server, asked when the page is shown and every 
 the person a device knew is gone, it asks who is
 using it and opens nobody's data by itself.
 
-Switch user asks the same over the running app, which goes on syncing until someone else is chosen.
-Then unsent changes are sent and the browser gives up its reminders, for 3 seconds at most, before
-the page loads again as the other person. What could not be sent stays in the copy of who made it.
+Log out is the way to change person. Where people sign in, it ends the session. Where nobody does,
+it takes everything off the screen and asks the same question. Unsent changes are sent first and the
+browser gives up its reminders, for 3 seconds at most. What could not be sent stays in the copy of
+who made it, and until someone is chosen a reload opens Block as the person who was there.
 
 A server from before people ignores the header and would mix the owner's data with anyone else's.
 So a page of someone who is not the owner asks `/api/auth/session` before every sync, and pushes,

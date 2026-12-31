@@ -14,8 +14,8 @@ import { PENDING_QUIET_MS, shownState } from './lib/syncAlert'
 import { dataState, type DataState } from './lib/dataLoad'
 import { makeStatusColors } from './lib/statusColors'
 import { leavePush, setOnPushSignedOut } from './lib/push'
-import { getAccount, isOwner, isServed, onAccount, personHeaders, type Person } from './lib/person'
-import { catchUp, confirmPerson, recheck, sessionEnded, switchTo } from './data/session'
+import { getAccount, isOwner, isServed, onAccount, personHeaders } from './lib/person'
+import { askWho, catchUp, confirmPerson, recheck, sessionEnded } from './data/session'
 
 let status: SyncStatus = { state: 'idle', pending: 0, lastSync: null }
 const listeners = new Set<() => void>()
@@ -96,33 +96,23 @@ export const stopSync = () => halt?.()
 
 export const LEAVE_MS = 3000
 /**
- * Switch: what was not sent goes first, and this browser stops reminding of the old person's
- * things. Neither holds the switch up for longer than `waitMs`; unsent edits stay queued.
+ * Log out, which is also how one changes person: what was not sent goes first, as far as it can
+ * within `waitMs`, then Block closes and asks who is next. The copy of the data stays on the
+ * device for whoever it belongs to. Where nobody signs in, the choice of person takes its place.
  */
-export async function leaveFor(next: Person, waitMs = LEAVE_MS): Promise<void> {
+export async function logOut(waitMs = LEAVE_MS): Promise<void> {
+  const { signedIn } = getAccount()
   const online = navigator.onLine
   const send = async () => {
-    if (online && (await db.outbox.count())) await syncer.sync()
+    if ((signedIn || online) && (await db.outbox.count())) await syncer.sync()
   }
-  const enough = new Promise((r) => setTimeout(r, online ? waitMs : 300))
-  await Promise.race([Promise.allSettled([send(), leavePush()]), enough])
-  switchTo(next)
-}
-
-/**
- * Sign out, which is also how one changes person where people sign in: what was not sent goes first, as far as
- * it can within `waitMs`, then Block closes and asks who is next. The copy of the data stays on
- * the device for whoever it belongs to.
- */
-export async function leaveAccount(waitMs = LEAVE_MS): Promise<void> {
-  const send = async () => {
-    if (await db.outbox.count()) await syncer.sync()
-  }
-  await Promise.race([send().catch(() => undefined), new Promise((r) => setTimeout(r, waitMs))])
+  const enough = new Promise((r) => setTimeout(r, signedIn || online ? waitMs : 300))
+  await Promise.race([Promise.allSettled([send(), signedIn ? null : leavePush()]), enough])
+  if (!signedIn) return askWho()
   try {
     await signOut()
   } catch {
-    showToast({ text: 'Could not sign out. Check the connection.', tone: 'error' })
+    showToast({ text: 'Could not log out. Check the connection.', tone: 'error' })
     return
   }
   await sessionEnded()

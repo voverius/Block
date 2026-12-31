@@ -11,6 +11,7 @@ import {
   parseMoney,
   parseRates,
   parseScope,
+  rateAt,
   scopeContainers,
   scopeRoots,
   scopeSummary,
@@ -23,15 +24,34 @@ import { formatMoneyExact } from '../lib/format'
 import { dayText } from '../lib/settings'
 import { useSettings } from '../data/settings'
 import { ChevronDown, ChevronRight, Folder, Plus, Trash2 } from './icons'
+import { Fold } from './SettingsParts'
 import { Button, DateInput, IconButton, showToast } from './controls'
 
-/** Hourly rate history and the labour scope; rendered inside Settings. */
-export function LabourSettings() {
+/** The rate in force now and, opened, all of them. */
+export function RateFold() {
+  const settings = useTable('budget_settings')
+  const { timeZone } = useSettings()
+  const now = rateAt(
+    parseRates(settings.find((s) => s.id === RATE_KEY)),
+    dayIn(Date.now(), timeZone),
+  )
   return (
-    <div className="ls">
+    <Fold title="Hourly rate" value={`${formatMoneyExact(now)}/h`}>
       <RateHistory />
+    </Fold>
+  )
+}
+
+/** Which lists count as labour and, opened, the tree to pick them from. */
+export function ScopeFold() {
+  const containers = useContainers()
+  const settings = useTable('budget_settings')
+  const tree = useMemo(() => scopeTree(containers), [containers])
+  const scope = scopeContainers(containers, parseScope(settings.find((s) => s.id === SCOPE_KEY)))
+  return (
+    <Fold title="Labour scope" value={scopeSummary(tree, scope)}>
       <ScopePicker />
-    </div>
+    </Fold>
   )
 }
 
@@ -43,7 +63,6 @@ function RateHistory() {
   const [adding, setAdding] = useState(false)
   return (
     <div className="ls-block">
-      <h4>Hourly rate</h4>
       <p className="ls-hint">The rate in force on a day is the latest one that started by then.</p>
       <div className="ls-table" role="table" aria-label="Hourly rate history">
         <div className="ls-row ls-head" role="row">
@@ -160,9 +179,7 @@ function ScopePicker() {
 
   return (
     <div className="ls-block">
-      <h4>Labour scope</h4>
       <p className="ls-hint">Time tracked on tasks in the ticked lists counts as labour.</p>
-      <p className="ls-summary">{scopeSummary(tree, scope)}</p>
       <div className="ls-tree" role="tree" aria-label="Labour scope">
         {tree.map((n) => (
           <Node

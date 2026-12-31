@@ -104,6 +104,7 @@ export {
   ArrowLeftRight,
   GripVertical,
   LogOut,
+  Palette,
   UserRound,
 } from 'lucide-react'
 

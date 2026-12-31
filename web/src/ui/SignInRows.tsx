@@ -4,6 +4,7 @@ import { atGoogleAddress } from '../lib/account'
 import { recheck } from '../data/session'
 import { isOwner, type Account } from '../lib/person'
 import { ensurePush } from '../lib/push'
+import { Fold } from './SettingsParts'
 import { Button, Dialog, Field, showToast } from './controls'
 
 /**
@@ -24,47 +25,50 @@ export function SignInRows({ account, onNameless }: { account: Account; onNamele
   const first = !login && isOwner
   if (!signedIn && !first) return null
   const here = atGoogleAddress(account)
+  const ways = [password && 'Password', email && 'Google'].filter(Boolean).join(' and ')
   return (
     <>
-      <div className="st-row">
-        <div className="st-label">
-          <span>Password</span>
-          <span className="st-sub">
-            {first
-              ? 'Turns on signing in, for everyone and on every device.'
-              : 'You sign in with your name and this password.'}
-          </span>
-        </div>
-        <div className="st-ctl">
-          <Button onClick={() => (person ? setAsking(true) : onNameless())}>
-            {password ? 'Change password' : 'Set password'}
-          </Button>
-        </div>
-      </div>
-      {google && (
+      <Fold title="Signing in" value={ways || (first ? 'Off' : 'Not set')}>
         <div className="st-row">
           <div className="st-label">
-            <span>Google</span>
+            <span>Password</span>
             <span className="st-sub">
-              {email ?? (here ? 'Not linked' : `Open ${google.url} to link an account.`)}
+              {first
+                ? 'Turns on signing in, for everyone and on every device.'
+                : 'You sign in with your name and this password.'}
             </span>
           </div>
           <div className="st-ctl">
-            {email
-              ? password &&
-                !google.fixed && (
-                  <Button onClick={() => void run(unlinkGoogle)} pending={busy}>
-                    Unlink
-                  </Button>
-                )
-              : here && (
-                  <Button onClick={() => void run(linkGoogle)} pending={busy}>
-                    Link Google
-                  </Button>
-                )}
+            <Button onClick={() => (person ? setAsking(true) : onNameless())}>
+              {password ? 'Change password' : 'Set password'}
+            </Button>
           </div>
         </div>
-      )}
+        {google && (
+          <div className="st-row">
+            <div className="st-label">
+              <span>Google</span>
+              <span className="st-sub">
+                {email ?? (here ? 'Not linked' : `Open ${google.url} to link an account.`)}
+              </span>
+            </div>
+            <div className="st-ctl">
+              {email
+                ? password &&
+                  !google.fixed && (
+                    <Button onClick={() => void run(unlinkGoogle)} pending={busy}>
+                      Unlink
+                    </Button>
+                  )
+                : here && (
+                    <Button onClick={() => void run(linkGoogle)} pending={busy}>
+                      Link Google
+                    </Button>
+                  )}
+            </div>
+          </div>
+        )}
+      </Fold>
       {asking && (
         <PasswordDialog
           name={person?.name ?? ''}

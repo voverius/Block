@@ -29,10 +29,11 @@ test('each person has data of their own, chosen on the device', async ({ page, s
   }
   const switchTo = async (from: string, to: string) => {
     await page.goto('/#/settings')
-    await expect(page.getByText(`Using as ${from}`)).toBeVisible()
-    await page.getByRole('button', { name: 'Switch', exact: true }).click()
+    await expect(page.getByRole('button', { name: `Account of ${from}` })).toBeVisible()
+    await page.getByRole('button', { name: 'Log out' }).click()
+    await expect(choice).toBeVisible()
     await page.getByRole('button', { name: to, exact: true }).click()
-    await expect(page.getByText(`Using as ${to}`)).toBeVisible()
+    await expect(page.getByRole('button', { name: `Account of ${to}` })).toBeVisible()
   }
 
   await page.goto('/')
@@ -87,24 +88,6 @@ test('a new person gets from nothing to a first task', async ({ page, server }) 
   await kim.waitFor('items', (row) => row.name === 'Buy bread')
 })
 
-/** Whether a copy on this device has a space. */
-const hasSpace = (page: Page, copy: string, space: string) =>
-  page.evaluate(
-    ([name, id]) =>
-      new Promise<boolean>((done, fail) => {
-        const open = indexedDB.open(name!)
-        open.onerror = () => fail(new Error(`cannot open ${name}`))
-        open.onsuccess = () => {
-          const get = open.result.transaction('containers').objectStore('containers').get(id!)
-          get.onsuccess = () => {
-            open.result.close()
-            done(!!get.result)
-          }
-        }
-      }),
-    [copy, space],
-  )
-
 const sizes = {
   desktop: { viewport: { width: 1440, height: 900 } },
   phone: { viewport: { width: 375, height: 812 }, hasTouch: true, isMobile: true },
@@ -114,7 +97,7 @@ for (const [size, use] of Object.entries(sizes)) {
     test.use(use)
     const account = (page: Page, name: string) =>
       page.getByRole('button', { name: `Account of ${name}` })
-    const choice = (page: Page) => page.getByRole('dialog', { name: 'Who is using Block?' })
+    const choice = (page: Page) => page.getByRole('main').filter({ hasText: 'Who is using Block?' })
     const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true })
 
     /** Opens Block for someone on a device that never saw it. */
@@ -127,51 +110,32 @@ for (const [size, use] of Object.entries(sizes)) {
       await button(page, name).click()
       await expect(account(page, name)).toBeVisible()
     }
+    /** Logs out from the menu, which asks who is next. */
     async function ask(page: Page, name: string) {
       await account(page, name).click()
-      await page.getByRole('menuitem', { name: 'Switch user' }).click()
+      await page.getByRole('menuitem', { name: 'Log out' }).click()
       await expect(choice(page)).toBeVisible()
     }
 
-    test('cancelling a switch leaves the page as it was', async ({ page, server }) => {
-      const alex = server.as((await ids(page.request)).Alex!)
-      await open(page, 'Alex', '/#/settings')
-      // Something typed and not saved, a mark that a reload would lose, and a place on the page.
-      await page.getByRole('button', { name: 'Add rate change' }).click()
-      const draft = page.getByLabel('New hourly rate in euro')
-      await draft.fill('12.5')
-      await page.evaluate(() => void Object.assign(window, { marked: true }))
-      const url = page.url()
-      const ways = {
-        Cancel: () => button(page, 'Cancel').last().click(),
-        Escape: () => page.keyboard.press('Escape'),
-        Back: () => page.goBack().then(() => undefined),
-        'the same person': () => choice(page).getByRole('button', { name: 'Alex' }).click(),
-      }
-      for (const [way, close] of Object.entries(ways)) {
-        await test.step(way, async () => {
-          await ask(page, 'Alex')
-          // The app goes on under it.
-          const { space } = await alex.list(unique(`While asking, ${way}`))
-          await page.evaluate(() => window.dispatchEvent(new Event('online')))
-          await expect.poll(() => hasSpace(page, 'block', space)).toBe(true)
-          await close()
-          await expect(choice(page)).toHaveCount(0)
-          await expect(draft).toHaveValue('12.5')
-          expect(page.url()).toBe(url)
-        })
-      }
-      expect(await page.evaluate(() => 'marked' in window)).toBe(true)
-      // What is written afterwards still arrives.
-      await page.getByRole('radio', { name: '12-hour' }).click()
-      await alex.waitFor('settings', (row) => row.id === 'timeFormat' && row.value === '12h')
-      await alex.set('timeFormat', '24h')
+    test('logging out takes everything off the screen', async ({ page }) => {
+      await open(page, 'Alex', '/#/settings/labour')
+      await expect(page.getByText('Hourly rate', { exact: true })).toBeVisible()
+      await ask(page, 'Alex')
+      await expect(page.getByText('Hourly rate', { exact: true })).toHaveCount(0)
+      await expect(account(page, 'Alex')).toHaveCount(0)
+      await expect(button(page, 'Cancel')).toHaveCount(0)
+      await page.keyboard.press('Escape')
+      await expect(choice(page)).toBeVisible()
+      // The same person may come back.
+      await button(page, 'Alex').click()
+      await expect(account(page, 'Alex')).toBeVisible()
+      await expect(page.getByText('Hourly rate', { exact: true })).toBeVisible()
     })
 
-    test('a switch sends what was not sent before it goes', async ({ page, server }) => {
+    test('logging out sends what was not sent', async ({ page, server }) => {
       const sam = server.as((await ids(page.request)).Sam!)
       await sam.set('weekStart', 1)
-      await open(page, 'Sam', '/#/settings')
+      await open(page, 'Sam', '/#/settings/calendar')
       await expect(page.getByRole('radio', { name: 'Monday' })).toBeChecked()
       await page.getByRole('radio', { name: 'Sunday' }).click()
       await ask(page, 'Sam')
@@ -194,7 +158,7 @@ for (const [size, use] of Object.entries(sizes)) {
         await account(page, 'Sam').click()
         await expect(page.getByRole('menu').getByRole('menuitem')).toHaveText([
           'Profile',
-          'Switch user',
+          'Log out',
         ])
         await expect(page.locator('.cm-who, .ui-sheet').first()).toContainText('Sam')
         await page.getByRole('menuitem', { name: 'Profile' }).click()
@@ -206,7 +170,7 @@ for (const [size, use] of Object.entries(sizes)) {
         await name.fill('Samuel')
         await name.press('Enter')
         await expect(account(page, 'Samuel')).toBeVisible()
-        await page.getByRole('button', { name: 'Switch', exact: true }).click()
+        await ask(page, 'Samuel')
         await expect(choice(page).locator('.dg-people .btn')).toHaveText([
           'AAlex',
           'SSamuel',
@@ -262,14 +226,15 @@ for (const [size, use] of Object.entries(sizes)) {
         await page.keyboard.press('Escape')
 
         await page.goto('/#/settings/labour')
-        const settings = main(page).getByRole('region')
-        await expect(settings.first()).toBeVisible()
-        await expect(settings.locator('h2')).toHaveText([
-          'Account',
-          'Appearance',
-          'Calendar and time',
-          'Sync',
+        await expect(page.getByRole('button', { name: 'Log out' })).toBeVisible()
+        await expect(page.locator('.st-nav .st-link')).toHaveText([
+          /^Account/,
+          /^Appearance/,
+          /^Calendar and time/,
+          /^Sync/,
+          'Log out',
         ])
+        await page.goto('/#/settings/appearance')
         const home = main(page).getByRole('button', { name: /^Home / })
         await expect(home).toContainText('Overview')
         await home.click()

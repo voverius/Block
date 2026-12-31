@@ -24,7 +24,7 @@ async function launch(page: Page) {
 }
 
 test('the page picked as home is where the bare address leads', async ({ page, server }) => {
-  await page.goto('/#/settings')
+  await page.goto('/#/settings/appearance')
   await page.getByRole('button', { name: /^Home/ }).click()
   await page.getByRole('option', { name: 'Calendar', exact: true }).click()
   await server.waitFor('settings', (row) => row.id === 'home' && row.value === 'calendar')

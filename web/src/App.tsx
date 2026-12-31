@@ -6,7 +6,6 @@ import { useLiveQuery } from 'dexie-react-hooks'
 import { cachedSettings, useSettings } from './data/settings'
 import { db } from './data/db'
 import { useRoute } from './lib/useRoute'
-import { focusSection } from './lib/settings'
 import { useContainers, useDataState, useIsMobile, usePersisted } from './app'
 import { isOwner } from './lib/person'
 import { askNewSpace } from './lib/newSpace'
@@ -29,7 +28,6 @@ import { useNav, type NavView } from './ui/nav/useNav'
 import { DataGate } from './ui/DataGate'
 import { Settings } from './ui/Settings'
 import { AccountButton } from './ui/AccountButton'
-import { SwitchPerson } from './ui/Chooser'
 import { isTouchDevice } from './lib/touch'
 import { Sidebar, SpaceAvatar } from './ui/Sidebar'
 import { TaskPanel } from './ui/TaskPanel'
@@ -90,7 +88,6 @@ export function App() {
     router.go({ dest: 'today' }, true)
     openTrackTime()
   }, [misplaced])
-  const settingsAt = route.settingsAt ?? undefined
   const [remembered, setSelected] = usePersisted<string | null>('block.selected', null)
   const selected = route.locationId ?? remembered
   // Until the containers can say that the home location still exists, it is not drawn or kept.
@@ -98,7 +95,6 @@ export function App() {
   const holding = launch !== null && route.locationId === launch
   const openId = route.taskId
   const [routines, setRoutines] = useState(false)
-  const [switching, setSwitching] = useState(false)
   // The spaces explorer is a panel of the explorer view only; its open state is remembered.
   const [explorerOpen, setExplorerOpen] = usePersisted('block.explorerOpen', true)
   const [notice, setNotice] = useState<string | null>(null)
@@ -209,11 +205,8 @@ export function App() {
     ? view === 'list' && route.locationId === homeAt.to.locationId
     : view === viewOf(homeAt.to.dest)
   const openSettings = (at?: SettingsSection) => {
-    // Already there by its address, and perhaps scrolled away.
-    if (view === 'settings' && at && at === settingsAt) focusSection(document, at)
     router.go({ dest: 'settings', settingsAt: at ?? null })
   }
-  const askWho = () => setSwitching(true)
   const goFolders = () => (selected ? select(selected) : setView('list'))
   /** The first space, asked for from the Overview: the Folders tree with its name field. */
   const newSpace = () => {
@@ -311,7 +304,6 @@ export function App() {
       }}
       settingsOpen={view === 'settings'}
       onSettings={openSettings}
-      onSwitch={askWho}
       onOpen={setOpenId}
     />
   )
@@ -374,7 +366,7 @@ export function App() {
           lead={mobile && crumbs ? <Crumbs selected={selected} onSelect={select} lastOnly /> : null}
         >
           {v === 'settings' ? (
-            <Settings focus={settingsAt} onSwitch={askWho} />
+            <Settings at={route.settingsAt} mobile={mobile} />
           ) : v === 'desk' ? (
             <Desk linked={route.deskAt} titled={mobile} />
           ) : (
@@ -411,11 +403,7 @@ export function App() {
           >
             <Gear size={18} />
           </button>
-          <AccountButton
-            className="rail-btn"
-            onProfile={() => openSettings('account')}
-            onSwitch={askWho}
-          />
+          <AccountButton className="rail-btn" onProfile={() => openSettings('account')} />
         </nav>
       )}
       <div className="app-col">
@@ -456,7 +444,6 @@ export function App() {
       {mobile && <TimerTitle />}
       {arranging && mobile && <Customize mobile onClose={() => setArranging(false)} />}
       {routines && <RoutineDialogs onClose={() => setRoutines(false)} onOpenTask={setOpenId} />}
-      {switching && <SwitchPerson onClose={() => setSwitching(false)} />}
       <ReminderHost />
       <ToastHost />
       <Tooltips />
@@ -652,7 +639,6 @@ function AppHeader({
   menu,
   settingsOpen,
   onSettings,
-  onSwitch,
   onOpen,
 }: {
   mobile: boolean
@@ -662,7 +648,6 @@ function AppHeader({
   menu: NavMenu
   settingsOpen: boolean
   onSettings: (at?: SettingsSection) => void
-  onSwitch: () => void
   onOpen: (id: string) => void
 }) {
   const hint = isTouchDevice((q) => window.matchMedia(q))
@@ -697,11 +682,7 @@ function AppHeader({
             >
               <Gear size={18} />
             </button>
-            <AccountButton
-              className="loc-btn"
-              onProfile={() => onSettings('account')}
-              onSwitch={onSwitch}
-            />
+            <AccountButton className="loc-btn" onProfile={() => onSettings('account')} />
           </>
         ) : (
           <>

@@ -1,19 +1,17 @@
 import { useRef, useState } from 'react'
-import { leaveAccount, useAccount } from '../app'
+import { logOut, useAccount } from '../app'
 import { accountMenu, type AccountEntry } from '../lib/account'
 import { Avatar } from './Avatar'
 import { Menu, type MenuItem } from './controls'
-import { LogOut, UserRound, Users } from './icons'
+import { LogOut, UserRound } from './icons'
 
 /** Whose data this is, always in sight: the avatar and its menu. */
 export function AccountButton({
   className,
   onProfile,
-  onSwitch,
 }: {
   className: string
   onProfile: () => void
-  onSwitch: () => void
 }) {
   const account = useAccount()
   const btn = useRef<HTMLButtonElement>(null)
@@ -21,12 +19,7 @@ export function AccountButton({
   const { name, email, entries } = accountMenu(account)
   const items: Record<AccountEntry, MenuItem> = {
     profile: { label: 'Profile', icon: <UserRound size={16} />, onClick: onProfile },
-    switch: { label: 'Switch user', icon: <Users size={16} />, onClick: onSwitch },
-    signout: {
-      label: 'Sign out',
-      icon: <LogOut size={16} />,
-      onClick: () => void leaveAccount(),
-    },
+    logout: { label: 'Log out', icon: <LogOut size={16} />, onClick: () => void logOut() },
   }
   const label = name ?? 'Account'
   return (

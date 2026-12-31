@@ -1,6 +1,7 @@
-import { useState, useEffect, useMemo, type ReactNode } from 'react'
+import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { applyAccent } from '../lib/accent'
-import { syncer, useContainers, useDataState, useSyncStatus } from '../app'
+import { logOut, syncer, useAccount, useContainers, useSyncStatus } from '../app'
+import { canLeave } from '../lib/account'
 import { AccountSection } from './AccountSection'
 import { DataGate } from './DataGate'
 import { saveSettings, useSettings } from '../data/settings'
@@ -10,109 +11,160 @@ import { CATEGORY_KEY, categoriesOf } from '../lib/budget'
 import {
   DATE_FORMATS,
   dateTimeText,
-  focusSection,
   weekOrder,
   type Settings as S,
   type SettingsSection,
 } from '../lib/settings'
-import { homePlaces } from '../lib/route'
+import { homePlaces, router, settingsPages } from '../lib/route'
 import { zoneNames } from '../lib/zone'
 import { VERSION } from '../lib/build'
-import { mayOpen } from '../lib/pages'
 import { usePages } from './usePages'
-import { LabourSettings } from './LabourSettings'
+import { RateFold, ScopeFold } from './LabourSettings'
+import { Card, Fold, Row } from './SettingsParts'
 import { Swatches } from './Swatches'
-import { Button, ConfirmDialog, Select, TimeInput, showToast } from './controls'
+import { Button, ConfirmDialog, IconButton, Select, TimeInput, showToast } from './controls'
 import { hoursPatch, toggleDay } from './settingsHours'
 import { SpaceAvatar } from './Sidebar'
-import { ChevronRight, Folder, ListChecks } from './icons'
+import {
+  CalendarDays,
+  ChevronLeft,
+  ChevronRight,
+  type Clock,
+  Folder,
+  ListChecks,
+  LogOut,
+  Palette,
+  RefreshCw,
+  UserRound,
+  Wallet,
+} from './icons'
 
 export type { SettingsSection }
 
 const DAY = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
 
-export function Settings({
-  focus,
-  onSwitch,
-}: {
-  focus?: SettingsSection
-  /** Asks who is using Block. */
-  onSwitch: () => void
-}) {
-  // The sections in between come once the settings are here: go there again.
-  const ready = useDataState(true) === 'ready'
-  useEffect(() => {
-    focusSection(document, focus)
-  }, [focus, ready])
+const SECTIONS: Record<
+  SettingsSection,
+  { title: string; about: string; Icon: typeof Clock; Page: () => ReactNode }
+> = {
+  account: {
+    title: 'Account',
+    about: 'Name, picture and signing in',
+    Icon: UserRound,
+    Page: AccountSection,
+  },
+  appearance: {
+    title: 'Appearance',
+    about: 'Home, navigation and accent',
+    Icon: Palette,
+    Page: AppearanceSection,
+  },
+  calendar: {
+    title: 'Calendar and time',
+    about: 'Week, working hours and formats',
+    Icon: CalendarDays,
+    Page: CalendarSection,
+  },
+  labour: {
+    title: 'Money',
+    about: 'Hourly rate and expense categories',
+    Icon: Wallet,
+    Page: MoneySection,
+  },
+  sync: { title: 'Sync', about: '', Icon: RefreshCw, Page: SyncSection },
+}
+
+/**
+ * One page at a time beside the list of them. On a phone the list comes first, and a page takes
+ * its place.
+ */
+export function Settings({ at, mobile }: { at: SettingsSection | null; mobile: boolean }) {
+  const shown = at ?? (mobile ? null : 'account')
+  const root = useRef<HTMLDivElement>(null)
+  // Whether the list is what the Back button returns to.
+  const fromList = useRef(false)
+  useLayoutEffect(() => {
+    root.current?.closest('.view')?.scrollTo(0, 0)
+    if (!shown) fromList.current = false
+  }, [shown])
+  const open = (to: SettingsSection) => {
+    fromList.current = !shown
+    // Beside the list, looking through the pages leaves no trail to step back over.
+    router.go({ dest: 'settings', settingsAt: to }, !!shown)
+  }
+  const back = () =>
+    fromList.current ? window.history.back() : router.go({ dest: 'settings' }, true)
+  const { title, Page } = SECTIONS[shown ?? 'account']
+  const page = <Page />
   return (
-    <div className="settings">
-      <AccountSection onSwitch={onSwitch} />
-      <DataGate full>
-        <AppearanceSection />
-        <CalendarSection />
-        {mayOpen('budget') && (
-          <>
-            <Section
-              id="labour"
-              title="Labour"
-              hint="What your time is worth and which lists count."
+    <div className="settings" ref={root}>
+      {(!mobile || !shown) && <SectionList shown={shown} onOpen={open} />}
+      {shown && (
+        <section className="st-page" id={`settings-${shown}`} aria-labelledby="st-title">
+          <header className="st-head">
+            {mobile && (
+              <IconButton label="All settings" icon={<ChevronLeft size={20} />} onClick={back} />
+            )}
+            <h2 id="st-title">{title}</h2>
+          </header>
+          {/* What the server may know better waits for it; the account and the sync do not. */}
+          {shown === 'account' || shown === 'sync' ? page : <DataGate full>{page}</DataGate>}
+        </section>
+      )}
+    </div>
+  )
+}
+
+function SectionList({
+  shown,
+  onOpen,
+}: {
+  shown: SettingsSection | null
+  onOpen: (at: SettingsSection) => void
+}) {
+  const account = useAccount()
+  const sync = useSyncStatus()
+  const [leaving, setLeaving] = useState(false)
+  const about = (at: SettingsSection) =>
+    at === 'sync' ? (STATE[sync.state] ?? sync.state) : SECTIONS[at].about
+  return (
+    <nav className="st-nav" aria-label="Settings">
+      <div className="st-card">
+        {settingsPages().map((at) => {
+          const { title, Icon } = SECTIONS[at]
+          return (
+            <button
+              key={at}
+              className={`st-link${at === shown ? ' on' : ''}`}
+              aria-current={at === shown ? 'page' : undefined}
+              onClick={() => onOpen(at)}
             >
-              <LabourSettings />
-            </Section>
-            <Section id="budget" title="Budget" hint="How your expenses are filed.">
-              <CategoriesRow />
-            </Section>
-          </>
-        )}
-      </DataGate>
-      <SyncSection />
-    </div>
-  )
-}
-
-function Section({
-  id,
-  title,
-  hint,
-  children,
-}: {
-  id: string
-  title: string
-  hint: string
-  children: ReactNode
-}) {
-  return (
-    <section className="st-sec" id={`settings-${id}`} aria-labelledby={`st-${id}`}>
-      <h2 id={`st-${id}`}>{title}</h2>
-      <p className="st-hint">{hint}</p>
-      {children}
-    </section>
-  )
-}
-
-/** Label left, control right; on phones segmented controls and day toggles go under the label. */
-function Row({
-  label,
-  hint,
-  stack,
-  named,
-  children,
-}: {
-  label: string
-  hint?: string
-  stack?: boolean
-  /** The control carries this label itself: the row's text is shown, not read twice. */
-  named?: boolean
-  children: ReactNode
-}) {
-  return (
-    <div className={`st-row${stack ? ' stack' : ''}`}>
-      <div className="st-label">
-        <span aria-hidden={named || undefined}>{label}</span>
-        {hint && <span className="st-sub">{hint}</span>}
+              <Icon size={18} aria-hidden />
+              <span className="st-label">
+                <span>{title}</span>
+                <span className="st-sub">{about(at)}</span>
+              </span>
+              <ChevronRight className="st-go" size={16} aria-hidden />
+            </button>
+          )
+        })}
       </div>
-      <div className="st-ctl">{children}</div>
-    </div>
+      {canLeave(account) && (
+        <div className="st-card">
+          <button
+            className="st-link st-out"
+            disabled={leaving}
+            onClick={() => {
+              setLeaving(true)
+              void logOut().finally(() => setLeaving(false))
+            }}
+          >
+            <LogOut size={18} aria-hidden />
+            {leaving ? 'Logging out' : 'Log out'}
+          </button>
+        </div>
+      )}
+    </nav>
   )
 }
 
@@ -160,32 +212,43 @@ function HomeRow() {
   )
 }
 
-/** Appearance › Accent (design-r8 C4): six labelled swatches; a change applies at once. */
 function AppearanceSection() {
   const s = useSettings()
   return (
-    <Section
-      id="appearance"
-      title="Appearance"
-      hint="Where Block starts, and the colour of current and selected things."
-    >
-      <HomeRow />
-      <Row label="Navigation" hint="Your own groups, their order and what is pinned." named>
-        <Button onClick={() => window.dispatchEvent(new Event('block:customize-nav'))}>
-          Customize navigation
-        </Button>
-      </Row>
-      <Row label="Accent" stack>
-        <Swatches
-          label="Accent"
-          value={s.accent}
-          onPick={(accent) => {
-            applyAccent(accent)
-            void saveSettings({ accent })
-          }}
-        />
-      </Row>
-    </Section>
+    <>
+      <Card>
+        <HomeRow />
+        <Row label="Navigation" hint="Groups, their order and pins." named>
+          <Button onClick={() => window.dispatchEvent(new Event('block:customize-nav'))}>
+            Customize navigation
+          </Button>
+        </Row>
+      </Card>
+      <Card>
+        <Row label="Accent" hint="The colour of current and selected things." stack>
+          <Swatches
+            label="Accent"
+            value={s.accent}
+            onPick={(accent) => {
+              applyAccent(accent)
+              void saveSettings({ accent })
+            }}
+          />
+        </Row>
+      </Card>
+    </>
+  )
+}
+
+function MoneySection() {
+  return (
+    <>
+      <Card>
+        <CategoriesRow />
+      </Card>
+      <RateFold />
+      <ScopeFold />
+    </>
   )
 }
 
@@ -194,7 +257,7 @@ function CategoriesRow() {
   const rows = useTable('budget_settings')
   const value = categoriesOf(rows.find((r) => r.id === CATEGORY_KEY)).join(', ')
   return (
-    <Row label="Expense categories" hint="Separated by commas." named>
+    <Row label="Expense categories" hint="Separated by commas." stack named>
       <input
         key={value}
         className="ui-input"
@@ -233,97 +296,99 @@ function CalendarSection() {
     [s.timeZone],
   )
   return (
-    <Section
-      id="calendar"
-      title="Calendar and time"
-      hint="How weeks, times and dates look across the app."
-    >
-      <Row label="Week starts on" stack>
-        <SegBtn
-          label="Week starts on"
-          value={s.weekStart}
-          options={[
-            { value: 1, text: 'Monday' },
-            { value: 0, text: 'Sunday' },
-          ]}
-          onChange={(v) => save({ weekStart: v })}
-        />
-      </Row>
-      <Row label="Time format" stack>
-        <SegBtn
-          label="Time format"
-          value={s.timeFormat}
-          options={[
-            { value: '24h', text: '24-hour' },
-            { value: '12h', text: '12-hour' },
-          ]}
-          onChange={(v) => save({ timeFormat: v })}
-        />
-      </Row>
-      <Row label="Date format" stack>
-        <SegBtn
-          label="Date format"
-          value={s.dateFormat}
-          options={DATE_FORMATS.map((f) => ({ value: f.value, text: f.label }))}
-          onChange={(v) => save({ dateFormat: v })}
-        />
-      </Row>
-      <Row label="Time zone" named>
-        <Select
-          label="Time zone"
-          hideLabel
-          searchable
-          className="st-zone"
-          value={s.timeZone}
-          options={zones}
-          onChange={(v) => save({ timeZone: v })}
-        />
-      </Row>
-      <Row label="Working days" hint="Other days and hours are shaded in the calendar." stack>
-        <div className="st-days" role="group" aria-label="Working days">
-          {weekOrder(s.weekStart).map((d) => (
-            <button
-              key={d}
-              type="button"
-              className={`st-day${s.workDays.includes(d) ? ' on' : ''}`}
-              aria-pressed={s.workDays.includes(d)}
-              onClick={() => save({ workDays: toggleDay(s.workDays, d) })}
-            >
-              {DAY[d]}
-            </button>
-          ))}
-        </div>
-      </Row>
-      <Row label="Working hours">
-        <div className="st-hours">
-          <TimeInput
-            label="Working day starts"
-            hideLabel
-            value={Math.min(s.workStart, 1439)}
-            onChange={(m) => m !== null && save(hoursPatch(s, { workStart: m }))}
+    <>
+      <Card>
+        <Row label="Week starts on" stack>
+          <SegBtn
+            label="Week starts on"
+            value={s.weekStart}
+            options={[
+              { value: 1, text: 'Monday' },
+              { value: 0, text: 'Sunday' },
+            ]}
+            onChange={(v) => save({ weekStart: v })}
           />
-          <span aria-hidden>to</span>
-          <TimeInput
-            label="Working day ends"
-            hideLabel
-            value={Math.min(s.workEnd, 1439)}
-            onChange={(m) => m !== null && save(hoursPatch(s, { workEnd: m }))}
+        </Row>
+        <Row label="Working days" hint="Other days and hours are shaded in the calendar." stack>
+          <div className="st-days" role="group" aria-label="Working days">
+            {weekOrder(s.weekStart).map((d) => (
+              <button
+                key={d}
+                type="button"
+                className={`st-day${s.workDays.includes(d) ? ' on' : ''}`}
+                aria-pressed={s.workDays.includes(d)}
+                onClick={() => save({ workDays: toggleDay(s.workDays, d) })}
+              >
+                {DAY[d]}
+              </button>
+            ))}
+          </div>
+        </Row>
+        <Row label="Working hours">
+          <div className="st-hours">
+            <TimeInput
+              label="Working day starts"
+              hideLabel
+              value={Math.min(s.workStart, 1439)}
+              onChange={(m) => m !== null && save(hoursPatch(s, { workStart: m }))}
+            />
+            <span aria-hidden>to</span>
+            <TimeInput
+              label="Working day ends"
+              hideLabel
+              value={Math.min(s.workEnd, 1439)}
+              onChange={(m) => m !== null && save(hoursPatch(s, { workEnd: m }))}
+            />
+          </div>
+        </Row>
+      </Card>
+      <Card>
+        <Row label="Time format" stack>
+          <SegBtn
+            label="Time format"
+            value={s.timeFormat}
+            options={[
+              { value: '24h', text: '24-hour' },
+              { value: '12h', text: '12-hour' },
+            ]}
+            onChange={(v) => save({ timeFormat: v })}
           />
-        </div>
-      </Row>
-      <Row label="Public holidays" stack>
-        <SegBtn
-          label="Public holidays"
-          value={s.holidays}
-          options={[
-            { value: 'none', text: 'None' },
-            { value: 'malaga', text: 'Málaga' },
-          ]}
-          onChange={(v) => save({ holidays: v })}
-        />
-      </Row>
-      <YearListRow />
-    </Section>
+        </Row>
+        <Row label="Date format" stack>
+          <SegBtn
+            label="Date format"
+            value={s.dateFormat}
+            options={DATE_FORMATS.map((f) => ({ value: f.value, text: f.label }))}
+            onChange={(v) => save({ dateFormat: v })}
+          />
+        </Row>
+      </Card>
+      <Fold title="More" value="Time zone, public holidays and year view">
+        <Row label="Time zone" named>
+          <Select
+            label="Time zone"
+            hideLabel
+            searchable
+            className="st-zone"
+            value={s.timeZone}
+            options={zones}
+            onChange={(v) => save({ timeZone: v })}
+          />
+        </Row>
+        <Row label="Public holidays" stack>
+          <SegBtn
+            label="Public holidays"
+            value={s.holidays}
+            options={[
+              { value: 'none', text: 'None' },
+              { value: 'malaga', text: 'Málaga' },
+            ]}
+            onChange={(v) => save({ holidays: v })}
+          />
+        </Row>
+        <YearListRow />
+      </Fold>
+    </>
   )
 }
 
@@ -371,7 +436,6 @@ function SyncSection() {
   const cfg = useSettings()
   const [busy, setBusy] = useState(false)
   const [asking, setAsking] = useState(false)
-  const [troubleOpen, setTroubleOpen] = useState(false)
   const rebuild = async () => {
     setAsking(false)
     setBusy(true)
@@ -383,37 +447,38 @@ function SyncSection() {
     setBusy(false)
   }
   return (
-    <Section
-      id="sync"
-      title="Sync"
-      hint="This device keeps a local copy and sends changes to the server."
-    >
-      <Row label="Status">
-        <span className={`st-state ${s.state}`}>
-          {STATE[s.state] ?? s.state}
-          {s.error && s.state !== 'gated' ? ` (${s.error})` : ''}
-        </span>
-      </Row>
-      <Row label="Pending changes">
-        <span>{s.pending}</span>
-      </Row>
-      <Row label="Last sync">
-        <span>{s.lastSync ? dateTimeText(s.lastSync, cfg) : 'Never'}</span>
-      </Row>
-      <Row label="Version">
-        <span>{VERSION}</span>
-      </Row>
-      <div className="st-actions">
-        <Button onClick={() => void syncer.sync()} disabled={busy} pending={s.state === 'syncing'}>
-          Sync now
-        </Button>
-      </div>
-      <details className="st-trouble" onToggle={(e) => setTroubleOpen(e.currentTarget.open)}>
-        <summary>
-          <ChevronRight size={14} aria-hidden />
-          Troubleshooting
-          <span className="st-trouble-state">{troubleOpen ? 'Hide' : 'Show'}</span>
-        </summary>
+    <>
+      <Card>
+        <div className="st-row">
+          <div className="st-label">
+            <span className={`st-state ${s.state}`}>
+              {STATE[s.state] ?? s.state}
+              {s.error && s.state !== 'gated' ? ` (${s.error})` : ''}
+            </span>
+            <span className="st-sub">
+              {s.pending > 0
+                ? `${s.pending} ${s.pending === 1 ? 'change' : 'changes'} not sent yet`
+                : `Last sync ${s.lastSync ? dateTimeText(s.lastSync, cfg) : 'never'}`}
+            </span>
+          </div>
+          <div className="st-ctl">
+            <Button
+              onClick={() => void syncer.sync()}
+              disabled={busy}
+              pending={s.state === 'syncing'}
+            >
+              Sync now
+            </Button>
+          </div>
+        </div>
+      </Card>
+      <Fold title="Troubleshooting" value={`Version ${VERSION}`}>
+        <Row label="Pending changes">
+          <span>{s.pending}</span>
+        </Row>
+        <Row label="Last sync">
+          <span>{s.lastSync ? dateTimeText(s.lastSync, cfg) : 'Never'}</span>
+        </Row>
         <Row
           label="Rebuild local copy"
           hint="Sends pending changes, then downloads everything from the server again."
@@ -422,7 +487,7 @@ function SyncSection() {
             Rebuild
           </Button>
         </Row>
-      </details>
+      </Fold>
       {asking && (
         <ConfirmDialog
           title="Rebuild the local copy?"
@@ -433,6 +498,6 @@ function SyncSection() {
           onCancel={() => setAsking(false)}
         />
       )}
-    </Section>
+    </>
   )
 }

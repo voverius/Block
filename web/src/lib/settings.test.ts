@@ -7,7 +7,6 @@ import {
   dateText,
   dateTimeText,
   dayText,
-  focusSection,
   normalizeSettings,
   weekOrder,
 } from './settings'
@@ -85,20 +84,6 @@ describe('dayText', () => {
     expect(dayText('2026-12-19', 'iso')).toBe('2026-12-19')
     expect(dayText('2026-12-19', 'dmy')).toBe('19/12/2026')
     expect(dayText('soon', 'dmy')).toBe('soon')
-  })
-})
-
-describe('focusSection', () => {
-  it('scrolls to the requested section, labour included', () => {
-    const seen: string[] = []
-    const doc = {
-      getElementById: (id: string) => ({ scrollIntoView: () => void seen.push(id) }),
-    }
-    expect(focusSection(doc, 'labour')).toBe(true)
-    expect(focusSection(doc, 'sync')).toBe(true)
-    expect(seen).toEqual(['settings-labour', 'settings-sync'])
-    expect(focusSection(doc, undefined)).toBe(false)
-    expect(focusSection({ getElementById: () => null }, 'labour')).toBe(false)
   })
 })
 

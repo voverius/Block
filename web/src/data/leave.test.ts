@@ -5,7 +5,7 @@ const alex = { id: 'alex', name: 'Alex', owner: true, color: 'blue' }
 const sam = { id: 'sam', name: 'Sam', owner: false, color: 'violet' }
 
 /** The running app of Alex with one unsent edit, and a server that takes `delay` to answer. */
-async function app(delay: number, onLine = true) {
+async function app(delay: number, { login = true, onLine = true } = {}) {
   const kept = new Map([
     ['block.person', JSON.stringify(alex)],
     ['block.people', JSON.stringify([alex, sam])],
@@ -17,11 +17,11 @@ async function app(delay: number, onLine = true) {
   const order: string[] = []
   vi.stubGlobal('location', { reload: () => order.push('reload') })
   vi.stubGlobal('navigator', { onLine })
-  let signedIn = true
+  let signedIn = login
   vi.stubGlobal('fetch', async (url: unknown, init?: RequestInit) => {
     await new Promise((r) => setTimeout(r, delay))
     if (String(url) === '/api/auth/session') {
-      return new Response(JSON.stringify({ login: true, signed_in: signedIn, people: [alex] }))
+      return new Response(JSON.stringify({ login, signed_in: signedIn, people: [alex] }))
     }
     if (String(url) === '/api/auth/logout') {
       signedIn = false
@@ -32,17 +32,22 @@ async function app(delay: number, onLine = true) {
     return new Response(JSON.stringify({ rev: 1, db_id: 'a', changes: {} }))
   })
   vi.resetModules()
-  const { leaveAccount, leaveFor, LEAVE_MS } = await import('../app')
+  const { logOut, LEAVE_MS } = await import('../app')
   const { onSession } = await import('./session')
-  onSession({ stop: vi.fn(), choose: vi.fn(), lock: () => order.push('locked') })
+  onSession({
+    stop: vi.fn(),
+    choose: (people) => order.push(`choose ${people.map((p) => p.name).join(' ')}`),
+    lock: () => order.push('locked'),
+  })
+  const { updateAccount } = await import('../lib/person')
+  updateAccount({ login, signedIn: login })
   const { store } = await import('./store')
   const { db } = await import('./db')
   await db.delete()
   await db.open()
   await store.createContainer({ name: 'Unsent', parent_id: null })
   return {
-    leaveAccount,
-    leaveFor,
+    logOut,
     LEAVE_MS,
     db,
     order,
@@ -51,39 +56,40 @@ async function app(delay: number, onLine = true) {
 }
 afterEach(() => vi.unstubAllGlobals())
 
-it('sends what was not sent before it switches', async () => {
-  const a = await app(20)
-  await a.leaveFor(sam)
-  expect(a.order).toEqual(['sent', 'reload'])
-  expect(a.person()).toEqual(sam)
-  a.db.close()
-})
-
 it('sends what was not sent before it signs out and closes', async () => {
   const a = await app(20)
-  await a.leaveAccount()
+  await a.logOut()
   expect(a.order).toEqual(['sent', 'signed out', 'locked'])
   expect(await a.db.outbox.where('k').startsWith('containers').count()).toBe(0)
   a.db.close()
 })
 
-it('switches after three seconds at most, with the edits still queued', async () => {
-  const a = await app(60_000)
+it('sends what was not sent, then asks who is next where nobody signs in', async () => {
+  const a = await app(20, { login: false })
+  await a.logOut()
+  expect(a.order).toEqual(['sent', 'choose Alex Sam'])
+  // Until somebody is chosen, a reload is still theirs.
+  expect(a.person()).toEqual(alex)
+  a.db.close()
+})
+
+it('asks who is next after three seconds at most, with the edits still queued', async () => {
+  const a = await app(60_000, { login: false })
   expect(a.LEAVE_MS).toBe(3000)
   const start = Date.now()
-  await a.leaveFor(sam, 50)
+  await a.logOut(50)
   expect(Date.now() - start).toBeLessThan(1000)
-  expect(a.order).toEqual(['reload'])
+  expect(a.order).toEqual(['choose Alex Sam'])
   expect(await a.db.outbox.count()).toBe(1)
   a.db.close()
 })
 
-it('switches at once without a connection', async () => {
-  const a = await app(60_000, false)
+it('asks who is next at once without a connection', async () => {
+  const a = await app(60_000, { login: false, onLine: false })
   const start = Date.now()
-  await a.leaveFor(sam)
+  await a.logOut()
   expect(Date.now() - start).toBeLessThan(1000)
-  expect(a.order).toEqual(['reload'])
+  expect(a.order).toEqual(['choose Alex Sam'])
   expect(await a.db.outbox.count()).toBe(1)
   a.db.close()
 })

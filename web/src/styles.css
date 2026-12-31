@@ -3047,22 +3047,89 @@ table.report tfoot td {
   font-weight: 600;
   border-top: 2px solid var(--line);
 }
-/* settings: one column, label left and control right */
+/* settings: the list of its pages and beside it the open one, made of cards of rows */
 .settings {
+  display: grid;
+  grid-template-columns: 200px minmax(0, 1fr);
+  gap: var(--s-6);
+  align-items: start;
   font-variant-numeric: tabular-nums;
-  max-width: 720px;
   padding: var(--s-5) var(--s-5) var(--s-7);
 }
-/* a link to a section leaves the room above it that the page has at its top */
-.st-sec {
-  margin-bottom: var(--s-6);
-  scroll-margin-top: var(--s-5);
+.st-nav {
+  position: sticky;
+  top: var(--s-5);
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-3);
 }
-.st-sec h2 {
+.st-link {
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+  width: 100%;
+  min-height: 40px;
+  padding: 0 var(--s-3);
+  border: 0;
+  border-radius: var(--r-md);
+  background: none;
+  color: var(--text-2);
+  font-size: var(--fs-body);
+  text-align: left;
+}
+.st-link > svg {
+  flex: none;
+}
+.st-link:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+.st-link.on {
+  background: var(--accent-tint);
+  color: var(--text);
+}
+/* the list beside a page is names alone; on the phone each says what is in it */
+.st-nav .st-card {
+  padding: 0;
+  border: 0;
+  background: none;
+}
+.st-nav .st-card + .st-card {
+  padding-top: var(--s-3);
+  border-top: 1px solid var(--line);
+  border-radius: 0;
+}
+.st-link .st-sub,
+.st-go {
+  display: none;
+}
+.st-link.st-out,
+.st-link.st-out:hover {
+  color: var(--danger);
+  font-weight: var(--fw-medium);
+}
+.st-page {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-4);
+  min-width: 0;
+}
+.st-head {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+}
+.st-head h2 {
   margin: 0;
-  font-size: var(--fs-section);
-  line-height: var(--lh-section);
+  font-size: var(--fs-view-title);
+  line-height: var(--lh-view-title);
   font-weight: var(--fw-bold);
+}
+.st-card {
+  padding: 0 var(--s-4);
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--surface-1);
 }
 .st-hint {
   margin: var(--s-1) 0 var(--s-3);
@@ -3075,10 +3142,12 @@ table.report tfoot td {
   align-items: center;
   justify-content: space-between;
   gap: var(--s-5);
-  min-height: 48px;
+  min-height: 56px;
   padding: var(--s-2) 0;
-  border-bottom: 1px solid var(--line-soft);
   font-size: var(--fs-body);
+}
+.st-row + .st-row {
+  border-top: 1px solid var(--line);
 }
 .st-label {
   display: flex;
@@ -3167,44 +3236,72 @@ table.report tfoot td {
 .st-state.offline {
   color: var(--danger);
 }
-.st-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--s-2);
-  margin-top: var(--s-3);
-}
-.st-trouble {
-  margin-top: var(--s-5);
-}
-.st-trouble summary {
+.st-fold > summary {
   display: flex;
   align-items: center;
-  gap: var(--s-2);
-  min-height: var(--control-h);
+  justify-content: space-between;
+  gap: var(--s-3);
+  min-height: 56px;
+  padding: var(--s-2) 0;
   cursor: pointer;
   list-style: none;
-  color: var(--text);
-  font-size: var(--fs-section);
-  font-weight: var(--fw-bold);
+  font-size: var(--fs-body);
 }
-.st-trouble summary::-webkit-details-marker {
+.st-fold > summary::-webkit-details-marker {
   display: none;
 }
-.st-trouble summary svg {
-  color: var(--text-2);
+.st-fold > summary > svg {
+  flex: none;
+  color: var(--text-3);
   transition: transform var(--t-fast);
 }
-.st-trouble[open] summary svg {
+.st-fold[open] > summary > svg {
   transform: rotate(90deg);
 }
-.st-trouble-state {
-  color: var(--text-3);
-  font-size: var(--fs-secondary);
-  font-weight: var(--fw-regular);
+.st-fold-body {
+  padding-bottom: var(--s-2);
+  border-top: 1px solid var(--line);
+}
+.st-fold-body > .ls-block {
+  padding: var(--s-3) 0 var(--s-2);
 }
 @media (max-width: 767px) {
   .settings {
+    display: block;
     padding: var(--s-4) var(--s-4) calc(var(--bottom-bar-h) + var(--s-7));
+  }
+  .st-nav {
+    position: static;
+  }
+  .st-nav .st-card,
+  .st-nav .st-card + .st-card {
+    padding: 0;
+    overflow: hidden;
+    border: 1px solid var(--line);
+    border-radius: var(--r-md);
+    background: var(--surface-1);
+  }
+  .st-link {
+    min-height: 60px;
+    padding: 0 var(--s-4);
+    border-radius: 0;
+    color: var(--text);
+  }
+  .st-link + .st-link {
+    border-top: 1px solid var(--line);
+  }
+  .st-link .st-label {
+    flex: 1;
+  }
+  .st-link .st-sub {
+    display: block;
+  }
+  .st-link .st-go {
+    display: block;
+    color: var(--text-3);
+  }
+  .st-link.st-out {
+    min-height: 52px;
   }
   .st-row {
     min-height: 52px;
@@ -3223,8 +3320,27 @@ table.report tfoot td {
     flex-wrap: wrap;
     width: 100%;
   }
+  .st-row.stack .ui-input {
+    width: 100%;
+  }
+  .st-days,
+  .st-row.stack .st-accents {
+    display: grid;
+    grid-template-columns: repeat(7, minmax(0, 1fr));
+    width: 100%;
+  }
+  .st-row.stack .st-accents {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    gap: 0;
+  }
+  .st-days .st-day {
+    min-width: 0;
+  }
+  .st-head {
+    margin-left: calc(-1 * var(--s-3));
+  }
   .st-row.stack .tbtn {
-    flex: 1 1 40%;
+    flex: 1 1 30%;
     min-height: var(--touch-min);
     justify-content: center;
   }
@@ -9176,16 +9292,6 @@ body.dnd-active * {
 }
 
 /* labour settings (rendered in Settings) */
-.ls {
-  display: flex;
-  flex-direction: column;
-  gap: 22px;
-}
-.ls-block h4 {
-  margin: 0 0 2px;
-  font-size: 13px;
-  font-weight: 600;
-}
 .ls-hint {
   margin: 0 0 var(--s-2);
   color: var(--text-3);
@@ -9262,11 +9368,6 @@ body.dnd-active * {
   color: var(--text-3);
   font-size: var(--fs-secondary);
 }
-.ls-summary {
-  margin: 0 0 8px;
-  font-size: var(--fs-body);
-  color: var(--accent-text);
-}
 .ls-tree {
   background: var(--surface-1);
   border: 1px solid var(--line);
@@ -9325,6 +9426,14 @@ body.dnd-active * {
   }
   .ls-row {
     height: 44px;
+    grid-template-columns: minmax(0, 1fr) auto var(--icon-btn);
+  }
+  .ls-row.ls-add {
+    grid-template-columns: 1fr;
+  }
+  .ls-row.ls-edit {
+    height: auto;
+    grid-template-columns: minmax(0, 1fr) 110px;
   }
   .ls-fold {
     width: var(--touch-min);
@@ -11320,9 +11429,9 @@ body.dnd-active * {
   max-width: 520px;
   margin: 48px 24px;
 }
-/* Among the sections of Settings: in line with them. */
-.settings > .dg {
-  margin: 0 0 var(--s-6);
+/* On a page of Settings: in line with its title. */
+.st-page > .dg {
+  margin: 0;
 }
 /* Alone on the page, before the app itself: in the middle of the screen. */
 #root > .dg {
@@ -12184,21 +12293,20 @@ body.dnd-active * {
   padding: 0 var(--s-4) var(--s-3);
 }
 
-/* view widths (design-r8 B): Budget and Reports centred up to 1872, Settings up to 720 */
+/* view widths (design-r8 B): Budget and Reports centred up to 1872, Settings up to 920 */
 .view-budget .view > *,
 .view-reports .view > * {
   max-width: 1872px;
   margin-inline: auto;
 }
 .view-settings .view > .settings {
-  max-width: 720px;
+  max-width: 920px;
   margin-inline: auto;
 }
 
 /* Settings › Appearance › Accent: six labelled 32px swatches; the chosen one has a ring */
 .st-accents {
   display: flex;
-  flex-wrap: wrap;
   gap: var(--s-3);
 }
 .st-accent {

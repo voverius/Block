@@ -13,7 +13,7 @@ import { isOwner } from './person'
 import { buildContainerTree, containerKind, type ContainerKind, type ContainerNode } from './tree'
 import type { Container } from './types'
 
-export type SettingsAt = 'calendar' | 'labour' | 'sync' | 'account'
+export type SettingsAt = 'account' | 'appearance' | 'calendar' | 'labour' | 'sync'
 
 /** The Library's pages; `home` has no name in the address. */
 export const LIBRARY_PAGES = [
@@ -43,12 +43,13 @@ export interface Route {
   taskId: string | null
 }
 
-/** The sections of Settings that have an address, and the page that one belongs to. */
+/** The pages of Settings in their order, and the page of the app that each belongs to. */
 const SECTIONS: { at: SettingsAt; page: Dest }[] = [
+  { at: 'account', page: 'settings' },
+  { at: 'appearance', page: 'settings' },
   { at: 'calendar', page: 'settings' },
   { at: 'labour', page: 'budget' },
   { at: 'sync', page: 'settings' },
-  { at: 'account', page: 'settings' },
 ]
 const KINDS = ['space', 'folder', 'list']
 
@@ -75,6 +76,10 @@ const partsOf = (hash: string) =>
   hash.replace(/^#\/?/, '').split('?')[0]!.split('/').filter(Boolean).map(dec)
 const destIn = (parts: string[]) => PAGES.find((p) => p.dest === parts[0])?.dest
 
+/** The pages of Settings that this person has. */
+export const settingsPages = (owner = isOwner): SettingsAt[] =>
+  SECTIONS.filter((s) => mayOpen(s.page, owner)).map((s) => s.at)
+
 /** Whether an address leads to a page that this person does not have. */
 export function closedPage(hash: string, owner = isOwner): boolean {
   const dest = destIn(partsOf(hash))
@@ -94,8 +99,7 @@ export function parseRoute(hash: string, owner = isOwner): Route {
   if (!dest || !mayOpen(dest, owner)) return r
   r.dest = dest
   if (dest === 'settings') {
-    const section = SECTIONS.find((s) => s.at === parts[1])
-    if (section && mayOpen(section.page, owner)) r.settingsAt = section.at
+    r.settingsAt = settingsPages(owner).find((at) => at === parts[1]) ?? null
   }
   if (dest === 'library') r.libraryAt = LIBRARY_PAGES.find((p) => p === parts[1]) ?? null
   if (dest === 'desk') r.deskAt = parts[1] ?? null
