@@ -164,7 +164,7 @@
   --page-header-h: 48px;
   --app-header-h: 56px;
   --bottom-zoom-h: 36px;
-  --rail-w: 52px;
+  --rail-w: 72px;
   --bottom-bar-h: 56px;
   --sheet-title-h: 48px;
   --sheet-row-h: 44px;
@@ -1243,16 +1243,131 @@ textarea,
   opacity: 0.85;
 }
 .rail-btn {
-  width: 40px;
+  flex: none;
+  width: 60px;
   height: 40px;
   border: 0;
   border-radius: var(--r-md);
   background: none;
   color: var(--text-2);
   display: inline-flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
-  padding: 0;
+  gap: 3px;
+  padding: 0 2px;
+}
+/* the groups scroll when the window is low; logo, Customize, Settings and account stay */
+.rail-list {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--s-1);
+  overflow-y: auto;
+  scrollbar-width: none;
+}
+.rail-list .rail-btn {
+  height: 50px;
+}
+.rail-name {
+  max-width: 100%;
+  overflow: hidden;
+  font-size: var(--fs-caption);
+  line-height: var(--lh-caption);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rail-group {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  border-radius: var(--r-lg);
+}
+/* the group you are in stands open: its pages under its name */
+.rail-group.here {
+  gap: var(--s-0);
+  padding: 2px;
+  background: var(--surface-3);
+}
+.rail-group.here > .rail-btn:first-child {
+  height: 44px;
+  color: var(--text-3);
+}
+.rail-list .rail-btn.in {
+  height: 44px;
+  background-color: var(--surface-1);
+}
+.rail-list .rail-btn.in:hover {
+  background: var(--hover);
+}
+.rail-list .rail-btn.in.on {
+  background: var(--accent-tint);
+}
+.rail-list .dk-mark {
+  top: 2px;
+  right: 10px;
+}
+/* a group the pointer rests on: its pages beside it */
+.rail-beside {
+  position: fixed;
+  z-index: var(--z-menu);
+  /* reaches back over the gap, so the way there never leaves it */
+  padding-left: 8px;
+  margin-left: -8px;
+}
+.rail-fly {
+  min-width: 200px;
+  max-width: 280px;
+  max-height: calc(100vh - 16px);
+  overflow-y: auto;
+  padding: var(--s-1);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-lg);
+  background: var(--surface-2);
+  box-shadow: var(--shadow-pop);
+}
+.rail-fly > strong {
+  display: block;
+  padding: var(--s-1) var(--s-2);
+  color: var(--text-3);
+  font-size: var(--fs-secondary);
+  font-weight: var(--fw-medium);
+}
+.rail-row {
+  position: relative;
+  width: 100%;
+  height: 36px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 var(--s-2);
+  border: 0;
+  border-radius: var(--r-md);
+  background: none;
+  color: var(--text-2);
+  font-size: var(--fs-body);
+  text-align: left;
+}
+.rail-row > span:not(.dk-mark) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rail-row .dk-mark {
+  position: static;
+  margin-left: auto;
+}
+.rail-row:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+.rail-row.on {
+  background: var(--accent-tint);
+  color: var(--accent-text);
 }
 .rail-btn:hover {
   background: var(--hover);
@@ -8199,7 +8314,283 @@ body.dnd-active * {
     min-height: 44px;
   }
 }
-/* phone bottom bar: five places, Overview in the middle */
+/* arranging the navigation: a panel beside the rail, a page of its own on phones */
+.nv-panel {
+  width: 320px;
+  display: flex;
+  flex-direction: column;
+}
+.nv-head {
+  flex: none;
+  height: var(--page-header-h);
+  display: flex;
+  align-items: center;
+  padding: 0 var(--s-2) 0 var(--s-4);
+}
+.nv-head h2 {
+  flex: 1;
+  margin: 0;
+  font-size: var(--fs-page-title);
+  font-weight: var(--fw-bold);
+}
+.nv-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 0 var(--s-3) var(--s-5);
+}
+.nv {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+}
+.nv > .btn {
+  align-self: stretch;
+  justify-content: center;
+}
+.nv-hint,
+.nv-none,
+.nv-edge {
+  margin: 0;
+  color: var(--text-3);
+}
+.nv-none {
+  padding: var(--s-2) var(--s-3) var(--s-3);
+}
+.nv-edge {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  margin-top: var(--s-2);
+  font-size: var(--fs-secondary);
+}
+.nv-edge::before,
+.nv-edge::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: var(--line-strong);
+}
+.nv-tools {
+  display: flex;
+  gap: var(--s-2);
+}
+.nv-zone {
+  position: relative;
+  padding: 2px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--bg);
+}
+.nv-zone.over {
+  border-color: var(--accent-text);
+}
+.nv-zone.moving,
+.nv-row.moving {
+  opacity: 0.4;
+}
+.nv-zone > header {
+  display: flex;
+  align-items: center;
+  min-height: 36px;
+}
+.nv-zone h3 {
+  margin: 0;
+  padding: 0 10px;
+  font-size: var(--fs-section);
+  font-weight: var(--fw-bold);
+}
+.nv-zone input {
+  flex: 1;
+  min-width: 0;
+  height: 28px;
+  padding: 0 6px;
+  border: 1px solid transparent;
+  border-radius: var(--r-sm);
+  background: none;
+  color: var(--text);
+  font: inherit;
+  font-weight: var(--fw-bold);
+}
+.nv-zone input::placeholder {
+  color: var(--text-2);
+  opacity: 1;
+}
+.nv-zone input:hover,
+.nv-zone input:focus {
+  border-color: var(--line-strong);
+  background: var(--surface-2);
+}
+.nv-zone ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.nv-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-height: 36px;
+  border-radius: var(--r-sm);
+  color: var(--text-2);
+}
+.nv-row:hover {
+  background: var(--surface-2);
+}
+.nv-row.before::before,
+.nv-row.after::before,
+.nv-zone.before::before,
+.nv-end {
+  content: '';
+  position: absolute;
+  top: -1px;
+  left: 4px;
+  right: 4px;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--accent-text);
+}
+.nv-row.after::before {
+  top: auto;
+  bottom: -1px;
+}
+.nv-zone.before::before {
+  top: -6px;
+}
+.nv-end {
+  position: static;
+}
+.nv-ico {
+  flex: none;
+  width: 20px;
+  display: inline-flex;
+  justify-content: center;
+}
+.nv-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  padding: 0 var(--s-2);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.nv-name small {
+  margin-left: var(--s-2);
+  color: var(--text-3);
+  font-size: var(--fs-caption);
+}
+.nv-grip {
+  flex: none;
+  align-self: stretch;
+  width: 28px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-3);
+  cursor: grab;
+  touch-action: none;
+}
+.btn.ghost.nv-on {
+  background: var(--accent-tint);
+  color: var(--accent-text);
+}
+.nv-icons {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(var(--icon-btn), 1fr));
+  justify-items: center;
+  padding: var(--s-1);
+}
+@media (max-width: 767px) {
+  .nv-row,
+  .nv-zone > header {
+    min-height: var(--touch-min);
+  }
+  .nv-zone input {
+    height: 36px;
+    font-size: 16px;
+  }
+  .nv-name {
+    font-size: 14px;
+  }
+  .nv-grip {
+    width: 36px;
+  }
+}
+
+/* the pages of the group you are in, above the phone's bar; they leave with the header */
+.bn-strip {
+  position: relative;
+  flex: none;
+  height: 44px;
+  display: flex;
+  align-items: center;
+  gap: var(--s-1);
+  padding: 0 var(--s-2);
+  overflow-x: auto;
+  scrollbar-width: none;
+  border-top: 1px solid var(--line);
+  background: var(--surface-1);
+  transition:
+    height 0.18s ease,
+    opacity 0.12s ease;
+}
+.bn-strip + .bottom-nav {
+  border-top-color: transparent;
+}
+.app-head.away ~ .bn-strip {
+  height: 0;
+  opacity: 0;
+  border-top: 0;
+  pointer-events: none;
+}
+/* few pages stand in the middle, many start at the left and scroll */
+.bn-page:first-child {
+  margin-left: auto;
+}
+.bn-page:last-child {
+  margin-right: auto;
+}
+.bn-page {
+  position: relative;
+  flex: none;
+  height: 36px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 var(--s-3);
+  border: 0;
+  border-radius: 18px;
+  background: none;
+  color: var(--text-2);
+  font-size: 13px;
+  font-weight: var(--fw-medium);
+}
+/* the whole height of the row takes the tap */
+.bn-page::after {
+  content: '';
+  position: absolute;
+  inset: -4px 0;
+}
+.bn-page.on {
+  background: var(--accent-tint);
+  color: var(--accent-text);
+}
+.bn-name {
+  max-width: 100%;
+  overflow: hidden;
+  padding: 0 2px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.bn-ico .dk-mark {
+  top: -6px;
+  right: -14px;
+}
+
+/* phone bottom bar: up to four groups, the logo between them */
 .bottom-nav {
   flex: none;
   display: flex;

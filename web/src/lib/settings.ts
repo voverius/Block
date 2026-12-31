@@ -2,6 +2,7 @@
 
 import { NO_LAYOUT, normalizeLayout, type ReportLayout } from './reportLayout'
 import { DEFAULT_ACCENT, isAccent, type Accent } from './accent'
+import { NO_NAV, normalizeNav, type NavLayout } from './nav'
 import { PAGES } from './pages'
 import { browserZone, isZone, wall } from './zone'
 import type { SettingsAt } from './route'
@@ -46,6 +47,8 @@ export interface Settings {
   reportLayout: ReportLayout
   /** Where the logo and the bare address lead: the `home` of a page or `loc:<containerId>`. */
   home: string
+  /** The groups of the navigation, as this person arranged them. */
+  nav: NavLayout
   /** The list whose year views are on without being asked for; '' for none. */
   yearList: string
   holidays: Holidays
@@ -74,6 +77,7 @@ export const DEFAULT_SETTINGS: Settings = {
   accent: DEFAULT_ACCENT,
   reportLayout: NO_LAYOUT,
   home: 'overview',
+  nav: NO_NAV,
   yearList: '',
   holidays: 'none',
   dismissedSeries: [],
@@ -114,6 +118,7 @@ export function normalizeSettings(raw: unknown): Settings {
     accent: isAccent(r.accent) ? r.accent : d.accent,
     reportLayout: normalizeLayout(r.reportLayout),
     home: isHome(r.home) ? r.home : d.home,
+    nav: normalizeNav(r.nav),
     yearList: typeof r.yearList === 'string' ? r.yearList : d.yearList,
     holidays: r.holidays === 'malaga' ? r.holidays : d.holidays,
     dismissedSeries: Array.isArray(r.dismissedSeries)

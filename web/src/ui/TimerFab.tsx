@@ -174,13 +174,21 @@ export function ClickUpSync() {
   )
 }
 
+/** Phones: the running time in the title, wherever the timer is in the navigation. */
+export function TimerTitle() {
+  const run = useRunning()
+  const now = useNow(1000, run !== null)
+  useTimerTitle(run?.item?.name ?? null, run ? formatClock(now - run.entry.start_at) : null)
+  return null
+}
+
+/** On a place in the navigation that holds the timer, while it runs. */
+export const RunningDot = () => (useRunning() ? <span className="bn-dot" aria-hidden /> : null)
+
 /** Phone bottom-bar Timer item: opens the Track time page; accent icon and dot while running. */
 export function TimerBarItem({ on, onClick }: { on: boolean; onClick: () => void }) {
   const run = useRunning()
-  const now = useNow(1000, run !== null)
   const failure = useFailure()
-  const elapsed = run ? formatClock(now - run.entry.start_at) : null
-  useTimerTitle(run?.item?.name ?? null, elapsed)
   return (
     <div className={`bn-timer${run ? ' running' : ''}${failure ? ' error' : ''}`}>
       <button

@@ -172,17 +172,17 @@ test('the phone bottom bar and menu reach every page', async ({ page }) => {
   test.skip(!isPhone(page), 'phones only')
   await page.goto('/#/today')
   const bar = page.getByRole('navigation', { name: 'Apps' })
-  const labels = ['Folders', 'Calendar', 'Block, open Overview', 'Timer', 'Budget']
+  const labels = ['Plan', 'Timer', 'Block, open Overview', 'Money', 'Library']
   await expect(bar.getByRole('button')).toHaveCount(labels.length)
   for (const [i, label] of labels.entries()) {
     await expect(bar.getByRole('button').nth(i)).toHaveAccessibleName(label)
   }
-  const stops = { Folders: 'folders', Calendar: 'calendar', Timer: 'timer', Budget: 'budget' }
+  const stops = { Plan: 'today', Timer: 'timer', Money: 'budget', Library: 'library' }
   for (const [label, dest] of Object.entries(stops)) {
     await bar.getByRole('button', { name: label }).tap()
     await expect(page).toHaveURL(new RegExp(`#/${dest}`))
   }
-  await bar.getByRole('button', { name: 'Overview' }).tap()
+  await bar.getByRole('button', { name: 'Block, open Overview' }).tap()
   await expect(page).toHaveURL(/#\/today$/)
 
   const menu = page.getByRole('banner').getByRole('button', { name: 'Menu' })
@@ -197,6 +197,7 @@ test('the phone bottom bar and menu reach every page', async ({ page }) => {
     'Reports',
     'Library',
     'Routines',
+    'Customize',
     'Settings',
   ])
   await page.getByRole('menuitem', { name: 'Routines' }).tap()

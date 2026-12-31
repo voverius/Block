@@ -33,10 +33,12 @@ const firstDay = (page: Page) =>
   main(page).locator('.fc-timegrid-col[data-date]').first().getAttribute('data-date')
 
 async function open(page: Page, app: 'Overview' | 'Calendar' | 'Budget') {
-  await page
-    .getByRole('navigation', { name: 'Apps' })
-    .getByRole('button', { name: app, exact: true })
-    .click()
+  const bar = page.getByRole('navigation', { name: 'Apps' })
+  // Its group stands open only while you are in it.
+  await bar.getByRole('button', { name: app === 'Budget' ? 'Money' : 'Plan', exact: true }).click()
+  const phone = page.viewportSize()!.width < 768
+  const pages = phone ? page.locator('.bn-strip') : bar
+  await pages.getByRole('button', { name: app, exact: true }).click()
 }
 
 test('one now line crosses the blocks and lets clicks through', async ({ page, server }) => {

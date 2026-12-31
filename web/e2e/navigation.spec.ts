@@ -1,0 +1,141 @@
+import type { Page } from '@playwright/test'
+import { expect, test, unique, type Server } from './block'
+
+const isPhone = (page: Page) => page.viewportSize()!.width < 768
+const bar = (page: Page) => page.getByRole('navigation', { name: 'Apps' })
+const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true })
+
+// The arrangement is one setting shared by every test: put it back.
+test.afterEach(async ({ server }) => {
+  await server.set('nav', { groups: [], hidden: [] })
+  await server.set('home', 'overview')
+})
+
+const stored = async (server: Server) =>
+  (await server.rows('settings')).find((r) => r.id === 'nav')?.value as {
+    groups: { name: string; items: string[] }[]
+    hidden: string[]
+  }
+const groups = async (server: Server) => (await stored(server)).groups.map((g) => g.items.join(' '))
+
+async function customize(page: Page) {
+  if (isPhone(page)) {
+    await page.getByRole('banner').getByRole('button', { name: 'Menu' }).tap()
+    await page.getByRole('menuitem', { name: 'Customize' }).tap()
+  } else await bar(page).getByRole('button', { name: 'Customize' }).click()
+}
+
+test('a group opens while the pointer rests on it, and stays open around you', async ({ page }) => {
+  test.skip(isPhone(page), 'the phone has a bar')
+  await page.goto('/#/today')
+  const plan = bar(page).getByRole('group', { name: 'Plan' })
+  await expect(plan.getByRole('button')).toHaveText(['Plan', 'Overview', 'Calendar', 'Folders'])
+  const money = bar(page).getByRole('group', { name: 'Money' })
+  await expect(money.getByRole('button')).toHaveText(['Money'])
+
+  await money.getByRole('button').hover()
+  const beside = page.getByRole('group', { name: 'Pages of Money' })
+  await beside.getByRole('button', { name: 'Reports' }).click()
+  await expect(page).toHaveURL(/#\/reports/)
+  await expect(beside).toHaveCount(0)
+  await expect(money.getByRole('button')).toHaveText(['Money', 'Budget', 'Reports'])
+  await expect(plan.getByRole('button')).toHaveText(['Plan'])
+
+  // One click goes back to where a group was left.
+  await plan.getByRole('button').click()
+  await expect(page).toHaveURL(/#\/today/)
+  await money.getByRole('button').click()
+  await expect(page).toHaveURL(/#\/reports/)
+  await page.mouse.move(700, 400)
+  await expect(beside).toHaveCount(0)
+})
+
+test('a tap on a group of the phone goes back to where it was left', async ({ page }) => {
+  test.skip(!isPhone(page), 'phones only')
+  await page.goto('/#/today')
+  await bar(page).getByRole('button', { name: 'Money' }).tap()
+  await expect(page).toHaveURL(/#\/budget/)
+  const strip = page.getByRole('navigation', { name: 'Money' })
+  await strip.getByRole('button', { name: 'Reports' }).tap()
+  await expect(page).toHaveURL(/#\/reports/)
+  await bar(page).getByRole('button', { name: 'Plan' }).tap()
+  await expect(page).toHaveURL(/#\/today/)
+  await expect(strip).toHaveCount(0)
+  await bar(page).getByRole('button', { name: 'Money' }).tap()
+  await expect(page).toHaveURL(/#\/reports/)
+})
+
+test('pages are dragged between groups, and undone', async ({ page, server }) => {
+  await page.goto('/#/today')
+  await customize(page)
+  const grip = page.getByRole('button', { name: /^Move Reports/ })
+  const onto = page.getByRole('button', { name: /^Move Calendar/ })
+  await grip.scrollIntoViewIfNeeded()
+  const from = (await grip.boundingBox())!
+  const to = (await onto.boundingBox())!
+  const start = { x: from.x + 10, y: from.y + from.height / 2 }
+  const end = { x: to.x + 10, y: to.y + 6 }
+  if (isPhone(page)) {
+    const touch = await page.context().newCDPSession(page)
+    const send = (type: 'touchStart' | 'touchMove' | 'touchEnd', at?: typeof start) =>
+      touch.send('Input.dispatchTouchEvent', { type, touchPoints: at ? [at] : [] })
+    await send('touchStart', start)
+    await send('touchMove', { x: start.x, y: start.y - 20 })
+    await send('touchMove', end)
+    await send('touchEnd')
+  } else {
+    await page.mouse.move(start.x, start.y)
+    await page.mouse.down()
+    await page.mouse.move(start.x, start.y - 20)
+    await page.mouse.move(end.x, end.y)
+    await page.mouse.up()
+  }
+  await expect
+    .poll(async () => (await groups(server)).slice(0, 3))
+    .toEqual(['today reports calendar folders', 'timer', 'budget'])
+  await button(page, 'Undo').click()
+  await expect.poll(async () => (await stored(server)).groups).toEqual([])
+})
+
+test('groups are named, filled and emptied, and a list is pinned', async ({ page, server }) => {
+  const name = unique('Pin')
+  const { list } = await server.list(name)
+  await page.goto('/#/today')
+  await customize(page)
+  await button(page, 'Hide Library').click()
+  await expect.poll(async () => (await stored(server)).hidden).toEqual(['library'])
+  await button(page, 'New group').click()
+  const field = page.getByRole('textbox', { name: 'Name of New group' })
+  await expect(field).toBeFocused()
+  await page.keyboard.type('Mine')
+  await page.keyboard.press('Enter')
+  await expect
+    .poll(async () => (await stored(server)).groups.some((g) => g.name === 'Mine'))
+    .toBe(true)
+  await page.getByRole('button', { name: /^Pin a space/ }).click()
+  await page.keyboard.type(name)
+  await page.getByRole('option', { name: `${name} space / ${name} list` }).click()
+  await expect.poll(async () => (await groups(server)).at(-1)).toBe(`loc:${list}`)
+  // With the keys, over the edge into the group above.
+  await page
+    .getByRole('button', { name: `Move ${name} list`, exact: false })
+    .last()
+    .press('ArrowUp')
+  await expect
+    .poll(async () => (await stored(server)).groups.find((g) => g.name === 'Mine')?.items)
+    .toEqual([`loc:${list}`])
+  await button(page, `Open Block with ${name} list`).click()
+  await server.waitFor('settings', (r) => r.id === 'home' && r.value === `loc:${list}`)
+  await button(page, 'Done').click()
+
+  await page.reload()
+  if (isPhone(page)) await page.getByRole('banner').getByRole('button', { name: 'Menu' }).tap()
+  const pin = isPhone(page)
+    ? page.getByRole('menuitemradio', { name: `${name} list` })
+    : bar(page).getByRole('button', { name: `${name} list`, exact: true })
+  await pin.click()
+  await expect(page).toHaveURL(new RegExp(`#/folders/list/${list}`))
+  // A hidden page still opens by its address.
+  await page.goto('/#/library')
+  await expect(page.locator('main.view-library')).toBeVisible()
+})

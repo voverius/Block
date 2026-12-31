@@ -170,6 +170,11 @@ function AppearanceSection() {
       hint="Where Block starts, and the colour of current and selected things."
     >
       <HomeRow />
+      <Row label="Navigation" hint="Your own groups, their order and what is pinned." named>
+        <Button onClick={() => window.dispatchEvent(new Event('block:customize-nav'))}>
+          Customize navigation
+        </Button>
+      </Row>
       <Row label="Accent" stack>
         <Swatches
           label="Accent"

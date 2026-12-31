@@ -54,6 +54,16 @@ field.
 Hiding Budget, Reports and the Library protects nothing, as each person has rows of their own. The
 Desk is different: the server refuses it.
 
+### Navigation
+Each person arranges the navigation: groups of pages, parts of the Library and pinned locations.
+It is one row of the table `settings`, `nav`, so it follows them to every device, and
+`web/src/lib/nav.ts` holds its rules. Until something is moved nothing is stored and the default of
+the version applies. A page that a stored arrangement does not know is new, so it shows at the end;
+one that was taken out is listed as hidden and still opens by its address and from the search.
+
+The rail shows every group. The phone's bar has room for the first four beside the logo, and its
+menu has them all.
+
 ### Settings
 What a person chose in the app is a row of the synced table `settings` for each choice, so two
 devices can change different ones without undoing each other. The id is the name of a field of

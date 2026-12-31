@@ -49,7 +49,13 @@ export function usePointerDrag(h: Handlers) {
   const cleanup = useRef<(() => void) | null>(null)
   useEffect(() => () => cleanup.current?.(), [])
 
-  const begin = (e: PointerEvent, id: string, label: string, mouseHandle?: string) => {
+  const begin = (
+    e: PointerEvent,
+    id: string,
+    label: string,
+    mouseHandle?: string,
+    atOnce = false,
+  ) => {
     const t = e.target as Element
     // Presses inside portalled popovers, on fields, or (for a mouse) off the handle stay clicks.
     if (!(e.currentTarget as Element).contains(t)) return
@@ -58,7 +64,8 @@ export function usePointerDrag(h: Handlers) {
       return
     }
     cleanup.current?.()
-    const type = e.pointerType
+    // A grip of its own (`touch-action: none`) needs no long press to tell a drag from a scroll.
+    const type = atOnce ? 'mouse' : e.pointerType
     const start = { x: e.clientX, y: e.clientY }
     let last = start
     let active = false
@@ -166,9 +173,10 @@ export function usePointerDrag(h: Handlers) {
   /**
    * Props for the element that starts a drag of `id`; with `mouseHandle`, a mouse drags only
    * from inside that selector (the grip) while a finger long-presses anywhere on the element.
+   * With `atOnce` a finger drags like a mouse, for a grip that never scrolls.
    */
-  const source = (id: string, label: string, mouseHandle?: string) => ({
-    onPointerDown: (e: PointerEvent) => begin(e, id, label, mouseHandle),
+  const source = (id: string, label: string, mouseHandle?: string, atOnce?: boolean) => ({
+    onPointerDown: (e: PointerEvent) => begin(e, id, label, mouseHandle, atOnce),
   })
 
   return { drag, source }

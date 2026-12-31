@@ -64,9 +64,11 @@ test('on a phone Overview stays reachable when the logo leads elsewhere', async 
   const logo = page.getByRole('button', { name: 'Block, open Calendar', exact: true })
   await logo.tap()
   await expect(page).toHaveURL(/#\/calendar/)
-  // Calendar has its own place in the bar, so only that one is lit.
+  // Calendar is in a group of the bar, so only that one is lit, and the page in its row.
   const bar = page.getByRole('navigation', { name: 'Apps' })
-  await expect(bar.locator('[aria-current=page]')).toHaveText('Calendar')
+  await expect(bar.locator('[aria-current]')).toHaveText('Plan')
+  const row = page.getByRole('navigation', { name: 'Plan' })
+  await expect(row.locator('[aria-current=page]')).toHaveText('Calendar')
   const menu = page.getByRole('banner').getByRole('button', { name: 'Menu' })
   await menu.tap()
   await page.getByRole('menuitemradio', { name: 'Overview' }).tap()

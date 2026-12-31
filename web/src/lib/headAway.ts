@@ -80,8 +80,11 @@ export function useHeadAway(on: boolean, place: string): boolean {
       }
       // The Library's first row leaves too: its own filters stay instead.
       const bar = el.closest('.view-library')?.querySelector<HTMLElement>(':scope > .page-bar')
+      // So does the row of pages above the phone's bar.
+      const strip = document.querySelector<HTMLElement>('.bn-strip')
       const gives =
         HEADER +
+        (strip?.offsetHeight ?? 0) +
         (row && !row.classList.contains('held') ? row.offsetHeight : 0) +
         (bar?.offsetHeight ?? 0)
       const next = headStep({ ...was, away: !shown }, top, max, gives)

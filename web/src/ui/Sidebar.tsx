@@ -93,24 +93,25 @@ export const SWATCHES: [string, string][] = [
 const PALETTE = SWATCHES.map(([, hex]) => hex)
 
 /** Icons a list or folder can take instead of its default one, by stored name. */
-const ICONS: [string, string, (p: { size: number; style?: CSSProperties }) => ReactNode][] = [
-  ['star', 'Star', (p) => <Star {...p} />],
-  ['heart', 'Heart', (p) => <Heart {...p} />],
-  ['rocket', 'Rocket', (p) => <Rocket {...p} />],
-  ['briefcase', 'Briefcase', (p) => <Briefcase {...p} />],
-  ['book', 'Book', (p) => <Book {...p} />],
-  ['code', 'Code', (p) => <Code {...p} />],
-  ['dumbbell', 'Dumbbell', (p) => <Dumbbell {...p} />],
-  ['house', 'House', (p) => <House {...p} />],
-  ['music', 'Music', (p) => <Music {...p} />],
-  ['camera', 'Camera', (p) => <Camera {...p} />],
-  ['plane', 'Plane', (p) => <Plane {...p} />],
-  ['cart', 'Cart', (p) => <ShoppingCart {...p} />],
-  ['wrench', 'Wrench', (p) => <Wrench {...p} />],
-  ['flag', 'Flag', (p) => <Flag {...p} />],
-  ['folder', 'Folder', (p) => <Folder {...p} />],
-  ['list', 'List', (p) => <ListChecks {...p} />],
-]
+export const ICONS: [string, string, (p: { size: number; style?: CSSProperties }) => ReactNode][] =
+  [
+    ['star', 'Star', (p) => <Star {...p} />],
+    ['heart', 'Heart', (p) => <Heart {...p} />],
+    ['rocket', 'Rocket', (p) => <Rocket {...p} />],
+    ['briefcase', 'Briefcase', (p) => <Briefcase {...p} />],
+    ['book', 'Book', (p) => <Book {...p} />],
+    ['code', 'Code', (p) => <Code {...p} />],
+    ['dumbbell', 'Dumbbell', (p) => <Dumbbell {...p} />],
+    ['house', 'House', (p) => <House {...p} />],
+    ['music', 'Music', (p) => <Music {...p} />],
+    ['camera', 'Camera', (p) => <Camera {...p} />],
+    ['plane', 'Plane', (p) => <Plane {...p} />],
+    ['cart', 'Cart', (p) => <ShoppingCart {...p} />],
+    ['wrench', 'Wrench', (p) => <Wrench {...p} />],
+    ['flag', 'Flag', (p) => <Flag {...p} />],
+    ['folder', 'Folder', (p) => <Folder {...p} />],
+    ['list', 'List', (p) => <ListChecks {...p} />],
+  ]
 
 /** The icon of a list or folder: its chosen one, else the default for its kind. */
 export function LocationIcon({
