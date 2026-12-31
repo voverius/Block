@@ -20,6 +20,7 @@ import { LabourSettings } from './LabourSettings'
 import { Button, ConfirmDialog, Select, TimeInput, showToast } from './controls'
 import { hoursPatch, toggleDay } from './settingsHours'
 import { SpaceAvatar } from './Sidebar'
+import { signIn } from '../lib/signIn'
 import {
   CalendarDays,
   ChartColumn,
@@ -304,6 +305,7 @@ const STATE: Record<string, string> = {
   syncing: 'Syncing',
   synced: 'Up to date',
   offline: 'Offline',
+  gated: 'Sign in to sync',
   error: 'Sync failed',
 }
 
@@ -332,7 +334,7 @@ function SyncSection() {
       <Row label="Status">
         <span className={`st-state ${s.state}`}>
           {STATE[s.state] ?? s.state}
-          {s.error ? ` (${s.error})` : ''}
+          {s.error && s.state !== 'gated' ? ` (${s.error})` : ''}
         </span>
       </Row>
       <Row label="Pending changes">
@@ -345,6 +347,11 @@ function SyncSection() {
         <span>{VERSION}</span>
       </Row>
       <div className="st-actions">
+        {s.state === 'gated' && (
+          <Button variant="primary" onClick={signIn}>
+            Sign in
+          </Button>
+        )}
         <Button onClick={() => void syncer.sync()} disabled={busy} pending={s.state === 'syncing'}>
           Sync now
         </Button>

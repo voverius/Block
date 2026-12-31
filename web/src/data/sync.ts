@@ -5,7 +5,8 @@ import { BUILD_ID } from '../lib/build'
 import { KEY_COLUMNS, TABLES, type TableName } from '../lib/types'
 
 export interface SyncStatus {
-  state: 'idle' | 'syncing' | 'synced' | 'offline' | 'error'
+  /** `gated`: a sign-in page stands in front of the server, and this device's visit ran out. */
+  state: 'idle' | 'syncing' | 'synced' | 'offline' | 'error' | 'gated'
   pending: number
   lastSync: number | null
   error?: string
@@ -62,6 +63,9 @@ export function createSync({
     }
   }
 
+  /** The answer was a redirect, which Block itself never sends: a sign-in page took it. */
+  class GatedError extends Error {}
+
   /** Every request carries the build number (also the beacon, which has no other chance). */
   const withBuild = (headers: Record<string, string> = {}) => ({
     ...headers,
@@ -77,7 +81,10 @@ export function createSync({
         ...init,
         headers: withBuild(init?.headers as Record<string, string> | undefined),
         signal: ctl.signal,
+        // Followed, it would only fail like a lost connection, and the old app would stay for good.
+        redirect: 'manual',
       })
+      if (res.type === 'opaqueredirect') throw new GatedError('Sign-in needed')
       if (res.status === 426) onStale?.()
       if (!res.ok) throw new HttpError(res.status)
       return (await res.json()) as { rev: number; db_id?: string; changes?: Changes }
@@ -241,9 +248,10 @@ export function createSync({
   }
 
   const fail = (e: unknown) =>
-    e instanceof HttpError
-      ? set({ state: 'error', error: e.message })
-      : set({ state: 'offline', error: e instanceof Error ? e.message : String(e) })
+    set({
+      state: e instanceof GatedError ? 'gated' : e instanceof HttpError ? 'error' : 'offline',
+      error: e instanceof Error ? e.message : String(e),
+    })
 
   /** One sync at a time; a request during a run queues exactly one more run. */
   function sync(): Promise<SyncStatus> {

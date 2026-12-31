@@ -7,6 +7,7 @@ import { Button, Popover, showToast } from './controls'
 import { syncClickUp, useNow, usePendingFor, useSyncStatus } from '../app'
 import { formatClock } from '../lib/format'
 import { timerColor } from '../lib/timer'
+import { signIn } from '../lib/signIn'
 import { syncAlert } from '../lib/syncAlert'
 import { CloudAlert, CloudOff, Play, RefreshCw, Square, Timer } from './icons'
 
@@ -63,8 +64,8 @@ export function SyncIndicator({ onClick }: { onClick?: () => void }) {
     <button
       className={`sync ${alert.kind}`}
       title={s.error ? `${alert.text}: ${s.error}` : alert.text}
-      aria-label={`${alert.text}. Open sync settings`}
-      onClick={onClick}
+      aria-label={s.state === 'gated' ? 'Sign in to sync' : `${alert.text}. Open sync settings`}
+      onClick={s.state === 'gated' ? signIn : onClick}
     >
       <Icon size={16} />
       <span className="sync-text">{alert.text}</span>

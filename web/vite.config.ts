@@ -56,7 +56,9 @@ export default defineConfig({
       workbox: {
         importScripts: ['push-sw.js'],
         navigateFallback: '/index.html',
-        navigateFallbackDenylist: [/^\/api\//],
+        // Answered by the server or by what stands in front of it. Cloudflare Access ends a sign-in
+        // under /cdn-cgi/: a stored page there would lose it, and with it every later update.
+        navigateFallbackDenylist: [/^\/api\//, /^\/cdn-cgi\//],
         globPatterns: ['**/*.{js,css,html,svg,png,webmanifest}'],
       },
     }),

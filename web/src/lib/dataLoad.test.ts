@@ -9,6 +9,7 @@ describe('dataState', () => {
   })
   it('fails when the first sync cannot reach or satisfy the server', () => {
     expect(dataState(null, 'offline')).toBe('failed')
+    expect(dataState(null, 'gated')).toBe('failed')
     expect(dataState(null, 'error')).toBe('failed')
   })
   it('is ready once a sync ever finished, even offline or failing later', () => {

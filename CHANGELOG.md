@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 
+## [v0.5.1] - 2026-12-31
+### Fixed
+- `sign-in` - behind Cloudflare Access, a sign-in that ran out can be renewed: the app on the device
+  caught the last step of it, so it stayed signed out, on its old version and without syncing
+- `sync` - when the sign-in has run out, Block says so with a Sign in button instead of "Offline"
+
 ## [v0.5.0] - 2026-12-30
 ### Added
 - `library` - a page for books, movies and shows: what to read next, your queue, what to get,
