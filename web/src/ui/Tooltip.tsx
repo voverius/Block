@@ -4,10 +4,17 @@ interface Tip {
   text: string
   left: number
   top: number
+  /** To the right of it, for the rail, where what lies below is the next page. */
+  beside: boolean
 }
 
-/** A block that already shows its whole name and both times has nothing to add in a tooltip. */
+/**
+ * A block that already shows its whole name and both times has nothing to add in a tooltip, nor
+ * has a place in the rail whose name fits.
+ */
 const saysItAll = (t: HTMLElement) => {
+  const inRail = t.matches('.rail-title') ? t : t.querySelector<HTMLElement>('.rail-name')
+  if (inRail) return inRail.scrollWidth <= inRail.clientWidth
   if (!t.matches('.blk.mode-two')) return false
   const name = t.querySelector<HTMLElement>('.blk-label')
   return (
@@ -56,9 +63,17 @@ export function Tooltips() {
       timer = setTimeout(() => {
         if (!t.isConnected) return
         const r = t.getBoundingClientRect()
+        if (t.closest('.rail')) {
+          return setTip({ text, left: r.right + 8, top: r.top + r.height / 2, beside: true })
+        }
         const left = Math.max(8, Math.min(r.left + r.width / 2, window.innerWidth - 8))
         const below = r.bottom + 6
-        setTip({ text, left, top: below + 28 > window.innerHeight ? r.top - 30 : below })
+        setTip({
+          text,
+          left,
+          top: below + 28 > window.innerHeight ? r.top - 30 : below,
+          beside: false,
+        })
       }, 350)
     }
     const out = (e: PointerEvent) => {
@@ -90,7 +105,11 @@ export function Tooltips() {
   }, [])
   if (!tip) return null
   return (
-    <div className="tooltip" role="tooltip" style={{ left: tip.left, top: tip.top }}>
+    <div
+      className={`tooltip${tip.beside ? ' beside' : ''}`}
+      role="tooltip"
+      style={{ left: tip.left, top: tip.top }}
+    >
       {tip.text}
     </div>
   )

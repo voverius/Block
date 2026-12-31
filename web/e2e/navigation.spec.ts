@@ -65,6 +65,26 @@ test('every page keeps its place and size in the rail', async ({ page }) => {
   }
 })
 
+test('the rail labels only what has no name in sight, and beside it', async ({ page }) => {
+  test.skip(isPhone(page), 'the phone has a bar')
+  await page.goto('/#/today')
+  const tip = page.getByRole('tooltip')
+  const logo = button(page, 'Block, open Overview')
+  // The page scrolls to the hour as it loads, which closes a label.
+  await expect(async () => {
+    await page.mouse.move(700, 20)
+    await logo.hover()
+    await expect(tip).toHaveText('Block, open Overview', { timeout: 1500 })
+  }).toPass()
+  const at = (await logo.boundingBox())!
+  expect((await tip.boundingBox())!.x).toBeGreaterThanOrEqual(at.x + at.width)
+  await bar(page).getByRole('button', { name: 'Calendar' }).hover()
+  await expect(tip).toHaveCount(0)
+  // Longer than the wait before a label shows.
+  await page.waitForTimeout(600)
+  await expect(tip).toHaveCount(0)
+})
+
 test('a tap on a group of the phone goes back to where it was left', async ({ page }) => {
   test.skip(!isPhone(page), 'phones only')
   await page.goto('/#/today')
