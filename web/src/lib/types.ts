@@ -242,6 +242,12 @@ export interface BudgetSetting extends Stamped {
   value: unknown
 }
 
+/** One setting a person chose (migration 0030, lib/settings.ts); `id` is its name. */
+export interface SettingRow extends Stamped {
+  id: string
+  value: unknown
+}
+
 /** A tracked routine (migration 0017); its id is the id of its recurrence series. */
 export interface Routine extends Stamped {
   id: string
@@ -381,6 +387,7 @@ export interface TableMap {
   builds: Build
   expenses: Expense
   budget_settings: BudgetSetting
+  settings: SettingRow
   routines: Routine
   routine_targets: RoutineTarget
   routine_checkins: RoutineCheckIn
@@ -413,6 +420,7 @@ export const TABLES: TableName[] = [
   'builds',
   'expenses',
   'budget_settings',
+  'settings',
   'routines',
   'routine_targets',
   'routine_checkins',
@@ -445,12 +453,64 @@ export const KEY_COLUMNS: Record<TableName, string[]> = {
   builds: ['id'],
   expenses: ['id'],
   budget_settings: ['id'],
+  settings: ['id'],
   routines: ['id'],
   routine_targets: ['routine_id', 'effective_from'],
   routine_checkins: ['routine_id', 'date'],
   titles: ['id'],
   title_marks: ['title_id'],
   library_state: ['id'],
+}
+
+/** The rows each row hangs under, as `[column, table]`: the server's foreign keys. */
+export const PARENTS: Partial<Record<TableName, [string, TableName][]>> = {
+  containers: [['parent_id', 'containers']],
+  items: [
+    ['container_id', 'containers'],
+    ['parent_item_id', 'items'],
+  ],
+  time_entries: [['item_id', 'items']],
+  item_tags: [
+    ['item_id', 'items'],
+    ['tag_id', 'tags'],
+  ],
+  time_entry_tags: [
+    ['time_entry_id', 'time_entries'],
+    ['tag_id', 'tags'],
+  ],
+  checklists: [['item_id', 'items']],
+  checklist_items: [
+    ['checklist_id', 'checklists'],
+    ['parent_id', 'checklist_items'],
+  ],
+  field_defs: [['container_id', 'containers']],
+  field_values: [
+    ['item_id', 'items'],
+    ['field_def_id', 'field_defs'],
+  ],
+  comments: [
+    ['item_id', 'items'],
+    ['parent_comment_id', 'comments'],
+  ],
+  attachments: [['item_id', 'items']],
+  recurrences: [['item_id', 'items']],
+  reminders: [['item_id', 'items']],
+  statuses: [['container_id', 'containers']],
+  item_links: [
+    ['item_id', 'items'],
+    ['other_item_id', 'items'],
+  ],
+  field_locations: [
+    ['field_def_id', 'field_defs'],
+    ['container_id', 'containers'],
+  ],
+  views: [['location_id', 'containers']],
+  expenses: [
+    ['parent_id', 'expenses'],
+    ['build_id', 'builds'],
+  ],
+  routine_targets: [['routine_id', 'routines']],
+  routine_checkins: [['routine_id', 'routines']],
 }
 
 export type AnyRow = Stamped & Record<string, unknown>

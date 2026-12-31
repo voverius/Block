@@ -63,9 +63,9 @@ fn bad<T>(message: impl Into<String>) -> Result<T, SyncError> {
     Err(SyncError::BadRequest(message.into()))
 }
 
-/// The live and deleted rows of a synced table.
-async fn rows(pool: &SqlitePool, table: &str) -> Result<Vec<Row>, SyncError> {
-    let rows = sync::table_rows(pool, table).await?;
+/// The live and deleted rows of one person in a synced table.
+async fn rows(pool: &SqlitePool, person: &str, table: &str) -> Result<Vec<Row>, SyncError> {
+    let rows = sync::table_rows(pool, person, table).await?;
     let object = |row| match row {
         Value::Object(map) => Some(map),
         _ => None,
@@ -110,15 +110,23 @@ fn stamp(row: &mut Row, old: Option<&Row>, now: i64) {
     row.entry("deleted_at").or_insert(Value::Null);
 }
 
+/// Writes rows of one table as this person's own push.
+async fn write(pool: &SqlitePool, person: &str, table: &str, rows: Value) -> Result<(), SyncError> {
+    let changes = BTreeMap::from([(table.to_string(), rows)]);
+    sync::push(pool, person, None, changes).await?;
+    Ok(())
+}
+
 /// Makes the stored titles of these kinds equal to `titles`.
 async fn replace(
     pool: &SqlitePool,
+    person: &str,
     kinds: &[&str],
     titles: Vec<Value>,
     options: Options,
     now: i64,
 ) -> Result<Report, SyncError> {
-    let stored = rows(pool, "titles").await?;
+    let stored = rows(pool, person, "titles").await?;
     let old: HashMap<&str, &Row> = stored.iter().map(|row| (text(row, "id"), row)).collect();
     let ours = |row: &&Row| is_live(row) && kinds.contains(&text(row, "kind"));
     let live = stored.iter().filter(ours).count();
@@ -176,7 +184,7 @@ async fn replace(
         }
     }
     if !options.dry_run && !writes.is_empty() {
-        sync::push(pool, BTreeMap::from([("titles".into(), json!(writes))])).await?;
+        write(pool, person, "titles", json!(writes)).await?;
     }
     Ok(report)
 }
@@ -184,6 +192,7 @@ async fn replace(
 /// Takes in `books.json` of a daily run.
 pub async fn put_books(
     pool: &SqlitePool,
+    person: &str,
     file: Books,
     options: Options,
     now: i64,
@@ -191,13 +200,13 @@ pub async fn put_books(
     let alert = file.alert().map(str::to_string);
     let discovered = file.discovered_at();
     let titles = file.titles().or_else(bad)?;
-    let report = replace(pool, &["book"], titles, options, now).await?;
+    let report = replace(pool, person, &["book"], titles, options, now).await?;
     if !options.dry_run {
-        let mut run = run(pool).await?;
+        let mut run = run(pool, person).await?;
         run.books_at = Some(now);
         run.discovered_at = discovered.max(run.discovered_at);
         run.alert = alert;
-        put_state(pool, "run", json!(run), now).await?;
+        put_state(pool, person, "run", json!(run), now).await?;
     }
     Ok(report)
 }
@@ -205,17 +214,18 @@ pub async fn put_books(
 /// Takes in `films.json`: movies and shows.
 pub async fn put_films(
     pool: &SqlitePool,
+    person: &str,
     file: Vec<Film>,
     options: Options,
     now: i64,
 ) -> Result<Report, SyncError> {
     let titles = file.into_iter().map(Film::title).collect::<Result<_, _>>();
     let titles = titles.or_else(bad)?;
-    let report = replace(pool, &["movie", "show"], titles, options, now).await?;
+    let report = replace(pool, person, &["movie", "show"], titles, options, now).await?;
     if !options.dry_run {
-        let mut run = run(pool).await?;
+        let mut run = run(pool, person).await?;
         run.films_at = Some(now);
-        put_state(pool, "run", json!(run), now).await?;
+        put_state(pool, person, "run", json!(run), now).await?;
     }
     Ok(report)
 }
@@ -274,10 +284,11 @@ pub struct FactsReport {
 
 pub async fn put_facts(
     pool: &SqlitePool,
+    person: &str,
     list: Vec<Facts>,
     now: i64,
 ) -> Result<FactsReport, SyncError> {
-    let stored = rows(pool, "titles").await?;
+    let stored = rows(pool, person, "titles").await?;
     let mut live: HashMap<String, Row> = stored
         .into_iter()
         .filter(is_live)
@@ -319,13 +330,13 @@ pub async fn put_facts(
     }
     if !writes.is_empty() {
         let writes: Vec<Value> = writes.into_values().collect();
-        sync::push(pool, BTreeMap::from([("titles".into(), json!(writes))])).await?;
+        write(pool, person, "titles", json!(writes)).await?;
     }
     Ok(report)
 }
 
-async fn state(pool: &SqlitePool, key: &str) -> Result<Value, SyncError> {
-    let rows = rows(pool, "library_state").await?;
+async fn state(pool: &SqlitePool, person: &str, key: &str) -> Result<Value, SyncError> {
+    let rows = rows(pool, person, "library_state").await?;
     let row = rows
         .into_iter()
         .find(|r| is_live(r) && text(r, "id") == key);
@@ -334,21 +345,31 @@ async fn state(pool: &SqlitePool, key: &str) -> Result<Value, SyncError> {
         .unwrap_or(Value::Null))
 }
 
-async fn put_state(pool: &SqlitePool, key: &str, value: Value, now: i64) -> Result<(), SyncError> {
+async fn put_state(
+    pool: &SqlitePool,
+    person: &str,
+    key: &str,
+    value: Value,
+    now: i64,
+) -> Result<(), SyncError> {
     let row = json!([{"id": key, "value": value, "updated_at": now, "deleted_at": null}]);
-    sync::push(pool, BTreeMap::from([("library_state".into(), row)])).await?;
-    Ok(())
+    write(pool, person, "library_state", row).await
 }
 
-pub async fn run(pool: &SqlitePool) -> Result<Run, SyncError> {
-    Ok(serde_json::from_value(state(pool, "run").await?).unwrap_or_default())
+pub async fn run(pool: &SqlitePool, person: &str) -> Result<Run, SyncError> {
+    Ok(serde_json::from_value(state(pool, person, "run").await?).unwrap_or_default())
 }
 
 /// Records a run that failed before it could send a file; the titles stay as they are.
-pub async fn put_alert(pool: &SqlitePool, alert: String, now: i64) -> Result<Run, SyncError> {
-    let mut run = run(pool).await?;
+pub async fn put_alert(
+    pool: &SqlitePool,
+    person: &str,
+    alert: String,
+    now: i64,
+) -> Result<Run, SyncError> {
+    let mut run = run(pool, person).await?;
     run.alert = Some(alert);
-    put_state(pool, "run", json!(run), now).await?;
+    put_state(pool, person, "run", json!(run), now).await?;
     Ok(run)
 }
 
@@ -375,14 +396,18 @@ impl Default for Settings {
 }
 
 /// Everything a run needs to know before it starts, small enough to read at a glance.
-pub async fn overview(pool: &SqlitePool) -> Result<Value, SyncError> {
-    let run = run(pool).await?;
+pub async fn overview(pool: &SqlitePool, person: &str) -> Result<Value, SyncError> {
+    let run = run(pool, person).await?;
     let settings: Settings =
-        serde_json::from_value(state(pool, "settings").await?).unwrap_or_default();
+        serde_json::from_value(state(pool, person, "settings").await?).unwrap_or_default();
     let mut counts: BTreeMap<String, BTreeMap<String, usize>> = BTreeMap::new();
     let mut gaps: BTreeMap<&str, usize> = LASTING.iter().map(|key| (*key, 0)).collect();
     let mut names = HashMap::new();
-    for mut row in rows(pool, "titles").await?.into_iter().filter(is_live) {
+    for mut row in rows(pool, person, "titles")
+        .await?
+        .into_iter()
+        .filter(is_live)
+    {
         let kind = counts.entry(text(&row, "kind").into()).or_default();
         *kind.entry(text(&row, "state").into()).or_default() += 1;
         for key in LASTING {
@@ -393,7 +418,11 @@ pub async fn overview(pool: &SqlitePool) -> Result<Value, SyncError> {
     let since = run.books_at.unwrap_or(0);
     let mut decided = Vec::new();
     let mut queue = Vec::new();
-    for mark in rows(pool, "title_marks").await?.into_iter().filter(is_live) {
+    for mark in rows(pool, person, "title_marks")
+        .await?
+        .into_iter()
+        .filter(is_live)
+    {
         let id = text(&mark, "title_id");
         let entry = |mark: &str| json!({"id": id, "name": names.get(id), "mark": mark});
         for (key, name) in [("got_at", "got"), ("dismissed_at", "not_for_me")] {
@@ -452,13 +481,13 @@ pub struct Search {
 }
 
 /// Titles as flat objects: columns, facts and the owner's marks side by side, without unknown ones.
-pub async fn search(pool: &SqlitePool, search: Search) -> Result<Value, SyncError> {
+pub async fn search(pool: &SqlitePool, person: &str, search: Search) -> Result<Value, SyncError> {
     if let Some(key) = search.missing.as_deref()
         && !LASTING.contains(&key)
     {
         return bad(format!("missing must be one of {}", LASTING.join(", ")));
     }
-    let mut marks: HashMap<String, Row> = rows(pool, "title_marks")
+    let mut marks: HashMap<String, Row> = rows(pool, person, "title_marks")
         .await?
         .into_iter()
         .filter(is_live)
@@ -468,7 +497,11 @@ pub async fn search(pool: &SqlitePool, search: Search) -> Result<Value, SyncErro
     let words: Vec<&str> = words.split_whitespace().collect();
     let is = |want: &Option<String>, have: &str| want.as_deref().is_none_or(|w| w == have);
     let mut found = Vec::new();
-    for mut row in rows(pool, "titles").await?.into_iter().filter(is_live) {
+    for mut row in rows(pool, person, "titles")
+        .await?
+        .into_iter()
+        .filter(is_live)
+    {
         let hay = format!("{} {}", text(&row, "name"), row["creators"]).to_lowercase();
         let fits = is(&search.kind, text(&row, "kind"))
             && is(&search.state, text(&row, "state"))
@@ -554,14 +587,19 @@ pub struct Imported {
 
 /// Imports the old page. Marks and settings that already exist in Block win, so running it again
 /// never undoes a choice made there.
-pub async fn import(pool: &SqlitePool, bundle: Bundle, now: i64) -> Result<Imported, SyncError> {
-    let books = put_books(pool, bundle.books, Options::default(), now).await?;
-    let films = put_films(pool, bundle.films, Options::default(), now).await?;
+pub async fn import(
+    pool: &SqlitePool,
+    person: &str,
+    bundle: Bundle,
+    now: i64,
+) -> Result<Imported, SyncError> {
+    let books = put_books(pool, person, bundle.books, Options::default(), now).await?;
+    let films = put_films(pool, person, bundle.films, Options::default(), now).await?;
     let facts = bundle.facts.into_iter();
     let facts = facts.map(|(id, facts)| Facts { id, ..facts }).collect();
-    let facts = put_facts(pool, facts, now).await?;
+    let facts = put_facts(pool, person, facts, now).await?;
 
-    let known: HashSet<String> = rows(pool, "title_marks")
+    let known: HashSet<String> = rows(pool, person, "title_marks")
         .await?
         .iter()
         .map(|row| text(row, "title_id").to_string())
@@ -587,7 +625,7 @@ pub async fn import(pool: &SqlitePool, bundle: Bundle, now: i64) -> Result<Impor
         .collect();
     let count = marks.len();
     if count > 0 {
-        sync::push(pool, BTreeMap::from([("title_marks".into(), json!(marks))])).await?;
+        write(pool, person, "title_marks", json!(marks)).await?;
     }
 
     let mut config = bundle.config;
@@ -595,9 +633,9 @@ pub async fn import(pool: &SqlitePool, bundle: Bundle, now: i64) -> Result<Impor
         let at = files::instant_ms(at);
         config.insert("discoverRequested".into(), json!(at));
     }
-    let settings = !config.is_empty() && state(pool, "settings").await?.is_null();
+    let settings = !config.is_empty() && state(pool, person, "settings").await?.is_null();
     if settings {
-        put_state(pool, "settings", Value::Object(config), now).await?;
+        put_state(pool, person, "settings", Value::Object(config), now).await?;
     }
     Ok(Imported {
         books,

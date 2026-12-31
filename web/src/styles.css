@@ -1262,6 +1262,27 @@ textarea,
   background: var(--accent-tint);
   color: var(--accent-text);
 }
+/* a person: their first letter on their colour, or a grey figure without a name */
+.who-av {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--r-round);
+  background: var(--surface-3);
+  color: var(--text-2);
+  line-height: 1;
+}
+.who-av.named {
+  color: var(--on-accent);
+  font-weight: var(--fw-bold);
+}
+.who-av img {
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+  object-fit: cover;
+}
 .shell {
   flex: 1;
   min-height: 0;
@@ -1567,47 +1588,6 @@ textarea,
   .tm-when {
     line-height: 44px;
   }
-}
-/* Entry form (shared by the panel, task time and Today) */
-.ef {
-  display: flex;
-  flex-direction: column;
-  gap: var(--s-2);
-}
-.ef-times {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--s-2);
-}
-.ef-next {
-  align-self: flex-end;
-  padding-bottom: var(--s-2);
-}
-.ef-fail {
-  display: flex;
-  align-items: center;
-  gap: var(--s-2);
-  color: var(--danger);
-  font-size: var(--fs-secondary);
-}
-.ef-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: var(--s-2);
-}
-.ef-bill {
-  display: flex;
-  align-items: center;
-  gap: var(--s-2);
-  min-height: var(--control-h);
-  color: var(--text);
-  cursor: pointer;
-}
-.ef-hint {
-  margin: 0;
-  color: var(--text-2);
-  font-size: var(--fs-secondary);
-  text-align: right;
 }
 .sync {
   display: inline-flex;
@@ -2958,8 +2938,10 @@ table.report tfoot td {
   max-width: 720px;
   padding: var(--s-5) var(--s-5) var(--s-7);
 }
+/* a link to a section leaves the room above it that the page has at its top */
 .st-sec {
   margin-bottom: var(--s-6);
+  scroll-margin-top: var(--s-5);
 }
 .st-sec h2 {
   margin: 0;
@@ -3002,6 +2984,44 @@ table.report tfoot td {
 }
 .st-zone {
   width: 240px;
+}
+/* the name with its avatar: the field gives way, not the label */
+.st-me .st-label {
+  flex: none;
+}
+.st-me .st-ctl,
+.st-me .ui-input {
+  min-width: 0;
+}
+/* the avatar that a tap changes, with a small camera on its edge */
+.st-picture {
+  position: relative;
+  flex: none;
+  display: inline-flex;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-round);
+  background: none;
+}
+.st-picture[aria-busy='true'] .who-av {
+  opacity: 0.5;
+}
+.st-picture-mark {
+  position: absolute;
+  right: -3px;
+  bottom: -3px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border: 2px solid var(--bg);
+  border-radius: var(--r-round);
+  background: var(--surface-3);
+  color: var(--text-2);
+}
+.st-picture:hover .st-picture-mark {
+  color: var(--text);
 }
 .st-days {
   display: flex;
@@ -3668,11 +3688,6 @@ button.tp-crumb-btn:hover {
   margin: 0;
   font-variant-numeric: tabular-nums;
   font-weight: 600;
-}
-.tp-track-pop .ef {
-  margin: 2px 0 0;
-  border: 0;
-  background: none;
 }
 /* Track time popover (task modal, ClickUp parity) */
 .tt2-value {
@@ -5019,6 +5034,24 @@ mark.hl {
   color: var(--text-2);
   font-size: var(--fs-secondary);
   font-weight: var(--fw-medium);
+}
+/* who the account menu is about */
+.cm-who {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  max-width: 280px;
+}
+.cm-who > span:last-child {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.cm-who strong {
+  color: var(--text);
+  font-size: var(--fs-body);
+  font-weight: var(--fw-bold);
 }
 .cm.pop {
   width: 280px;
@@ -7523,7 +7556,7 @@ body.dnd-active * {
 
 /* phones: one column, compact chrome */
 @media (max-width: 767px) {
-  /* phone header (overrides-r8 1): menu, the search field centred, Settings; 52px */
+  /* phone header (overrides-r8 1): menu, search, Settings, account; 52px */
   .app {
     flex-direction: column;
   }
@@ -7577,7 +7610,33 @@ body.dnd-active * {
     max-width: 320px;
     height: 40px;
     margin: 0 auto;
+    min-width: 44px;
     font-size: 16px;
+    container-type: inline-size;
+  }
+  /* the sync state takes the room of Search, and shortens before anything leaves the screen */
+  .ah-right {
+    flex-shrink: 1;
+  }
+  .ah-right .sync {
+    min-width: 44px;
+    overflow: hidden;
+  }
+  .ah-right .loc-btn {
+    flex: none;
+  }
+  .sync-text {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  /* squeezed on a narrow phone: the icon alone */
+  @container (max-width: 84px) {
+    .ah-label {
+      display: none;
+    }
+    .ah-search svg {
+      margin-inline: auto;
+    }
   }
   .ah-left .loc-btn,
   .ah-right .loc-btn {
@@ -10851,6 +10910,21 @@ body.dnd-active * {
   max-width: 520px;
   margin: 48px 24px;
 }
+/* Among the sections of Settings: in line with them. */
+.settings > .dg {
+  margin: 0 0 var(--s-6);
+}
+/* Alone on the page, before the app itself: in the middle of the screen. */
+#root > .dg {
+  box-sizing: border-box;
+  justify-content: center;
+  align-items: center;
+  min-height: 100%;
+  max-width: 400px;
+  margin: 0 auto;
+  padding: 24px;
+  text-align: center;
+}
 .dg-title {
   margin: 0;
   color: var(--text);
@@ -10859,6 +10933,19 @@ body.dnd-active * {
 .dg-sub {
   margin: 0;
   color: var(--muted);
+}
+.dg-people {
+  display: flex;
+  flex-direction: column;
+  align-self: stretch;
+  gap: 12px;
+}
+.dg-people .btn {
+  justify-content: flex-start;
+  gap: var(--s-3);
+  padding-inline: var(--s-4);
+  min-height: 56px;
+  font-size: 1.1rem;
 }
 /* Year views (a list's This month | By year | All time bar, and the organise prompt). */
 .yb-prompt {

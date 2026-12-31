@@ -2,10 +2,9 @@ import { SHORT_MONTHS } from './dayFormat'
 import { formatMoney } from './format'
 import { descendantIds, unpickableIds } from './tree'
 import type { Series } from './budgetSeries'
+import { getZone } from './zone'
 import type { Build, BudgetSetting, Container, Expense, Item, TimeEntry } from './types'
 
-export const CATEGORIES = ['Hardware', 'Software', 'Labour'] as const
-export const MADRID = 'Europe/Madrid'
 export const MS_HOUR = 3_600_000
 
 /** An hourly labour rate in cents, in force from `valid_from` (YYYY-MM-DD) on. */
@@ -13,11 +12,44 @@ export interface Rate {
   valid_from: string
   rate: number
 }
-export const DEFAULT_RATES: Rate[] = [{ valid_from: '2020-01-01', rate: 5000 }]
+export const DEFAULT_RATES: Rate[] = [{ valid_from: '2020-01-01', rate: 0 }]
 export const RATE_KEY = 'labour_rate'
 export const SCOPE_KEY = 'labour_scope'
-/** The space whose tracked time counts as labour until the scope is set. */
-export const DEFAULT_SCOPE_NAME = 'Sabbath'
+
+export const CATEGORY_KEY = 'budget_categories'
+const DEFAULT_CATEGORIES = ['General']
+/** Names the budget page uses itself; Labour is computed from tracked time. */
+const RESERVED = ['all', 'labour', 'total', 'year']
+
+/** A setting's category names: trimmed, once each; the default when none is left. */
+export function parseCategories(value: unknown): string[] {
+  const names = new Map<string, string>()
+  for (const v of Array.isArray(value) ? value : []) {
+    const name = typeof v === 'string' ? v.trim() : ''
+    const key = name.toLowerCase()
+    if (name && !RESERVED.includes(key) && !names.has(key)) names.set(key, name)
+  }
+  return names.size ? [...names.values()] : DEFAULT_CATEGORIES
+}
+
+/**
+ * The expense categories to show: the chosen ones, then any that money is already filed under,
+ * so no total hides an amount. `builds`: there are builds, which are listed as Hardware.
+ */
+export function categoriesOf(
+  setting: BudgetSetting | undefined,
+  rows: { category: string; deleted_at?: number | null }[] = [],
+  builds = false,
+): string[] {
+  const used = new Set<string>()
+  for (const r of rows) if (!r.deleted_at && r.category !== 'Labour') used.add(r.category)
+  if (builds) used.add(BUILD_CATEGORY)
+  // A chosen name that money is filed under in another case takes that spelling.
+  const spelled = (name: string) =>
+    used.has(name) ? name : ([...used].find((u) => u.toLowerCase() === name.toLowerCase()) ?? name)
+  const chosen = parseCategories(setting?.deleted_at === null ? setting.value : null)
+  return [...new Set([...chosen.map(spelled), ...used])]
+}
 
 /** Tracked hours of a month at one rate. */
 export interface RateHours extends Rate {
@@ -62,14 +94,7 @@ export interface LabourMonth {
   note: string | null
 }
 
-const fmt = new Intl.DateTimeFormat('en-CA', {
-  timeZone: MADRID,
-  year: 'numeric',
-  month: '2-digit',
-  day: '2-digit',
-})
-
-const fmts = new Map<string, Intl.DateTimeFormat>([[MADRID, fmt]])
+const fmts = new Map<string, Intl.DateTimeFormat>()
 
 /** YYYY-MM-DD of an instant in the time zone `tz`. */
 export function dayIn(ms: number, tz: string): string {
@@ -86,10 +111,6 @@ export function dayIn(ms: number, tz: string): string {
   const p = Object.fromEntries(f.formatToParts(ms).map((x) => [x.type, x.value]))
   return `${p.year}-${p.month}-${p.day}`
 }
-
-/** YYYY-MM-DD of an instant in Madrid. */
-export const madridDay = (ms: number) => dayIn(ms, MADRID)
-export const madridMonth = (ms: number) => madridDay(ms).slice(0, 7)
 
 export const monthKey = (year: number, month: number) => `${year}-${String(month).padStart(2, '0')}`
 export const monthStart = (month: string) => `${month}-01`
@@ -186,23 +207,18 @@ export function rateFor(rates: Rate[], date: string): Rate {
 }
 export const rateAt = (rates: Rate[], date: string): number => rateFor(rates, date).rate
 
-/** Container ids chosen in the settings; null means nothing was chosen yet (the default). */
+/** Container ids chosen in the settings; null means nothing was chosen yet. */
 export function parseScope(setting: BudgetSetting | undefined): string[] | null {
   const v = setting && setting.deleted_at === null ? setting.value : null
   const ids = (v as { container_ids?: unknown } | null)?.container_ids
   return Array.isArray(ids) ? ids.filter((i): i is string => typeof i === 'string') : null
 }
 
-/** Ids of the scope containers and everything below them; null chosen is the Sabbath space. */
+/** Ids of the scope containers and everything below; nothing chosen is an empty scope. */
 export function scopeContainers(containers: Container[], chosen: string[] | null): Set<string> {
   const known = new Set(containers.filter((c) => c.deleted_at === null).map((c) => c.id))
-  const roots = chosen
-    ? chosen.filter((id) => known.has(id))
-    : containers
-        .filter((c) => c.parent_id === null && c.name === DEFAULT_SCOPE_NAME && known.has(c.id))
-        .map((c) => c.id)
   const out = new Set<string>()
-  for (const id of roots) {
+  for (const id of (chosen ?? []).filter((id) => known.has(id))) {
     out.add(id)
     for (const d of descendantIds(containers, id)) out.add(d)
   }
@@ -278,7 +294,7 @@ export function scopeRoots(tree: ScopeNode[], scope: Set<string>): string[] {
 
 const leaves = (n: ScopeNode): ScopeNode[] => (n.children.length ? n.children.flatMap(leaves) : [n])
 
-/** "Sabbath (all lists)", "Sabbath (3 of 8 lists), Work (all lists)", or "No lists selected". */
+/** "Shop (all lists)", "Shop (3 of 8 lists), Work (all lists)", or "No lists selected". */
 export function scopeSummary(tree: ScopeNode[], scope: Set<string>): string {
   const parts: string[] = []
   for (const n of tree) {
@@ -311,7 +327,7 @@ export function trackedHours(
   scope: Set<string>,
   now: number,
   rates: Rate[] = DEFAULT_RATES,
-  tz = MADRID,
+  tz = getZone(),
 ): Map<string, MonthTracked> {
   const inScope = new Set(items.filter((i) => scope.has(i.container_id)).map((i) => i.id))
   const out = new Map<string, MonthTracked>()
@@ -377,6 +393,9 @@ export interface LabourInput {
   rates: Rate[]
 }
 
+/** The hours an amount stands for; none can be told without a rate. */
+const hoursAt = (amount: number, rate: number) => (rate > 0 ? amount / rate : 0)
+
 /**
  * The 12 months of `year`. An adjustment wins, then the amount recorded in ClickUp (hours and
  * amount exactly as recorded), otherwise the cost is the billed whole hours of the tracked
@@ -401,7 +420,7 @@ export function labourMonths(year: number, input: LabourInput): LabourMonth[] {
       adjustId: adjust?.id ?? null,
     }
     if (adjust) {
-      const hours = adjust.hours ?? adjust.amount / rate
+      const hours = adjust.hours ?? hoursAt(adjust.amount, rate)
       out.push({
         ...base,
         ...ids,
@@ -416,7 +435,8 @@ export function labourMonths(year: number, input: LabourInput): LabourMonth[] {
     } else if (recorded.length) {
       const amount = recorded.reduce((s, e) => s + e.amount, 0)
       const exact = recorded.every((e) => e.hours !== null)
-      const hours = exact ? recorded.reduce((s, e) => s + (e.hours ?? 0), 0) : amount / rate
+      const sum = recorded.reduce((s, e) => s + (e.hours ?? 0), 0)
+      const hours = exact ? sum : hoursAt(amount, rate)
       out.push({
         ...base,
         ...ids,
@@ -765,38 +785,27 @@ export interface YearRow {
   key: string
   year: number | null
   label: string
-  hardware: number
-  software: number
-  labour: number
+  /** Cents per category, Labour included. */
+  amounts: Record<string, number>
   total: number
 }
 
 /** The year comparison rows plus an `All years` row that sums them (always last). */
-export function yearRows(rows: { year: number; totals: Record<string, number> }[]): YearRow[] {
+export function yearRows(
+  rows: { year: number; totals: Record<string, number> }[],
+  categories: string[],
+): YearRow[] {
+  const names = [...categories, 'Labour']
+  const sumOf = (amount: (c: string) => number) =>
+    Object.fromEntries(names.map((c) => [c, amount(c)]))
+  const totalOf = (amounts: Record<string, number>) => names.reduce((s, c) => s + amounts[c]!, 0)
   const out: YearRow[] = rows.map((r) => {
-    const hardware = r.totals.Hardware ?? 0
-    const software = r.totals.Software ?? 0
-    const labour = r.totals.Labour ?? 0
-    return {
-      key: String(r.year),
-      year: r.year,
-      label: String(r.year),
-      hardware,
-      software,
-      labour,
-      total: hardware + software + labour,
-    }
+    const amounts = sumOf((c) => r.totals[c] ?? 0)
+    const key = String(r.year)
+    return { key, year: r.year, label: key, amounts, total: totalOf(amounts) }
   })
-  const sum = (f: (r: YearRow) => number) => out.reduce((s, r) => s + f(r), 0)
-  out.push({
-    key: 'all',
-    year: null,
-    label: 'All years',
-    hardware: sum((r) => r.hardware),
-    software: sum((r) => r.software),
-    labour: sum((r) => r.labour),
-    total: sum((r) => r.total),
-  })
+  const amounts = sumOf((c) => out.reduce((s, r) => s + r.amounts[c]!, 0))
+  out.push({ key: 'all', year: null, label: 'All years', amounts, total: totalOf(amounts) })
   return out
 }
 

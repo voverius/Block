@@ -8,5 +8,5 @@ export type DataState = 'loading' | 'ready' | 'failed'
  */
 export function dataState(lastSync: number | null | undefined, sync: string): DataState {
   if (lastSync) return 'ready'
-  return ['offline', 'error', 'gated'].includes(sync) ? 'failed' : 'loading'
+  return ['offline', 'error', 'signed-out', 'gated'].includes(sync) ? 'failed' : 'loading'
 }

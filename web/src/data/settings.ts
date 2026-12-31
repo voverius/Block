@@ -1,67 +1,95 @@
 import { sharedLive, useShared } from '../lib/sharedLive'
 import { store as defaultStore, type Store } from './store'
-import { readStored, writeStored } from '../lib/persist'
-import { SETTINGS_KEY, normalizeSettings, type Settings } from '../lib/settings'
+import { needPulled, NotReady, pulledRev } from './pulled'
+import { listsPeople } from './session'
+import { readStored, removeStored, writeStored } from '../lib/persist'
+import { normalizeSettings, settingValues, settingsOf, type Settings } from '../lib/settings'
 import { applyAccent } from '../lib/accent'
-import { setZone } from '../lib/zone'
+import { browserZone, setZone } from '../lib/zone'
 
 const CACHE = 'block.settings'
 
-/**
- * Resolves once this device has finished a first sync (or after `waitMs`, for a device that is
- * offline from the start), so a new device never writes its defaults over the server's values.
- */
-export async function firstSync(db: Store['db'], waitMs = 15_000, stepMs = 200): Promise<void> {
-  for (let waited = 0; waited < waitMs; waited += stepMs) {
-    if ((await db.getMeta<number>('lastSync')) != null) return
-    await new Promise((r) => setTimeout(r, stepMs))
-  }
-}
+type Change = Partial<Settings> | ((now: Settings) => Partial<Settings>)
 
-/**
- * Writes (a patch of) the synced settings; the row is `budget_settings` key `app`. A save waits
- * for `ready` (the first sync) and writes nothing when the patch changes nothing.
- */
-export function makeSettings(
-  store: Store = defaultStore,
-  now: () => number = Date.now,
-  ready: () => Promise<void> = () => Promise.resolve(),
-) {
+/** Reads and writes the synced settings: a save writes the rows whose value it changes. */
+export function makeSettings(store: Store = defaultStore, now: () => number = Date.now) {
   async function load(): Promise<Settings> {
-    return normalizeSettings((await store.db.budget_settings.get(SETTINGS_KEY))?.value)
+    return settingsOf(await store.db.settings.toArray())
   }
-  // Saves run one after the other, so each read-merge-write sees the previous write.
-  let queue: Promise<unknown> = Promise.resolve()
-  function save(patch: Partial<Settings>): Promise<Settings> {
-    const run = queue.then(() => write(patch))
-    queue = run.catch(() => undefined)
-    return run
-  }
-  async function write(patch: Partial<Settings>): Promise<Settings> {
-    await ready()
-    const cur = await store.db.budget_settings.get(SETTINGS_KEY)
-    const was = normalizeSettings(cur?.value)
-    const next = normalizeSettings({ ...was, ...patch })
-    if (cur && JSON.stringify(next) === JSON.stringify(was)) return was
-    const t = now()
-    await store.put('budget_settings', [
-      {
-        id: SETTINGS_KEY,
-        value: next,
-        created_at: cur?.created_at ?? t,
-        updated_at: t,
-        deleted_at: null,
-      },
-    ])
-    return next
+  function save(change: Change): Promise<Settings> {
+    return store.batch(async () => {
+      await needPulled(store.db)
+      const rows = await store.db.settings.toArray()
+      const was = settingsOf(rows)
+      const patch = typeof change === 'function' ? change(was) : change
+      const next = normalizeSettings({ ...was, ...patch })
+      const before = settingValues(was)
+      const t = now()
+      const changed = Object.entries(settingValues(next))
+        .filter(([id, value]) => JSON.stringify(value) !== JSON.stringify(before[id]))
+        .map(([id, value]) => ({
+          id,
+          value,
+          created_at: rows.find((r) => r.id === id)?.created_at ?? t,
+          updated_at: t,
+          deleted_at: null,
+        }))
+      await store.put('settings', changed)
+      return next
+    })
   }
   return { load, save }
 }
 
-export const settingsStore = makeSettings(defaultStore, Date.now, () => firstSync(defaultStore.db))
+export const settingsStore = makeSettings()
 
-/** Updates the synced settings, e.g. `saveSettings({ weekStart: 0 })`. */
-export const saveSettings = (patch: Partial<Settings>) => settingsStore.save(patch)
+/**
+ * Updates the synced settings, e.g. `saveSettings({ weekStart: 0 })`; null, and it is said on
+ * screen, while the ones the server holds are not here yet.
+ */
+export async function saveSettings(change: Change): Promise<Settings | null> {
+  try {
+    return await settingsStore.save(change)
+  } catch (e) {
+    if (e instanceof NotReady) return null
+    throw e
+  }
+}
+
+const DISMISSED = 'block.series.dismissed'
+
+/**
+ * What a device adds to the settings by itself: the zone of this browser when the person has none,
+ * and the suggestions that were turned down here before those synced. Only once the server's rows
+ * are all here, or it would overwrite them, and only for a server that takes them, which `knows`
+ * asks at that moment: a page can outlive a return to an older one. False until then.
+ */
+export async function afterFirstSync(
+  store: Store = defaultStore,
+  settings = settingsStore,
+  zone = browserZone(),
+  knows: () => Promise<boolean> = listsPeople,
+): Promise<boolean> {
+  const { db } = store
+  if ((await pulledRev(db)) === undefined) return false
+  const dismissed = readStored<string[]>(DISMISSED, [])
+  const zoned = !!(await db.settings.get('timeZone'))
+  if (zoned && !dismissed.length) return true
+  if (!(await knows())) return false
+  if (!zoned) {
+    await store.batch(async () => {
+      if (await db.settings.get('timeZone')) return
+      const t = Date.now()
+      const row = { id: 'timeZone', value: zone, created_at: t, updated_at: t, deleted_at: null }
+      await store.put('settings', [row])
+    })
+  }
+  if (dismissed.length) {
+    await settings.save((s) => ({ dismissedSeries: [...s.dismissedSeries, ...dismissed] }))
+    removeStored(DISMISSED)
+  }
+  return true
+}
 
 // The latest loaded settings, so a view mounted later does not flash the values from page load.
 let first: Settings | undefined

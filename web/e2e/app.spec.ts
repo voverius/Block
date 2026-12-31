@@ -40,7 +40,8 @@ test('a first space, list and task made in the app survive a reload', async ({ p
   const task = unique('Task')
   await page.goto('/#/folders')
   const tree = page.getByRole('navigation', { name: 'Folders' })
-  await tree.getByRole('button', { name: 'New space' }).click()
+  // The header's "+": an empty tree offers a second button of the same name.
+  await tree.locator('header').getByRole('button', { name: 'New space' }).click()
   await tree.getByLabel('New space name').fill(space)
   await tree.getByLabel('New space name').press('Enter')
   await server.waitFor('containers', (row) => row.name === space)
@@ -105,7 +106,9 @@ test('a planned block shows on the calendar', async ({ page, server }) => {
 test('an expense added in Budget survives a reload', async ({ page, server }) => {
   const name = unique('Expense')
   await page.goto('/#/budget')
-  await main(page).getByRole('button', { name: 'Add expense or hardware build' }).click()
+  await main(page)
+    .getByRole('button', { name: /^Add expense/ })
+    .click()
   await page.getByRole('menuitem', { name: 'Expense', exact: true }).click()
   const dialog = page.getByRole('dialog', { name: 'Add expense' })
   await dialog.getByLabel('Name').fill(name)

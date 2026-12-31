@@ -1,5 +1,6 @@
 import type { ComponentType } from 'react'
 import { Mail, Phone } from 'lucide-react'
+import { mayOpen } from '../lib/pages'
 import {
   AlignLeft,
   CalendarDays,
@@ -37,6 +38,9 @@ export const FP_TYPES: FpType[] = [
   { id: 'email', label: 'Email', stored: 'email', icon: Mail, color: '#e5484d' },
   { id: 'phone', label: 'Phone', stored: 'phone', icon: Phone, color: '#cd5c5c' },
 ]
+
+/** The types to make a new field of: money belongs to the Budget, and so to who has one. */
+export const NEW_TYPES = FP_TYPES.filter((t) => t.id !== 'money' || mayOpen('budget'))
 
 /** The form type of a stored key; imported `rating` fields edit like `emoji` ones. */
 export function fpTypeOf(stored: string): FpType | undefined {

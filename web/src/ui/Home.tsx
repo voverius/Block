@@ -9,7 +9,16 @@ import {
 } from 'react'
 import { makeActions } from '../data/actions'
 import { store } from '../data/store'
-import { useContainers, useEntries, useIsMobile, useItems, useNow, usePersisted } from '../app'
+import {
+  useContainers,
+  useEntries,
+  useIsMobile,
+  useItems,
+  useKnownContainers,
+  useNow,
+  usePersisted,
+} from '../app'
+import { hasSpaces } from '../lib/tree'
 import { addDays, dayStart, periodLabel, pickedDay, type Picked } from '../lib/calendar'
 import { formatDuration } from '../lib/format'
 import { useSettings } from '../data/settings'
@@ -36,7 +45,7 @@ import type { Item } from '../lib/types'
 import { useGhosts } from '../lib/useGhosts'
 import { askSeriesFocus } from '../lib/seriesFocus'
 import { blockColors, blockHue, statusColor } from '../lib/colors'
-import { IconButton, TimeNav, dayOfMs, msOfDay } from './controls'
+import { Button, IconButton, TimeNav, dayOfMs, msOfDay } from './controls'
 import { CalendarView } from './CalendarView'
 import { PageHeader } from './PageHeader'
 import { RoutinesCard } from './RoutinesCard'
@@ -48,6 +57,8 @@ const actions = makeActions(store)
 interface Props {
   onOpen: (id: string) => void
   onNotice: (msg: string) => void
+  /** Leads a person without spaces to Folders, naming the first one. */
+  onNewSpace: () => void
 }
 
 const tint = (c: string): CSSProperties => {
@@ -92,10 +103,12 @@ function Section({
  * Phones have only the cards with something in them, for today and every space: the Calendar
  * and Reports are a tap away.
  */
-export function Home({ onOpen, onNotice }: Props) {
+export function Home({ onOpen, onNotice, onNewSpace }: Props) {
   const cfg = useSettings()
   const phone = useIsMobile()
   const containers = useContainers()
+  const known = useKnownContainers()
+  const blank = !!known && !hasSpaces(known)
   const items = useItems()
   const entries = useEntries()
   const recurrences = useTable('recurrences')
@@ -226,6 +239,14 @@ export function Home({ onOpen, onNotice }: Props) {
           </div>
         )}
         <div className="hm-col hm-right">
+          {blank && (
+            <section className="hm-card lv-empty" aria-label="Get started">
+              <p>Your tasks start with a space</p>
+              <Button variant="primary" onClick={onNewSpace}>
+                New space
+              </Button>
+            </section>
+          )}
           {(!phone || state.block || running) && (
             <NowCard
               items={items}
@@ -246,9 +267,14 @@ export function Home({ onOpen, onNotice }: Props) {
               compact={phone}
             />
           )}
-          {phone && !state.block && !running && due.overdue.length + due.today.length === 0 && (
-            <p className="hm-clear">Nothing planned or due today</p>
-          )}
+          {phone &&
+            known &&
+            !blank &&
+            !state.block &&
+            !running &&
+            due.overdue.length + due.today.length === 0 && (
+              <p className="hm-clear">Nothing planned or due today</p>
+            )}
           <RoutinesCard onOpenTask={onOpen} />
           {!phone && (
             <Section

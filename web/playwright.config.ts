@@ -27,10 +27,21 @@ export default defineConfig({
     screenshot: 'only-on-failure',
   },
   projects: [
-    { name: 'desktop', use: { viewport: { width: 1440, height: 900 } } },
+    {
+      name: 'desktop',
+      testIgnore: 'people.spec.ts',
+      use: { viewport: { width: 1440, height: 900 } },
+    },
     {
       name: 'phone',
+      testIgnore: 'people.spec.ts',
       use: { viewport: { width: 375, height: 812 }, hasTouch: true, isMobile: true },
+    },
+    // Needs a stack of its own, for Alex, Sam and Kim (`block people`).
+    {
+      name: 'people',
+      testMatch: 'people.spec.ts',
+      use: { viewport: { width: 1440, height: 900 } },
     },
   ],
 })

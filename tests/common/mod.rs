@@ -124,3 +124,8 @@ pub async fn count(pool: &SqlitePool, table: &str) -> i64 {
         .await
         .unwrap()
 }
+
+/// The id of the only person of a new database.
+pub async fn owner(pool: &SqlitePool) -> String {
+    block::people::owner_id(pool).await.unwrap()
+}

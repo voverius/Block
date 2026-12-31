@@ -9,7 +9,7 @@ import {
   labourMonths,
   buildOptions,
   ledger,
-  madridMonth,
+  dayIn,
   parseMoney,
   parseRates,
   parseScope,
@@ -148,8 +148,8 @@ describe('rates and scope', () => {
     expect(rateAt(rates, '2026-01-01')).toBe(6000)
     expect(rateAt(rates, '2010-01-01')).toBe(5000)
   })
-  it('falls back to 50 euro from 2020 and sorts stored rates', () => {
-    expect(parseRates(undefined)).toEqual([{ valid_from: '2020-01-01', rate: 5000 }])
+  it('costs nothing until a rate is stored, and sorts stored rates', () => {
+    expect(parseRates(undefined)).toEqual([{ valid_from: '2020-01-01', rate: 0 }])
     const s = {
       id: 'labour_rate',
       value: [
@@ -176,16 +176,17 @@ describe('rates and scope', () => {
     } as BudgetSetting
     expect(parseRates(s)).toEqual([{ valid_from: '2024-01-01', rate: 5500 }])
     const bad = { ...s, value: [{ valid_from: '2020-01-01', rate: 0 }] } as BudgetSetting
-    expect(parseRates(bad)).toEqual([{ valid_from: '2020-01-01', rate: 5000 }])
+    expect(parseRates(bad)).toEqual([{ valid_from: '2020-01-01', rate: 0 }])
   })
-  it('defaults the scope to the Sabbath space and its descendants', () => {
+  it('counts the chosen containers and what is below them, and nothing until then', () => {
     const cs = [
-      space('s', 'Sabbath'),
+      space('s', 'Shop'),
       space('f', 'Medium', 's'),
       space('l', 'Coding', 'f'),
       space('w', 'Work'),
     ]
-    expect([...scopeContainers(cs, null)].sort()).toEqual(['f', 'l', 's'])
+    expect(scopeContainers(cs, null)).toEqual(new Set())
+    expect([...scopeContainers(cs, ['s'])].sort()).toEqual(['f', 'l', 's'])
     expect([...scopeContainers(cs, ['w'])]).toEqual(['w'])
     expect(parseScope(undefined)).toBeNull()
     expect(scopeContainers(cs, [])).toEqual(new Set()) // an explicit empty choice counts nothing
@@ -193,10 +194,10 @@ describe('rates and scope', () => {
 })
 
 describe('trackedHours', () => {
-  const cs = [space('s', 'Sabbath'), space('l', 'Coding', 's'), space('w', 'Work')]
+  const cs = [space('s', 'Shop'), space('l', 'Coding', 's'), space('w', 'Work')]
   const items = [item('a', 'l'), item('b', 'w')]
   it('counts only entries of items inside the scope, by Madrid month', () => {
-    const scope = scopeContainers(cs, null)
+    const scope = scopeContainers(cs, ['s'])
     const entries = [
       entry('1', 'a', '2025-03-10T10:00:00Z', 2),
       entry('2', 'b', '2025-03-10T10:00:00Z', 5),
@@ -207,10 +208,10 @@ describe('trackedHours', () => {
     const got = trackedHours(entries, items, scope, 0, RATES, 'Europe/Madrid')
     expect(got.get('2025-03')?.hours).toBe(2)
     expect(got.get('2025-04')?.hours).toBe(1)
-    expect(madridMonth(Date.parse('2025-12-31T23:30:00Z'))).toBe('2026-01')
+    expect(dayIn(Date.parse('2025-12-31T23:30:00Z'), 'Europe/Madrid')).toBe('2026-01-01')
   })
   it('skips deleted entries and counts a running one up to now', () => {
-    const scope = scopeContainers(cs, null)
+    const scope = scopeContainers(cs, ['s'])
     const gone = { ...entry('1', 'a', '2025-03-10T10:00:00Z', 2), deleted_at: 5 }
     const running = {
       ...entry('2', 'a', '2025-03-10T10:00:00Z', 0),
@@ -221,6 +222,20 @@ describe('trackedHours', () => {
     expect(
       trackedHours([gone, running], items, scope, now, RATES, 'UTC').get('2025-03')?.hours,
     ).toBe(2)
+  })
+})
+
+describe('labourMonths without a rate', () => {
+  it('has no hours to tell from an amount', () => {
+    for (const kind of ['labour_recorded', 'labour_adjust'] as const) {
+      const row = exp({ id: 'r', kind, category: 'Labour', date: '2025-02-01', amount: 5000 })
+      const [, m] = labourMonths(2025, {
+        expenses: [{ ...row, hours: null }],
+        tracked: new Map(),
+        rates: parseRates(undefined),
+      })
+      expect(m).toMatchObject({ hours: 0, amount: 5000 })
+    }
   })
 })
 
@@ -285,9 +300,9 @@ describe('effective-date costing and billed hours', () => {
     { valid_from: '2020-01-01', rate: 5000 },
     { valid_from: '2025-03-15', rate: 6000 },
   ]
-  const cs = [space('s', 'Sabbath'), space('l', 'Coding', 's')]
+  const cs = [space('s', 'Shop'), space('l', 'Coding', 's')]
   const items = [item('a', 'l')]
-  const scope = scopeContainers(cs, null)
+  const scope = scopeContainers(cs, ['s'])
   it('puts each entry on the rate in force on its own day', () => {
     const entries = [
       entry('1', 'a', '2025-03-14T10:00:00Z', 4),
@@ -586,7 +601,7 @@ describe('upcoming payment columns', () => {
 
 describe('labour scope tree', () => {
   const cs = [
-    space('s', 'Sabbath'),
+    space('s', 'Shop'),
     space('f', 'Medium', 's'),
     space('l1', 'Coding', 'f'),
     space('l2', 'Docs', 'f'),
@@ -602,27 +617,27 @@ describe('labour scope tree', () => {
     return all(tree).find((n) => n.id === id)!
   }
   it('builds spaces, folders and lists without archived or hidden containers', () => {
-    expect(tree.map((n) => n.name).sort()).toEqual(['Sabbath', 'Work'])
+    expect(tree.map((n) => n.name).sort()).toEqual(['Shop', 'Work'])
     expect(node('s').children.map((c) => c.name)).toEqual(['Medium', 'Admin'])
     expect(node('w').children).toEqual([])
     expect(node('l4')).toBeUndefined()
     expect(node('x')).toBeUndefined()
   })
-  it('shows the default as Sabbath and its parts as tri-state', () => {
-    const scope = scopeContainers(cs, null)
+  it('shows a whole space and its parts as tri-state', () => {
+    const scope = scopeContainers(cs, ['s'])
     expect(checkState(node('s'), scope)).toBe('on')
     expect(checkState(node('w'), scope)).toBe('off')
-    expect(scopeSummary(tree, scope)).toBe('Sabbath (all lists)')
+    expect(scopeSummary(tree, scope)).toBe('Shop (all lists)')
     const less = toggleScope(tree, scope, node('l1'))
     expect(checkState(node('s'), less)).toBe('some')
     expect(checkState(node('f'), less)).toBe('some')
     expect(checkState(node('l2'), less)).toBe('on')
-    expect(scopeSummary(tree, less)).toBe('Sabbath (2 of 3 lists)')
+    expect(scopeSummary(tree, less)).toBe('Shop (2 of 3 lists)')
     expect(scopeRoots(tree, less).sort()).toEqual(['l2', 'l3'])
     expect(checkState(node('s'), toggleScope(tree, less, node('l1')))).toBe('on')
   })
   it('stores the chosen roots so that they give the same scope back', () => {
-    const none = toggleScope(tree, scopeContainers(cs, null), node('s'))
+    const none = toggleScope(tree, scopeContainers(cs, ['s']), node('s'))
     expect(scopeRoots(tree, none)).toEqual([])
     expect(scopeSummary(tree, none)).toBe('No lists selected')
     const work = toggleScope(tree, none, node('w'))
@@ -744,17 +759,18 @@ describe('yearRows', () => {
     Labour: lab,
   })
   it('adds an All years total that sums every year and column', () => {
-    const rows = yearRows([
-      { year: 2026, totals: cat(1, 2, 3) },
-      { year: 2025, totals: cat(10, 20, 30) },
-    ])
+    const rows = yearRows(
+      [
+        { year: 2026, totals: cat(1, 2, 3) },
+        { year: 2025, totals: cat(10, 20, 30) },
+      ],
+      ['Software', 'Hardware'],
+    )
     expect(rows.at(-1)).toEqual({
       key: 'all',
       year: null,
       label: 'All years',
-      hardware: 11,
-      software: 22,
-      labour: 33,
+      amounts: cat(11, 22, 33),
       total: 66,
     })
     expect(rows.map((r) => r.label)).toEqual(['2026', '2025', 'All years'])

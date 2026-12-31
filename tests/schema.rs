@@ -37,6 +37,96 @@ async fn open_creates_the_file_and_runs_migrations() {
     }
 }
 
+/// Tables whose rows belong to the server and not to a person. A new table goes here only for
+/// a reason. Everything else is somebody's, and has to say whose.
+const SERVER_ONLY: [&str; 9] = [
+    "_sqlx_migrations",
+    "clickup_raw",
+    "db_meta",
+    "desk_threads",
+    "desk_told",
+    "login_sessions",
+    "people",
+    "push_vapid",
+    "rev_counter",
+];
+
+/// The key of a personal table starts with the person, and a row can only point at rows of the
+/// same person. So the database itself refuses what a forgotten condition would mix up.
+#[tokio::test]
+async fn every_table_is_a_persons_or_on_the_list_of_the_servers() {
+    let (_dir, pool) = open_temp().await;
+    let names = |sql: &'static str| sqlx::query_scalar::<_, String>(sql);
+    let tables = names(
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' \
+         ORDER BY name",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    let personal: Vec<&str> = tables
+        .iter()
+        .map(String::as_str)
+        .filter(|table| !SERVER_ONLY.contains(table))
+        .collect();
+    assert_eq!(personal.len() + SERVER_ONLY.len(), tables.len());
+    let mut synced: Vec<&str> = block::sync::TABLES.iter().map(|table| table.name).collect();
+    synced.push("push_subscriptions");
+    synced.sort();
+    assert_eq!(
+        personal, synced,
+        "a table that is neither synced nor the server's"
+    );
+
+    for table in personal {
+        let person: (i64, Option<String>) = sqlx::query_as(
+            "SELECT \"notnull\", dflt_value FROM pragma_table_info(?) WHERE name = 'person_id'",
+        )
+        .bind(table)
+        .fetch_optional(&pool)
+        .await
+        .unwrap()
+        .unwrap_or_else(|| panic!("{table} has no person_id"));
+        assert_eq!(person, (1, None), "{table}: NOT NULL and without a default");
+        let key = names("SELECT name FROM pragma_table_info(?) WHERE pk > 0 ORDER BY pk")
+            .bind(table)
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+        if table == "push_subscriptions" {
+            // One browser rings for one person at a time.
+            assert_eq!(key, ["endpoint"]);
+        } else {
+            assert_eq!(key[0], "person_id", "{table}");
+            assert!(key.len() > 1, "{table}");
+        }
+        let links: Vec<(i64, String, String, String)> = sqlx::query_as(
+            "SELECT id, \"table\", \"from\", \"to\" FROM pragma_foreign_key_list(?)",
+        )
+        .bind(table)
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        let same = |from: &str, to: &str, link: i64| {
+            links
+                .iter()
+                .any(|(id, _, f, t)| *id == link && f == from && t == to)
+        };
+        assert!(
+            links
+                .iter()
+                .any(|(id, to, ..)| to == "people" && same("person_id", "id", *id)),
+            "{table} does not point at people"
+        );
+        for (id, to, ..) in links.iter().filter(|(_, to, ..)| to != "people") {
+            assert!(
+                same("person_id", "person_id", *id),
+                "{table} points at {to} without the person"
+            );
+        }
+    }
+}
+
 #[tokio::test]
 async fn open_twice_is_a_noop() {
     let dir = tempfile::tempdir().unwrap();
@@ -49,7 +139,8 @@ async fn open_twice_is_a_noop() {
 async fn item_status_is_limited_to_four_values() {
     let (_dir, pool) = open_temp().await;
     sqlx::query(
-        "INSERT INTO containers (id, name, created_at, updated_at) VALUES ('c', 'n', 0, 0)",
+        "INSERT INTO containers (person_id, id, name, created_at, updated_at) \
+         VALUES ((SELECT id FROM people), 'c', 'n', 0, 0)",
     )
     .execute(&pool)
     .await
@@ -58,8 +149,9 @@ async fn item_status_is_limited_to_four_values() {
         let pool = pool.clone();
         async move {
             sqlx::query(
-                "INSERT INTO items (id, container_id, name, status, created_at, updated_at) \
-                 VALUES (?, 'c', 'n', ?, 0, 0)",
+                "INSERT INTO items (person_id, id, container_id, name, status, created_at, \
+                 updated_at) \
+                 VALUES ((SELECT id FROM people), ?, 'c', 'n', ?, 0, 0)",
             )
             .bind(status)
             .bind(status)
@@ -79,8 +171,8 @@ async fn clickup_id_is_unique_but_native_rows_may_omit_it() {
         let pool = pool.clone();
         async move {
             sqlx::query(
-                "INSERT INTO containers (id, name, clickup_id, created_at, updated_at) \
-                 VALUES (?, 'n', ?, 0, 0)",
+                "INSERT INTO containers (person_id, id, name, clickup_id, created_at, updated_at) \
+                 VALUES ((SELECT id FROM people), ?, 'n', ?, 0, 0)",
             )
             .bind(id)
             .bind(clickup_id)
@@ -179,8 +271,8 @@ async fn migration_0003_keeps_items_children_indexes_and_rev_triggers() {
         .unwrap();
     assert_eq!(rev, counter + 1);
     let dup = sqlx::query(
-        "INSERT INTO items (id, container_id, name, clickup_id, created_at, updated_at) \
-         VALUES ('d', 'c', 'dup', 'cu1', 1, 1)",
+        "INSERT INTO items (person_id, id, container_id, name, clickup_id, created_at, \
+         updated_at) VALUES ((SELECT id FROM people), 'd', 'c', 'dup', 'cu1', 1, 1)",
     )
     .execute(&pool)
     .await;

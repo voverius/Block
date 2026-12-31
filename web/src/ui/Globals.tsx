@@ -20,14 +20,13 @@ import { isTouch } from '../lib/touch'
 import { undoStack } from '../lib/undo'
 import { useEscape } from './ContextMenu'
 import { QuickCreate } from './QuickCreate'
-import { useDesk } from '../data/useDesk'
+import { usePages } from './usePages'
+import type { View } from '../lib/pages'
 import { showToast, toaster } from './controls/toastStore'
 
 interface Props {
   view: string
-  onView: (
-    v: 'home' | 'calendar' | 'list' | 'reports' | 'budget' | 'library' | 'desk' | 'settings',
-  ) => void
+  onView: (v: View) => void
   selected: string | null
   onSelect: (id: string) => void
   onOpen: (itemId: string) => void
@@ -191,7 +190,7 @@ function Palette({
   const containers = useContainers()
   const statusColors = useStatusColors()
   const cfg = useSettings()
-  const { on: hasDesk } = useDesk()
+  const pages = usePages()
   const [recent, setRecent] = usePersisted<RecentRef[]>('block.recent', [])
   const [q, setQ] = useState('')
   const [sel, setSel] = useState(0)
@@ -200,17 +199,16 @@ function Palette({
 
   const cmds = useMemo<Cmd[]>(
     () => [
-      { label: 'Go to Calendar', hint: 'C', run: () => onView('calendar') },
-      { label: 'Go to Overview', run: () => onView('home') },
-      { label: 'Go to Folders', hint: 'L', run: () => onView('list') },
-      { label: 'Go to Budget', run: () => onView('budget') },
-      { label: 'Go to Reports', run: () => onView('reports') },
-      { label: 'Go to Library', run: () => onView('library') },
-      ...(hasDesk ? [{ label: 'Go to Desk', run: () => onView('desk') }] : []),
-      { label: 'Go to Settings', run: () => onView('settings') },
+      ...pages
+        .filter((p) => p.place !== 'phone')
+        .map(({ label, hint, view }) => ({
+          label: `Go to ${label}`,
+          hint,
+          run: () => onView(view),
+        })),
       { label: 'Keyboard shortcuts', hint: '?', run: onHelp },
     ],
-    [onView, onHelp, hasDesk],
+    [onView, onHelp, pages],
   )
 
   const rows = useMemo<Row[]>(() => {

@@ -7,7 +7,7 @@ desktop and an installable app for the phone.
 [//]: # (---)
 
 ## Linked Documents
-- [Hosting](docs/hosting.md): remote access, backups, moving to another server, ClickUp import
+- [Hosting](docs/hosting.md): sign-in, remote access, backups, a server move, ClickUp import
 - [Block for agents](docs/agents.md): how a daily agent run fills and reads the Library
 - [Architecture](docs/architecture.md): the parts, the sync, the API and the checks
 - [Base Commands](docs/baseCommands.md): commands for development, testing and versions
@@ -27,8 +27,10 @@ docker compose up -d --build
 The app is then at `http://<machine>:8080`, its database in `data/` and the nightly copies in
 `backups/`. Nothing in `.env` is required; the file describes every option.
 
-**There is no login**: whoever reaches the port can read and change everything. Keep it on a
-trusted network or use one of the overlays for [remote access](docs/hosting.md#remote-access).
+**There is no login until you set one up**: whoever reaches the port can read and change
+everything. Keep it on a trusted network, or turn on
+[Google sign-in](docs/hosting.md#google-sign-in) and use one of the overlays for
+[remote access](docs/hosting.md#remote-access).
 Installing the app on a phone and using it offline need HTTPS, which the overlays provide.
 
 [//]: # (---)
@@ -46,8 +48,9 @@ Or to a chosen one from the [releases](https://github.com/voverius/Block/release
 ```bash
 git fetch --tags && git checkout vX.Y.Z && docker compose up -d --build
 ```
-Going back to an older version can also need the
-[backup](docs/hosting.md#restore) made before the update.
+This is the way forward only. An older version refuses a database that a newer one has changed, so
+to go back, put the copy from before the update in place **first**:
+[Going back](docs/hosting.md#go-back-to-the-version-before-an-upgrade).
 
 [//]: # (---)
 

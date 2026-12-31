@@ -152,3 +152,119 @@ describe('the desk store', () => {
     expect(s.desk.view()).toMatchObject({ on: false, state: null })
   })
 })
+
+describe('the desk of a person', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    vi.resetModules()
+  })
+
+  /** The store as a page of `person` loads it, in a tab whose session storage is `tab`. */
+  async function page(person: object, tab: Map<string, string>) {
+    const area = (map: Map<string, string>) => ({
+      getItem: (k: string) => map.get(k) ?? null,
+      setItem: (k: string, v: string) => void map.set(k, v),
+      removeItem: (k: string) => void map.delete(k),
+    })
+    vi.stubGlobal('localStorage', area(new Map([['block.person', JSON.stringify(person)]])))
+    vi.stubGlobal('sessionStorage', area(tab))
+    const on = new Map<string, () => void>()
+    const target = {
+      addEventListener: (name: string, f: () => void) => on.set(name, f),
+      removeEventListener: () => undefined,
+    }
+    vi.stubGlobal('window', target)
+    vi.stubGlobal('document', { ...target, visibilityState: 'visible' })
+    vi.resetModules()
+    const sent: (HeadersInit | undefined)[] = []
+    const server = { status: 200, error: '' }
+    const fetch = (async (_: string, init?: RequestInit) => {
+      sent.push(init?.headers)
+      const state = { asks: [question()], agents: [] }
+      const body = JSON.stringify({ on: true, stale: false, age_ms: 1, state })
+      const refusal = JSON.stringify({ error: server.error })
+      return new Response(server.error ? refusal : body, { status: server.status })
+    }) as unknown as typeof globalThis.fetch
+    const desk = (await import('./desk')).createDesk({ fetch, now: () => Date.now() })
+    const [leave, show] = [() => on.get('pagehide')!(), () => on.get('visibilitychange')!()]
+    return { desk, sent, server, leave, show }
+  }
+
+  it('names who asks and who presses', async () => {
+    const { desk, sent } = await page({ id: 'alex', name: 'Alex', owner: true }, new Map())
+    await desk.poll()
+    desk.press(question(), 'discuss', 'Discuss', 'Why?')
+    await vi.waitFor(() => expect(sent.length).toBeGreaterThan(1))
+    for (const headers of sent) expect(headers).toMatchObject({ 'X-Block-Person': 'alex' })
+  })
+
+  it('asks no more by itself once signed out, until the page is shown again', async () => {
+    const { desk, sent, server, show } = await page(
+      { id: 'alex', name: 'Alex', owner: true },
+      new Map(),
+    )
+    vi.useFakeTimers()
+    server.status = 401
+    const stop = desk.start()
+    await vi.advanceTimersByTimeAsync(120_000)
+    expect(sent).toHaveLength(1)
+    server.status = 200
+    show()
+    await vi.advanceTimersByTimeAsync(120_000)
+    expect(sent.length).toBeGreaterThan(3)
+    stop()
+    vi.useRealTimers()
+  })
+
+  it('forgets the questions once the session has ended, and says so', async () => {
+    const { desk, server } = await page({ id: 'alex', name: 'Alex', owner: true }, new Map())
+    await desk.poll()
+    expect(desk.view().state!.asks).toHaveLength(1)
+    server.status = 401
+    await desk.poll()
+    expect(desk.view()).toMatchObject({ state: null, at: null, refused: 'signed-out' })
+    server.status = 200
+    await desk.poll()
+    expect(desk.view().refused).toBeNull()
+    expect(desk.view().state!.asks).toHaveLength(1)
+  })
+
+  it('says who is missing when a press is refused, and never blames the computer', async () => {
+    const { desk, server } = await page({ id: 'alex', name: 'Alex', owner: true }, new Map())
+    await desk.poll()
+    server.status = 409
+    server.error = 'person'
+    desk.press(question(), 'discuss', 'Discuss', 'Why?')
+    await vi.waitFor(() => expect(desk.view().failed['D-1']).toMatch(/who is using it/))
+    expect(desk.view().returned['D-1']!.note).toBe('Why?')
+    await desk.poll()
+    expect(desk.view().refused).toBe('person')
+
+    server.status = 401
+    server.error = 'sign in required'
+    desk.press(question(), 'discuss', 'Discuss', 'Why?')
+    await vi.waitFor(() => expect(desk.view().lost).toHaveLength(1))
+    expect(desk.view().lost[0]!.text).toBe('Not saved: you are signed out.')
+    expect(desk.view()).toMatchObject({ state: null, refused: 'signed-out', returned: {} })
+    await desk.openChat('D-2', 'https://claude.ai/code/x', 'Seeds')
+    expect(desk.view().lost.at(-1)!.text).toBe('Not opened: you are signed out.')
+  })
+
+  it('keeps a press on its way for its person only', async () => {
+    const tab = new Map<string, string>()
+    const alex = await page({ id: 'alex', name: 'Alex', owner: true }, tab)
+    const stop = alex.desk.start()
+    await alex.desk.poll()
+    alex.desk.press(question(), 'approve', 'Approved')
+    alex.leave()
+    stop()
+    const sam = await page({ id: 'sam', name: 'Sam', owner: false }, tab)
+    sam.desk.start()()
+    await sam.desk.poll()
+    expect(sam.desk.view().state!.asks[0]!.decision).toBeNull()
+    const again = await page({ id: 'alex', name: 'Alex', owner: true }, tab)
+    again.desk.start()()
+    await again.desk.poll()
+    expect(again.desk.view().state!.asks[0]!.decision!.verdict).toBe('approve')
+  })
+})

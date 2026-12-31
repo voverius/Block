@@ -8,23 +8,25 @@
 
 pub mod notify;
 mod threads;
-mod token;
+pub(crate) mod token;
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use axum::extract::{FromRef, Path, Query, State};
+use axum::extract::{FromRef, Path, Query, Request, State};
 use axum::http::{StatusCode, header};
+use axum::middleware::Next;
 use axum::response::IntoResponse;
 use axum::routing::{get, post, put};
-use axum::{Json, Router, middleware};
+use axum::{Extension, Json, Router, middleware};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sqlx::SqlitePool;
 use tokio::sync::{Notify, oneshot};
 use tokio::time::{Instant, sleep_until};
 
+use crate::login::Current;
 use crate::server::ApiError;
 
 /// The page asks every 2 seconds, so without a question for this long nobody is looking.
@@ -137,20 +139,47 @@ impl Desk {
         self.0.inner.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    pub fn routes<S: Clone + Send + Sync + 'static>(self, pool: SqlitePool) -> Router<S> {
-        let token = self.0.token.clone();
-        let sender = Router::new()
+    /// What the owner's page asks. Goes inside the login guard, which says who is asking.
+    pub fn page_routes<S: Clone + Send + Sync + 'static>(&self, pool: SqlitePool) -> Router<S> {
+        owners(
+            Router::new()
+                .route("/api/desk", get(read))
+                .route("/api/desk/press", post(press)),
+        )
+        .with_state(self.served(pool))
+    }
+
+    /// The agents' side, closed by the token alone: an agent is no person and has no session.
+    pub fn agent_routes<S: Clone + Send + Sync + 'static>(&self, pool: SqlitePool) -> Router<S> {
+        Router::new()
             .route("/api/agent/desk", put(put_state).get(guide))
             .route("/api/agent/desk/threads/{id}", put(threads::put))
             .route("/api/agent/desk/next", get(next))
             .route("/api/agent/desk/presses/{id}", post(answer))
-            .route_layer(middleware::from_fn_with_state(token, token::require));
-        Router::new()
-            .route("/api/desk", get(read))
-            .route("/api/desk/press", post(press))
-            .merge(sender)
-            .with_state(Served { desk: self, pool })
+            .route_layer(middleware::from_fn_with_state(
+                self.0.token.clone(),
+                token::require,
+            ))
+            .with_state(self.served(pool))
     }
+
+    fn served(&self, pool: SqlitePool) -> Served {
+        let desk = self.clone();
+        Served { desk, pool }
+    }
+}
+
+/// Refuses everyone but the owner, whose work the Desk shows.
+pub(crate) fn owners<S: Clone + Send + Sync + 'static>(routes: Router<S>) -> Router<S> {
+    routes.route_layer(middleware::from_fn(
+        async |Extension(current): Extension<Current>, request: Request, next: Next| {
+            if current.person.owner {
+                next.run(request).await
+            } else {
+                ApiError(StatusCode::FORBIDDEN, "owner".into()).into_response()
+            }
+        },
+    ))
 }
 
 /// How agents use the routes above.
@@ -162,7 +191,7 @@ async fn guide() -> impl IntoResponse {
 /// Without a desk the page's question still has an answer, so the app shows no Desk.
 pub fn off<S: Clone + Send + Sync + 'static>() -> Router<S> {
     let answer = || async { Json(json!({"on": false})) };
-    Router::new().route("/api/desk", get(answer))
+    owners(Router::new().route("/api/desk", get(answer)))
 }
 
 #[derive(Deserialize)]

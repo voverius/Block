@@ -1,5 +1,5 @@
 //! Revision-based sync: clients pull rows with `rev` above the last one they saw and push rows
-//! that win by last-writer-wins on `updated_at`.
+//! that win by last-writer-wins on `updated_at`. Both only ever touch the rows of one person.
 
 use std::collections::BTreeMap;
 
@@ -22,8 +22,9 @@ const fn table(
     Table { name, key, json }
 }
 
-/// Synced tables in foreign-key order. `clickup_raw` is deliberately absent.
-pub const TABLES: [Table; 28] = [
+/// Synced tables in foreign-key order, each keyed by `person_id` and then `key`. `clickup_raw`
+/// is deliberately absent.
+pub const TABLES: [Table; 29] = [
     table("containers", &["id"], &[]),
     table("items", &["id"], &[]),
     table("time_entries", &["id"], &[]),
@@ -46,6 +47,7 @@ pub const TABLES: [Table; 28] = [
     table("builds", &["id"], &[]),
     table("expenses", &["id"], &[]),
     table("budget_settings", &["id"], &["value"]),
+    table("settings", &["id"], &["value"]),
     table("routines", &["id"], &["pauses"]),
     table("routine_targets", &["routine_id", "effective_from"], &[]),
     table("routine_checkins", &["routine_id", "date"], &[]),
@@ -89,6 +91,7 @@ struct Column {
     kind: String,
 }
 
+/// The columns that travel. Whose row it is never does: the request says who is asking.
 async fn columns(conn: &mut SqliteConnection, table: &str) -> Result<Vec<Column>, SyncError> {
     let rows = sqlx::query(AssertSqlSafe(format!("PRAGMA table_info({table})")))
         .fetch_all(conn)
@@ -99,6 +102,7 @@ async fn columns(conn: &mut SqliteConnection, table: &str) -> Result<Vec<Column>
             name: row.get("name"),
             kind: row.get::<String, _>("type").to_uppercase(),
         })
+        .filter(|column| column.name != "person_id")
         .collect())
 }
 
@@ -116,10 +120,11 @@ async fn db_id(conn: &mut SqliteConnection) -> Result<String, SyncError> {
     )
 }
 
-/// The rows of one synced table with `rev > since` as JSON objects, oldest change first.
+/// One person's rows of a synced table with `rev > since` as JSON objects, oldest change first.
 async fn select(
     conn: &mut SqliteConnection,
     table: &Table,
+    person: &str,
     since: i64,
 ) -> Result<Vec<Value>, SyncError> {
     let pairs: Vec<String> = columns(conn, table.name)
@@ -135,11 +140,12 @@ async fn select(
         })
         .collect();
     let sql = format!(
-        "SELECT json_object({}) FROM {} WHERE rev > ? ORDER BY rev",
+        "SELECT json_object({}) FROM {} WHERE person_id = ? AND rev > ? ORDER BY rev",
         pairs.join(", "),
         table.name
     );
     let rows: Vec<String> = sqlx::query_scalar(AssertSqlSafe(sql))
+        .bind(person)
         .bind(since)
         .fetch_all(conn)
         .await?;
@@ -148,22 +154,26 @@ async fn select(
         .collect()
 }
 
-/// Every row of one synced table, soft-deleted rows included.
-pub async fn table_rows(pool: &SqlitePool, name: &str) -> Result<Vec<Value>, SyncError> {
+/// Every row of this person in one synced table, soft-deleted rows included.
+pub async fn table_rows(
+    pool: &SqlitePool,
+    person: &str,
+    name: &str,
+) -> Result<Vec<Value>, SyncError> {
     let Some(table) = TABLES.iter().find(|table| table.name == name) else {
         return bad(format!("table {name:?} is not syncable"));
     };
-    select(&mut *pool.acquire().await?, table, 0).await
+    select(&mut *pool.acquire().await?, table, person, 0).await
 }
 
-/// Every row of every synced table with `rev > since`, soft-deleted rows included.
-pub async fn pull(pool: &SqlitePool, since: i64) -> Result<Value, SyncError> {
+/// Every row of this person with `rev > since`, soft-deleted rows included.
+pub async fn pull(pool: &SqlitePool, person: &str, since: i64) -> Result<Value, SyncError> {
     let mut tx = pool.begin().await?;
     let rev = current_rev(&mut tx).await?;
     let db_id = db_id(&mut tx).await?;
     let mut changes = Map::new();
     for table in &TABLES {
-        let rows = select(&mut tx, table, since).await?;
+        let rows = select(&mut tx, table, person, since).await?;
         if !rows.is_empty() {
             changes.insert(table.name.to_string(), Value::Array(rows));
         }
@@ -176,9 +186,13 @@ fn bad<T>(message: String) -> Result<T, SyncError> {
     Err(SyncError::BadRequest(message))
 }
 
-/// Applies a client push in one transaction and returns the new global rev and the database id.
+/// Applies a push of this person in one transaction and returns the new global rev and the
+/// database id.
+/// A push meant for another database (`expected`) is refused and writes nothing.
 pub async fn push(
     pool: &SqlitePool,
+    person: &str,
+    expected: Option<&str>,
     changes: BTreeMap<String, Value>,
 ) -> Result<(i64, String), SyncError> {
     for name in changes.keys() {
@@ -187,6 +201,10 @@ pub async fn push(
         }
     }
     let mut tx = pool.begin().await?;
+    let db_id = db_id(&mut tx).await?;
+    if expected.is_some_and(|expected| expected != db_id) {
+        return Err(SyncError::Conflict("database".into()));
+    }
     sqlx::query("PRAGMA defer_foreign_keys = ON")
         .execute(&mut *tx)
         .await?;
@@ -199,17 +217,130 @@ pub async fn push(
         };
         let known = columns(&mut tx, table.name).await?;
         for row in rows {
-            upsert(&mut tx, table, &known, row).await?;
+            write(&mut tx, person, table, &known, row).await?;
         }
     }
     let rev = current_rev(&mut tx).await?;
-    let db_id = db_id(&mut tx).await?;
     tx.commit().await?;
     Ok((rev, db_id))
 }
 
+/// Starts the name of a row that lost it, as `\x1f<id that kept it>\x1f<own id>`. The row is
+/// deleted, the name stays unique, and later rows that point at its id can be led on.
+const RETIRED: char = '\u{1f}';
+
+/// The columns that make a row's name unique beyond its id.
+fn unique_name(table: &str) -> &'static [&'static str] {
+    match table {
+        "tags" => &["name"],
+        "statuses" => &["container_id", "name"],
+        _ => &[],
+    }
+}
+
+/// Writes one pushed row. Two devices can each make a tag or status of the same name before
+/// they sync, so the row already there keeps the name: a live newcomer is applied to it, the
+/// newcomer's own id is stored as deleted, and links to that id go to the one that stayed.
+/// The pull that follows brings the device in line.
+async fn write(
+    conn: &mut SqliteConnection,
+    person: &str,
+    table: &Table,
+    known: &[Column],
+    row: &Value,
+) -> Result<(), SyncError> {
+    let Some(fields) = row.as_object() else {
+        return upsert(conn, person, table, known, row).await;
+    };
+    let (column, kept) = if matches!(table.name, "item_tags" | "time_entry_tags") {
+        ("tag_id", tag_that_kept(conn, person, fields).await?)
+    } else {
+        (
+            "id",
+            holder_of_name(conn, person, table.name, fields).await?,
+        )
+    };
+    let Some(kept) = kept else {
+        return upsert(conn, person, table, known, row).await;
+    };
+    let is_link = column == "tag_id";
+    let deleted = fields.get("deleted_at").is_some_and(|at| !at.is_null());
+    // Removing a link is meant for the tag; deleting one's own duplicate is not.
+    if is_link || !deleted {
+        let mut moved = fields.clone();
+        // An empty colour of the newcomer does not clear the one there.
+        moved.retain(|name, value| name == "deleted_at" || !value.is_null());
+        moved.insert(column.into(), kept.clone().into());
+        upsert(conn, person, table, known, &Value::Object(moved)).await?;
+    }
+    let mut retired = fields.clone();
+    if !deleted {
+        let at = fields.get("updated_at").cloned().unwrap_or_default();
+        retired.insert("deleted_at".into(), at);
+    }
+    if !is_link {
+        let own = fields.get("id").and_then(Value::as_str).unwrap_or_default();
+        let name = format!("{RETIRED}{kept}{RETIRED}{own}");
+        retired.insert("name".into(), name.into());
+    }
+    upsert(conn, person, table, known, &Value::Object(retired)).await
+}
+
+/// The id of another row of this person that already has this row's name.
+async fn holder_of_name(
+    conn: &mut SqliteConnection,
+    person: &str,
+    table: &str,
+    row: &Map<String, Value>,
+) -> Result<Option<String>, SyncError> {
+    let columns = unique_name(table);
+    let values: Vec<&str> = columns
+        .iter()
+        .filter_map(|column| row.get(*column).and_then(Value::as_str))
+        .collect();
+    let Some(id) = row.get("id").and_then(Value::as_str) else {
+        return Ok(None);
+    };
+    if columns.is_empty() || values.len() < columns.len() {
+        return Ok(None);
+    }
+    let same: Vec<String> = columns.iter().map(|c| format!("{c} = ?")).collect();
+    let sql = format!(
+        "SELECT id FROM {table} WHERE person_id = ? AND {} AND id <> ?",
+        same.join(" AND ")
+    );
+    let mut query = sqlx::query_scalar(AssertSqlSafe(sql)).bind(person);
+    for value in values.into_iter().chain([id]) {
+        query = query.bind(value.to_string());
+    }
+    Ok(query.fetch_optional(conn).await?)
+}
+
+/// For a link to a tag that lost its name: the id of the tag that kept it.
+async fn tag_that_kept(
+    conn: &mut SqliteConnection,
+    person: &str,
+    link: &Map<String, Value>,
+) -> Result<Option<String>, SyncError> {
+    let Some(id) = link.get("tag_id").and_then(Value::as_str) else {
+        return Ok(None);
+    };
+    let name: Option<String> =
+        sqlx::query_scalar("SELECT name FROM tags WHERE person_id = ? AND id = ?")
+            .bind(person)
+            .bind(id)
+            .fetch_optional(conn)
+            .await?;
+    Ok(name
+        .as_deref()
+        .and_then(|name| name.strip_prefix(RETIRED))
+        .and_then(|rest| rest.split_once(RETIRED))
+        .map(|(kept, _)| kept.to_string()))
+}
+
 async fn upsert(
     conn: &mut SqliteConnection,
+    person: &str,
     table: &Table,
     known: &[Column],
     row: &Value,
@@ -238,14 +369,15 @@ async fn upsert(
         .map(|c| format!("\"{0}\" = excluded.\"{0}\"", c.name))
         .collect();
     let sql = format!(
-        "INSERT INTO {name} ({}) VALUES ({}) ON CONFLICT ({}) DO UPDATE SET {} \
+        "INSERT INTO {name} (person_id, {}) VALUES (?, {}) \
+         ON CONFLICT (person_id, {}) DO UPDATE SET {} \
          WHERE excluded.updated_at >= {name}.updated_at",
         names.join(", "),
         vec!["?"; present.len()].join(", "),
         table.key.join(", "),
         updates.join(", "),
     );
-    let mut query = sqlx::query(AssertSqlSafe(sql));
+    let mut query = sqlx::query(AssertSqlSafe(sql)).bind(person);
     for column in &present {
         let is_json = table.json.contains(&column.name.as_str());
         query = bind(query, name, column, is_json, &row[&column.name])?;

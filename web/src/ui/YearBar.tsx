@@ -23,8 +23,9 @@ import { Ellipsis } from './icons'
 import { PageHeader } from './PageHeader'
 import { LegacyDialog, OrganiseDialog, UndoDialog } from './OrganiseDialogs'
 
-/** The list the year views are on by default: the Gym. Any list can have them saved. */
-const defaultOn = (name: string) => name.trim().toLowerCase() === 'gym'
+/** The year views are on by default for one list, named in Settings. Any list can save them. */
+const defaultOn = (name: string, chosen: string) =>
+  !!chosen.trim() && name.trim().toLowerCase() === chosen.trim().toLowerCase()
 
 export const yearViewId = (listId: string) => `default.year.${listId}`
 export const isYearView = (id: string) => id.startsWith('default.year.')
@@ -44,7 +45,8 @@ const STATUS_LABELS: Record<StatusFilter, string> = {
 /**
  * A list's year views: the saved choice (month, year or all time, per list and device), the
  * sessions it keeps, and everything the bar above them shows. `enabled` is false for lists
- * that have not got year views (everything but the Gym until saved), which then change nothing.
+ * that have not got year views (all but the one named in Settings until saved), which then
+ * change nothing.
  */
 export function useYearView(listId: string | null, listName: string, rows: Item[]) {
   const allItems = useItems()
@@ -66,7 +68,8 @@ export function useYearView(listId: string | null, listName: string, rows: Item[
     () => (listId ? findYearlyParents(allItems, listId) : []),
     [allItems, listId],
   )
-  const enabled = !!listId && (stored !== null || defaultOn(listName) || records.length > 0)
+  const enabled =
+    !!listId && (stored !== null || defaultOn(listName, cfg.yearList) || records.length > 0)
   const parentIds = useMemo(() => new Set(parents.map((p) => p.id)), [parents])
   const sessions = useMemo(() => rows.filter((i) => !parentIds.has(i.id)), [rows, parentIds])
   const range = useMemo(() => rangeOf(prefs, now, tz), [prefs, now, tz])

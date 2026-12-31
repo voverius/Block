@@ -9,6 +9,7 @@ import {
   type Thread,
 } from '../lib/desk'
 import { readStored, writeStored } from '../lib/persist'
+import { personHeaders, scopedKey } from '../lib/person'
 
 /**
  * The Desk's data. Unlike everything else in Block it is not kept on the device: it is live or
@@ -31,10 +32,24 @@ const REASONS: Record<string, string> = {
   'asked again': 'This question changed after you pressed. Read it again, then press.',
   'no such agent': 'Not resumed: this chat is gone.',
   away: 'Not saved: your computer does not answer. Nothing was sent.',
+  'signed-out': 'Not saved: you are signed out.',
+  person: 'Not saved: Block does not know who is using it. Reload the page.',
 }
 const UNSURE = 'Your computer did not confirm this. Press again.'
 const reason = (error: string) => REASONS[error] ?? UNSURE
 const NOT_OPENED = 'Not opened: your computer does not answer.'
+
+/** Why Block itself refused a request, which says nothing about the owner's computer. */
+export type Refused = 'signed-out' | 'person'
+async function refusedBy(res: Response): Promise<Refused | null> {
+  if (res.status === 401) return 'signed-out'
+  if (res.status !== 409) return null
+  const body = (await res
+    .clone()
+    .json()
+    .catch(() => null)) as { error?: unknown } | null
+  return body?.error === 'person' ? 'person' : null
+}
 const MOVED = ['asked again', 'no open ask']
 
 interface Pressed {
@@ -57,6 +72,8 @@ export interface DeskView {
   stale: boolean
   /** When the state was true, in this device's time. */
   at: number | null
+  /** Why the server does not answer this device; null while it does. */
+  refused: Refused | null
   /** The press that can still be undone. */
   held: { id: string; topic: string; label: string } | null
   /** Why a press was not saved, by ask or agent. */
@@ -75,7 +92,8 @@ interface Env {
 
 const ON_KEY = 'block.desk.on'
 const BRAND_KEY = 'block.desk.brand'
-const SENT_KEY = 'block.desk.sent'
+/** In the tab's session storage, which outlives a switch of person. */
+const SENT_KEY = scopedKey('block.desk.sent')
 
 export function createDesk(env: Env = { fetch: (...a) => fetch(...a), now: () => Date.now() }) {
   let raw: DeskState | null = null
@@ -89,6 +107,7 @@ export function createDesk(env: Env = { fetch: (...a) => fetch(...a), now: () =>
     state: null,
     stale: false,
     at: null,
+    refused: null,
     held: null,
     failed: {},
     returned: {},
@@ -120,7 +139,8 @@ export function createDesk(env: Env = { fetch: (...a) => fetch(...a), now: () =>
     pressed = without(pressed, id)
     const ask = raw?.asks.find((a) => a.id === id)
     if (!ask || answered(ask) || ask.status === 'settled') {
-      const text = reason(MOVED.includes(error) || !ask ? 'no open ask' : error)
+      const gone = MOVED.includes(error) || (!ask && error !== 'signed-out')
+      const text = reason(gone ? 'no open ask' : error)
       emit({ lost: [...view.lost.filter((l) => l.id !== id), { id, topic: p.topic, text }] })
       return
     }
@@ -146,13 +166,30 @@ export function createDesk(env: Env = { fetch: (...a) => fetch(...a), now: () =>
 
   /** The server said it has no desk, which only a restart changes. */
   let none = false
+  /** Nobody is signed in: asking again on a timer would only be refused again. */
+  let signedOut = false
+  /** The session ended: what the Desk showed goes, and the page says why. */
+  function forget() {
+    signedOut = true
+    raw = null
+    threads = []
+    resumed.clear()
+    emit({ refused: 'signed-out', stale: true, at: null, failed: {}, returned: {} })
+  }
   let flight: Promise<void> | null = null
   let watchers = 0
 
   async function read() {
     try {
       const url = `/api/desk${watchers ? '?watch=true' : ''}`
-      const res = await env.fetch(url, { signal: AbortSignal.timeout(ANSWER_MS) })
+      const res = await env.fetch(url, {
+        headers: personHeaders(),
+        signal: AbortSignal.timeout(ANSWER_MS),
+      })
+      const refused = await refusedBy(res)
+      if (refused === 'signed-out') return forget()
+      signedOut = false
+      view = { ...view, refused }
       if (!res.ok) throw new Error(`HTTP ${res.status}`)
       const got = (await res.json()) as {
         on: boolean
@@ -191,12 +228,15 @@ export function createDesk(env: Env = { fetch: (...a) => fetch(...a), now: () =>
     try {
       const res = await env.fetch('/api/desk/press', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...personHeaders() },
         body: JSON.stringify(body),
         keepalive: true,
         signal: AbortSignal.timeout(ANSWER_MS),
       })
       if (res.ok) return null
+      const refused = await refusedBy(res)
+      if (refused === 'signed-out') forget()
+      if (refused) return refused
       const { error } = (await res.json().catch(() => ({}))) as { error?: string }
       return error ?? 'unknown'
     } catch {
@@ -268,7 +308,9 @@ export function createDesk(env: Env = { fetch: (...a) => fetch(...a), now: () =>
   async function openChat(id: string, href: string, topic: string) {
     const error = await send({ id, verdict: 'open', href })
     const others = view.lost.filter((l) => l.id !== id)
-    emit({ lost: error ? [...others, { id, topic, text: NOT_OPENED }] : others })
+    const refused = error === 'signed-out' || error === 'person'
+    const text = refused ? reason(error).replace('Not saved', 'Not opened') : NOT_OPENED
+    emit({ lost: error ? [...others, { id, topic, text }] : others })
   }
 
   /** Asks from now on, often while a page watches; the result stops it. */
@@ -281,10 +323,11 @@ export function createDesk(env: Env = { fetch: (...a) => fetch(...a), now: () =>
       timer = setTimeout(tick, watchers ? OPEN_MS : GLANCE_MS)
     }
     const tick = async () => {
-      if (document.visibilityState === 'visible' && !none) await poll()
+      if (document.visibilityState === 'visible' && !none && !signedOut) await poll()
       again()
     }
     const onVisible = () => {
+      signedOut = false
       if (document.visibilityState === 'visible') void tick()
       else releaseAll()
     }

@@ -4,6 +4,7 @@ import { statusPillColor } from '../lib/status'
 
 export {
   CalendarDays,
+  Camera,
   Clapperboard,
   Feather,
   ExternalLink,
@@ -102,6 +103,8 @@ export {
   SquareCheck,
   ArrowLeftRight,
   GripVertical,
+  LogOut,
+  UserRound,
 } from 'lucide-react'
 
 type P = SVGProps<SVGSVGElement> & { size?: number }

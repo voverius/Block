@@ -5,7 +5,20 @@ type Row = Record<string, unknown>
 
 /** The server seen past the app: what another device would send and receive. */
 export class Server {
-  constructor(private readonly request: APIRequestContext) {}
+  constructor(
+    private readonly request: APIRequestContext,
+    /** Whose data, on an install that serves several people. */
+    private readonly person?: string,
+  ) {}
+
+  /** The same server, seen as that person. */
+  as(person: string): Server {
+    return new Server(this.request, person)
+  }
+
+  private headers(): Record<string, string> {
+    return this.person ? { 'X-Block-Person': this.person } : {}
+  }
 
   async minBuild(): Promise<number> {
     return ((await (await this.request.get('/api/health')).json()) as { min_build: number })
@@ -22,13 +35,21 @@ export class Server {
       ]),
     )
     return this.request.post('/api/sync', {
-      headers: { 'X-Block-Build': String(build ?? (await this.minBuild())) },
+      headers: {
+        ...this.headers(),
+        'X-Block-Build': String(build ?? (await this.minBuild())),
+      },
       data: { changes: stamped },
     })
   }
 
+  /** Changes a setting, as another device of the same person does. */
+  async set(id: string, value: unknown): Promise<void> {
+    expect((await this.push({ settings: [{ id, value }] })).status()).toBe(200)
+  }
+
   async rows(table: string): Promise<Row[]> {
-    const res = await this.request.get('/api/sync?since=0')
+    const res = await this.request.get('/api/sync?since=0', { headers: this.headers() })
     const { changes } = (await res.json()) as { changes: Record<string, Row[]> }
     return (changes[table] ?? []).filter((row) => row.deleted_at === null)
   }

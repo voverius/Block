@@ -59,6 +59,18 @@ export default defineConfig({
         // Answered by the server or by what stands in front of it. Cloudflare Access ends a sign-in
         // under /cdn-cgi/: a stored page there would lose it, and with it every later update.
         navigateFallbackDenylist: [/^\/api\//, /^\/cdn-cgi\//],
+        // The address of a picture has its hash, so what was seen once is right for good.
+        runtimeCaching: [
+          {
+            urlPattern: /\/api\/people\/[^/]+\/picture\?v=/,
+            handler: 'CacheFirst',
+            options: {
+              cacheName: 'block-pictures',
+              cacheableResponse: { statuses: [200] },
+              expiration: { maxEntries: 20 },
+            },
+          },
+        ],
         globPatterns: ['**/*.{js,css,html,svg,png,webmanifest}'],
       },
     }),

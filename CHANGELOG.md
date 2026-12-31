@@ -6,11 +6,55 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 
-## [v0.5.1] - 2026-12-31
+## [v0.6.1] - 2026-12-31
 ### Fixed
 - `sign-in` - behind Cloudflare Access, a sign-in that ran out can be renewed: the app on the device
   caught the last step of it, so it stayed signed out, on its old version and without syncing
 - `sync` - when the sign-in has run out, Block says so with a Sign in button instead of "Offline"
+
+## [v0.6.0] - 2026-12-31
+### Added
+- `sign-in` - optional Google sign-in, which stays signed in while the app is used
+- `sign-in` - signing in lets you pick the Google account
+- `sign-in` - home addresses listed in `BLOCK_OPEN_HOSTS` never ask to sign in
+- `sign-in` - a signed out device keeps its data and queued changes, and sends them after signing in
+- `people` - several people can use one Block, each with separate tasks, time, budget, settings and
+  reminders
+- `people` - `block people` adds, renames and lists them, without a restart
+- `people` - at home a device asks once who is using it, elsewhere the Google account decides
+- `people` - an avatar with a menu shows who is using Block, under Settings or in the phone header
+- `people` - everyone chooses their own name and colour in Settings, under Account
+- `people` - tapping the avatar in Settings sets a picture, which shows wherever the avatar does
+- `people` - a picture is cut and made small on the device, so where it was taken is never sent
+- `people` - Budget, Reports, the Library and the Desk are the owner's, and everyone else has
+  Overview, Calendar, Folders, Timer and Settings
+- `navigation` - Routines stands in the phone's bottom bar for those without a Budget
+- `people` - Switch user opens over the page and can be cancelled without losing anything
+- `people` - switching sends unsent changes first and ends the reminders of who was there before
+- `settings` - the signed in account and Sign out, or who is using this device and Switch
+- `settings` - expense categories and the year view list are settings of each person
+- `settings` - public holidays in the calendar can be turned on or off
+- `folders` - empty spaces and a new Block show the next step: a first space, then a first list
+
+### Changed
+- `hosting` - the tunnel and cloud overlays refuse to start until Google sign-in is set up
+- `hosting` - the database is copied to `data/before-<version>.db` before each upgrade
+- `hosting` - `block restore` puts a backup in place and keeps the database that was there
+- `desk` - with several people only the owner sees it, answers there and is notified
+- `desk` - signing out takes its questions and notifications off the device
+- `desk` - agents report with their token also where Block asks to sign in
+- `agents` - without `BLOCK_AGENT_TOKEN`, `/api/agent` asks to sign in wherever Block does
+- `sync` - only the owner's devices sync with a server that does not know several people
+- `sync` - unsent changes survive when the server's database is replaced
+- `settings` - a new person starts with the time zone of their browser and no holidays or rates
+- `reports` - the years go back to the first tracked time
+- `calendar` - suggestions to repeat a task stay dismissed on every device
+
+### Fixed
+- `reminders` - one unreachable device no longer holds up the reminders of the others
+- `sync` - the same new tag or status on two devices no longer stops a device from syncing
+- `settings` - two devices that change different settings both keep their change
+- `settings` - a slow first sync on a new device no longer resets the settings
 
 ## [v0.5.0] - 2026-12-30
 ### Added

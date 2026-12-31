@@ -80,7 +80,7 @@ export function Reports() {
     [] as Awaited<ReturnType<typeof allCards>>,
   )
   const budgetRows = useTable('budget_settings')
-  // The space Labour/Budget bills (Sabbath by default); By Project cards list only its lists.
+  // The spaces Labour/Budget bills; By Project cards list only their lists, or all if none.
   const scope = useMemo(
     () => scopeContainers(containers, parseScope(budgetRows.find((s) => s.id === SCOPE_KEY))),
     [containers, budgetRows],
@@ -93,9 +93,17 @@ export function Reports() {
     () => ({ tz: settings.timeZone, weekStart: settings.weekStart }),
     [settings.timeZone, settings.weekStart],
   )
+  const years = useMemo(() => {
+    const last = Number(dayKey(now, settings.timeZone).slice(0, 4))
+    const starts = entries.filter((e) => e.deleted_at === null).map((e) => e.start_at)
+    const first = starts.length
+      ? Number(dayKey(Math.min(...starts), settings.timeZone).slice(0, 4))
+      : last
+    return Array.from({ length: last - Math.min(first, last) + 1 }, (_, i) => last - i)
+  }, [entries, now, settings.timeZone])
   const pairs = useMemo(
-    () => sectionsOf(list, now, settings.timeZone, settings.dateFormat),
-    [list, now, settings.timeZone, settings.dateFormat],
+    () => sectionsOf(list, now, settings.timeZone, settings.dateFormat, years.at(-1)),
+    [list, now, settings.timeZone, settings.dateFormat, years],
   )
   const rangeKey = useCallback(
     (s: DateSpec) => {
@@ -105,14 +113,6 @@ export function Reports() {
     [now, opts],
   )
   const taken = useMemo(() => new Set(pairs.map((p) => rangeKey(p.spec))), [pairs, rangeKey])
-  const years = useMemo(() => {
-    const last = Number(dayKey(now, settings.timeZone).slice(0, 4))
-    const starts = entries.filter((e) => e.deleted_at === null).map((e) => e.start_at)
-    const first = starts.length
-      ? Number(dayKey(Math.min(...starts), settings.timeZone).slice(0, 4))
-      : last
-    return Array.from({ length: last - Math.min(first, last) + 1 }, (_, i) => last - i)
-  }, [entries, now, settings.timeZone])
   // The owner's order and sizes (lib/reportLayout), synced with the settings.
   const root = useRef<HTMLDivElement>(null)
   const state = useReportLayout()

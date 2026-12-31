@@ -80,7 +80,8 @@ function FloatingMenu({ items, anchor, onClose, label, header, className }: Menu
     onEscape: onClose,
     onOutside: onClose,
   })
-  useDismissOnScroll(ref, onClose)
+  // Another part of the page scrolling (a calendar going to now) leaves a button where it was.
+  useDismissOnScroll(ref, onClose, () => ('x' in anchor ? null : anchor.current))
   useFocusReturn(ref)
   return createPortal(
     <MenuPanel

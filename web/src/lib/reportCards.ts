@@ -161,9 +161,6 @@ export function pairsOf(cards: ReportCard[], format: DateFormat = 'iso'): Pair[]
     .sort((a, b) => byRank(a.spec, b.spec))
 }
 
-/** The first year the dashboard lists on its own, even before any card of it is stored. */
-export const FIRST_YEAR = 2026
-
 /** One dashboard section: a period with its Overall and By Project cards. */
 export interface Section extends Pair {
   /** The calendar year of `now`: always present, never stored, never removable. */
@@ -191,7 +188,8 @@ const TOP: Preset[] = ['month', 'week', 'lastMonth', 'lastWeek']
  * The dashboard: one section per period. This Month, This Week, Last Month and Last Week, then
  * the current year (computed from `now`, so it rolls over by itself), earlier years newest first
  * and the remaining periods. Years merge (This Year, Last Year, a stored range); a year from
- * 2026 on appears without stored cards unless the owner removed it (its cards are all deleted).
+ * `firstYear` on (the first with tracked time) appears without stored cards unless it was removed
+ * (its cards are all deleted).
  * `all` holds deleted cards too, which is how a removal is remembered.
  */
 export function sectionsOf(
@@ -199,6 +197,7 @@ export function sectionsOf(
   now: number,
   tz: string,
   format: DateFormat = 'iso',
+  firstYear = currentYear(now, tz),
 ): Section[] {
   const cy = currentYear(now, tz)
   const pairs = pairsOf(
@@ -218,7 +217,7 @@ export function sectionsOf(
     if (y === null) rest.push(p)
     else if (y <= cy) byYear.set(y, [...(byYear.get(y) ?? []), p])
   }
-  for (let y = FIRST_YEAR; y <= cy; y++) if (!byYear.has(y) && !removed.has(y)) byYear.set(y, [])
+  for (let y = firstYear; y <= cy; y++) if (!byYear.has(y) && !removed.has(y)) byYear.set(y, [])
   if (!byYear.has(cy)) byYear.set(cy, [])
 
   const years: Section[] = [...byYear.entries()]
@@ -262,8 +261,9 @@ export interface Seed {
 }
 
 /**
- * ClickUp's default Time Reporting dashboard: an Overall (by space) and a By Project (by list)
- * card for each period. Ids derive from the title, so two devices seeding offline converge.
+ * The cards a dashboard starts with: an Overall (by space) and a By Project (by list) one for
+ * each period. Years need none: `sectionsOf` lists them. Ids derive from the title, so two devices
+ * seeding offline converge.
  */
 export function defaultCards(): Seed[] {
   const periods: [string, DateSpec][] = [
@@ -271,10 +271,6 @@ export function defaultCards(): Seed[] {
     ['This Week', { kind: 'preset', preset: 'week' }],
     ['Last Month', { kind: 'preset', preset: 'lastMonth' }],
     ['Last Week', { kind: 'preset', preset: 'lastWeek' }],
-    ...[2026, 2025, 2024, 2023, 2022, 2021].map((y): [string, DateSpec] => [
-      String(y),
-      yearSpec(y),
-    ]),
   ]
   return periods.flatMap(([name, date]) =>
     (['overall', 'project'] as const).map((kind) => {
@@ -314,7 +310,7 @@ interface Data {
   containers: Container[]
   items: Item[]
   entries: TimeEntry[]
-  /** The labour scope (Sabbath space): By Project cards list only its lists; null lists all. */
+  /** The labour scope: By Project cards list only its lists; null lists all. */
   scope?: Set<string> | null
 }
 

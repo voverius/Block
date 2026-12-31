@@ -4,16 +4,15 @@
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json};
 use serde_json::{Value, json};
-use sqlx::SqlitePool;
 use tokio::sync::Mutex;
 
 use crate::clickup::client::{ApiError, Client, ClientConfig};
 use crate::clickup::import::sync_latest;
+use crate::login::Current;
 
 pub const DEFAULT_BASE_URL: &str = "https://api.clickup.com/api";
 
@@ -93,9 +92,14 @@ fn failure(error: &anyhow::Error) -> Response {
 }
 
 pub async fn handler(
-    State(pool): State<SqlitePool>,
+    Extension(current): Extension<Current>,
     Extension(config): Extension<ClickupSync>,
 ) -> Response {
+    // The token and its workspace are the owner's.
+    if !current.person.owner {
+        return reply(StatusCode::FORBIDDEN, "ClickUp sync is for the owner");
+    }
+    let pool = current.pool;
     let Some(token) = config.token.clone() else {
         return reply(StatusCode::SERVICE_UNAVAILABLE, "ClickUp token not set");
     };

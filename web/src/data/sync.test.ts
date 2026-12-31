@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { BlockDB } from './db'
 import { makeStore, type Store } from './store'
 import { createSync, type Sync } from './sync'
+import { makeTracking } from './tracking'
 
 type Rows = Record<string, Record<string, unknown>[]>
 
@@ -166,7 +167,7 @@ describe('pull', () => {
     await sync.pull()
     expect((await db.containers.toArray()).map((c) => c.id).sort()).toEqual(['a', 'b'])
     expect((await db.containers.get('b'))?.deleted_at).toBe(11)
-    expect((await db.meta.get('rev'))?.value).toBe(2)
+    expect((await db.meta.get('pulledRev'))?.value).toBe(2)
     await sync.pull()
     expect(server.state.gets).toEqual([0, 2])
   })
@@ -184,13 +185,13 @@ describe('pull', () => {
   it('rebuilds the mirror when the server rev went back (a reset or restored server)', async () => {
     server.seed('containers', remoteContainer('old', 10))
     await sync.pull()
-    await db.setMeta('rev', 500)
+    await db.setMeta('pulledRev', 500)
     server.state.rows.clear()
     server.state.rev = 0
     server.seed('containers', remoteContainer('fresh', 20))
     await sync.pull()
     expect((await db.containers.toArray()).map((c) => c.id)).toEqual(['fresh'])
-    expect((await db.meta.get('rev'))?.value).toBe(1)
+    expect((await db.meta.get('pulledRev'))?.value).toBe(1)
   })
   it('mirrors the read-only ClickUp tables: statuses, links and field locations', async () => {
     const stamp = { created_at: 1, updated_at: 1, deleted_at: null }
@@ -237,15 +238,65 @@ describe('pull', () => {
     expect((await db.containers.toArray()).map((c) => c.id)).toEqual(['fresh'])
     expect(server.state.gets).toEqual([1, 0])
     expect((await db.meta.get('dbId'))?.value).toBe('db-2')
-    expect((await db.meta.get('rev'))?.value).toBe(701)
+    expect((await db.meta.get('pulledRev'))?.value).toBe(701)
   })
   it('resyncs once when a local copy predates the database id', async () => {
     await db.containers.put(remoteContainer('stale', 1) as never)
-    await db.setMeta('rev', 5)
+    await db.setMeta('pulledRev', 5)
     server.seed('containers', remoteContainer('fresh', 20))
     await sync.pull()
     expect((await db.containers.toArray()).map((c) => c.id)).toEqual(['fresh'])
     expect((await db.meta.get('dbId'))?.value).toBe('db-1')
+  })
+  it('is not moved on by a tab of an older version, which skips tables', async () => {
+    server.seed('settings', {
+      id: 'timeZone',
+      value: 'Asia/Tokyo',
+      updated_at: 1,
+      deleted_at: null,
+    })
+    // What that tab leaves after its own pull.
+    await db.setMeta('rev', 1)
+    await db.setMeta('dbId', 'db-1')
+    await db.setMeta('lastSync', 1)
+    await sync.pull()
+    expect(await db.settings.get('timeZone')).toMatchObject({ value: 'Asia/Tokyo' })
+  })
+  it('rebuilds after an upgrade when the server was restored meanwhile', async () => {
+    // The state after the upgrade: no pull of this version yet, a copy of the database before.
+    await db.setMeta('rev', 9)
+    await db.setMeta('dbId', 'db-0')
+    await db.containers.put(remoteContainer('stale', 1) as never)
+    const mine = await space('Unsent')
+    server.seed('containers', remoteContainer('fresh', 20))
+    await sync.pull()
+    expect((await db.containers.toArray()).map((c) => c.id).sort()).toEqual(
+      ['fresh', mine.id].sort(),
+    )
+    expect(await db.outbox.count()).toBe(1)
+  })
+  it('sends the rest past settings that an older server refuses', async () => {
+    const row = { id: 'home', value: 'budget', created_at: 1, updated_at: 1, deleted_at: null }
+    await store.put('settings', [row])
+    const mine = await space('Unsent')
+    let old = true
+    const posts: Rows[] = []
+    const fetchFn = (async (url: string, init?: RequestInit) => {
+      const body = init?.body ? (JSON.parse(String(init.body)) as { changes: Rows }).changes : {}
+      if (old && body.settings) {
+        return new Response('{"error":"table \\"settings\\" is not syncable"}', { status: 400 })
+      }
+      if (init?.body) posts.push(body)
+      return server.fetchFn(url, init)
+    }) as typeof fetch
+    const s = createSync({ db, fetch: fetchFn, now: () => 1 })
+    expect(await s.sync()).toMatchObject({ state: 'synced', pending: 1 })
+    expect(posts.map((p) => Object.keys(p))).toEqual([['containers']])
+    expect(posts[0]!.containers![0]!.id).toBe(mine.id)
+    expect((await db.outbox.toArray()).map((e) => e.k)).toEqual(['settings|home'])
+    old = false
+    expect(await s.sync()).toMatchObject({ state: 'synced', pending: 0 })
+    expect(posts.at(-1)!.settings).toHaveLength(1)
   })
   it('works against a server that sends no database id', async () => {
     server.state.dbId = undefined
@@ -471,5 +522,50 @@ describe('build id and the update-required refusal', () => {
     expect(out).toMatchObject({ state: 'error', error: 'HTTP 426', pending: 1 })
     expect((await db.outbox.toArray()).map((o) => o.k)).toEqual([`containers|${c.id}`])
     expect(server.state.rows.size).toBe(0)
+  })
+})
+
+describe('a push refused over a unique name', () => {
+  const refusing = async (url: string | URL | Request, init?: RequestInit) =>
+    init?.method === 'POST'
+      ? new Response('{"error":"UNIQUE constraint failed: tags.name"}', { status: 409 })
+      : server.fetchFn(url, init)
+  const remote = { id: 'theirs', name: 'Theirs', updated_at: 10, deleted_at: null }
+
+  it.each(['sync', 'fullResync'] as const)('still downloads on %s', async (run) => {
+    await space()
+    server.seed('containers', remote)
+    const refused = createSync({ db, fetch: refusing as typeof fetch })
+    await expect(refused[run]()).resolves.toMatchObject({ state: 'error', pending: 1 })
+    expect(await db.containers.get('theirs')).toMatchObject({ name: 'Theirs' })
+  })
+})
+
+describe('the same new tag from two devices', () => {
+  it('ends as the one the server kept, still on the entry', async () => {
+    const tracking = makeTracking(store, () => 'tag-mine')
+    await tracking.setEntryTags('entry', ['deep'])
+    const [link] = await db.time_entry_tags.toArray()
+    const theirs = { id: 'tag-theirs', name: 'deep', updated_at: clock, deleted_at: null }
+    const gone = { deleted_at: clock, updated_at: clock }
+    // What the server answers after such a push: see tests/sync.rs.
+    server.seed('tags', theirs)
+    const answering = async (url: string | URL | Request, init?: RequestInit) => {
+      const res = await server.fetchFn(url, init)
+      if (init?.method !== 'POST') return res
+      server.seed('tags', { id: 'tag-mine', name: '\u001ftag-theirs\u001ftag-mine', ...gone })
+      server.seed('time_entry_tags', { ...link, ...gone })
+      server.seed('time_entry_tags', { ...link, tag_id: 'tag-theirs' })
+      return res
+    }
+    const s = createSync({ db, fetch: answering as typeof fetch, now: () => clock })
+    await expect(s.sync()).resolves.toMatchObject({ state: 'synced', pending: 0 })
+    expect(await tracking.entryTags('entry')).toEqual(['deep'])
+    expect((await db.tags.where('name').equals('deep').toArray()).map((t) => t.id)).toEqual([
+      'tag-theirs',
+    ])
+    await tracking.setEntryTags('entry', ['deep'])
+    expect(await db.tags.count()).toBe(2)
+    expect(await db.outbox.count()).toBe(0)
   })
 })

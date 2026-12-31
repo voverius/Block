@@ -70,6 +70,25 @@ test('a question is answered on the Desk, which says when it is old', async ({ p
   await expect(desk.getByText('Nothing needs you')).toHaveCount(0)
 })
 
+test('a session that ended takes the questions off the Desk and says so', async ({
+  page,
+  errors,
+}) => {
+  await withDesk(page)
+  await page.goto('/#/desk')
+  const desk = main(page)
+  await expect(desk.getByText('Which colour?')).toBeVisible()
+  await page.route(/\/api\/desk(\?.*)?$/, (route) =>
+    route.fulfill({ status: 401, json: { error: 'sign in required' } }),
+  )
+  await expect(desk.getByText('You are signed out. Sign in to see the Desk.')).toBeVisible()
+  await expect(desk.getByText('Which colour?')).toHaveCount(0)
+  await expect(desk.getByText(/your computer/i)).toHaveCount(0)
+  await expect(page.locator('.dk-mark')).toHaveCount(0)
+  // The browser logs the refused request itself.
+  errors.splice(0, errors.length, ...errors.filter((e) => !e.includes('401')))
+})
+
 test('an install without a Desk shows no trace of it', async ({ page }) => {
   await page.goto('/#/today')
   await expect(main(page)).toBeVisible()
