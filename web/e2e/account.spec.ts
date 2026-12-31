@@ -154,7 +154,8 @@ test('a picture is chosen from the avatar, shown everywhere and removed', async 
     await chooser.setFiles(file as Parameters<typeof chooser.setFiles>[0])
   }
   try {
-    // With nothing to remove the files open at once.
+    // With nothing to remove the files open at once. Chrome opens none while the page still loads.
+    await page.waitForLoadState('networkidle')
     await choose.focus()
     await pick(() => page.keyboard.press('Enter'), {
       name: 'notes.jpg',
