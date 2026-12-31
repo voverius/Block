@@ -59,8 +59,9 @@ if (typeof window !== 'undefined') {
   window.addEventListener(
     'click',
     (e) => {
-      // Moving between pages logs and starts nothing: the tab bar is never guarded.
-      if ((e.target as Element).closest('.sp-tabs')) return tapGuard.forget()
+      // Moving between pages logs and starts nothing: the tab bar and the menu are never guarded.
+      const moves = (e.target as Element).closest('.sp-tabs, [role="menuitemradio"]')
+      if (moves) return tapGuard.forget()
       // Read now: the screen may have changed by the time the guard is armed.
       const box = (e.target as Element).closest('button, a')?.getBoundingClientRect() ?? null
       // A click from the keyboard carries no point: it lands in the middle of its button.
