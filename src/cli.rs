@@ -12,6 +12,7 @@ use crate::clickup::import::{self, ImportOptions, Summary};
 use crate::clickup::parse::parse_date;
 use crate::clickup_sync::ClickupSync;
 use crate::desk::{Desk, notify};
+use crate::login::visitor::{self, Tunnel};
 use crate::login::{self, Login};
 use crate::people::{self, People};
 use crate::{backup, db, library, password, push, server};
@@ -97,12 +98,19 @@ pub struct ServeArgs {
     /// Home addresses that never ask to sign in (localhost:8080,192.168.1.10:8080)
     #[arg(long, env = "BLOCK_OPEN_HOSTS")]
     pub open_hosts: Option<String>,
+    /// IP addresses the Cloudflare tunnel connects from, joined with ",", or `all` when nothing
+    /// else can reach the server: only from there is the visitor's address believed
+    #[arg(long, env = "BLOCK_TUNNEL_FROM", default_value = "")]
+    pub tunnel_from: String,
     /// Google authorization endpoint
     #[arg(long, default_value = login::GOOGLE_AUTH_URL)]
     pub google_auth_url: String,
     /// Google token endpoint
     #[arg(long, default_value = login::GOOGLE_TOKEN_URL)]
     pub google_token_url: String,
+    /// Where pictures of Google accounts may come from instead of Google
+    #[arg(long, hide = true)]
+    pub google_picture_url: Option<String>,
 }
 
 #[derive(Debug, Args)]
@@ -253,8 +261,10 @@ pub async fn run(cli: Cli) -> anyhow::Result<()> {
                 login::Endpoints {
                     auth: args.google_auth_url,
                     token: args.google_token_url,
+                    pictures: args.google_picture_url,
                 },
             )?;
+            let tunnel = Tunnel::parse(&args.tunnel_from)?;
             let pool = db::open(&args.db).await?;
             check_sign_in(&pool, login.as_ref(), required).await?;
             if let Some(login) = &login {
@@ -280,6 +290,8 @@ pub async fn run(cli: Cli) -> anyhow::Result<()> {
             let app = server::router_serve(pool, Some(args.static_dir), Some(clickup), login, desk);
             let listener = tokio::net::TcpListener::bind(args.addr).await?;
             tracing::info!("listening on {}", listener.local_addr()?);
+            let app = visitor::told_to(app, tunnel);
+            let app = app.into_make_service_with_connect_info::<SocketAddr>();
             axum::serve(listener, app).await?;
         }
         Command::Backup(args) => {

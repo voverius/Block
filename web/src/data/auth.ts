@@ -64,15 +64,22 @@ export async function savePassword(
   return 'refused' in done ? done.refused : null
 }
 
-/** Takes the page to Google, which comes back to Settings: null when it goes, else what to say. */
-export async function linkGoogle(fetcher: typeof fetch = fetch): Promise<string | null> {
-  const done = await change(fetcher, '/api/me/google', 'POST')
+/**
+ * Takes the page to Google to link an account, or for the `picture` of the linked one. It comes
+ * back to Settings: null when it goes, else what to say.
+ */
+async function toGoogle(url: string, fetcher: typeof fetch): Promise<string | null> {
+  const done = await change(fetcher, url, 'POST')
   if ('refused' in done) return done.refused
-  const url = (done.body as { url?: unknown } | null)?.url
-  if (typeof url !== 'string') return 'Could not reach Google sign-in'
-  window.location.assign(url)
+  const to = (done.body as { url?: unknown } | null)?.url
+  if (typeof to !== 'string') return 'Could not reach Google sign-in'
+  window.location.assign(to)
   return null
 }
+
+export const linkGoogle = (fetcher: typeof fetch = fetch) => toGoogle('/api/me/google', fetcher)
+export const googlePicture = (fetcher: typeof fetch = fetch) =>
+  toGoogle('/api/me/google/picture', fetcher)
 
 /** Takes the Google account off: null when it did, else what to say. */
 export async function unlinkGoogle(fetcher: typeof fetch = fetch): Promise<string | null> {

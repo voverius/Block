@@ -192,18 +192,48 @@ impl People {
         Ok(person)
     }
 
-    /// Sets or removes the picture of a person, and gives them as they are then.
+    /// Sets or removes the picture of a person, who chose that, and gives them as they are then.
     pub async fn set_picture(&self, id: &str, picture: Option<&[u8]>) -> Result<Person, Refused> {
-        // Long enough to tell one person's pictures apart.
-        let hash =
-            picture.map(|bytes| Base64UrlUnpadded::encode_string(&Sha256::digest(bytes)[..12]));
-        sqlx::query("UPDATE people SET picture = ?, picture_hash = ? WHERE id = ?")
-            .bind(picture)
-            .bind(hash)
-            .bind(id)
-            .execute(&self.pool)
-            .await?;
+        sqlx::query(
+            "UPDATE people SET picture = ?, picture_hash = ?, picture_from = 'own' WHERE id = ?",
+        )
+        .bind(picture)
+        .bind(picture.map(picture_hash))
+        .bind(id)
+        .execute(&self.pool)
+        .await?;
         Ok(known(&self.all().await?, id)?.clone())
+    }
+
+    /// Whether the picture of their Google account may take the place of what a person has.
+    pub async fn follows_google(&self, id: &str) -> sqlx::Result<bool> {
+        let from: Option<Option<String>> =
+            sqlx::query_scalar("SELECT picture_from FROM people WHERE id = ?")
+                .bind(id)
+                .fetch_optional(&self.pool)
+                .await?;
+        Ok(from.is_some_and(|from| from.as_deref() != Some("own")))
+    }
+
+    /// Stores the picture of their Google account. Unless they `asked` for it, one they chose in
+    /// the meantime stays.
+    pub async fn set_google_picture(
+        &self,
+        id: &str,
+        picture: &[u8],
+        asked: bool,
+    ) -> sqlx::Result<()> {
+        sqlx::query(
+            "UPDATE people SET picture = ?, picture_hash = ?, picture_from = 'google'
+             WHERE id = ? AND (? OR picture_from IS NOT 'own')",
+        )
+        .bind(picture)
+        .bind(picture_hash(picture))
+        .bind(id)
+        .bind(asked)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
     }
 
     /// Sets the Google account that signs in as this person, or removes it. The sessions of the
@@ -375,6 +405,11 @@ impl People {
         }
         Ok(email)
     }
+}
+
+/// Long enough to tell one person's pictures apart.
+fn picture_hash(picture: &[u8]) -> String {
+    Base64UrlUnpadded::encode_string(&Sha256::digest(picture)[..12])
 }
 
 /// The picture of a person that has this hash; none once they have another.

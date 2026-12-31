@@ -53,6 +53,8 @@ services:
       BLOCK_LOGIN_REQUIRED: ${BLOCK_LOGIN_REQUIRED:-}
       # Home addresses that never ask to sign in (docs/hosting.md)
       BLOCK_OPEN_HOSTS: ${BLOCK_OPEN_HOSTS:-}
+      # Where the Cloudflare tunnel connects from (docs/hosting.md)
+      BLOCK_TUNNEL_FROM: ${BLOCK_TUNNEL_FROM:-}
     volumes:
       - ${BLOCK_DATA_DIR:-./data}:/data
     ports:
