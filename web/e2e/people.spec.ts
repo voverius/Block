@@ -246,7 +246,7 @@ for (const [size, use] of Object.entries(sizes)) {
         const shared = ['Overview', 'Calendar', 'Folders']
         expect(await pages(page)).toEqual(
           size === 'desktop'
-            ? [...shared, 'Customize', 'Settings']
+            ? [...shared, 'Settings']
             : [...shared, 'Timer', 'Routines', 'Customize bar'],
         )
         for (const at of ['budget', 'reports', 'library', 'library/read', 'desk/Q-1']) {

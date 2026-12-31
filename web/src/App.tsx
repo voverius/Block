@@ -392,16 +392,7 @@ export function App() {
           <button className="rail-mark" aria-label={homeLabel} title={homeLabel} onClick={goHome}>
             <BlockMark />
           </button>
-          <Rail groups={groups} active={active} onGo={goItem} onGroup={goGroup} />
-          <button
-            className={`rail-btn${arranging ? ' on' : ''}`}
-            aria-label="Customize"
-            title="Customize"
-            aria-pressed={arranging}
-            onClick={() => setArranging(!arranging)}
-          >
-            <SlidersHorizontal size={18} />
-          </button>
+          <Rail groups={groups} active={active} onGo={goItem} />
           <button
             className={`rail-btn${view === 'settings' ? ' on' : ''}`}
             aria-label="Settings"

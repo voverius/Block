@@ -34,9 +34,12 @@ const firstDay = (page: Page) =>
 
 async function open(page: Page, app: 'Overview' | 'Calendar' | 'Budget') {
   const bar = page.getByRole('navigation', { name: 'Apps' })
-  // Its group stands open only while you are in it.
-  await bar.getByRole('button', { name: app === 'Budget' ? 'Money' : 'Plan', exact: true }).click()
   const phone = page.viewportSize()!.width < 768
+  // The phone shows the pages of the group you are in.
+  if (phone)
+    await bar
+      .getByRole('button', { name: app === 'Budget' ? 'Money' : 'Plan', exact: true })
+      .click()
   const pages = phone ? page.locator('.bn-strip') : bar
   await pages.getByRole('button', { name: app, exact: true }).click()
 }
