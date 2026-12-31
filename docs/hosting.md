@@ -63,8 +63,14 @@ docker compose run --rm --no-deps --entrypoint block backup people rename <id> A
 docker compose run --rm --no-deps --entrypoint block backup people password <id>
 ```
 
-A sign-in lasts 400 days and renews itself with use. Sign out is in the menu of the avatar and in
-Settings, under Account.
+A sign-in lasts 400 days and renews itself with use. Switch user and Sign out are in the menu of
+the avatar and in Settings, under Account. Either one sends what was not sent yet, signs out and
+shows the page to sign in on, for you or someone else. Until then nothing of Block shows on that
+device, also without a connection. While signed in, Block goes on working without one. Changes that
+could not be sent wait on the device for the person who made them.
+
+This keeps people apart in the app. The copy on the device is not encrypted, so someone who can use
+its browser tools could still read it: give people who must not their own account on the computer.
 Changing or removing an email ends that account's sessions.
 
 ### Home addresses
@@ -116,7 +122,7 @@ docker compose exec block block people email <id> sam@example.com
   too, from the moment there is a second person: choosing the owner keeps their data and unsent
   changes
 - The avatar under Settings, or in the header of a phone, shows who is using a device and switches
-  to someone else. Everyone changes their own name and colour in Settings, under Account
+  to someone else, who then signs in where Block asks to. Everyone changes their own name and colour in Settings, under Account
 - There they can also give themselves a picture, by tapping their avatar. Only a small copy without
   the place it was taken is sent
 - Budget, Reports, the [Library](#library), the [Desk](#desk), the ClickUp import and the Sync

@@ -2,9 +2,6 @@
 import { SIGNED_OUT, personHeaders, updateAccount } from '../lib/person'
 import { closeShown, dropPush } from '../lib/push'
 
-/** A full page navigation: the server has the page to sign in on, and Google has its own. */
-export const signIn = (loginUrl = '/api/auth/login') => window.location.assign(loginUrl)
-
 /**
  * Stops this browser's reminders (which needs the session), ends the session and closes the
  * notifications on screen. Local data stays. Throws when the session cannot be ended, so the caller

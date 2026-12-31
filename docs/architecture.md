@@ -221,8 +221,8 @@ count as the same site for cookies.
 `people.password_hash` holds an Argon2id hash. Wrong passwords are counted by name, in memory and
 before they are checked, whoever sends them: an address can be made up. Hashing runs two at a time
 at most. `/api/auth/login` is a page of the server (`src/login/signIn.html`) with a plain form and
-no script, so it works for every build of the app, and redirects to Google while nobody has a
-password.
+no script, so it works for every build of the app. It offers the form once someone has a password,
+Google once an account is linked, and leads who is signed in already to Block.
 
 `BLOCK_OPEN_HOSTS` lists [home addresses](hosting.md#home-addresses) that need no session. A
 request is open only if its one `Host` header (or HTTP/2 authority) equals an entry, port included,
@@ -244,17 +244,27 @@ The routes are under `/api/` because the service worker answers
 every other navigation with the app.
 
 ### 401 and 426
-An outdated client gets 426 before the guard can answer 401, so it updates first. On a 401 the app
-enters its "signed out" state: local data and the outbox stay, nothing is retried on a timer, and a
-Sign in control takes the page to the `login_url` of the answer. It asks again when the page is
-shown, the connection returns or a sync is requested. A network failure remains "offline".
+An outdated client gets 426 before the guard can answer 401, so it updates first.
+
+A page asks `/api/auth/session` before it shows anything. When nobody is signed in it goes to the
+`login_url` of the answer, and so does a running page after a 401 (`sessionEnded`, which asks
+first) or after signing out. Block is then locked on the device (`lib/lock.ts`): every tab leaves,
+and without a connection only a screen that says to sign in shows, until an answer names who is
+signed in. The local copies and their outboxes stay, each opened only by the person it belongs to.
+A server out of reach is no reason to lock: a device that knows its person opens its copy, after
+3 seconds at most.
+
+A sign-in page in front of the server, such as Cloudflare Access, shows as a redirect that `fetch`
+is told not to follow. It locks the same way, and the page goes to `/api/open?at=<hash>`, which
+only the server answers and which leads back to where it was. The service worker leaves
+`/cdn-cgi/`, where such a sign-in ends, to the server.
 
 ## API
 The web app and the owner's agents are the only clients, so the API is small.
 
 - `GET /api/auth/login` is the page to sign in on and its form is posted to the same address,
   `/api/auth/google` and `/api/auth/callback` run Google's, `GET /api/auth/session` says
-  whether login is on (never at a home address) and who is signed in, and `POST /api/auth/logout`
+  whether login is on (never at a home address), who is signed in or else the `login_url`, and `POST /api/auth/logout`
   ends the session. The session answer also has `person` (`{id, name, owner, color, picture}` or
   null, `picture` being a hash or null) and
   `people`:

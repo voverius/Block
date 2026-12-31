@@ -25,7 +25,9 @@ fn no_login() -> Value {
 }
 
 fn signed_out() -> Value {
-    json!({"login": true, "signed_in": false, "person": null, "people": []})
+    let login_url = format!("{ORIGIN}/api/auth/login");
+    json!({"login": true, "signed_in": false, "login_url": login_url, "person": null,
+        "people": []})
 }
 
 fn values() -> Values {
@@ -188,7 +190,7 @@ async fn google_answers(env: &Env, claims: &Value) {
 
 /// Starts a flow: the redirect address and the flow cookie.
 async fn start(app: &Router) -> (String, String) {
-    let reply = get(app, "/api/auth/login", "").await;
+    let reply = get(app, "/api/auth/google", "").await;
     assert!(reply.status.is_redirection(), "{}", reply.status);
     (
         reply.header(header::LOCATION).to_string(),
@@ -292,13 +294,29 @@ async fn an_outdated_client_is_told_to_update_before_being_asked_to_sign_in() {
 }
 
 #[tokio::test]
+async fn the_page_waits_for_a_press_and_lets_who_is_signed_in_through() {
+    let env = env().await;
+    let app = env.app();
+    let page = get(&app, "/api/auth/login", "").await;
+    assert_eq!(page.status, StatusCode::OK);
+    assert!(page.body.contains(&format!("{ORIGIN}/api/auth/google")));
+    // Nobody here has a password to type.
+    assert!(!page.body.contains("<form") && !page.body.contains("{form}"));
+    let session = sign_in(&env, &app).await;
+    let page = get(&app, "/api/auth/login", &session).await;
+    assert_eq!(page.header(header::LOCATION), "/");
+    let signed_out = get(&app, "/api/auth/session", "").await.json();
+    assert_eq!(signed_out["login_url"], format!("{ORIGIN}/api/auth/login"));
+}
+
+#[tokio::test]
 async fn login_sends_the_browser_to_google_with_state_nonce_and_pkce() {
     let env = env().await;
     let app = env.app();
     let reply = send(
         &app,
         Method::GET,
-        "/api/auth/login",
+        "/api/auth/google",
         &[
             ("host", "evil.example.com"),
             ("x-forwarded-host", "evil.example.com"),

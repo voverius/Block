@@ -1,0 +1,23 @@
+<form method="post" action="{path}">
+  {error}
+  <label for="name">Name</label>
+  <input
+    id="name"
+    name="name"
+    autocomplete="username"
+    autocapitalize="none"
+    spellcheck="false"
+    maxlength="40"
+    required
+    value="{name}"
+  />
+  <label for="password">Password</label>
+  <input
+    id="password"
+    name="password"
+    type="password"
+    autocomplete="current-password"
+    required
+  />
+  <button>Sign in</button>
+</form>

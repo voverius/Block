@@ -296,6 +296,11 @@ impl People {
         .bind(keep)
         .execute(&mut *tx)
         .await?;
+        // A device that is signed out gets no more reminders. The one that stays registers anew.
+        sqlx::query("DELETE FROM push_subscriptions WHERE person_id = ?")
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
         tx.commit().await?;
         Ok(())
     }

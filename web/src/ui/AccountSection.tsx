@@ -1,7 +1,7 @@
 import { useRef, useState, type FocusEvent } from 'react'
 import { leaveAccount, useAccount } from '../app'
 import { saveMe } from '../data/session'
-import { canSwitch } from '../lib/account'
+import { canChoose } from '../lib/account'
 import { PictureButton } from './PictureButton'
 import { SignInRows } from './SignInRows'
 import { Swatches } from './Swatches'
@@ -75,7 +75,7 @@ export function AccountSection({ onSwitch }: { onSwitch: () => void }) {
           </div>
         </div>
       )}
-      {canSwitch(account) && (
+      {canChoose(account) && (
         <div className="st-row">
           <div className="st-label">
             <span>Using as {name}</span>
@@ -89,9 +89,14 @@ export function AccountSection({ onSwitch }: { onSwitch: () => void }) {
       <SignInRows account={account} onNameless={nameFirst} />
       {signedIn && (
         <>
-          <p className="st-hint">Signing out keeps the copy of your data on this device.</p>
+          <p className="st-hint">
+            Changes not sent yet stay on this device until you sign in here again.
+          </p>
           <div className="st-actions">
             <Button onClick={() => void leave()} pending={busy}>
+              Switch user
+            </Button>
+            <Button onClick={() => void leave()} disabled={busy}>
               Sign out
             </Button>
           </div>

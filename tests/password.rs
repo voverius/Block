@@ -332,7 +332,8 @@ async fn once_the_owner_has_a_password_no_address_gets_in_without_one() {
         assert_eq!(reply.status, StatusCode::UNAUTHORIZED);
         assert_eq!(reply.json()["login_url"], "/api/auth/login");
         let session = stranger.session(&app).await;
-        let nobody = json!({"login": true, "signed_in": false, "person": null, "people": []});
+        let nobody = json!({"login": true, "signed_in": false, "login_url": "/api/auth/login",
+            "person": null, "people": []});
         assert_eq!(session, nobody);
     }
 }
@@ -454,6 +455,13 @@ async fn changing_a_password_takes_the_old_one_and_signs_out_the_other_devices()
     let app = env.app();
     let here = HOME.signed_in(&app, "sam", SAM).await;
     let lost = AWAY.signed_in(&app, "sam", SAM).await;
+    sqlx::query(
+        "INSERT INTO push_subscriptions (endpoint, p256dh, auth, person_id, created_at)
+         SELECT 'https://push.example/' || id, 'k', 'a', id, 1 FROM people",
+    )
+    .execute(&env.pool)
+    .await
+    .unwrap();
     let alex = HOME.signed_in(&app, "alex", ALEX).await;
     let change = |body: Value| here.json(&app, Method::PUT, "/api/me/password", body);
     let new = "a new one for sam";
@@ -481,6 +489,11 @@ async fn changing_a_password_takes_the_old_one_and_signs_out_the_other_devices()
     assert_eq!(here.status(&app).await, StatusCode::OK);
     assert_eq!(alex.status(&app).await, StatusCode::OK);
     assert_eq!(lost.status(&app).await, StatusCode::UNAUTHORIZED);
+    let reminded: Vec<String> = sqlx::query_scalar("SELECT person_id FROM push_subscriptions")
+        .fetch_all(&env.pool)
+        .await
+        .unwrap();
+    assert_eq!(reminded, ["alex"]);
     assert_eq!(
         HOME.try_in(&app, "sam", SAM).await.status,
         StatusCode::FORBIDDEN

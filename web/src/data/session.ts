@@ -15,27 +15,32 @@ import {
   updateAccount,
 } from '../lib/person'
 import type { Person } from '../lib/person'
-import { isGated, loginUrlOf, type Hold } from './sync'
+import { isLocked, setLocked } from '../lib/lock'
+import { LOGIN_URL, isGated, webUrl, type Hold } from './sync'
 
 interface Hooks {
   /** Stop syncing: nothing more leaves this page. */
   stop: () => void
   /** Show the choice of person; nobody has a name yet when the list is empty. */
   choose: (people: Person[]) => void
+  /** Take everything off the screen and go to sign in, at `url` or in front of the server. */
+  lock: (url: string | 'gate') => void
 }
 
-let hooks: Hooks = { stop: () => undefined, choose: () => undefined }
+let hooks: Hooks = { stop: () => undefined, choose: () => undefined, lock: () => undefined }
 export const onSession = (h: Hooks) => (hooks = h)
 
 /**
  * `stay`: nothing to do; `reload`: a person was stored that this page was not loaded for;
- * `unknown`: the server could not say; `signed-out`: nobody is signed in and none is stored.
+ * `unknown`: the server could not say; `locked`: somebody has to sign in first.
  */
-export type Verdict = 'stay' | 'reload' | 'choose' | 'unknown' | 'signed-out'
+export type Verdict = 'stay' | 'reload' | 'choose' | 'unknown' | 'locked'
 
 interface Answer {
   login?: boolean
   signed_in?: boolean
+  /** Where to sign in, while nobody is. */
+  login_url?: unknown
   email?: unknown
   password?: unknown
   google?: unknown
@@ -104,9 +109,7 @@ function settle(answer: Answer | null): { verdict: Verdict; people: Person[] } {
   // Another tab chose while this was on its way: that choice is newer than the answer.
   if (changedElsewhere()) return stay
   // Signed out says nothing about who this is: keep what the device knows.
-  if (answer.login && !answer.signed_in) {
-    return hasChoice() ? stay : { verdict: 'signed-out', people: [] }
-  }
+  if (answer.login && !answer.signed_in) return { verdict: 'locked', people: [] }
   const people = Array.isArray(answer.people) ? answer.people.filter(isPerson) : []
   keep(PEOPLE_KEY, people)
   // Someone taken off the server keeps this device's copy: whoever is left is asked for, never
@@ -141,7 +144,11 @@ async function check(fetcher: typeof fetch, timeoutMs: number) {
   }
   const answer = typeof asked === 'string' ? null : asked
   heard = !!answer
-  const { verdict, people } = settle(answer)
+  const settled = settle(answer)
+  const { people } = settled
+  const verdict: Verdict = asked === 'gated' ? 'locked' : settled.verdict
+  if (verdict === 'locked') lock(answer ? webUrl(answer.login_url) : 'gate')
+  else if (answer && !signedOut(answer)) unlock()
   setServed(verdict === 'stay' && lists(answer))
   if (verdict === 'reload' || verdict === 'choose') {
     hooks.stop()
@@ -149,6 +156,24 @@ async function check(fetcher: typeof fetch, timeoutMs: number) {
     else hooks.choose(people)
   }
   return { asked, verdict }
+}
+
+const signedOut = (answer: Answer) => !!answer.login && !answer.signed_in
+
+/** Whether this page knows that Block is closed: only one that does not has to leave. */
+let closed = isLocked()
+
+function unlock(): void {
+  setLocked(false)
+  closed = false
+}
+
+/** Closes Block on this device, in every tab. What was not sent stays in its owner's copy. */
+function lock(url: string): void {
+  closed = true
+  setLocked(true)
+  hooks.stop()
+  hooks.lock(url)
 }
 
 /** Whether an answer names the person of this page. */
@@ -180,10 +205,18 @@ export function keepAsking(): void {
   setInterval(look, CALM_MS)
 }
 
-/** The server wants a sign-in: whoever was signed in no longer is, and is asked for later. */
-export function sessionEnded(): void {
-  heard = false
+let ending = false
+/**
+ * A request was refused for want of a sign-in, or this browser has just signed out: asks who is
+ * signed in and closes Block unless somebody is. Without an answer the refusal counts.
+ */
+export async function sessionEnded(fetcher: typeof fetch = fetch): Promise<void> {
+  if (ending) return
+  ending = true
   updateAccount({ login: true, ...SIGNED_OUT })
+  const verdict = await recheck(fetcher, 4000)
+  if (verdict === 'unknown') lock(LOGIN_URL)
+  ending = false
 }
 
 /** Asks who is here after a sync, on a page that has not been told yet. */
@@ -199,45 +232,35 @@ export async function confirmPerson(fetcher: typeof fetch = fetch): Promise<Hold
   if (isServed()) return null
   if (asked === 'unreachable') return { state: 'offline', error: 'No connection' }
   if (asked === 'gated') return { state: 'gated', error: 'Sign-in needed' }
-  if (asked?.login && !asked.signed_in) {
-    return { state: 'signed-out', loginUrl: await loginUrl(fetcher) }
+  if (asked && signedOut(asked)) {
+    return { state: 'signed-out', loginUrl: webUrl(asked.login_url) }
   }
   return { state: 'error', error: `This server has no data of ${person?.name}` }
 }
 
 /**
- * The first open of a device with no stored choice. `wait`: it holds no data either and nobody
- * can say whose it is, so nothing may be written yet; `signin`: the same, until someone signs
- * in; `done`: the answer already acted.
+ * Asks who is here before a page shows anything. Without an answer a device that knows its person
+ * opens with its own copy, unless it is `locked`. `wait`: it holds no data and nobody can say
+ * whose it is, so nothing may be written yet; `done`: the answer already acted. `synced`: whether
+ * a device that knows nobody holds data all the same, from before there were people.
  */
 export async function firstOpen(
   synced: boolean,
   fetcher: typeof fetch = fetch,
-): Promise<'start' | 'wait' | 'signin' | 'done'> {
-  const verdict = await recheck(fetcher, 4000)
-  if (verdict === 'reload' || verdict === 'choose') return 'done'
+): Promise<'start' | 'wait' | 'locked' | 'done'> {
+  const known = hasChoice()
+  if (known && navigator.onLine === false) return isLocked() ? 'locked' : 'start'
+  const verdict = await recheck(fetcher, known ? 3000 : 4000)
+  if (verdict === 'reload' || verdict === 'choose' || verdict === 'locked') return 'done'
   // The other tab chose: load again as that person, not as the owner this page was loaded for.
   if (changedElsewhere()) {
     hooks.stop()
     location.reload()
     return 'done'
   }
-  if (synced) return 'start'
-  if (verdict === 'signed-out') return 'signin'
+  if (verdict === 'unknown' && isLocked()) return 'locked'
+  if (known || synced) return 'start'
   return verdict === 'unknown' ? 'wait' : 'start'
-}
-
-/**
- * Where signing in starts. Only a refused request names it, and it may be on another host; none
- * when the server cannot say, leaving the address of this one.
- */
-export async function loginUrl(fetcher: typeof fetch = fetch): Promise<string | undefined> {
-  try {
-    const res = await fetcher('/api/sync?since=0', { signal: AbortSignal.timeout(4000) })
-    return res.status === 401 ? await loginUrlOf(res) : undefined
-  } catch {
-    return undefined
-  }
 }
 
 /** Changes the name or colour of the person of this page. */
@@ -294,10 +317,13 @@ export function switchTo(next: Person | 'single'): void {
   location.reload()
 }
 
-/** Reloads this tab once another one has switched; a frozen tab hears of it when shown. */
+/**
+ * Reloads this tab once another one has switched or signed out, before anything more shows; a
+ * frozen tab, or a page the Back button brings back, hears of it when shown.
+ */
 export function watchOtherTabs(): void {
   const look = () => {
-    if (!changedElsewhere()) return
+    if (!changedElsewhere() && (closed || !isLocked())) return
     hooks.stop()
     location.reload()
   }

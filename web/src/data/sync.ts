@@ -20,11 +20,15 @@ export interface SyncStatus {
 /** A redirect left unfollowed. Block itself never sends one: a sign-in page took the request. */
 export const isGated = (res: Response) => res.type === 'opaqueredirect'
 
-/** The sign-in address of a 401 answer; anything that is not a web address is ignored. */
+export const LOGIN_URL = '/api/auth/login'
+/** The sign-in address the server names; anything that is not a web address is ignored. */
+export const webUrl = (url: unknown): string =>
+  typeof url === 'string' && /^https?:\/\//.test(url) ? url : LOGIN_URL
+
+/** The sign-in address of a 401 answer. */
 export async function loginUrlOf(res: Response): Promise<string> {
   const body = (await res.json().catch(() => null)) as { login_url?: unknown } | null
-  const url = body?.login_url
-  return typeof url === 'string' && /^https?:\/\//.test(url) ? url : '/api/auth/login'
+  return webUrl(body?.login_url)
 }
 
 /** Why nothing syncs for now, as the status to show. */
@@ -379,7 +383,7 @@ export function createSync({
     const hold = confirm ? await confirm() : null
     confirmed = !hold
     if (!hold) return null
-    locked = hold.state === 'signed-out' ? (hold.loginUrl ?? '/api/auth/login') : null
+    locked = hold.state === 'signed-out' ? (hold.loginUrl ?? LOGIN_URL) : null
     return locked ? signedOut() : set({ error: undefined, loginUrl: undefined, ...hold })
   }
 

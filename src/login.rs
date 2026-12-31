@@ -485,10 +485,7 @@ async fn admit(
                     renewal = session.renewal;
                 }
                 Ok(None) => {
-                    // A password works at any address, Google only at the public one.
-                    let public = login.as_ref().filter(|_| !has_password(&everyone));
-                    let origin = public.map_or("", |login| &login.0.origin);
-                    let login_url = format!("{origin}{LOGIN_PATH}");
+                    let login_url = login_url(login.as_ref(), &everyone);
                     let body = json!({"error": "sign in required", "login_url": login_url});
                     return (StatusCode::UNAUTHORIZED, Json(body)).into_response();
                 }
@@ -553,6 +550,13 @@ struct Session {
     token_hash: Vec<u8>,
     /// A fresh cookie, when the session's expiry was just pushed back.
     renewal: Option<HeaderValue>,
+}
+
+/// Where to sign in: a password works at any address, Google only at the public one.
+fn login_url(login: Option<&Login>, everyone: &[Person]) -> String {
+    let public = login.filter(|_| !has_password(everyone));
+    let origin = public.map_or("", |login| &login.0.origin);
+    format!("{origin}{LOGIN_PATH}")
 }
 
 /// Whether anyone signs in with a password.
@@ -979,7 +983,9 @@ async fn session(
             response
         }
         Ok(None) => {
-            let body = json!({"login": true, "signed_in": false, "person": null, "people": []});
+            let login_url = login_url(door.login.as_ref(), &everyone);
+            let body = json!({"login": true, "signed_in": false, "login_url": login_url,
+                "person": null, "people": []});
             Json(body).into_response()
         }
         Err(error) => internal(error),

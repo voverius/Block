@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { MIN_PASSWORD, linkGoogle, savePassword, unlinkGoogle } from '../data/auth'
 import { recheck } from '../data/session'
 import { isOwner, type Account } from '../lib/person'
+import { ensurePush } from '../lib/push'
 import { Button, Dialog, Field, showToast } from './controls'
 
 /**
@@ -99,6 +100,8 @@ function PasswordDialog({
     showToast({ text: has ? 'Password changed' : 'Password set' })
     onClose()
     void recheck()
+    // The server has forgotten where to send reminders, with the devices it signed out.
+    void ensurePush()
   }
   return (
     <Dialog

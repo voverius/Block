@@ -25,20 +25,20 @@ describe('the menu of the account', () => {
       'someone signed in',
       { ...signedIn, person: sam, people: [sam], email: 'sam@example.com' },
       'Sam',
-      ['profile', 'signout'],
+      ['profile', 'switch', 'signout'],
     ],
     [
       'someone signed in without Google',
       { ...signedIn, person: sam, people: [sam] },
       'Sam',
-      ['profile', 'signout'],
+      ['profile', 'switch', 'signout'],
     ],
     // What this device heard before the sign-in was set up.
     [
       'someone signed in where several were',
       { ...signedIn, person: sam, people: [alex, sam], email: 'sam@example.com' },
       'Sam',
-      ['profile', 'signout'],
+      ['profile', 'switch', 'signout'],
     ],
   ] as [string, Account, string | null, string[]][])(
     'has what applies to %s',

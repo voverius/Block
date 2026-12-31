@@ -10,11 +10,11 @@ use serde::Deserialize;
 use serde_json::json;
 
 use super::{
-    Began, Current, Door, GOOGLE_PATH, LOGIN_PATH, SignedIn, begin_flow, begin_session,
-    cookie_here, has_password, internal, is_on, missing, session_cookie, start,
+    Began, Current, Door, GOOGLE_PATH, LOGIN_PATH, SignedIn, authenticate, begin_flow,
+    begin_session, cookie_here, has_password, internal, is_on, missing, session_cookie,
 };
 use crate::password::{self, MIN_CHARS};
-use crate::people::People;
+use crate::people::{People, Person};
 use crate::push::now_ms;
 
 /// Nobody has signed in yet when a password arrives, so its body is kept small.
@@ -24,6 +24,7 @@ const POLICY: &str = "default-src 'none'; style-src 'unsafe-inline'; img-src 'se
                       form-action 'self'; base-uri 'none'; frame-ancestors 'none'";
 
 const PAGE: &str = include_str!("signIn.html");
+const FORM: &str = include_str!("signInForm.html");
 
 fn escaped(text: &str) -> String {
     text.replace('&', "&amp;")
@@ -33,20 +34,31 @@ fn escaped(text: &str) -> String {
         .replace('\'', "&#39;")
 }
 
+/// What the page offers.
+struct Ways {
+    password: bool,
+    /// The address where Google sign-in starts.
+    google: Option<String>,
+}
+
 /// The page to sign in on. `name` is what was typed before `error` was found.
-fn render(status: StatusCode, google: Option<&str>, name: &str, error: Option<&str>) -> Response {
-    let google = google.map_or(String::new(), |origin| {
+fn render(status: StatusCode, ways: &Ways, name: &str, error: Option<&str>) -> Response {
+    let form = if ways.password { FORM } else { "" };
+    let or = if ways.password {
+        "<p class=\"or\">or</p>"
+    } else {
+        ""
+    };
+    let google = ways.google.as_ref().map_or(String::new(), |origin| {
         let origin = escaped(origin);
-        format!(
-            "<p class=\"or\">or</p>\
-             <a class=\"google\" href=\"{origin}{GOOGLE_PATH}\">Continue with Google</a>"
-        )
+        format!("{or}<a class=\"google\" href=\"{origin}{GOOGLE_PATH}\">Continue with Google</a>")
     });
     let error = error.map_or(String::new(), |error| {
         format!("<p class=\"error\" role=\"alert\">{}</p>", escaped(error))
     });
     // The name goes in last: what someone typed is never read as a place to fill.
     let page = PAGE
+        .replace("{form}", form)
         .replace("{path}", LOGIN_PATH)
         .replace("{google}", &google)
         .replace("{error}", &error)
@@ -58,17 +70,22 @@ fn render(status: StatusCode, google: Option<&str>, name: &str, error: Option<&s
     (status, [policy], Html(page)).into_response()
 }
 
-/// Where Google sign-in starts, once someone has an account linked: before, it lets nobody in.
-fn google(door: &Door, everyone: &[crate::people::Person]) -> Option<String> {
+/// Google is a way in once someone has an account linked: before, it lets nobody in.
+fn ways(door: &Door, everyone: &[Person]) -> Ways {
     let linked = everyone.iter().any(|person| person.email.is_some());
-    door.login
-        .as_ref()
-        .filter(|_| linked)
-        .map(|login| login.0.origin.clone())
+    let google = door.login.as_ref().filter(|_| linked);
+    Ways {
+        password: has_password(everyone),
+        google: google.map(|login| login.0.origin.clone()),
+    }
 }
 
-/// `GET /api/auth/login`: the page, or straight on to Google where nobody has a password.
-pub async fn page(Extension(door): Extension<Door>, State(people): State<People>) -> Response {
+/// `GET /api/auth/login`: the page, or Block itself for who is signed in already.
+pub async fn page(
+    Extension(door): Extension<Door>,
+    State(people): State<People>,
+    headers: HeaderMap,
+) -> Response {
     let everyone = match people.all().await {
         Ok(everyone) => everyone,
         Err(error) => return internal(error),
@@ -76,15 +93,11 @@ pub async fn page(Extension(door): Extension<Door>, State(people): State<People>
     if !is_on(door.login.as_ref(), &everyone) {
         return missing();
     }
-    if !has_password(&everyone) {
-        return start(Extension(door)).await;
+    match authenticate(&people.pool, &everyone, &headers).await {
+        Ok(Some(_)) => Redirect::to("/").into_response(),
+        Ok(None) => render(StatusCode::OK, &ways(&door, &everyone), "", None),
+        Err(error) => internal(error),
     }
-    render(
-        StatusCode::OK,
-        google(&door, &everyone).as_deref(),
-        "",
-        None,
-    )
 }
 
 #[derive(Deserialize)]
@@ -110,8 +123,8 @@ pub async fn sign_in(
         return missing();
     }
     let again = |status, error: &str| {
-        let google = google(&door, &everyone);
-        render(status, google.as_deref(), typed.name.trim(), Some(error))
+        let ways = ways(&door, &everyone);
+        render(status, &ways, typed.name.trim(), Some(error))
     };
     let Some(cookie_name) = cookie_here(&headers) else {
         return again(

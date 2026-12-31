@@ -139,7 +139,7 @@ mod routes {
 
         /// Signs in as `email` and gives the session cookie.
         async fn sign_in(&self, app: &Router, email: &str) -> String {
-            let reply = send(app, Method::GET, "/api/auth/login", &[], "").await;
+            let reply = send(app, Method::GET, "/api/auth/google", &[], "").await;
             let location = reply.location;
             let flow = reply.cookie.unwrap();
             let url = reqwest::Url::parse(&location).unwrap();
@@ -1086,7 +1086,8 @@ mod routes {
         let session = send(&app, Method::GET, "/api/auth/session", &[ALEX], "").await;
         assert_eq!(
             session.body,
-            json!({"login": true, "signed_in": false, "person": null, "people": []})
+            json!({"login": true, "signed_in": false, "person": null, "people": [],
+                "login_url": format!("{ORIGIN}/api/auth/login")})
         );
         for (verb, uri) in DATA {
             let reply = send(&app, verb.clone(), uri, &[ALEX], "{}").await;

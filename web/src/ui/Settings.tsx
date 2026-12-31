@@ -1,7 +1,6 @@
 import { useState, useEffect, useMemo, type ReactNode } from 'react'
 import { applyAccent } from '../lib/accent'
 import { syncer, useContainers, useDataState, useSyncStatus } from '../app'
-import { signIn } from '../data/auth'
 import { AccountSection } from './AccountSection'
 import { DataGate } from './DataGate'
 import { saveSettings, useSettings } from '../data/settings'
@@ -26,7 +25,6 @@ import { Swatches } from './Swatches'
 import { Button, ConfirmDialog, Select, TimeInput, showToast } from './controls'
 import { hoursPatch, toggleDay } from './settingsHours'
 import { SpaceAvatar } from './Sidebar'
-import { passGate } from '../lib/gate'
 import { ChevronRight, Folder, ListChecks } from './icons'
 
 export type { SettingsSection }
@@ -401,14 +399,6 @@ function SyncSection() {
         <span>{VERSION}</span>
       </Row>
       <div className="st-actions">
-        {(s.state === 'signed-out' || s.state === 'gated') && (
-          <Button
-            variant="primary"
-            onClick={() => (s.state === 'gated' ? passGate() : signIn(s.loginUrl))}
-          >
-            Sign in
-          </Button>
-        )}
         <Button onClick={() => void syncer.sync()} disabled={busy} pending={s.state === 'syncing'}>
           Sync now
         </Button>

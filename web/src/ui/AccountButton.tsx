@@ -21,7 +21,12 @@ export function AccountButton({
   const { name, email, entries } = accountMenu(account)
   const items: Record<AccountEntry, MenuItem> = {
     profile: { label: 'Profile', icon: <UserRound size={16} />, onClick: onProfile },
-    switch: { label: 'Switch user', icon: <Users size={16} />, onClick: onSwitch },
+    switch: {
+      label: 'Switch user',
+      icon: <Users size={16} />,
+      // Whoever is next signs in, on the same page as after signing out.
+      onClick: () => (account.signedIn ? void leaveAccount() : onSwitch()),
+    },
     signout: {
       label: 'Sign out',
       icon: <LogOut size={16} />,
