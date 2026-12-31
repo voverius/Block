@@ -6,7 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 
-## [Unreleased]
+## [v0.7.0] - 2026-12-31
 ### Added
 - `sign-in` - everyone can sign in with their name and a password, at any address of Block
 - `sign-in` - a password is set and changed in Settings, and the owner's first one turns signing in
@@ -14,7 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `sign-in` - a Google account is linked to your account in Settings, and either one signs you in
 - `sign-in` - `block people password` gives someone a new password when theirs is forgotten
 - `sign-in` - wrong passwords make the next try wait, longer every time
-- `sign-in` - Switch user signs out and asks who is next to sign in
+- `sign-in` - Sign out asks who is next to sign in, and takes the place of Switch user
 
 ### Changed
 - `sign-in` - signed out, or with an expired sign-in, a device shows only the page to sign in on

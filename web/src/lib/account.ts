@@ -27,7 +27,7 @@ export function accountMenu(account: Account): {
     email: account.email,
     entries: [
       'profile',
-      ...(canChoose(account) || account.signedIn ? ['switch' as const] : []),
+      ...(canChoose(account) ? ['switch' as const] : []),
       ...(account.signedIn ? ['signout' as const] : []),
     ],
   }

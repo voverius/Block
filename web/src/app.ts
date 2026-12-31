@@ -110,7 +110,7 @@ export async function leaveFor(next: Person, waitMs = LEAVE_MS): Promise<void> {
 }
 
 /**
- * Sign out, and so also the switch where people sign in: what was not sent goes first, as far as
+ * Sign out, which is also how one changes person where people sign in: what was not sent goes first, as far as
  * it can within `waitMs`, then Block closes and asks who is next. The copy of the data stays on
  * the device for whoever it belongs to.
  */

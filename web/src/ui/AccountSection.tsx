@@ -94,9 +94,6 @@ export function AccountSection({ onSwitch }: { onSwitch: () => void }) {
           </p>
           <div className="st-actions">
             <Button onClick={() => void leave()} pending={busy}>
-              Switch user
-            </Button>
-            <Button onClick={() => void leave()} disabled={busy}>
               Sign out
             </Button>
           </div>
