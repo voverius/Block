@@ -74,6 +74,9 @@ describe('weekGroups', () => {
 
 it('shortDay names the day in the chosen zone', () => {
   expect(shortDay(at('2026-12-28T00:10:00'))).toBe('Mon 28 Dec')
+  const now = at('2026-12-28T12:00:00')
+  expect(shortDay(at('2026-12-20T12:00:00'), now)).toBe('Sun 20 Dec')
+  expect(shortDay(at('2023-04-02T12:00:00'), now)).toBe('Sun 2 Apr 2023')
 })
 
 describe('burntParts', () => {

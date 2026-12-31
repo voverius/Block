@@ -340,7 +340,7 @@ export function improvements(
 
 /** A cardio kind as shown: `trail_run` is "Trail run". */
 export const cardioName = (kind: string) =>
-  kind.charAt(0).toUpperCase() + kind.slice(1).replaceAll('_', ' ')
+  /^hiit$/i.test(kind) ? 'HIIT' : kind.charAt(0).toUpperCase() + kind.slice(1).replaceAll('_', ' ')
 
 type Named = Pick<Workout, 'template_id'> & Partial<Pick<Workout, 'snapshot'>>
 

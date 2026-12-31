@@ -85,6 +85,14 @@ describe('the weight card ahead', () => {
     expect(read(out).line).toBe('')
   })
 
+  it('starts afresh after a long gap: no change this month, no line from back then', () => {
+    weighed = [-300, 0]
+    const out = html()
+    expect(out).toContain('80.0 kg')
+    expect(out).not.toContain('this month')
+    expect(out).not.toMatch(/wc-lead"><path d="[^"]/)
+  })
+
   it('draws and says nothing ahead without the flag, and marks no day twice', () => {
     const { words, marks, line } = read(html(false))
     expect(words).toBeNull()

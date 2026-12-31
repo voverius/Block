@@ -177,9 +177,10 @@ function Head({ data }: { data: Weights }) {
   const from = addDays(data.today, -MONTH)
   const last = data.scale.at(-1)!
   const path = data.expected(from)
-  // The month is measured from the same weigh-in Expected leaves from.
+  // The month is measured from the same weigh-in Expected leaves from, unless that is an old one.
   const start =
-    data.scale.filter((w) => w.date <= from).at(-1) ?? data.scale.find((w) => w.date > from)
+    data.scale.filter((w) => w.date <= from && !isOld(w.date, from)).at(-1) ??
+    data.scale.find((w) => w.date > from)
   return (
     <div className="wc-head">
       <p>

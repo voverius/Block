@@ -35,7 +35,7 @@ export function HistoryList({
           />
           <span>
             <strong>{workoutName(w, data.templates)}</strong>
-            <small>{shortDay(w.finished_at!)}</small>
+            <small>{shortDay(w.finished_at!, Date.now())}</small>
           </span>
           {w.minutes != null && <span className="hi-min">{w.minutes} min</span>}
         </button>
@@ -138,7 +138,7 @@ export function HistoryPage({ data }: { data: SportsData }) {
                       <button
                         key={w.id}
                         className="hc-workout"
-                        aria-label={`${workoutName(w, data.templates)}, ${shortDay(w.finished_at!)}`}
+                        aria-label={`${workoutName(w, data.templates)}, ${shortDay(w.finished_at!, Date.now())}`}
                         onClick={() => setOpened(w.id)}
                       >
                         <WorkoutBadge group={groupOf(w, data.templates)} cardio={w.type} compact />

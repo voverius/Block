@@ -13,7 +13,7 @@ import type {
   WeighInRow,
   Workout,
 } from './types'
-import { weights } from './weights'
+import { isOld, weights } from './weights'
 import { zoneDayKey } from './zone'
 
 export const KCAL_PER_KG = 7700
@@ -106,10 +106,11 @@ function counted(entries: FoodEntry[], days: FoodDay[], today: string, n: number
 
 /**
  * The scale's way into a window: from its left edge, on the line from the weigh-in before it to
- * the first one inside. Empty when there is no such pair or a weigh-in sits on the edge.
+ * the first one inside. Empty when there is no such pair, when the one before is an old one, or
+ * when a weigh-in sits on the edge.
  */
 export function leadIn(scale: WeighIn[], from: string): WeighIn[] {
-  const before = scale.filter((w) => w.date < from).at(-1)
+  const before = scale.filter((w) => w.date < from && !isOld(w.date, from)).at(-1)
   const first = scale.find((w) => w.date >= from)
   if (!before || !first || first.date === from) return []
   const part = daysBetween(before.date, from) / daysBetween(before.date, first.date)

@@ -27,9 +27,14 @@ function dayAt(ms: number): Date {
 const format = (date: Date, options: Intl.DateTimeFormatOptions) =>
   date.toLocaleDateString('en-GB', { ...options, timeZone: 'UTC' }).replace(',', '')
 
-/** "Mon 28 Dec". */
-export const shortDay = (ms: number) =>
-  format(dayAt(ms), { weekday: 'short', day: 'numeric', month: 'short' })
+/** "Mon 28 Dec"; seen from `now` the year too, once it is nearly a year ago. */
+export const shortDay = (ms: number, now = ms) =>
+  format(dayAt(ms), {
+    weekday: 'short',
+    day: 'numeric',
+    month: 'short',
+    ...(now - ms > 300 * DAY && { year: 'numeric' }),
+  })
 
 /** "14–20 Dec"; the years too once the week is nearly a year old. */
 function weekLabel(from: number, now: number): string {

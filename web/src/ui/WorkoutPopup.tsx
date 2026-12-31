@@ -46,7 +46,7 @@ export function WorkoutPopup({
           <div>
             <h2>{name}</h2>
             <span>
-              {shortDay(w.finished_at ?? w.created_at)}
+              {shortDay(w.finished_at ?? w.created_at, Date.now())}
               {times}
             </span>
           </div>
