@@ -249,7 +249,7 @@ async fn one_working_subscription_is_enough_to_mark_fired() {
 async fn a_question_on_the_desk_is_told_once_and_taken_back_when_answered() {
     let (pool, _dir) = pool().await;
     let desk = Desk::new(Some("t"), Duration::from_secs(1)).unwrap();
-    let router = block::server::router_full(pool.clone(), None, 0, None, Some(desk.clone()));
+    let router = block::server::router_full(pool.clone(), None, 0, None, Some(desk.clone()), None);
     let put = async |path: &str, body: Value| {
         let request = Request::put(format!("/api/agent/desk{path}"))
             .header("authorization", "Bearer t")

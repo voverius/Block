@@ -13,8 +13,9 @@ why the app works without a connection.
 | Reminders | `src/push.rs` | sends due reminders to subscribed browsers through Web Push |
 | Backup | `src/backup.rs` | consistent copy with `VACUUM INTO`, and which copies to keep |
 | ClickUp | `src/clickup/`, `src/clickup_sync.rs` | the importer and the Sync button |
+| Library | `src/library/` | what agents write and read, and the import of the old page |
 | Desk | `src/desk/`, `deploy/desk-sender.py` | what the owner's coding agents do and ask |
-| Commands | `src/cli.rs` | `block serve`, `backup` and `import clickup` |
+| Commands | `src/cli.rs` | `block serve`, `backup`, `import clickup` and `import reading` |
 | Web data | `web/src/data/` | the browser's database (Dexie), local writes and the sync client |
 | Web logic | `web/src/lib/` | pure functions with their unit tests: dates, recurrence, reports |
 | Web screens | `web/src/ui/` | React components |
@@ -35,6 +36,19 @@ The schema lives in `migrations/` and is applied when a command opens the databa
 is never edited: a change is a new file. A new synced table needs a `rev` column with the triggers
 of migration 0002 and an entry in `sync::TABLES`.
 
+### Library
+Books, movies and shows sync like everything else, in three tables with one writer each:
+
+| Table | Written by | Holds |
+| --- | --- | --- |
+| `titles` | the agent's daily run | facts: name, rating, state, genres, about |
+| `title_marks` | the app | the owner's queue and answers to recommendations |
+| `library_state` | both, a row each | `settings` of the owner, `run` of the agent |
+
+So a run can never undo a choice, and a choice never waits for a run. A run sends its whole file;
+the server writes only the rows that differ, so a device pulls only those. Ranking is computed in
+the browser (`web/src/lib/library/`), which is why a changed setting shows at once and offline.
+
 ### Desk
 The Desk shows agents that run on the owner's computer, which Block cannot reach. So the sender on
 that computer makes every call: it sends the state, and waits in a long request for presses.
@@ -53,6 +67,15 @@ that computer makes every call: it sends the state, and waits in a long request 
 - Threads of Claude projects run in the cloud and report themselves (`src/desk/threads.rs`). They
   speak only when something changes, so these reports are kept in the database until they are done
 
+## Look
+Every page uses the tokens at the top of `web/src/styles.css`, and these rules:
+
+- **One accent:** the owner picks it in Settings. `--accent` fills the main button, and what is
+  selected gets `--accent-tint` with `--accent-text`. The tint is mixed from the accent, so no page
+  sets a colour of its own for a choice. Green, red and orange are left for states such as done.
+- **Phone sheets:** a menu or picker slides in from the bottom, wherever its button is. `Popover`,
+  `Menu` and `Select` do this by themselves.
+
 ## Sync
 Each device writes to its own database first and queues the row in an outbox. The sync then runs in
 two steps:
@@ -70,13 +93,16 @@ and sends them again. `BLOCK_MIN_BUILD` overrides that minimum.
 This number is not the version: two builds of one version differ in it.
 
 ## API
-The web app is the only client, so the API is small and has no login of its own.
+The web app and the owner's agents are the only clients, so the API is small and has no login of its
+own.
 
 - `GET /api/health` returns `ok`, the `version` and `min_build`, the oldest build allowed to write
 - `GET /api/sync?since=<rev>` returns `{"rev", "db_id", "changes": {table: [rows]}}` with deleted
   rows included
 - `POST /api/sync` takes `{"changes": {table: [rows]}}` and ignores `clickup_id` and `rev`
 - `POST /api/clickup/sync` takes in what is new in ClickUp (503 without a token)
+- `/api/agent` is for agents; [Block for agents](agents.md) describes it. With `BLOCK_AGENT_TOKEN`
+  set, it needs that token
 - `GET /api/desk` returns the Desk's state, `POST /api/desk/press` an answer of the owner. Without
   `BLOCK_DESK` the first says `{"on": false}` and the app shows no Desk
 - `/api/agent/desk` is for the agents and their computer, with `BLOCK_AGENT_TOKEN`. Its

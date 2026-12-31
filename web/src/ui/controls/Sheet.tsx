@@ -9,6 +9,8 @@ interface SheetProps {
   label: string
   /** The 48px title row; none when absent. */
   title?: string
+  /** A control at the right end of the title row. */
+  aside?: ReactNode
   onClose: () => void
   /** A page below the root (a submenu): shows a back arrow; Escape and Android Back go back. */
   onBack?: () => void
@@ -24,7 +26,15 @@ const SWIPE_CLOSE = 80
  * 44px, at most 85vh. It closes on a scrim tap, a swipe down, Escape or Android Back; a page
  * below the root goes back one step instead.
  */
-export function Sheet({ label, title, onClose, onBack, children, className = '' }: SheetProps) {
+export function Sheet({
+  label,
+  title,
+  aside,
+  onClose,
+  onBack,
+  children,
+  className = '',
+}: SheetProps) {
   const ref = useRef<HTMLDivElement>(null)
   const [drag, setDrag] = useState<{ from: number; dy: number } | null>(null)
   const [nested, setNested] = useNested()
@@ -91,6 +101,7 @@ export function Sheet({ label, title, onClose, onBack, children, className = '' 
               </button>
             )}
             <span className="ui-sheet-heading">{nested?.title ?? title}</span>
+            {aside && <span onPointerDown={(e) => e.stopPropagation()}>{aside}</span>}
           </div>
         )}
         <div className="ui-sheet-body">

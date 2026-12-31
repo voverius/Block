@@ -106,7 +106,7 @@ fn app(pool: &SqlitePool, mock: &Env, token: Option<&str>) -> Router {
     let clickup = ClickupSync::new(token.map(str::to_string), &mock.server.uri(), None)
         .with_rate_limit(0)
         .with_clock(std::sync::Arc::new(|| NOW_MS));
-    block::server::router_full(pool.clone(), None, 0, Some(clickup), None)
+    block::server::router_full(pool.clone(), None, 0, Some(clickup), None, None)
 }
 
 async fn post(router: Router) -> (StatusCode, Value) {
@@ -566,7 +566,7 @@ async fn the_build_check_applies_to_the_sync_post() {
     let pool = seed.pool.clone();
     let mock = env().await;
     let clickup = ClickupSync::new(Some("t".into()), &mock.server.uri(), None);
-    let router = block::server::router_full(pool.clone(), None, 100, Some(clickup), None);
+    let router = block::server::router_full(pool.clone(), None, 100, Some(clickup), None, None);
     let (status, _) = post(router).await;
     assert_eq!(status, StatusCode::UPGRADE_REQUIRED);
 }

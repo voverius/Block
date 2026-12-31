@@ -3,10 +3,10 @@ import Dexie from 'dexie'
 import { expect, it } from 'vitest'
 import { BlockDB } from './db'
 
-it('upgrading to the routines schema makes the next pull start from 0', async () => {
+it.each([13, 17])('upgrading from schema %i makes the next pull start from 0', async (from) => {
   const name = `up${Math.random()}`
   const old = new Dexie(name)
-  old.version(13).stores({ meta: 'key' })
+  old.version(from).stores({ meta: 'key' })
   await old.open()
   await old.table('meta').put({ key: 'rev', value: 500 })
   old.close()

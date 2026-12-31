@@ -66,6 +66,7 @@ test('arrow keys on a fresh list keep every step and the focus', async ({ page, 
   await page.waitForTimeout(1500)
   expect(await viewsOf(server, list)).toHaveLength(1)
   await page.reload()
+  await expect(header).toBeVisible()
   await expect.poll(width).toBe(before + 40)
 })
 
@@ -171,6 +172,7 @@ test('the Name column keeps the width it was given', async ({ page, server }) =>
     (row) => row.location_id === list && JSON.stringify(row.settings).includes('"name"'),
   )
   await page.reload()
+  await expect(header).toBeVisible()
   await expect.poll(width).toBe(given)
 })
 

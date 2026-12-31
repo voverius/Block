@@ -16,6 +16,7 @@ use tower_http::services::{ServeDir, ServeFile};
 
 use crate::clickup_sync::{self, ClickupSync};
 use crate::desk::{self, Desk};
+use crate::library;
 use crate::push;
 use crate::sync::{self, SyncError};
 
@@ -76,22 +77,25 @@ pub fn router_with_clickup(
         static_dir.as_deref(),
         std::env::var("BLOCK_MIN_BUILD").ok().as_deref(),
     );
-    router_full(pool, static_dir, min, clickup, desk)
+    let token = std::env::var("BLOCK_AGENT_TOKEN").ok();
+    router_full(pool, static_dir, min, clickup, desk, token)
 }
 
 /// `router` with an explicit minimum web build for writes.
 pub fn router_with(pool: SqlitePool, static_dir: Option<PathBuf>, min_build: u64) -> Router {
-    router_full(pool, static_dir, min_build, None, None)
+    router_full(pool, static_dir, min_build, None, None, None)
 }
 
 /// Everything explicit: the minimum web build for writes, the ClickUp sync configuration and the
-/// Desk, without which the app shows none.
+/// Desk, without which the app shows none, and the token agents must send (without one the
+/// Library's side of `/api/agent` is as open as the rest of the API).
 pub fn router_full(
     pool: SqlitePool,
     static_dir: Option<PathBuf>,
     min_build: u64,
     clickup: Option<ClickupSync>,
     desk_on: Option<Desk>,
+    agent_token: Option<String>,
 ) -> Router {
     let clickup =
         clickup.unwrap_or_else(|| ClickupSync::new(None, clickup_sync::DEFAULT_BASE_URL, None));
@@ -110,6 +114,7 @@ pub fn router_full(
         )
         .merge(push::routes())
         .merge(desk_on.map_or_else(desk::off, |desk| desk.routes(pool.clone())))
+        .merge(library::api::routes(agent_token))
         .route("/api/{*rest}", any(not_found))
         .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
         .layer(middleware::from_fn_with_state(min_build, require_build))

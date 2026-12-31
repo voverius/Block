@@ -49,6 +49,7 @@ export const HOME_PAGES = [
   { value: 'calendar', label: 'Calendar' },
   { value: 'budget', label: 'Budget' },
   { value: 'reports', label: 'Reports' },
+  { value: 'library', label: 'Library' },
   { value: 'desk', label: 'Desk' },
 ] as const
 

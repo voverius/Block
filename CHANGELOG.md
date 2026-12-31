@@ -6,6 +6,26 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 
+## [v0.5.0] - 2026-12-30
+### Added
+- `library` - a page for books, movies and shows: what to read next, your queue, what to get,
+  what is new, what you read and watched, and every number of the ranking
+- `library` - Read and Watched list what you finished, with your rating, the date and an overview by
+  year that shows what you read most, liked most and rated best; books also say their price, how
+  long they took and what your rating changed in your taste
+- `library` - filter books by your own genres or by the ones from Goodreads, also from the search
+  field and with a tap on a genre of an opened card
+- `library` - switch off what one book's rating changed for its author or a genre, when you disliked
+  the book but not its subject
+- `library` - with the address of your Jellyseerr set, movies and shows link to it
+- `agents` - `/api/agent` lets a daily run send its files, see what is missing and look up titles,
+  and explains itself at that address
+- `agents` - `BLOCK_AGENT_TOKEN` closes that address to anyone without the token
+- `import` - `block import reading` takes over the Recommendations page with its marks and settings
+
+### Changed
+- `design` - what is selected has a clearer shade, always mixed from your accent, on every page
+
 ## [v0.4.0] - 2026-12-30
 ### Added
 - `desk` - a page with what your coding agents do and which of their questions wait for you: open a
@@ -21,7 +41,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 - `design` - a page that grows past the window no longer moves sideways when its scroll bar appears
-
 
 ## [v0.3.1] - 2026-12-30
 ### Fixed

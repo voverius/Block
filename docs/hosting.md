@@ -90,6 +90,23 @@ keeps your edits to notes and repeat, and never touches rows added in the app. L
 tracked in the space chosen in the Budget settings times the hourly rate, unless ClickUp recorded
 an amount for the month.
 
+## Library
+The Library page is filled by an agent that runs once a day. [Block for agents](agents.md) tells the
+agent what to send.
+
+To let only that agent in, put a long random text in `.env` as `BLOCK_AGENT_TOKEN` (for example from
+`openssl rand -hex 32`), run `docker compose up -d` and give the agent the same text. Without it,
+`/api/agent` is as open as the rest of Block. It does not protect the rest: the
+[remote access](#remote-access) you chose does.
+
+### Import the old Recommendations page
+```sh
+docker compose exec -T block block import reading - < reading.json
+```
+
+`reading.json` holds the books, films, marks and settings of that page. Running it again is safe:
+marks and settings that Block already has always win.
+
 ## Desk
 The Desk shows what your coding agents do and which of their questions wait for you. The agents run
 on your computer beside a small server of their own, and `deploy/desk-sender.py` connects that

@@ -3,6 +3,7 @@
  * place, links work and the browser or Android Back button steps back through the app.
  *
  *   #/calendar  #/today  #/timer (phones)  #/budget  #/reports  #/settings[/calendar|labour|sync]
+ *   #/library[/<page>]
  *   #/desk[/<questionId>]
  *   #/folders[/<kind>/<containerId>[/view/<viewId>]]
  *   any of them followed by /task/<itemId> for the task panel opened over it
@@ -12,8 +13,30 @@ import { buildContainerTree, containerKind, type ContainerKind, type ContainerNo
 import type { Container } from './types'
 
 export type Dest =
-  'calendar' | 'today' | 'timer' | 'folders' | 'budget' | 'reports' | 'desk' | 'settings'
+  | 'calendar'
+  | 'today'
+  | 'timer'
+  | 'folders'
+  | 'budget'
+  | 'reports'
+  | 'library'
+  | 'desk'
+  | 'settings'
 export type SettingsAt = 'calendar' | 'labour' | 'sync'
+
+/** The Library's pages; `home` has no name in the address. */
+export const LIBRARY_PAGES = [
+  'home',
+  'books',
+  'get',
+  'read',
+  'tv',
+  'tv-get',
+  'tv-new',
+  'watched',
+  'ranking',
+] as const
+export type LibraryPage = (typeof LIBRARY_PAGES)[number]
 
 export interface Route {
   dest: Dest
@@ -23,6 +46,7 @@ export interface Route {
   kind: string
   viewId: string | null
   settingsAt: SettingsAt | null
+  libraryAt: LibraryPage | null
   /** The question a link to the Desk names. */
   deskAt: string | null
   taskId: string | null
@@ -35,6 +59,7 @@ const DESTS: Dest[] = [
   'folders',
   'budget',
   'reports',
+  'library',
   'desk',
   'settings',
 ]
@@ -47,6 +72,7 @@ export const ROOT: Route = {
   kind: 'list',
   viewId: null,
   settingsAt: null,
+  libraryAt: null,
   deskAt: null,
   taskId: null,
 }
@@ -72,6 +98,7 @@ export function parseRoute(hash: string): Route {
   if (!dest) return r
   r.dest = dest
   if (dest === 'settings') r.settingsAt = SECTIONS.find((s) => s === parts[1]) ?? null
+  if (dest === 'library') r.libraryAt = LIBRARY_PAGES.find((p) => p === parts[1]) ?? null
   if (dest === 'desk') r.deskAt = parts[1] ?? null
   if (dest === 'folders') {
     let i = 1
@@ -87,6 +114,7 @@ export function formatRoute(r: Partial<Route> & { dest: Dest }): string {
   const e = encodeURIComponent
   let path = `/${r.dest}`
   if (r.dest === 'settings' && r.settingsAt) path += `/${r.settingsAt}`
+  if (r.dest === 'library' && r.libraryAt && r.libraryAt !== 'home') path += `/${r.libraryAt}`
   if (r.dest === 'desk' && r.deskAt) path += `/${e(r.deskAt)}`
   if (r.dest === 'folders' && r.locationId) {
     path += `/${r.kind ?? 'list'}/${e(r.locationId)}`
@@ -116,6 +144,7 @@ const PAGE_DEST = {
   calendar: 'calendar',
   budget: 'budget',
   reports: 'reports',
+  library: 'library',
   desk: 'desk',
 }
 

@@ -43,6 +43,9 @@ export class BlockDB extends Dexie {
   declare routines: Tables['routines']
   declare routine_targets: Tables['routine_targets']
   declare routine_checkins: Tables['routine_checkins']
+  declare titles: Tables['titles']
+  declare title_marks: Tables['title_marks']
+  declare library_state: Tables['library_state']
 
   constructor(name = 'block') {
     super(name)
@@ -86,6 +89,10 @@ export class BlockDB extends Dexie {
         routine_checkins: '[routine_id+date], routine_id, date',
       })
       // An older cached build advanced `rev` past routine rows it ignored: pull them again.
+      .upgrade((tx) => tx.table('meta').put({ key: 'rev', value: 0 }))
+    // Library: books, movies and shows (server migration 0025).
+    this.version(25)
+      .stores({ titles: 'id, kind', title_marks: 'title_id', library_state: 'id' })
       .upgrade((tx) => tx.table('meta').put({ key: 'rev', value: 0 }))
   }
 

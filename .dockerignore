@@ -4,6 +4,7 @@
 !Cargo.lock
 !migrations
 !src
+!docs/agents.md
 !web
 web/node_modules
 web/dist

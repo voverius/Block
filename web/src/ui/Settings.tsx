@@ -20,7 +20,16 @@ import { LabourSettings } from './LabourSettings'
 import { Button, ConfirmDialog, Select, TimeInput, showToast } from './controls'
 import { hoursPatch, toggleDay } from './settingsHours'
 import { SpaceAvatar } from './Sidebar'
-import { CalendarDays, ChartColumn, ChevronRight, Folder, House, ListChecks, Wallet } from './icons'
+import {
+  CalendarDays,
+  ChartColumn,
+  ChevronRight,
+  Folder,
+  House,
+  LibraryBig,
+  ListChecks,
+  Wallet,
+} from './icons'
 
 export type { SettingsSection }
 
@@ -94,6 +103,7 @@ const PAGE_ICONS = {
   calendar: CalendarDays,
   budget: Wallet,
   reports: ChartColumn,
+  library: LibraryBig,
   desk: DeskIcon,
 }
 

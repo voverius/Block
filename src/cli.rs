@@ -2,7 +2,7 @@ use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use anyhow::{bail, ensure};
+use anyhow::{Context, bail, ensure};
 use clap::{Args, Parser, Subcommand};
 
 use crate::clickup::client::{Client, ClientConfig};
@@ -10,7 +10,7 @@ use crate::clickup::import::{self, ImportOptions, Summary};
 use crate::clickup::parse::parse_date;
 use crate::clickup_sync::ClickupSync;
 use crate::desk::{Desk, notify};
-use crate::{backup, db, push, server};
+use crate::{backup, db, library, push, server};
 
 #[derive(Debug, Parser)]
 #[command(
@@ -98,6 +98,17 @@ pub struct HealthArgs {
 pub enum Source {
     /// Mirror a ClickUp workspace into the database; safe to re-run
     Clickup(ClickupArgs),
+    /// Take over the Recommendations page: books, films, marks and settings; safe to re-run
+    Reading(ReadingArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct ReadingArgs {
+    /// SQLite database file
+    #[arg(long, env = "BLOCK_DB", default_value = "data/block.db")]
+    pub db: PathBuf,
+    /// Bundle to import (JSON), or - to read it from standard input
+    pub file: PathBuf,
 }
 
 #[derive(Debug, Args)]
@@ -146,6 +157,12 @@ pub async fn run(cli: Cli) -> anyhow::Result<()> {
             for (table, count) in &summary.counts {
                 println!("  {table:<16}{count}");
             }
+        }
+        Command::Import {
+            source: Source::Reading(args),
+        } => {
+            let summary = import_reading(args).await?;
+            println!("{}", serde_json::to_string_pretty(&summary)?);
         }
         Command::Serve(args) => {
             let pool = db::open(&args.db).await?;
@@ -213,6 +230,18 @@ pub async fn import(args: ClickupArgs) -> anyhow::Result<Summary> {
         now_ms: now_ms()?,
     };
     import::run(&client, &pool, &options).await
+}
+
+pub async fn import_reading(args: ReadingArgs) -> anyhow::Result<library::Imported> {
+    let text = if args.file.as_os_str() == "-" {
+        std::io::read_to_string(std::io::stdin())?
+    } else {
+        std::fs::read_to_string(&args.file)
+            .with_context(|| format!("cannot read {}", args.file.display()))?
+    };
+    let bundle = serde_json::from_str(&text).context("not a reading bundle")?;
+    let pool = db::open(&args.db).await?;
+    Ok(library::import(&pool, bundle, now_ms()?).await?)
 }
 
 /// Asks a running server for its health; anything but Block's own `{"ok": true}` is an error.
