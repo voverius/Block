@@ -7629,6 +7629,12 @@ body.dnd-active * {
     overflow: hidden;
     text-overflow: ellipsis;
   }
+  /* less room: without the shortcut, which would wrap */
+  @container (max-width: 160px) {
+    .ah-search kbd {
+      display: none;
+    }
+  }
   /* squeezed on a narrow phone: the icon alone */
   @container (max-width: 84px) {
     .ah-label {
