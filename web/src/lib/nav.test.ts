@@ -141,6 +141,18 @@ describe('arranging', () => {
     expect(showItem(hideItem(start, 'folders'), 'folders', 'n').hidden).toEqual([])
   })
 
+  it('shows a hidden page again where it usually is', () => {
+    const hidden = hideItem(defaultNav(true), 'library')
+    expect(showItem(hidden, 'library', 'n').groups.map((g) => g.id)).toEqual([
+      'plan',
+      'timer',
+      'money',
+      'n',
+      'desk',
+      'routines',
+    ])
+  })
+
   it('moves, edits, adds and deletes groups', () => {
     expect(shape(placeGroup(start, 'b', 'a'))).toEqual(['b: folders', 'a: today calendar'])
     expect(shape(placeGroup(start, 'a', null))).toEqual(['b: folders', 'a: today calendar'])

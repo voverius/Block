@@ -193,10 +193,14 @@ export function hideItem(nav: NavLayout, item: string): NavLayout {
   return STANDARD.includes(item) ? { ...rest, hidden: [...rest.hidden, item] } : rest
 }
 
-/** Shows an item in a group of its own at the end. */
+/** Shows an item in a group of its own: a page in its usual order, anything else at the end. */
 export const showItem = (nav: NavLayout, item: string, id: string): NavLayout => {
   const rest = without(nav, item)
-  return { ...rest, groups: [...rest.groups, { ...lone(item), id }] }
+  const order = STANDARD.indexOf(item.split('/')[0]!)
+  const later = (g: NavGroup) =>
+    g.items.length > 0 && g.items.every((i) => STANDARD.indexOf(i.split('/')[0]!) > order)
+  const at = order < 0 ? -1 : rest.groups.findIndex(later)
+  return { ...rest, groups: insert(rest.groups, at, { ...lone(item), id }) }
 }
 
 export function placeGroup(nav: NavLayout, id: string, before: string | null): NavLayout {

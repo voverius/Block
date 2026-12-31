@@ -8320,6 +8320,19 @@ body.dnd-active * {
   display: flex;
   flex-direction: column;
 }
+/* half a window: over the page, which would have too little room beside it */
+@media (min-width: 768px) and (max-width: 1279px) {
+  .shell:has(> .nv-panel) {
+    position: relative;
+  }
+  .nv-panel {
+    position: absolute;
+    inset: 0 auto 0 0;
+    z-index: var(--z-rail);
+    background: var(--bg);
+    box-shadow: var(--shadow-pop);
+  }
+}
 .nv-head {
   flex: none;
   height: var(--page-header-h);

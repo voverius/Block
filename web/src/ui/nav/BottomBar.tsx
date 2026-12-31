@@ -29,7 +29,7 @@ export function BottomBar({
   const half = Math.ceil(groups.length / 2)
   const button = (g: NavView) => {
     const [first] = g.entries
-    if (g.entries.length === 1 && first!.key === 'timer') {
+    if (g.entries.length === 1 && first!.key === 'timer' && g.label === first!.label) {
       return <TimerBarItem key={g.id} on={here === g} onClick={() => onGo('timer')} />
     }
     const lone = g.entries.length === 1

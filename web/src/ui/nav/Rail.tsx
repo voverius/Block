@@ -65,7 +65,10 @@ export function Rail({ groups, active, onGo, onGroup }: Props) {
   return (
     <div className="rail-list" onScroll={close}>
       {groups.map((g) => {
-        if (g.entries.length === 1) return item(g.entries[0]!)
+        // A page alone goes by the name of its group, if it has one.
+        if (g.entries.length === 1) {
+          return item({ key: g.entries[0]!.key, label: g.label, icon: g.icon })
+        }
         const here = g.entries.some((e) => e.key === active)
         return (
           <div

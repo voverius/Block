@@ -130,9 +130,10 @@ test('groups are named, filled and emptied, and a list is pinned', async ({ page
 
   await page.reload()
   if (isPhone(page)) await page.getByRole('banner').getByRole('button', { name: 'Menu' }).tap()
+  // Alone in its group, it goes by the name of that.
   const pin = isPhone(page)
     ? page.getByRole('menuitemradio', { name: `${name} list` })
-    : bar(page).getByRole('button', { name: `${name} list`, exact: true })
+    : bar(page).getByRole('button', { name: 'Mine', exact: true })
   await pin.click()
   await expect(page).toHaveURL(new RegExp(`#/folders/list/${list}`))
   // A hidden page still opens by its address.
