@@ -17,6 +17,9 @@ export type AccountEntry = 'profile' | 'switch' | 'signout'
 /** Whether one picks who is using Block, which is only where nobody signs in. */
 export const canChoose = ({ people, signedIn }: Account) => people.length > 1 && !signedIn
 
+/** Google comes back to one address only, so what it is asked for starts there. */
+export const atGoogleAddress = ({ google }: Account) => google?.url === window.location.origin
+
 export function accountMenu(account: Account): {
   name: string | null
   email: string | null

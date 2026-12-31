@@ -39,12 +39,13 @@ async fn open_creates_the_file_and_runs_migrations() {
 
 /// Tables whose rows belong to the server and not to a person. A new table goes here only for
 /// a reason. Everything else is somebody's, and has to say whose.
-const SERVER_ONLY: [&str; 9] = [
+const SERVER_ONLY: [&str; 10] = [
     "_sqlx_migrations",
     "clickup_raw",
     "db_meta",
     "desk_threads",
     "desk_told",
+    "known_devices",
     "login_sessions",
     "people",
     "push_vapid",

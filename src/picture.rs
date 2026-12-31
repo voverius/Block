@@ -1,5 +1,6 @@
 //! The picture a person gives themselves. The browser makes it small and square before it leaves
-//! the device; here only its size and kind are checked.
+//! the device; here only its size and kind are checked. One from their Google account comes by way
+//! of `login::google_picture`.
 
 use axum::body::Bytes;
 use axum::extract::rejection::BytesRejection;
@@ -28,6 +29,11 @@ fn kind(bytes: &[u8]) -> Option<&'static str> {
     } else {
         None
     }
+}
+
+/// Whether these bytes can be someone's picture.
+pub fn is_picture(bytes: &[u8]) -> bool {
+    bytes.len() <= MAX_BYTES && kind(bytes).is_some()
 }
 
 pub async fn set(

@@ -8,6 +8,8 @@ services:
       BLOCK_LOGIN_REQUIRED: "true"
       # No port is published, so there is no home address: every request needs sign-in.
       BLOCK_OPEN_HOSTS: ""
+      # For the same reason only the tunnel says who the visitor is.
+      BLOCK_TUNNEL_FROM: all
 
   cloudflared:
     image: cloudflare/cloudflared

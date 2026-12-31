@@ -26,6 +26,9 @@ use crate::people::{People, Person};
 use crate::push::now_ms;
 
 mod account;
+mod device;
+mod google_picture;
+pub mod visitor;
 
 pub const GOOGLE_AUTH_URL: &str = "https://accounts.google.com/o/oauth2/v2/auth";
 pub const GOOGLE_TOKEN_URL: &str = "https://oauth2.googleapis.com/token";
@@ -68,6 +71,8 @@ pub struct Values {
 pub struct Endpoints {
     pub auth: String,
     pub token: String,
+    /// What the address of an account's picture starts with, where that is not Google's.
+    pub pictures: Option<String>,
 }
 
 impl Default for Endpoints {
@@ -75,6 +80,7 @@ impl Default for Endpoints {
         Self {
             auth: GOOGLE_AUTH_URL.into(),
             token: GOOGLE_TOKEN_URL.into(),
+            pictures: None,
         }
     }
 }
@@ -93,6 +99,7 @@ struct Config {
     open_hosts: Vec<String>,
     auth_url: Url,
     token_url: String,
+    pictures: Option<String>,
     http: reqwest::Client,
 }
 
@@ -162,6 +169,7 @@ impl Login {
             open_hosts: open_hosts(&set(values.open_hosts).unwrap_or_default())?,
             auth_url,
             token_url: endpoints.token,
+            pictures: endpoints.pictures,
             http,
         }))))
     }
@@ -324,6 +332,7 @@ pub fn routes(login: Option<Login>) -> Router<People> {
             "/api/me/google",
             post(account::link).delete(account::unlink),
         )
+        .route("/api/me/google/picture", post(account::google_picture))
         .layer(DefaultBodyLimit::max(account::MAX_BODY))
         .layer(Extension(Door {
             login,
@@ -550,6 +559,7 @@ struct Session {
     token_hash: Vec<u8>,
     /// A fresh cookie, when the session's expiry was just pushed back.
     renewal: Option<HeaderValue>,
+    cookie_name: String,
 }
 
 /// Where to sign in: a password works at any address, Google only at the public one.
@@ -619,6 +629,7 @@ async fn live(
         person,
         token_hash,
         renewal,
+        cookie_name: cookie_name.into(),
     }))
 }
 
@@ -733,8 +744,9 @@ fn random() -> Result<String, Refusal> {
 }
 
 /// Google's address for a new flow, and the cookie that remembers it. With `link` it ends in
-/// linking the account to the person with that id, who is signed in.
-fn begin_flow(login: &Login, link: Option<&str>) -> Result<(String, HeaderValue), Refusal> {
+/// linking the account to that person, who is signed in, or in taking the picture of the account
+/// they have linked already.
+fn begin_flow(login: &Login, link: Option<&Person>) -> Result<(String, HeaderValue), Refusal> {
     let (state, nonce, verifier) = (random()?, random()?, random()?);
     let challenge = Base64UrlUnpadded::encode_string(&Sha256::digest(verifier.as_bytes()));
     let mut url = login.0.auth_url.clone();
@@ -742,14 +754,21 @@ fn begin_flow(login: &Login, link: Option<&str>) -> Result<(String, HeaderValue)
         .append_pair("response_type", "code")
         .append_pair("client_id", &login.0.client_id)
         .append_pair("redirect_uri", &login.redirect_uri())
-        .append_pair("scope", "openid email")
-        // Offers the choice of account also while one is signed in at Google.
-        .append_pair("prompt", "select_account")
+        // The profile is for the picture.
+        .append_pair("scope", "openid email profile")
         .append_pair("state", &state)
         .append_pair("nonce", &nonce)
         .append_pair("code_challenge", &challenge)
         .append_pair("code_challenge_method", "S256");
-    let flow = format!("{state}.{nonce}.{verifier}.{}", link.unwrap_or_default());
+    match link.and_then(|person| person.email.as_deref()) {
+        Some(email) => url.query_pairs_mut().append_pair("login_hint", email),
+        // Offers the choice of account also while one is signed in at Google.
+        None => url
+            .query_pairs_mut()
+            .append_pair("prompt", "select_account"),
+    };
+    let link = link.map_or("", |person| &person.id);
+    let flow = format!("{state}.{nonce}.{verifier}.{link}");
     Ok((url.into(), cookie(FLOW_COOKIE, &flow, FLOW_SECONDS)))
 }
 
@@ -775,6 +794,8 @@ enum Refusal {
     Denied,
     WrongAccount,
     Taken,
+    OtherAccount,
+    NoPicture,
     Google,
     Internal,
 }
@@ -796,6 +817,14 @@ impl IntoResponse for Refusal {
                 StatusCode::CONFLICT,
                 "This Google account could not be linked: someone else here uses it.",
             ),
+            Self::OtherAccount => (
+                StatusCode::CONFLICT,
+                "This is not the Google account that is linked to yours in Block.",
+            ),
+            Self::NoPicture => (
+                StatusCode::BAD_GATEWAY,
+                "Google gave no picture that Block can use.",
+            ),
             Self::Google => (
                 StatusCode::BAD_GATEWAY,
                 "Google could not be reached or gave an unusable answer.",
@@ -806,7 +835,12 @@ impl IntoResponse for Refusal {
             ),
         };
         let (title, again, label) = match self {
-            Self::Taken => ("Not linked", "/#/settings", "Back to Settings"),
+            Self::Taken => ("Not linked", "/#/settings/account", "Back to Settings"),
+            Self::OtherAccount | Self::NoPicture => (
+                "Picture not changed",
+                "/#/settings/account",
+                "Back to Settings",
+            ),
             _ => ("Not signed in", LOGIN_PATH, "Try again"),
         };
         let page = format!(
@@ -837,7 +871,7 @@ async fn callback(
             Redirect::to("/"),
         )
             .into_response(),
-        Ok(None) => Redirect::to("/#/settings").into_response(),
+        Ok(None) => Redirect::to("/#/settings/account").into_response(),
         Err(refusal) => {
             tracing::warn!("sign-in refused: {refusal:?}");
             refusal.into_response()
@@ -873,15 +907,23 @@ async fn finish(
     let email = check(login, &claims, nonce)?;
     let everyone = people.all().await.map_err(unreadable)?;
     if link.is_empty() {
-        with_email(&everyone, &email).ok_or(Refusal::WrongAccount)?;
+        let person = with_email(&everyone, &email).ok_or(Refusal::WrongAccount)?;
         let token = begin_session(&people.pool, Began::Google(&email)).await?;
+        google_picture::follow(login, people, person, &claims).await;
         return Ok(Some(token));
     }
     // Whoever started this must still be the one signed in.
     let session = authenticate(&people.pool, &everyone, headers).await;
     let session = session.map_err(unreadable)?.ok_or(Refusal::Expired)?;
-    if session.person.id != link || session.person.email.is_some() {
+    if session.person.id != link {
         return Err(Refusal::Expired);
+    }
+    if let Some(linked) = &session.person.email {
+        if *linked != email {
+            return Err(Refusal::OtherAccount);
+        }
+        google_picture::take(login, people, link, &claims, true).await?;
+        return Ok(None);
     }
     people
         .set_email(link, Some(&email))
@@ -890,6 +932,7 @@ async fn finish(
             tracing::warn!("linking a Google account: {error:#}");
             Refusal::Taken
         })?;
+    google_picture::follow(login, people, &session.person, &claims).await;
     Ok(None)
 }
 
@@ -977,7 +1020,12 @@ async fn session(
                 "password": session.person.password, "google": google,
                 "person": person, "people": own});
             let mut response = Json(body).into_response();
-            if let Some(cookie) = session.renewal {
+            let renewed = session.renewal.is_some();
+            let (name, id) = (&session.cookie_name, &session.person.id);
+            // The app asks this whenever it opens, after either way of signing in.
+            let mark = device::remember(&people.pool, &headers, name, id, renewed).await;
+            // Whoever is signed in stays so, also when this fails; it is logged.
+            for cookie in session.renewal.into_iter().chain(mark.ok().flatten()) {
                 response.headers_mut().append(header::SET_COOKIE, cookie);
             }
             response
