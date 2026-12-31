@@ -705,12 +705,7 @@ async fn an_upgrade_gives_everyone_the_catalogue_once() {
     .unwrap();
     pool.close().await;
 
-    const TABLES: [&str; 4] = [
-        "exercises",
-        "workout_plans",
-        "workout_templates",
-        "template_exercises",
-    ];
+    const TABLES: [&str; 3] = ["workout_plans", "workout_templates", "template_exercises"];
     let counts = async |pool: &SqlitePool| {
         let mut counts = Vec::new();
         for table in TABLES {
@@ -728,8 +723,13 @@ async fn an_upgrade_gives_everyone_the_catalogue_once() {
         counts
     };
     let pool = block::db::open(&path).await.unwrap();
+    let common: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM exercises")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(common, 121, "one row for everybody");
     let first = counts(&pool).await;
-    assert_eq!(first, [121, 2, 12, 72]);
+    assert_eq!(first, [2, 12, 72]);
     sqlx::query(
         "UPDATE workout_plans SET deleted_at = 5, updated_at = 1800000000000
          WHERE person_id = 'sam'",

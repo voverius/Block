@@ -9,6 +9,7 @@ import type {
   CardioSettings,
   Exercise,
   ExerciseKit,
+  ExerciseMark,
   TemplateExercise,
   Workout,
   WorkoutPlan,
@@ -241,6 +242,20 @@ function lastTime(
     if (done.length) return done.find((s) => s.set_no === setNo) ?? done.at(-1)
   }
   return undefined
+}
+
+/**
+ * The exercises as one person has them. They are everyone's, so deleting one only marks it hidden
+ * for whoever did, and it then reads as deleted. The same list comes back when nothing is hidden.
+ */
+export function withMarks(exercises: Exercise[], marks: ExerciseMark[]): Exercise[] {
+  const hidden = new Map(
+    live(marks).flatMap((m) => (m.hidden ? [[m.exercise_id, m.updated_at] as const] : [])),
+  )
+  if (!hidden.size) return exercises
+  return exercises.map((e) =>
+    hidden.has(e.id) ? { ...e, deleted_at: e.deleted_at ?? hidden.get(e.id)! } : e,
+  )
 }
 
 /** What a set starts from, and what "Last time" says (null the first time). */

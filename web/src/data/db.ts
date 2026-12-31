@@ -50,6 +50,7 @@ export class BlockDB extends Dexie {
   declare title_marks: Tables['title_marks']
   declare library_state: Tables['library_state']
   declare exercises: Tables['exercises']
+  declare exercise_marks: Tables['exercise_marks']
   declare workout_plans: Tables['workout_plans']
   declare workout_templates: Tables['workout_templates']
   declare template_exercises: Tables['template_exercises']
@@ -117,6 +118,7 @@ export class BlockDB extends Dexie {
     this.version(27)
       .stores({
         exercises: 'id',
+        exercise_marks: 'exercise_id',
         workout_plans: 'id',
         workout_templates: 'id',
         template_exercises: 'id, template_id',

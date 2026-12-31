@@ -8,7 +8,7 @@ import { makeActions } from './actions'
 import { makeSports } from './sports'
 import { DEFAULT_RULE } from '../lib/recurrence'
 import { exercises, plans, templateExercises, templates } from '../lib/sportsFixture'
-import { activeWorkout, nextTemplate, slotsOf, workoutName } from '../lib/sports'
+import { activeWorkout, nextTemplate, slotsOf, withMarks, workoutName } from '../lib/sports'
 
 ;(globalThis as unknown as { process: { env: Record<string, string> } }).process.env.TZ =
   'Europe/Madrid'
@@ -638,20 +638,35 @@ describe('own workouts', () => {
     })
   })
 
+  const shown = async (id: string) =>
+    withMarks(await db().exercises.toArray(), await db().exercise_marks.toArray()).some(
+      (e) => e.id === id && e.deleted_at === null,
+    )
+
   it('takes a deleted exercise out of workouts, not out of past ones, with Undo', async () => {
     const workout = await sports.start({ templateId: 'push1' })
     await db().workouts.update(workout, { snapshot: null })
     await sports.deleteExercise('chest')
-    expect((await db().exercises.get('chest'))!.deleted_at).not.toBeNull()
+    // The exercise is everyone's: only this person no longer has it.
+    expect((await db().exercises.get('chest'))!.deleted_at).toBeNull()
+    expect(await shown('chest')).toBe(false)
     expect(await exercisesOf('push1')).toEqual([[2, 'plank']])
     const past = (await db().workouts.get(workout))!
     expect(past.snapshot!.slots.map((s) => s.exercise_id)).toEqual(['chest', 'plank'])
     expect([...offered.values()]).toEqual(['Exercise deleted'])
     await undos.at(-1)!()
-    expect((await db().exercises.get('chest'))!.deleted_at).toBeNull()
+    expect(await shown('chest')).toBe(true)
     expect(await exercisesOf('push1')).toEqual([
       [1, 'chest'],
       [2, 'plank'],
     ])
+  })
+
+  it('brings a deleted exercise back when it is made again', async () => {
+    const id = await sports.saveExercise(draft)
+    await sports.deleteExercise(id)
+    expect(await shown(id)).toBe(false)
+    expect(await sports.saveExercise(draft)).toBe(id)
+    expect(await shown(id)).toBe(true)
   })
 })

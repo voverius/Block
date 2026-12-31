@@ -408,6 +408,13 @@ export interface Exercise extends Stamped {
   top: number
 }
 
+/** What one person did with an exercise, as the exercises themselves are everyone's. */
+export interface ExerciseMark extends Stamped {
+  exercise_id: string
+  /** Deleted from this person's lists. */
+  hidden: Flag
+}
+
 export interface WorkoutPlan extends Stamped {
   id: string
   name: string
@@ -675,6 +682,7 @@ export interface TableMap {
   title_marks: TitleMark
   library_state: LibraryState
   exercises: Exercise
+  exercise_marks: ExerciseMark
   workout_plans: WorkoutPlan
   workout_templates: WorkoutTemplate
   template_exercises: TemplateExercise
@@ -723,6 +731,7 @@ export const TABLES: TableName[] = [
   'title_marks',
   'library_state',
   'exercises',
+  'exercise_marks',
   'workout_plans',
   'workout_templates',
   'template_exercises',
@@ -771,6 +780,7 @@ export const KEY_COLUMNS: Record<TableName, string[]> = {
   title_marks: ['title_id'],
   library_state: ['id'],
   exercises: ['id'],
+  exercise_marks: ['exercise_id'],
   workout_plans: ['id'],
   workout_templates: ['id'],
   template_exercises: ['id'],
@@ -836,6 +846,7 @@ export const PARENTS: Partial<Record<TableName, [string, TableName][]>> = {
   ],
   routine_targets: [['routine_id', 'routines']],
   routine_checkins: [['routine_id', 'routines']],
+  exercise_marks: [['exercise_id', 'exercises']],
   workout_templates: [['plan_id', 'workout_plans']],
   template_exercises: [
     ['template_id', 'workout_templates'],

@@ -42,7 +42,7 @@ pub async fn open(path: &Path) -> anyhow::Result<SqlitePool> {
     Ok(pool)
 }
 
-/// Gives every person the shipped exercises and plans they do not have yet. A row somebody changed
+/// Adds the shipped exercises, and gives every person the plans they lack. A row somebody changed
 /// or deleted stays as it is: deleting is soft, so its id is still taken.
 pub(crate) async fn seed_catalogue(conn: &mut SqliteConnection) -> sqlx::Result<()> {
     sqlx::raw_sql(include_str!("catalogue.sql"))

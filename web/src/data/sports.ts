@@ -7,7 +7,7 @@ import { store as defaultStore, type Store } from './store'
 import { tracking as defaultTracking, type makeTracking } from './tracking'
 import { makeActions } from './actions'
 import { undoStack } from '../lib/undo'
-import { activeWorkout, setsAt, setUuid, snapshotOf, taskUuid, workoutUuid } from '../lib/sports'
+import { activeWorkout, setsAt, setUuid, snapshotOf, taskUuid, withMarks, workoutUuid } from '../lib/sports'
 import { dropDownOptions, encodeDropDown, ratingMax, relevantDefs } from '../lib/fields'
 import { containerPath } from '../lib/tree'
 import { isClosed } from '../lib/status'
@@ -18,6 +18,7 @@ import type {
   Container,
   Exercise,
   FieldDef,
+  Flag,
   Item,
   SnapshotSlot,
   Workout,
@@ -222,7 +223,7 @@ export function makeSports(
 
   const slotSource = async () => ({
     templateExercises: await db.template_exercises.toArray(),
-    exercises: await db.exercises.toArray(),
+    exercises: withMarks(await db.exercises.toArray(), await db.exercise_marks.toArray()),
   })
 
   /** A workout's snapshot; an older row gets one from its template and the sets it has. */
@@ -388,7 +389,11 @@ export function makeSports(
     const same = live(await db.exercises.toArray()).find(
       (e) => e.name.toLowerCase() === name.toLowerCase(),
     )
-    if (same) return same.id
+    if (same) {
+      // One this person hid is back in their lists.
+      if ((await db.exercise_marks.get(same.id))?.hidden) await hide(same.id, 0)
+      return same.id
+    }
     const own = uuidv7()
     const t = now()
     await store.put('exercises', [
@@ -409,18 +414,35 @@ export function makeSports(
     return own
   }
 
-  /** Hides an exercise and takes it out of workouts, with Undo. Logged ones keep it. */
+  async function hide(exerciseId: string, hidden: Flag) {
+    const t = now()
+    const old = await db.exercise_marks.get(exerciseId)
+    await store.put('exercise_marks', [
+      {
+        exercise_id: exerciseId,
+        hidden,
+        created_at: old?.created_at ?? t,
+        updated_at: t,
+        deleted_at: null,
+      },
+    ])
+  }
+
+  /**
+   * Takes an exercise out of this person's list and workouts, with Undo. Logged ones keep it, and
+   * so does everyone else.
+   */
   async function deleteExercise(exerciseId: string) {
     const rows = live(await db.template_exercises.toArray()).filter(
       (r) => r.exercise_id === exerciseId,
     )
     for (const id of new Set(rows.map((r) => r.template_id))) await freeze(id)
     for (const r of rows) await store.remove('template_exercises', r.id)
-    await store.remove('exercises', exerciseId)
+    await hide(exerciseId, 1)
     undo.push(
       'Exercise deleted',
       async () => {
-        await store.update('exercises', exerciseId, { deleted_at: null })
+        await hide(exerciseId, 0)
         for (const r of rows) {
           await store.update('template_exercises', r.id, { deleted_at: null })
         }

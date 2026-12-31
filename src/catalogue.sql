@@ -1,6 +1,7 @@
 -- The shipped catalogue: exercises, plans and their workouts, with fixed ids. db::open and
--- People::add run it, so every person has a copy of their own. A row that is there already is left
--- alone: what somebody changed or deleted (deletes are soft) stays that way.
+-- People::add run it. The exercises are common to everyone, the plans are a copy for each person. A
+-- row that is there already is left alone: what somebody changed or deleted (deletes are soft)
+-- stays that way.
 
 WITH c(id, movement, name, variant, measure, rest_seconds, weight_step, start_weight, image,
     guide_url, created_at, updated_at, deleted_at, muscles, day, half, kit, level, top) AS (VALUES
@@ -630,14 +631,14 @@ WITH c(id, movement, name, variant, measure, rest_seconds, weight_step, start_we
         'https://cdn.shopify.com/s/files/1/0269/5551/3900/files/Hack-Squat_044b3d09-ffa7-4728-b56f-f4fb3c175548.png?v=1612139060',
         'https://www.simplyfitness.com/pages/hack-squat', 1700000000000, 1700000000001, NULL,
         '["quads","glutes"]', 'Legs', 'Lower', 'Machine', 'main', 0))
-INSERT INTO exercises (person_id, id, movement, name, variant, measure, rest_seconds, weight_step,
+INSERT INTO exercises (id, movement, name, variant, measure, rest_seconds, weight_step,
     start_weight, image, guide_url, created_at, updated_at, deleted_at, muscles, day, half, kit,
     level, top)
-SELECT p.id, c.id, c.movement, c.name, c.variant, c.measure, c.rest_seconds, c.weight_step,
+SELECT c.id, c.movement, c.name, c.variant, c.measure, c.rest_seconds, c.weight_step,
     c.start_weight, c.image, c.guide_url, c.created_at, c.updated_at, c.deleted_at, c.muscles,
     c.day, c.half, c.kit, c.level, c.top
-FROM c, people p WHERE true
-ON CONFLICT (person_id, id) DO NOTHING;
+FROM c WHERE true
+ON CONFLICT (id) DO NOTHING;
 
 WITH c(id, name, position, created_at, updated_at, deleted_at) AS (VALUES
     ('5b0e0002-0000-7000-8000-000000000001', 'Full body', 1, 1700000000000, 1700000000000, NULL),

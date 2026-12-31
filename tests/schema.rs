@@ -52,6 +52,30 @@ const SERVER_ONLY: [&str; 10] = [
     "rev_counter",
 ];
 
+/// Tables whose rows are everyone's, which only a deliberate choice makes them.
+const COMMON: [&str; 1] = ["exercises"];
+
+#[tokio::test]
+async fn a_common_table_has_no_person_and_is_marked_so_for_the_sync() {
+    let (_dir, pool) = open_temp().await;
+    let marked: Vec<&str> = block::sync::TABLES
+        .iter()
+        .filter(|table| table.common)
+        .map(|table| table.name)
+        .collect();
+    assert_eq!(marked, COMMON);
+    for table in COMMON {
+        let whose: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM pragma_table_info(?) WHERE name = 'person_id'",
+        )
+        .bind(table)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(whose, 0, "{table}");
+    }
+}
+
 /// The key of a personal table starts with the person, and a row can only point at rows of the
 /// same person. So the database itself refuses what a forgotten condition would mix up.
 #[tokio::test]
@@ -68,10 +92,17 @@ async fn every_table_is_a_persons_or_on_the_list_of_the_servers() {
     let personal: Vec<&str> = tables
         .iter()
         .map(String::as_str)
-        .filter(|table| !SERVER_ONLY.contains(table))
+        .filter(|table| !SERVER_ONLY.contains(table) && !COMMON.contains(table))
         .collect();
-    assert_eq!(personal.len() + SERVER_ONLY.len(), tables.len());
-    let mut synced: Vec<&str> = block::sync::TABLES.iter().map(|table| table.name).collect();
+    assert_eq!(
+        personal.len() + SERVER_ONLY.len() + COMMON.len(),
+        tables.len()
+    );
+    let mut synced: Vec<&str> = block::sync::TABLES
+        .iter()
+        .filter(|table| !table.common)
+        .map(|table| table.name)
+        .collect();
     // Both only the server reads: nothing of them travels to a device.
     synced.push("push_subscriptions");
     synced.push("food_requests");
@@ -121,7 +152,10 @@ async fn every_table_is_a_persons_or_on_the_list_of_the_servers() {
                 .any(|(id, to, ..)| to == "people" && same("person_id", "id", *id)),
             "{table} does not point at people"
         );
-        for (id, to, ..) in links.iter().filter(|(_, to, ..)| to != "people") {
+        for (id, to, ..) in links
+            .iter()
+            .filter(|(_, to, ..)| to != "people" && !COMMON.contains(&to.as_str()))
+        {
             assert!(
                 same("person_id", "person_id", *id),
                 "{table} points at {to} without the person"

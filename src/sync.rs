@@ -1,5 +1,6 @@
 //! Revision-based sync: clients pull rows with `rev` above the last one they saw and push rows
-//! that win by last-writer-wins on `updated_at`. Both only ever touch the rows of one person.
+//! that win by last-writer-wins on `updated_at`. Both only ever touch the rows of one person, and
+//! those of the common tables, which everyone reads and writes.
 
 use std::collections::BTreeMap;
 
@@ -12,6 +13,8 @@ pub struct Table {
     pub key: &'static [&'static str],
     /// Columns stored as JSON text that travel as JSON values.
     pub json: &'static [&'static str],
+    /// Its rows are everyone's: it has no `person_id`.
+    pub common: bool,
 }
 
 const fn table(
@@ -19,12 +22,32 @@ const fn table(
     key: &'static [&'static str],
     json: &'static [&'static str],
 ) -> Table {
-    Table { name, key, json }
+    Table {
+        name,
+        key,
+        json,
+        common: false,
+    }
 }
 
-/// Synced tables in foreign-key order, each keyed by `person_id` and then `key`. `clickup_raw`
-/// is deliberately absent.
-pub const TABLES: [Table; 44] = [
+/// A table all people of the install share. What one of them thinks of a row, such as hiding it,
+/// goes in a personal table beside it.
+const fn common(
+    name: &'static str,
+    key: &'static [&'static str],
+    json: &'static [&'static str],
+) -> Table {
+    Table {
+        name,
+        key,
+        json,
+        common: true,
+    }
+}
+
+/// Synced tables in foreign-key order, each keyed by `person_id` and then `key`, or by `key` alone
+/// when it is common. `clickup_raw` is deliberately absent.
+pub const TABLES: [Table; 45] = [
     table("containers", &["id"], &[]),
     table("items", &["id"], &[]),
     table("time_entries", &["id"], &[]),
@@ -54,7 +77,8 @@ pub const TABLES: [Table; 44] = [
     table("titles", &["id"], &["creators", "genres", "facts"]),
     table("title_marks", &["title_id"], &["taste_off"]),
     table("library_state", &["id"], &["value"]),
-    table("exercises", &["id"], &["muscles"]),
+    common("exercises", &["id"], &["muscles"]),
+    table("exercise_marks", &["exercise_id"], &[]),
     table("workout_plans", &["id"], &[]),
     table("workout_templates", &["id"], &[]),
     table("template_exercises", &["id"], &[]),
@@ -138,7 +162,7 @@ async fn db_id(conn: &mut SqliteConnection) -> Result<String, SyncError> {
     )
 }
 
-/// One person's rows of a synced table with `rev > since` as JSON objects, oldest change first.
+/// One person's rows, or everyone's of a common table, with `rev > since` as JSON objects, oldest change first.
 async fn select(
     conn: &mut SqliteConnection,
     table: &Table,
@@ -157,16 +181,21 @@ async fn select(
             }
         })
         .collect();
+    let whose = if table.common {
+        ""
+    } else {
+        "person_id = ? AND "
+    };
     let sql = format!(
-        "SELECT json_object({}) FROM {} WHERE person_id = ? AND rev > ? ORDER BY rev",
+        "SELECT json_object({}) FROM {} WHERE {whose}rev > ? ORDER BY rev",
         pairs.join(", "),
         table.name
     );
-    let rows: Vec<String> = sqlx::query_scalar(AssertSqlSafe(sql))
-        .bind(person)
-        .bind(since)
-        .fetch_all(conn)
-        .await?;
+    let mut query = sqlx::query_scalar(AssertSqlSafe(sql));
+    if !table.common {
+        query = query.bind(person);
+    }
+    let rows: Vec<String> = query.bind(since).fetch_all(conn).await?;
     rows.iter()
         .map(|row| serde_json::from_str(row).map_err(|e| SyncError::BadRequest(e.to_string())))
         .collect()
@@ -389,16 +418,24 @@ async fn upsert(
         .filter(|c| !table.key.contains(&c.name.as_str()))
         .map(|c| format!("\"{0}\" = excluded.\"{0}\"", c.name))
         .collect();
+    let (whose, stamp) = if table.common {
+        ("", "")
+    } else {
+        ("person_id, ", "?, ")
+    };
     let sql = format!(
-        "INSERT INTO {name} (person_id, {}) VALUES (?, {}) \
-         ON CONFLICT (person_id, {}) DO UPDATE SET {} \
+        "INSERT INTO {name} ({whose}{}) VALUES ({stamp}{}) \
+         ON CONFLICT ({whose}{}) DO UPDATE SET {} \
          WHERE excluded.updated_at >= {name}.updated_at",
         names.join(", "),
         vec!["?"; present.len()].join(", "),
         table.key.join(", "),
         updates.join(", "),
     );
-    let mut query = sqlx::query(AssertSqlSafe(sql)).bind(person);
+    let mut query = sqlx::query(AssertSqlSafe(sql));
+    if !table.common {
+        query = query.bind(person);
+    }
     for column in &present {
         let is_json = table.json.contains(&column.name.as_str());
         query = bind(query, name, column, is_json, &row[&column.name])?;

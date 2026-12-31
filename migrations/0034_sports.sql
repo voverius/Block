@@ -1,11 +1,11 @@
--- Sports, step 1: exercises, plans, templates and logged workouts. All six tables sync like the
--- rest, keyed by the person and then the id. What is shipped in them is src/catalogue.sql, which
--- the server gives to each person. A workout hangs on a task and its time entry, which is the
+-- Sports, step 1: exercises, plans, templates and logged workouts. All tables sync like the rest,
+-- keyed by the person and then the id, except the exercises: those are common to everyone, and
+-- what one person thinks of one is in exercise_marks. What is shipped is src/catalogue.sql. The
+-- plans in it are given to each person. A workout hangs on a task and its time entry, which is the
 -- only clock.
 
 CREATE TABLE exercises (
-    person_id     TEXT NOT NULL REFERENCES people (id),
-    id            TEXT NOT NULL,
+    id            TEXT NOT NULL PRIMARY KEY,
     movement      TEXT NOT NULL,
     name          TEXT NOT NULL,
     variant       TEXT NOT NULL,
@@ -18,8 +18,19 @@ CREATE TABLE exercises (
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL,
     deleted_at INTEGER,
+    rev        INTEGER NOT NULL DEFAULT 1
+);
+
+-- hidden: this person deleted it from their list. The others keep it.
+CREATE TABLE exercise_marks (
+    person_id   TEXT NOT NULL REFERENCES people (id),
+    exercise_id TEXT NOT NULL REFERENCES exercises (id),
+    hidden      INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    deleted_at INTEGER,
     rev        INTEGER NOT NULL DEFAULT 1,
-    PRIMARY KEY (person_id, id)
+    PRIMARY KEY (person_id, exercise_id)
 );
 
 CREATE TABLE workout_plans (
@@ -67,7 +78,7 @@ CREATE TABLE template_exercises (
     rev        INTEGER NOT NULL DEFAULT 1,
     PRIMARY KEY (person_id, id),
     FOREIGN KEY (person_id, template_id) REFERENCES workout_templates (person_id, id),
-    FOREIGN KEY (person_id, exercise_id) REFERENCES exercises (person_id, id)
+    FOREIGN KEY (exercise_id) REFERENCES exercises (id)
 );
 
 CREATE TABLE workouts (
@@ -110,10 +121,25 @@ CREATE TABLE workout_sets (
     rev        INTEGER NOT NULL DEFAULT 1,
     PRIMARY KEY (person_id, id),
     FOREIGN KEY (person_id, workout_id) REFERENCES workouts (person_id, id),
-    FOREIGN KEY (person_id, exercise_id) REFERENCES exercises (person_id, id)
+    FOREIGN KEY (exercise_id) REFERENCES exercises (id)
 );
 
-CREATE INDEX exercises_rev ON exercises (person_id, rev);
+CREATE INDEX exercise_marks_rev ON exercise_marks (person_id, rev);
+CREATE TRIGGER exercise_marks_rev_ins AFTER INSERT ON exercise_marks BEGIN
+    UPDATE rev_counter SET value = value + 1;
+    UPDATE exercise_marks
+    SET rev = (SELECT value FROM rev_counter)
+    WHERE rowid = NEW.rowid;
+END;
+CREATE TRIGGER exercise_marks_rev_upd AFTER UPDATE ON exercise_marks WHEN NEW.rev = OLD.rev
+BEGIN
+    UPDATE rev_counter SET value = value + 1;
+    UPDATE exercise_marks
+    SET rev = (SELECT value FROM rev_counter)
+    WHERE rowid = NEW.rowid;
+END;
+
+CREATE INDEX exercises_rev ON exercises (rev);
 CREATE TRIGGER exercises_rev_ins AFTER INSERT ON exercises BEGIN
     UPDATE rev_counter SET value = value + 1;
     UPDATE exercises

@@ -330,12 +330,10 @@ async fn a_fresh_client_pulls_the_seeds_and_a_logged_workout_round_trips() {
 async fn every_exercise_in_use_has_a_listed_drawing() {
     const LISTED: &str = include_str!("../web/src/lib/drawingFiles.json");
     let (pool, _dir) = open().await;
-    let rows = sqlx::query(
-        "SELECT substr(id, -2), name, image, guide_url, muscles FROM exercises",
-    )
-    .fetch_all(&pool)
-    .await
-    .unwrap();
+    let rows = sqlx::query("SELECT substr(id, -2), name, image, guide_url, muscles FROM exercises")
+        .fetch_all(&pool)
+        .await
+        .unwrap();
     assert_eq!(rows.len(), 121);
     let known = [
         "abs",

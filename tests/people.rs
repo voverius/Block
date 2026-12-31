@@ -87,15 +87,11 @@ mod routes {
             let people = People::new(self.pool.clone(), None);
             for (at, (id, email)) in members.iter().enumerate() {
                 if at == 0 {
-                    // The shipped catalogue is the owner's, so it moves to the new id with them.
-                    let moved: String = [
-                        "exercises",
-                        "workout_plans",
-                        "workout_templates",
-                        "template_exercises",
-                    ]
-                    .map(|table| format!("UPDATE {table} SET person_id = '{id}';"))
-                    .concat();
+                    // The shipped plans are the owner's, so they move to the new id with them.
+                    let moved: String =
+                        ["workout_plans", "workout_templates", "template_exercises"]
+                            .map(|table| format!("UPDATE {table} SET person_id = '{id}';"))
+                            .concat();
                     sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
                         "PRAGMA foreign_keys = OFF; {moved} UPDATE people SET id = '{id}';
                          PRAGMA foreign_keys = ON"
@@ -989,8 +985,19 @@ mod routes {
             alex.body["changes"].as_object().unwrap().len(),
             TABLES.len()
         );
+        // What is common is there for both, and nothing else.
         let sam = send(&app, Method::GET, pull, &[SAM], "").await;
-        assert_eq!(sam.body["changes"], json!({}));
+        let common: Vec<&str> = TABLES
+            .iter()
+            .filter(|table| table.common)
+            .map(|table| table.name)
+            .collect();
+        let seen: Vec<&String> = sam.body["changes"].as_object().unwrap().keys().collect();
+        assert_eq!(seen, common);
+        for table in common {
+            assert_eq!(sam.body["changes"][table], alex.body["changes"][table]);
+            changes.remove(table);
+        }
 
         // Newer, and claiming to be alex's.
         for rows in changes.values_mut() {
@@ -1006,7 +1013,7 @@ mod routes {
         let after = send(&app, Method::GET, pull, &[ALEX], "").await;
         assert_eq!(after.body["changes"], alex.body["changes"]);
         let sam = send(&app, Method::GET, pull, &[SAM], "").await;
-        for table in &TABLES {
+        for table in TABLES.iter().filter(|table| !table.common) {
             let rows = sam.body["changes"][table.name].as_array().unwrap();
             assert_eq!(rows.len(), 1, "{}", table.name);
             assert_eq!(rows[0]["updated_at"], 9, "{}", table.name);
@@ -1014,52 +1021,55 @@ mod routes {
         }
     }
 
-    /// The shipped catalogue has the same ids for everybody: changing one's own copy, sports or
-    /// food, never shows with the other.
+    /// The exercises are common to both, while hiding one, the plans and food are each person's.
     #[tokio::test]
-    async fn two_people_with_the_same_sports_ids_stay_apart() {
+    async fn two_people_share_the_exercises_and_nothing_else() {
         let env = env(TWO).await;
         let app = env.app();
         let pull = "/api/sync?since=0";
         let before = send(&app, Method::GET, pull, &[ALEX], "").await;
         let sam = send(&app, Method::GET, pull, &[SAM], "").await;
-        let ids = |reply: &Reply| -> Vec<String> {
-            let rows = reply.body["changes"]["exercises"].as_array().unwrap();
-            let mut ids: Vec<String> = rows.iter().map(|row| row["id"].to_string()).collect();
-            ids.sort();
-            ids
-        };
-        assert!(!ids(&before).is_empty());
-        assert_eq!(ids(&before), ids(&sam));
+        let exercises = &before.body["changes"]["exercises"];
+        assert!(!exercises.as_array().unwrap().is_empty());
+        assert_eq!(exercises, &sam.body["changes"]["exercises"]);
 
-        let mut exercise = sam.body["changes"]["exercises"][0].clone();
+        let mut exercise = exercises[0].clone();
+        let later = json!(exercise["updated_at"].as_i64().unwrap() + 1);
         exercise.as_object_mut().unwrap().remove("rev");
-        exercise["name"] = json!("Sam's own name");
-        exercise["deleted_at"] = json!(exercise["updated_at"].as_i64().unwrap() + 1);
-        exercise["updated_at"] = json!(exercise["updated_at"].as_i64().unwrap() + 1);
+        exercise["name"] = json!("A better name");
+        exercise["updated_at"] = later.clone();
         let id = exercise["id"].clone();
+        let mark = json!({"exercise_id": id, "hidden": 1, "updated_at": 1});
+        let mut plan = sam.body["changes"]["workout_plans"][0].clone();
+        plan.as_object_mut().unwrap().remove("rev");
+        plan["name"] = json!("Sam's plan");
+        plan["updated_at"] = later;
         let food = |name: &str| json!({"id": "f1", "name": name, "aliases": [], "updated_at": 1});
-        let body = json!({"changes": {"exercises": [exercise], "foods": [food("Oats")]}});
+        let body = json!({"changes": {"exercises": [exercise], "exercise_marks": [mark],
+            "workout_plans": [plan], "foods": [food("Oats")]}});
         let reply = send(&app, Method::POST, "/api/sync", &[SAM], &body.to_string()).await;
         assert_eq!(reply.status, StatusCode::OK, "{}", reply.body);
 
-        let after = send(&app, Method::GET, pull, &[ALEX], "").await;
-        assert_eq!(after.body["changes"], before.body["changes"]);
+        // A device that was up to date gets the change of the other person.
+        let since = format!("/api/sync?since={}", before.body["rev"]);
+        let news = send(&app, Method::GET, &since, &[ALEX], "").await;
+        let changes = news.body["changes"].as_object().unwrap();
+        assert_eq!(changes.keys().collect::<Vec<_>>(), ["exercises"]);
+        assert_eq!(changes["exercises"].as_array().unwrap().len(), 1);
+        assert_eq!(changes["exercises"][0]["name"], "A better name");
 
         let body = json!({"changes": {"foods": [food("Rice")]}}).to_string();
         let reply = send(&app, Method::POST, "/api/sync", &[ALEX], &body).await;
         assert_eq!(reply.status, StatusCode::OK, "{}", reply.body);
-        for (who, name) in [(ALEX, "Rice"), (SAM, "Oats")] {
+        for (who, name, marks) in [(ALEX, "Rice", 0), (SAM, "Oats", 1)] {
             let reply = send(&app, Method::GET, pull, &[who], "").await;
-            let foods = reply.body["changes"]["foods"].as_array().unwrap();
+            let changes = &reply.body["changes"];
+            let foods = changes["foods"].as_array().unwrap();
             assert_eq!(foods.len(), 1, "{who:?}");
             assert_eq!(foods[0]["name"], name, "{who:?}");
+            let hidden = changes["exercise_marks"].as_array().map_or(0, Vec::len);
+            assert_eq!(hidden, marks, "{who:?}");
         }
-        let sam = send(&app, Method::GET, pull, &[SAM], "").await;
-        let rows = sam.body["changes"]["exercises"].as_array().unwrap();
-        let mine = rows.iter().find(|row| row["id"] == id).unwrap();
-        assert_eq!(mine["name"], "Sam's own name");
-        assert!(mine["deleted_at"].is_i64());
     }
 
     /// An `<img>` cannot name the person, so the drawings ask for the sign-in alone.
