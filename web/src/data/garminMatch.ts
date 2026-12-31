@@ -1,8 +1,9 @@
 /**
  * Garmin's activities become workouts, or give their figures to one already there. Strength goes
  * to the day's logged workout; cardio to one added by hand of the same day, kind family and
- * session, else it stands by itself (typed after it, `cardio.add` does the same). Ids are derived, so repeat runs and two devices make nothing twice. Only
- * the last 14 days are looked at.
+ * session, else it stands by itself (typed after it, `cardio.add` does the same). Ids are derived,
+ * so repeat runs and two devices make nothing twice. What is older than 14 days only fills the
+ * history: it touches no task and no workout that is there.
  */
 import { store as defaultStore } from './store'
 import { tracking as defaultTracking } from './tracking'
@@ -99,23 +100,27 @@ async function attach(deps: CardioDeps, a: Activity, w: Workout) {
   await store.putAll({ workouts: [row], time_entries: entries })
 }
 
-/** A cardio Garmin alone knows about. */
+const isStrength = (a: Activity) => a.type.includes('strength')
+
+/** The workout of an activity Garmin alone knows about. */
+const standalone = (a: Activity): Workout => ({
+  ...EMPTY_CARDIO,
+  ...figures(a),
+  id: standaloneId(a),
+  task_id: '',
+  type: isStrength(a) ? 'weights' : garminKind(a.type),
+  day: a.date,
+  garmin_activity_id: a.id,
+  source: 'garmin',
+  created_at: startOf(a),
+  // Older than any edit or delete made to it, which therefore wins on every device.
+  updated_at: a.updated_at,
+  finished_at: endOf(a),
+})
+
 async function create(deps: CardioDeps, a: Activity) {
   const { store } = deps
-  const row: Workout = {
-    ...EMPTY_CARDIO,
-    ...figures(a),
-    id: standaloneId(a),
-    task_id: '',
-    type: garminKind(a.type),
-    day: a.date,
-    garmin_activity_id: a.id,
-    source: 'garmin',
-    created_at: startOf(a),
-    // Older than any edit or delete made to it, which therefore wins on every device.
-    updated_at: a.updated_at,
-    finished_at: endOf(a),
-  }
+  const row = standalone(a)
   const task_id = await fillGym(deps, row)
   const entries = task_id ? [timeEntry(a, entryId(a), task_id)] : []
   await store.putAll({
@@ -129,7 +134,7 @@ const overlap = (a: Activity, w: Workout) =>
 
 /** The workout an activity belongs to, among those no activity has yet. */
 function target(a: Activity, workouts: Workout[]): Workout | undefined {
-  const strength = a.type.includes('strength')
+  const strength = isStrength(a)
   const minutes = figures(a).minutes ?? 0
   return workouts
     .filter(
@@ -160,7 +165,7 @@ async function match(deps: CardioDeps, a: Activity) {
   if (!holding.length) {
     const found = target(a, workouts)
     if (found) await attach(deps, a, found)
-    else if (!a.type.includes('strength')) await create(deps, a)
+    else if (!isStrength(a)) await create(deps, a)
     return
   }
   const live = holding.filter((w) => w.deleted_at === null)
@@ -190,13 +195,33 @@ let running: Promise<void> = Promise.resolve()
 
 async function matchRecent(deps: CardioDeps) {
   const from = addDays(zoneDayKey(deps.store.now()), 1 - DAYS)
-  const recent = (await deps.store.db.garmin_activities.toArray())
+  const all = (await deps.store.db.garmin_activities.toArray())
     .filter(
-      (a): a is Activity =>
-        a.type !== null && a.deleted_at === null && a.date >= from && !a.type.includes('walk'),
+      (a): a is Activity => a.type !== null && a.deleted_at === null && !a.type.includes('walk'),
     )
     .sort((a, b) => a.start.localeCompare(b.start) || a.id.localeCompare(b.id))
-  for (const a of recent) await match(deps, a)
+  await fillHistory(
+    deps,
+    all.filter((a) => a.date < from),
+  )
+  for (const a of all) if (a.date >= from) await match(deps, a)
+}
+
+/** Older activities that no workout has, unless one of that day and kind may be the same. */
+async function fillHistory({ store }: CardioDeps, old: Activity[]) {
+  const workouts = await store.db.workouts.toArray()
+  const ids = new Set(workouts.flatMap((w) => [w.id, w.garmin_activity_id]))
+  const outing = (day: string, kind: string) => `${day}|${kindFamily(kind)}`
+  const logged = new Set(
+    workouts
+      .filter((w) => w.deleted_at === null && w.finished_at !== null && !w.garmin_activity_id)
+      .map((w) => outing(w.day ?? zoneDayKey(w.created_at), w.type)),
+  )
+  const rows = old
+    .filter((a) => !ids.has(a.id) && !ids.has(standaloneId(a)))
+    .map(standalone)
+    .filter((w) => !logged.has(outing(w.day!, w.type)))
+  if (rows.length) await store.putAll({ workouts: rows })
 }
 
 /** One run at a time. */

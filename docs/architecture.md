@@ -181,6 +181,9 @@ which never syncs, and no answer contains it.
   days every hour, one person at a time
 - Garmin refusing the key stops the fetching until a new one is entered, and Settings and Sports say
   so. Any other failure is tried again the next hour
+- The browser makes workouts of the activities (`web/src/data/garminMatch.ts`), walks aside. One of
+  the last 14 days joins a workout logged that day or fills the day's Gym task. An older one only
+  fills the history
 - Disconnecting deletes the key and keeps what was fetched
 - `block import garmin [--person <id>] <file>` takes older days from another program's database, for
   the owner unless told otherwise

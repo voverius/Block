@@ -93,17 +93,19 @@ test('a drink and a meal count at once, on the page and on the server', async ({
   expect(await overflows(page)).toBe(false)
 })
 
-for (const at of [
-  'food/meals',
-  'food/diet',
-  'sports/workouts',
-  'sports/exercises',
-  'sports/history',
-]) {
+for (const [at, part] of [
+  ['food/dishes', 'Meals'],
+  ['food/plan', 'Diet'],
+  ['sports/workouts', 'Plan'],
+  ['sports/exercises', 'Exercises'],
+  ['sports/history', 'History'],
+] as const) {
   test(`${at} opens and fits the window`, async ({ page }) => {
     await page.goto(`/#/${at}`)
     await expect(page).toHaveURL(new RegExp(`#/${at}$`))
     await expect(main(page).locator('.sp').first()).toBeVisible()
+    // An unknown address shows the section's first page, whose part of the bar is another.
+    await expect(main(page).locator('.sp-parts [aria-current=page]')).toHaveText(part)
     expect(await overflows(page)).toBe(false)
   })
 }

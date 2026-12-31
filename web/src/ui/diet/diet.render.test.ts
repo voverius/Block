@@ -58,6 +58,14 @@ describe('the goal line', () => {
     expect(html).toContain('At 1,600 kcal by 4 Aug')
   })
 
+  it('dates an old weight, and says no progress or date from it', () => {
+    const html = card({ nowOn: '2025-01-10', kcal: null, onWeigh: none })
+    expect(html).toContain('10 Jan 2025')
+    expect(html).toContain('No recent weigh-in')
+    expect(html).not.toContain('progressbar')
+    expect(html).not.toContain('>now<')
+  })
+
   it('holding, or one button for the step', () => {
     const keep = { ...goal, mode: 'maintain' as const }
     const fine = card({

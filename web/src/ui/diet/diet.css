@@ -279,3 +279,8 @@
   overflow-wrap: anywhere;
   white-space: normal;
 }
+
+/* beside a date instead of "now" the row is too long for a phone, so what each is goes below */
+.dt-weights:has(time) span {
+  flex-direction: column;
+}

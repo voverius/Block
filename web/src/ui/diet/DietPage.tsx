@@ -10,7 +10,7 @@ import { goalOutlook, isReached, keepKcal, maintainState, type Goal } from '../.
 import { drawnDate, LOOK_BACK } from '../../lib/progress'
 import { DIET_COLOURS, type Diet } from '../../lib/targets'
 import { uuidv7 } from '../../lib/uuid'
-import { weights } from '../../lib/weights'
+import { isOld, weights } from '../../lib/weights'
 import { useDietData } from '../dietData'
 import { SportsTabs } from '../sportsNav'
 import { BurnSheet, WeighSheet } from './BurnSheet'
@@ -44,7 +44,9 @@ export function DietPage() {
   const close = () => setOpen(null)
 
   const scale = weights(data.watch, data.weighIns).filter((w) => w.date <= today)
-  const nowKg = scale.at(-1)?.kg ?? null
+  const last = scale.at(-1)
+  const nowKg = last?.kg ?? null
+  const nowOn = last && isOld(last.date, today) ? last.date : null
   const running = dietOn(data.phases, today)
   const kcal = dayTargets(data, today).kcal
   const held = maintenanceOn(data, today)
@@ -80,12 +82,13 @@ export function DietPage() {
               <GoalCard
                 goal={goal}
                 today={today}
-                kcal={outlook ? kcal : null}
+                kcal={outlook && !nowOn ? kcal : null}
                 reachDay={outlook?.reached ?? null}
                 holding={holding}
                 eating={kcal}
                 reached={!!goal && isReached(goal, scale, today)}
                 nowKg={nowKg}
+                nowOn={nowOn}
                 burns={burns}
                 measured={held?.from === 'measured'}
                 startAt={goal ? keepAt(maintaining(goal, nowKg)) : null}
@@ -96,7 +99,9 @@ export function DietPage() {
                     void foodPlan.maintain(goal, holding.kcal, scale, today)
                 }}
                 onWeigh={
-                  data.burn.source === 'body' && nowKg === null ? () => setOpen('weigh') : undefined
+                  (data.burn.source === 'body' && nowKg === null) || (goal && nowOn)
+                    ? () => setOpen('weigh')
+                    : undefined
                 }
                 onMaintain={() => {
                   if (!goal) return

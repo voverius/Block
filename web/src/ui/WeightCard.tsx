@@ -20,14 +20,14 @@ import {
   type WeighIn,
 } from '../lib/progress'
 import { LIMITS } from '../lib/targets'
-import { weights } from '../lib/weights'
+import { isOld, weights } from '../lib/weights'
 import { Button, DateInput, Dialog, Field } from './controls'
 import { useDietData } from './dietData'
 import { holdingLine } from './diet/text'
 import './diet/diet.css'
 import { Pencil } from './icons'
 import { Chart } from './Chart'
-import { dayMonth, kg } from './progressText'
+import { dayMonth, dayMonthYear, kg } from './progressText'
 
 const MONTH = 30
 const QUARTER = 91
@@ -200,8 +200,10 @@ export function WeightCard({ ahead, fill }: { ahead?: boolean; fill?: boolean })
   const data = useWeights()
   const [open, setOpen] = useState(false)
   const has = data.scale.length > 0
-  const near = ahead && data.ready && has ? data.near() : null
-  const coming = near ? cardLine(near.path, data.scale.at(-1)) : []
+  const last = data.scale.at(-1)
+  const old = !!last && isOld(last.date, data.today)
+  const near = ahead && data.ready && has && !old ? data.near() : null
+  const coming = near ? cardLine(near.path, last) : []
   const end = coming.at(-1)
   return (
     <section className="sp-card wc">
@@ -209,7 +211,17 @@ export function WeightCard({ ahead, fill }: { ahead?: boolean; fill?: boolean })
         <div className="wc-wait" />
       ) : (
         <>
-          {has ? (
+          {old ? (
+            <>
+              <div className="wc-head">
+                <p>
+                  <strong>{kg(last.kg)} kg</strong>
+                  <span>Weighed {dayMonthYear(last.date)}</span>
+                </p>
+              </div>
+              <p className="sp-label">Add today’s weight to see where it goes</p>
+            </>
+          ) : has ? (
             <>
               <Head data={data} />
               <WeightChart data={data} range="month" coming={coming} fill={fill} maxHeight={190} />
@@ -242,7 +254,7 @@ export function WeightCard({ ahead, fill }: { ahead?: boolean; fill?: boolean })
 
 /** A day, with its year when it is that far off. */
 const dayFrom = (date: string, today: string) =>
-  date < addDays(today, YEAR) ? dayMonth(date) : `${dayMonth(date)} ${date.slice(0, 4)}`
+  date < addDays(today, YEAR) ? dayMonth(date) : dayMonthYear(date)
 
 /** What is eaten as now, in tens: the same number wherever it is named. */
 const tens = (kcal: number) => Math.round(kcal / 10) * 10

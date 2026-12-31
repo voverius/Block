@@ -5,6 +5,7 @@
 import { addDays, daysBetween } from './food'
 import { KCAL_PER_KG, LOOK_BACK, outlook, type forecast, type WeighIn } from './progress'
 import { LIMITS, within } from './targets'
+import { isOld } from './weights'
 
 export type GoalMode = 'lose' | 'maintain' | 'build'
 export interface Goal {
@@ -186,7 +187,7 @@ export function maintenance(input: {
 /** The last three weigh-ins of six weeks, so one odd one decides nothing. */
 const latest = (scale: WeighIn[], today: string) =>
   scale
-    .filter((w) => w.date <= today && w.date >= addDays(today, -42))
+    .filter((w) => w.date <= today && !isOld(w.date, today))
     .sort((a, b) => a.date.localeCompare(b.date))
     .slice(-3)
     .map((w) => w.kg)

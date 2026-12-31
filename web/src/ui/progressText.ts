@@ -6,5 +6,8 @@ export const dayMonth = (date: string) =>
     timeZone: 'UTC',
   })
 
+/** "31 May 2025", for a day of another year. */
+export const dayMonthYear = (date: string) => `${dayMonth(date)} ${date.slice(0, 4)}`
+
 /** A weight with one decimal. */
 export const kg = (n: number) => n.toFixed(1)

@@ -3,6 +3,7 @@ import { fmt } from '../../lib/food'
 import { progressTo, type Goal, type Holding } from '../../lib/goal'
 import { Button } from '../controls'
 import { ChevronRight } from '../icons'
+import { dayMonthYear } from '../progressText'
 import { ResultLine } from './parts'
 import { startMaintaining } from './text'
 import './diet.css'
@@ -21,6 +22,8 @@ export interface GoalCardProps {
   reached: boolean
   /** The last weigh-in; null without one. */
   nowKg: number | null
+  /** The day of that weigh-in, once it is too old to judge by. */
+  nowOn?: string | null
   /** Calories burnt a day; null when nothing tells. */
   burns: number | null
   /** `burns` is what held the weight as measured, not what was burnt. */
@@ -48,7 +51,17 @@ const TITLES = { lose: 'Lose to', maintain: 'Maintain', build: 'Build to' }
 const kilos = (kg: number | null) => (kg === null ? '–' : `${Math.round(kg * 10) / 10} kg`)
 
 /** Now on the left, the goal on the right; opens the goal. */
-function Weights({ goal, now, onOpen }: { goal: Goal; now: number | null; onOpen: () => void }) {
+function Weights({
+  goal,
+  now,
+  on,
+  onOpen,
+}: {
+  goal: Goal
+  now: number | null
+  on?: string | null
+  onOpen: () => void
+}) {
   const band = goal.mode === 'maintain' ? ` ±${goal.band}` : ''
   return (
     <button
@@ -59,7 +72,7 @@ function Weights({ goal, now, onOpen }: { goal: Goal; now: number | null; onOpen
     >
       <span>
         <strong>{kilos(now)}</strong>
-        <small>now</small>
+        <small>{on ? <time dateTime={on}>{dayMonthYear(on)}</time> : 'now'}</small>
       </span>
       <span>
         <b>{kilos(goal.kg)}</b>
@@ -107,7 +120,7 @@ function Status(props: GoalCardProps) {
   const { goal, today, kcal, eating, reachDay, holding, onApply } = props
   if (!goal) return null
   if (goal.mode === 'maintain') {
-    if (!holding) return <p className="sp-label">No recent weigh-in</p>
+    if (!holding) return props.onWeigh ? null : <p className="sp-label">No recent weigh-in</p>
     if (holding.state === 'holding') {
       const off =
         holding.kcal !== null && eating !== null && Math.abs(holding.kcal - eating) >= CLOSE
@@ -147,7 +160,7 @@ function Status(props: GoalCardProps) {
 }
 
 export function GoalCard(props: GoalCardProps) {
-  const { goal, reached, holding, nowKg, burns, measured, startAt } = props
+  const { goal, reached, holding, nowKg, nowOn, burns, measured, startAt } = props
   const { onOpen, onBurn, onMaintain } = props
   const keeping = goal?.mode === 'maintain'
   // the dot and the line beside it speak of the same weight
@@ -160,12 +173,10 @@ export function GoalCard(props: GoalCardProps) {
         </Button>
       ) : (
         <>
-          <Weights goal={goal} now={now} onOpen={onOpen} />
-          {keeping ? (
-            holding && <Band goal={goal} holding={holding} />
-          ) : (
-            <Progress goal={goal} now={now} />
-          )}
+          <Weights goal={goal} now={now} on={keeping ? null : nowOn} onOpen={onOpen} />
+          {keeping
+            ? holding && <Band goal={goal} holding={holding} />
+            : !nowOn && <Progress goal={goal} now={now} />}
           {reached && !keeping ? (
             <div className="dt-line">
               <p className="dt-holding">{goal.kg} kg reached</p>
@@ -180,7 +191,7 @@ export function GoalCard(props: GoalCardProps) {
       )}
       {props.onWeigh && (
         <div className="dt-line">
-          <p>No weight yet</p>
+          <p>{nowKg === null ? 'No weight yet' : 'No recent weigh-in'}</p>
           <Button onClick={props.onWeigh}>Weigh in</Button>
         </div>
       )}

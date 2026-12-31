@@ -13926,6 +13926,9 @@ input + .dk-was {
   font-weight: var(--fw-bold);
   box-shadow: inset 0 -2px 0 var(--g);
 }
+.sp .sp-tabs .sp-top svg {
+  flex: none;
+}
 .sp .sp-tabs .sp-group.open > .sp-top svg {
   color: var(--g);
 }
@@ -14721,6 +14724,10 @@ body.sp-page .ui-toast-name {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.wk-name strong,
+.wk-muscles {
+  white-space: normal;
 }
 .wk-name em {
   flex: none;

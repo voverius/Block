@@ -75,6 +75,16 @@ describe('the weight card ahead', () => {
     expect(read(html()).line.match(/[ML]/g)).toHaveLength(15)
   })
 
+  it('says when an old weight was, and foresees nothing from it', () => {
+    weighed = [-300]
+    const out = html()
+    expect(out).toContain('Weighed 4 Jun 2025')
+    expect(out).toContain('Add today’s weight')
+    expect(out).not.toContain('<svg class="ch')
+    expect(read(out).words).toBeNull()
+    expect(read(out).line).toBe('')
+  })
+
   it('draws and says nothing ahead without the flag, and marks no day twice', () => {
     const { words, marks, line } = read(html(false))
     expect(words).toBeNull()

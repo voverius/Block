@@ -6,6 +6,7 @@ import { makeTracking } from './tracking'
 import { makeActions } from './actions'
 import { EMPTY_CARDIO, makeCardio } from './cardio'
 import { matchGarmin } from './garminMatch'
+import { finishedWorkouts } from '../lib/sports'
 import type { GarminActivity, Workout } from '../lib/types'
 
 ;(globalThis as unknown as { process: { env: Record<string, string> } }).process.env.TZ =
@@ -239,14 +240,36 @@ describe('Garmin activities', () => {
     expect(await d.db.time_entries.count()).toBe(1)
   })
 
-  it('leave walks and anything older than 14 days alone', async () => {
+  it('leave walks alone, and what was logged more than 14 days ago', async () => {
     const d = device()
+    const run = { kind: 'Run', day: '2026-12-14', minutes: 45 }
     await d.store.put('workouts', [weights('w', '', 15)])
+    await d.cardio.add(run)
     await d.store.put('garmin_activities', [
       activity('11', 'walking', 28),
-      activity('12', 'running', 15),
+      activity('12', 'casual_walking', 10),
       activity('13', 'strength_training', 15),
+      activity('14', 'running', 14),
     ])
+    await d.db.outbox.clear()
+    await d.run()
+    expect(await d.db.outbox.count()).toBe(0)
+  })
+
+  it('from before that fill the history once, and touch no task', async () => {
+    const d = device()
+    const task = await gym(d, 12)
+    await d.store.put('garmin_activities', [
+      activity('15', 'running', 12),
+      activity('16', 'strength_training', 11),
+    ])
+    await d.run()
+    const [lift, ran] = (await d.live()).sort((a, b) => a.created_at - b.created_at)
+    expect(ran).toMatchObject({ type: 'run', task_id: '', time_entry_id: null, minutes: 45 })
+    expect(lift).toMatchObject({ type: 'weights', source: 'garmin', day: '2026-12-11' })
+    expect(finishedWorkouts([lift!], [])).toHaveLength(1)
+    expect((await d.db.items.get(task.id))?.status).toBe(task.status)
+    await d.store.remove('workouts', ran!.id)
     await d.db.outbox.clear()
     await d.run()
     expect(await d.db.outbox.count()).toBe(0)

@@ -43,11 +43,15 @@ export const activeWorkout = (workouts: Workout[]): Workout | undefined =>
     .filter((w) => w.finished_at === null && w.type === 'weights')
     .sort((a, b) => b.created_at - a.created_at)[0]
 
-/** Finished workouts that count, newest first; a weights one needs a done set. */
+/** Finished workouts that count, newest first; a weights one logged here needs a done set. */
 export function finishedWorkouts(workouts: Workout[], sets: WorkoutSet[]): Workout[] {
   const withSets = new Set(live(sets).map((s) => s.workout_id))
   return live(workouts)
-    .filter((w) => w.finished_at !== null && (w.type !== 'weights' || withSets.has(w.id)))
+    .filter(
+      (w) =>
+        w.finished_at !== null &&
+        (w.type !== 'weights' || w.source === 'garmin' || withSets.has(w.id)),
+    )
     .sort((a, b) => b.finished_at! - a.finished_at!)
 }
 

@@ -25,6 +25,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `food` - weigh-ins with the expected weight and a forecast of two weeks
 - `garmin` - each person enters their own Garmin key in Settings, and Block fetches their days,
   activities and weight every hour
+- `garmin` - activities stand in the workout history, and give a workout logged that day its figures
 - `garmin` - `block import garmin` takes older days from another program's Garmin database
 - `import` - `block import food` loads the owner's own recipes, and `block drawings` fetches the
   exercise pictures ahead
