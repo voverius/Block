@@ -5,6 +5,9 @@ import { expect, test, unique, watch } from './block'
 const main = (page: Page) => page.locator('main.content:visible')
 const account = (page: Page) => page.getByRole('button', { name: /^Account/ })
 const entries = (page: Page) => page.getByRole('menu').getByRole('menuitem')
+const isPhone = (page: Page) => page.viewportSize()!.width < 768
+/** What leads to the settings: on a phone the menu is the one way to all of them. */
+const profile = (page: Page) => (isPhone(page) ? 'Settings' : 'Profile')
 /** Marks the page, so that a reload would show. */
 const mark = (page: Page) => page.evaluate(() => void Object.assign(window, { marked: true }))
 const marked = (page: Page) => page.evaluate(() => 'marked' in window)
@@ -22,9 +25,9 @@ test('the only person gives themselves a name and a colour from the avatar', asy
   )
   await mark(page)
   await account(page).click()
-  await expect(entries(page)).toHaveText(['Profile'])
+  await expect(entries(page)).toHaveText([profile(page)])
   await entries(page).click()
-  await expect(page).toHaveURL(/#\/settings\/account/)
+  await expect(page).toHaveURL(isPhone(page) ? /#\/settings$/ : /#\/settings\/account/)
 
   const section = page.getByRole('region', { name: 'Account' })
   await expect(section).toBeInViewport()
@@ -81,7 +84,7 @@ test('the only person gives themselves a name and a colour from the avatar', asy
   await page.reload()
   await expect(account(page)).toHaveAccessibleName('Account of Alex')
   await account(page).click()
-  await expect(entries(page)).toHaveText(['Profile'])
+  await expect(entries(page)).toHaveText([profile(page)])
 })
 
 /** A JPEG of 400 × 300, red on the left and blue on the right, as a phone held upright saves it:
@@ -266,7 +269,7 @@ test('the menu works by keyboard', async ({ page, isMobile }) => {
   await expect(page.getByRole('menu')).toBeFocused()
   await page.keyboard.press('ArrowDown')
   await page.keyboard.press('Enter')
-  await expect(page).toHaveURL(/#\/settings\/account/)
+  await expect(page).toHaveURL(isPhone(page) ? /#\/settings$/ : /#\/settings\/account/)
 })
 
 test('Profile goes to the account again after scrolling away from it', async ({
@@ -286,14 +289,16 @@ test('Profile goes to the account again after scrolling away from it', async ({
   await expect(section).toBeInViewport()
 })
 
-test('Profile shows Settings from its top', async ({ page }) => {
+test('the account menu shows Settings from its top', async ({ page }) => {
   const top = () =>
     main(page)
       .locator('.view')
       .evaluate((view) => view.scrollTop)
   await page.goto('/#/today')
   await account(page).click()
-  await entries(page).filter({ hasText: 'Profile' }).click()
+  await entries(page)
+    .filter({ hasText: profile(page) })
+    .click()
   // The sections below come later and send the page there once more.
   await expect(page.getByRole('region', { name: 'Calendar and time' })).toBeVisible()
   expect(await top()).toBe(0)
@@ -484,10 +489,10 @@ test('the phone header fits a narrow screen, also while offline', async ({
   for (const width of [375, 320]) {
     await page.setViewportSize({ width, height: 700 })
     await expect(header.getByRole('button', { name: /^Offline/ })).toHaveCount(0)
-    await fits(['Menu', 'Search', 'Settings', /^Account/], width)
+    await fits(['Menu', 'Search', /^Account/], width)
     await page.context().setOffline(true)
     await expect(header.getByRole('button', { name: /^Offline/ })).toBeVisible()
-    await fits(['Menu', 'Search', /^Offline/, 'Settings', /^Account/], width)
+    await fits(['Menu', 'Search', /^Offline/, /^Account/], width)
     await page.context().setOffline(false)
   }
   errors.splice(0, errors.length, ...errors.filter((e) => !e.includes('ERR_INTERNET')))

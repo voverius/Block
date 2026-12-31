@@ -116,13 +116,20 @@ function Row({
   )
 }
 
-/** Where the logo and the bare address lead: a page, or any space, folder or list. */
-function HomeRow() {
+const SAME = 'same'
+
+/**
+ * Where the logo and the bare address lead: a page, or any space, folder or list. A phone goes to
+ * the same place until it is given one of its own.
+ */
+function HomeRow({ phone = false }: { phone?: boolean }) {
   const pages = usePages()
-  const { home } = useSettings()
+  const settings = useSettings()
+  const home = phone ? settings.homePhone : settings.home
   const containers = useContainers()
   const options = useMemo(
     () => [
+      ...(phone ? [{ value: SAME, label: 'Same as desktop' }] : []),
       ...pages.flatMap(({ home: value, label, Icon }) =>
         value ? [{ value, label, icon: <Icon size={14} /> }] : [],
       ),
@@ -139,22 +146,25 @@ function HomeRow() {
           ),
       })),
     ],
-    [containers, pages],
+    [containers, pages, phone],
   )
   // A home that no longer exists, or is not for this person, opens Overview, so that is what the
   // row says. A location may still be on its way.
   const known = containers.length > 0 || !home.startsWith('loc:')
   const gone = known && !options.some((o) => o.value === home)
+  const label = phone ? 'Home on the phone' : 'Home'
   return (
-    <Row label="Home" hint="Opened by the logo and when Block starts." named>
+    <Row label={label} hint={phone ? undefined : 'Opened by the logo and when Block starts.'} named>
       <Select
-        label="Home"
+        label={label}
         hideLabel
         searchable
         className="st-zone"
-        value={gone ? 'overview' : home}
+        value={phone && !home ? SAME : gone ? 'overview' : home}
         options={options}
-        onChange={(v) => void saveSettings({ home: v })}
+        onChange={(v) =>
+          void saveSettings(phone ? { homePhone: v === SAME ? '' : v } : { home: v })
+        }
       />
     </Row>
   )
@@ -170,7 +180,8 @@ function AppearanceSection() {
       hint="Where Block starts, and the colour of current and selected things."
     >
       <HomeRow />
-      <Row label="Navigation" hint="Your own groups, their order and what is pinned." named>
+      <HomeRow phone />
+      <Row label="Navigation" hint="The groups of the sidebar and of the phone’s bar." named>
         <Button onClick={() => window.dispatchEvent(new Event('block:customize-nav'))}>
           Customize navigation
         </Button>

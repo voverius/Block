@@ -197,8 +197,7 @@ test('the phone bottom bar and menu reach every page', async ({ page }) => {
     'Reports',
     'Library',
     'Routines',
-    'Customize',
-    'Settings',
+    'Customize bar',
   ])
   await page.getByRole('menuitem', { name: 'Routines' }).tap()
   await expect(page.getByRole('dialog', { name: 'Routines' })).toBeVisible()
@@ -208,7 +207,6 @@ test('the phone bottom bar and menu reach every page', async ({ page }) => {
     Folders: 'folders',
     Timer: 'timer',
     Budget: 'budget',
-    Settings: 'settings',
     Overview: 'today',
     Reports: 'reports',
     Library: 'library',
@@ -222,7 +220,12 @@ test('the phone bottom bar and menu reach every page', async ({ page }) => {
     await page.keyboard.press('Escape')
     await expect(page.getByRole('menu')).toHaveCount(0)
   }
-  await page.getByRole('banner').getByRole('button', { name: 'Settings' }).tap()
+  // Settings is behind the one account button, and no key is named where there are none.
+  const banner = page.getByRole('banner')
+  await expect(banner.getByRole('button')).toHaveCount(3)
+  await expect(banner).not.toContainText('Ctrl')
+  await banner.getByRole('button', { name: /^Account/ }).tap()
+  await page.getByRole('menuitem', { name: 'Settings' }).tap()
   await expect(page).toHaveURL(/#\/settings/)
 })
 

@@ -8384,6 +8384,15 @@ body.dnd-active * {
   height: 1px;
   background: var(--line-strong);
 }
+.nv-tabs {
+  align-self: stretch;
+  display: flex;
+  margin-bottom: var(--s-3);
+}
+.nv-tabs .tbtn {
+  flex: 1;
+  justify-content: center;
+}
 .nv-tools {
   display: flex;
   gap: var(--s-2);
@@ -8535,20 +8544,43 @@ body.dnd-active * {
 
 /* the pages of the group you are in, above the phone's bar; they leave with the header */
 .bn-strip {
-  position: relative;
   flex: none;
   height: 44px;
+  display: flex;
+  overflow: hidden;
+  border-top: 1px solid var(--line);
+  background: var(--surface-1);
+  transition:
+    height 0.18s ease,
+    opacity 0.12s ease;
+}
+.bn-strip nav {
+  position: relative;
+  flex: 1;
+  min-width: 0;
   display: flex;
   align-items: center;
   gap: var(--s-1);
   padding: 0 var(--s-2);
   overflow-x: auto;
   scrollbar-width: none;
-  border-top: 1px solid var(--line);
-  background: var(--surface-1);
-  transition:
-    height 0.18s ease,
-    opacity 0.12s ease;
+}
+.bn-arrange {
+  flex: none;
+  width: 44px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-3);
+}
+/* a finger may rest on it, which arranges it */
+.bottom-nav {
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
 }
 .bn-strip + .bottom-nav {
   border-top-color: transparent;

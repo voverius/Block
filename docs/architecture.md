@@ -1,33 +1,36 @@
 # Architecture
+
 Block is one Rust server with one SQLite database and a web app that keeps its own full copy of the
 data.
 This page explains how the parts fit together and why, for whoever changes them.
 
 ## Parts
+
 The server only stores and syncs rows. Everything the user sees is computed in the browser, which is
 why the app works without a connection.
 
-| Part | Where | What it does |
-| --- | --- | --- |
-| Server | `src/server.rs`, `src/sync.rs` | JSON API, sync and the static web app (Axum) |
-| Database | `src/db.rs`, `migrations/` | opens the SQLite file and brings its schema up to date |
-| Sign-in | `src/login.rs` | Google sign-in, sessions, the guard over `/api` and whose request |
-| People | `src/people.rs`, `src/picture.rs` | who this install is for, and how they show |
-| Reminders | `src/push.rs` | sends due reminders to subscribed browsers through Web Push |
-| Backup | `src/backup.rs` | consistent copy with `VACUUM INTO`, which copies to keep, and restore |
-| ClickUp | `src/clickup/`, `src/clickup_sync.rs` | the importer and the Sync button |
-| Library | `src/library/` | what agents write and read, and the import of the old page |
-| Desk | `src/desk/`, `deploy/desk-sender.py` | what the owner's coding agents do and ask |
-| Commands | `src/cli.rs` | `block serve`, `backup`, `restore`, `people` and both imports |
-| Web data | `web/src/data/` | the browser's database (Dexie), local writes and the sync client |
-| Web logic | `web/src/lib/` | pure functions with their unit tests: dates, recurrence, reports |
-| Web screens | `web/src/ui/` | React components |
+| Part        | Where                                 | What it does                                                          |
+| ----------- | ------------------------------------- | --------------------------------------------------------------------- |
+| Server      | `src/server.rs`, `src/sync.rs`        | JSON API, sync and the static web app (Axum)                          |
+| Database    | `src/db.rs`, `migrations/`            | opens the SQLite file and brings its schema up to date                |
+| Sign-in     | `src/login.rs`                        | Google sign-in, sessions, the guard over `/api` and whose request     |
+| People      | `src/people.rs`, `src/picture.rs`     | who this install is for, and how they show                            |
+| Reminders   | `src/push.rs`                         | sends due reminders to subscribed browsers through Web Push           |
+| Backup      | `src/backup.rs`                       | consistent copy with `VACUUM INTO`, which copies to keep, and restore |
+| ClickUp     | `src/clickup/`, `src/clickup_sync.rs` | the importer and the Sync button                                      |
+| Library     | `src/library/`                        | what agents write and read, and the import of the old page            |
+| Desk        | `src/desk/`, `deploy/desk-sender.py`  | what the owner's coding agents do and ask                             |
+| Commands    | `src/cli.rs`                          | `block serve`, `backup`, `restore`, `people` and both imports         |
+| Web data    | `web/src/data/`                       | the browser's database (Dexie), local writes and the sync client      |
+| Web logic   | `web/src/lib/`                        | pure functions with their unit tests: dates, recurrence, reports      |
+| Web screens | `web/src/ui/`                         | React components                                                      |
 
 `src/clickup/` splits into `client` (HTTP, throttle, retries), `parse` (tolerant ClickUp values and
 status mapping), `store` (upserts), `budget` (expenses from the budget list) and `import`, which
 orchestrates them.
 
 ## Data
+
 Ids are UUIDv7 text and timestamps are milliseconds since the epoch in UTC. Every table that syncs
 has `created_at`, `updated_at` and `deleted_at`, and a delete only sets the last one, so it reaches
 the other devices like any edit.
@@ -44,6 +47,7 @@ entry in `sync::TABLES`. `tests/schema.rs` fails for a table that is neither som
 list of the server's own.
 
 ### Pages
+
 `web/src/lib/pages.ts` lists every page and says which are the owner's alone: Budget, Reports, the
 Library and the Desk. The navigation, the search palette, Settings, the choice of home and every
 link read that list, so a new page is one line there. Anyone else's link or stored home that leads
@@ -55,9 +59,11 @@ Hiding Budget, Reports and the Library protects nothing, as each person has rows
 Desk is different: the server refuses it.
 
 ### Navigation
+
 Each person arranges the navigation: groups of pages, parts of the Library and pinned locations.
 It is one row of the table `settings`, `nav`, so it follows them to every device, and
-`web/src/lib/nav.ts` holds its rules. Until something is moved nothing is stored and the default of
+`web/src/lib/nav.ts` holds its rules. A phone has a row of its own, `navPhone`, and a home of its
+own, `homePhone`; without them it follows the desktop. Until something is moved nothing is stored and the default of
 the version applies. A page that a stored arrangement does not know is new, so it shows at the end;
 one that was taken out is listed as hidden and still opens by its address and from the search.
 
@@ -65,6 +71,7 @@ The rail shows every group. The phone's bar has room for the first four beside t
 menu has them all.
 
 ### Settings
+
 What a person chose in the app is a row of the synced table `settings` for each choice, so two
 devices can change different ones without undoing each other. The id is the name of a field of
 `Settings` in `web/src/lib/settings.ts`; a later part of Block puts its own name before it, as in
@@ -86,6 +93,7 @@ code. Labour rates and scope, expense categories, subscriptions and lists organi
 data of their own in `budget_settings`. Zoom, open panels and sorting stay on the device.
 
 ## People
+
 Everyone who uses an install is a row of `people`, one of them the owner. The row is there from the
 start, without a name, so an install for one person has the same shape as one for ten. The server
 reads the table on every request. `block people` ([Hosting](hosting.md#several-people)) adds people
@@ -149,13 +157,14 @@ subscriptions only. A browser has one row, which goes to whoever subscribed last
 before each send that it is still there.
 
 ### Library
+
 Books, movies and shows sync like everything else, in three tables with one writer each:
 
-| Table | Written by | Holds |
-| --- | --- | --- |
-| `titles` | the agent's daily run | facts: name, rating, state, genres, about |
-| `title_marks` | the app | the person's queue and answers to recommendations |
-| `library_state` | both, a row each | `settings` of the person, `run` of the agent |
+| Table           | Written by            | Holds                                             |
+| --------------- | --------------------- | ------------------------------------------------- |
+| `titles`        | the agent's daily run | facts: name, rating, state, genres, about         |
+| `title_marks`   | the app               | the person's queue and answers to recommendations |
+| `library_state` | both, a row each      | `settings` of the person, `run` of the agent      |
 
 Every row belongs to a person. The page is the owner's alone, and agents and `block import reading`
 read and write the owner's rows.
@@ -165,6 +174,7 @@ the server writes only the rows that differ, so a device pulls only those. Ranki
 the browser (`web/src/lib/library/`), which is why a changed setting shows at once and offline.
 
 ### Desk
+
 The Desk shows agents that run on the owner's computer, which Block cannot reach. So the sender on
 that computer makes every call: it sends the state, and waits in a long request for presses.
 
@@ -188,6 +198,7 @@ that computer makes every call: it sends the state, and waits in a long request 
   speak only when something changes, so these reports are kept in the database until they are done
 
 ## Look
+
 Every page uses the tokens at the top of `web/src/styles.css`, and these rules:
 
 - **One accent:** the owner picks it in Settings. `--accent` fills the main button, and what is
@@ -197,6 +208,7 @@ Every page uses the tokens at the top of `web/src/styles.css`, and these rules:
   `Menu` and `Select` do this by themselves.
 
 ## Sync
+
 Each device writes to its own database first and queues the row in an outbox. The sync then runs in
 two steps:
 
@@ -205,6 +217,7 @@ two steps:
    database raises `rev` on each write, so a change made by the importer travels the same way.
 
 ### Same name from two devices
+
 Tag names, and status names within a list, are unique, yet two devices can each make the same one
 before they sync. The row the server already has keeps the name, and a live newcomer is applied to
 it as an ordinary write: the newer one wins and its empty values are ignored. The newcomer's id is
@@ -213,6 +226,7 @@ later, go to the one that stayed. The pull brings the device in line. A push ref
 but `person` still pulls.
 
 ### Outdated clients
+
 A tab left open for days could overwrite new data with an old idea of it. Each web build therefore
 carries the time it was built, sends it as `X-Block-Build`, and the server refuses writes from a
 build older than the one it serves (426). The app then keeps its queued edits, loads the new build
@@ -221,6 +235,7 @@ and sends them again. `BLOCK_MIN_BUILD` overrides that minimum.
 This number is not the version: two builds of one version differ in it.
 
 ## Login
+
 Login is off until the values of [Hosting](hosting.md#signing-in) are set or the owner has a
 password, which is read for every request, and until then nothing asks to sign in. An email in the
 table `people` can stand in for `BLOCK_LOGIN_EMAIL`. With login on, a guard denies the whole `/api`
@@ -263,6 +278,7 @@ The routes are under `/api/` because the service worker answers
 every other navigation with the app.
 
 ### 401 and 426
+
 An outdated client gets 426 before the guard can answer 401, so it updates first.
 
 A page asks `/api/auth/session` before it shows anything. When nobody is signed in it goes to the
@@ -279,6 +295,7 @@ only the server answers and which leads back to where it was. The service worker
 `/cdn-cgi/`, where such a sign-in ends, to the server.
 
 ## API
+
 The web app and the owner's agents are the only clients, so the API is small.
 
 - `GET /api/auth/login` is the page to sign in on and its form is posted to the same address,
@@ -319,6 +336,7 @@ The web app and the owner's agents are the only clients, so the API is small.
 Errors are `{"error": "..."}` with a matching status.
 
 ## Deployment
+
 `docker-compose.yml` works alone from a fresh clone with an unchanged `.env.example`. Its `init`
 service prepares the folders, `block` serves the app and `backup` makes the nightly copy. Tailscale,
 public servers and tunnels are overlays named `docker-compose.<name>.yml`, selected with
@@ -328,6 +346,7 @@ The `Dockerfile` compiles the dependencies in a layer of their own, from manifes
 version. Neither a source change nor a new version compiles them again.
 
 ## Checks
+
 `.github/workflows/ci.yml` runs on every pull request and again on `master` after a merge. The jobs
 run side by side, and `ci` passes only when all of them did.
 
@@ -347,6 +366,7 @@ The four `e2e` parts take longest, so they are the ones split up. Each builds th
 from shared cached layers and runs its part of `scripts/smoke.sh` on a fresh stack.
 
 ## Versions
+
 Every pull request into `master` is one version. `Cargo.toml` holds the number, and the server, the
 Settings page and the release read it from there. After the merge `release` tags the commit and
 publishes its section of the [changelog](../CHANGELOG.md) as a GitHub release. The commands are in

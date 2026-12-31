@@ -1,6 +1,7 @@
 import { useMemo, type ReactNode } from 'react'
 import { useContainers } from '../../app'
 import { useSettings } from '../../data/settings'
+import { navOn } from '../../lib/settings'
 import { useDesk } from '../../data/useDesk'
 import { fullNav, mayShow, phoneOnly, shownGroups, type NavLayout } from '../../lib/nav'
 import { PAGES } from '../../lib/pages'
@@ -88,7 +89,7 @@ export function groupLook(
 
 /** The arrangement that applies, also while the person changes it, and the groups it shows. */
 export function useNav(mobile: boolean): { layout: NavLayout; groups: NavView[] } {
-  const { nav } = useSettings()
+  const nav = navOn(useSettings(), mobile)
   const { may, entry } = useNavItems()
   return useMemo(() => {
     const layout = fullNav(nav, isOwner)

@@ -3,25 +3,30 @@ import { expect, test, unique, type Server } from './block'
 
 const isPhone = (page: Page) => page.viewportSize()!.width < 768
 const bar = (page: Page) => page.getByRole('navigation', { name: 'Apps' })
+const nav = (page: Page) => (isPhone(page) ? 'navPhone' : 'nav')
 const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true })
 
 // The arrangement is one setting shared by every test: put it back.
 test.afterEach(async ({ server }) => {
   await server.set('nav', { groups: [], hidden: [] })
+  await server.set('navPhone', { groups: [], hidden: [] })
   await server.set('home', 'overview')
+  await server.set('homePhone', '')
 })
 
-const stored = async (server: Server) =>
-  (await server.rows('settings')).find((r) => r.id === 'nav')?.value as {
+/** Each kind of device has its own. */
+const stored = async (server: Server, id: string) =>
+  (await server.rows('settings')).find((r) => r.id === id)?.value as {
     groups: { name: string; items: string[] }[]
     hidden: string[]
   }
-const groups = async (server: Server) => (await stored(server)).groups.map((g) => g.items.join(' '))
+const groups = async (server: Server, id: string) =>
+  (await stored(server, id)).groups.map((g) => g.items.join(' '))
 
 async function customize(page: Page) {
   if (isPhone(page)) {
     await page.getByRole('banner').getByRole('button', { name: 'Menu' }).tap()
-    await page.getByRole('menuitem', { name: 'Customize' }).tap()
+    await page.getByRole('menuitem', { name: 'Customize bar' }).tap()
   } else await bar(page).getByRole('button', { name: 'Customize' }).click()
 }
 
@@ -91,10 +96,10 @@ test('pages are dragged between groups, and undone', async ({ page, server }) =>
     await page.mouse.up()
   }
   await expect
-    .poll(async () => (await groups(server)).slice(0, 3))
+    .poll(async () => (await groups(server, nav(page))).slice(0, 3))
     .toEqual(['today reports calendar folders', 'timer', 'budget'])
   await button(page, 'Undo').click()
-  await expect.poll(async () => (await stored(server)).groups).toEqual([])
+  await expect.poll(async () => (await stored(server, nav(page))).groups).toEqual([])
 })
 
 test('groups are named, filled and emptied, and a list is pinned', async ({ page, server }) => {
@@ -103,29 +108,34 @@ test('groups are named, filled and emptied, and a list is pinned', async ({ page
   await page.goto('/#/today')
   await customize(page)
   await button(page, 'Hide Library').click()
-  await expect.poll(async () => (await stored(server)).hidden).toEqual(['library'])
+  await expect.poll(async () => (await stored(server, nav(page))).hidden).toEqual(['library'])
   await button(page, 'New group').click()
   const field = page.getByRole('textbox', { name: 'Name of New group' })
   await expect(field).toBeFocused()
   await page.keyboard.type('Mine')
   await page.keyboard.press('Enter')
   await expect
-    .poll(async () => (await stored(server)).groups.some((g) => g.name === 'Mine'))
+    .poll(async () => (await stored(server, nav(page))).groups.some((g) => g.name === 'Mine'))
     .toBe(true)
   await page.getByRole('button', { name: /^Pin a space/ }).click()
   await page.keyboard.type(name)
   await page.getByRole('option', { name: `${name} space / ${name} list` }).click()
-  await expect.poll(async () => (await groups(server)).at(-1)).toBe(`loc:${list}`)
+  await expect.poll(async () => (await groups(server, nav(page))).at(-1)).toBe(`loc:${list}`)
   // With the keys, over the edge into the group above.
   await page
     .getByRole('button', { name: `Move ${name} list`, exact: false })
     .last()
     .press('ArrowUp')
   await expect
-    .poll(async () => (await stored(server)).groups.find((g) => g.name === 'Mine')?.items)
+    .poll(
+      async () => (await stored(server, nav(page))).groups.find((g) => g.name === 'Mine')?.items,
+    )
     .toEqual([`loc:${list}`])
   await button(page, `Open Block with ${name} list`).click()
-  await server.waitFor('settings', (r) => r.id === 'home' && r.value === `loc:${list}`)
+  await server.waitFor(
+    'settings',
+    (r) => r.id === (isPhone(page) ? 'homePhone' : 'home') && r.value === `loc:${list}`,
+  )
   await button(page, 'Done').click()
 
   await page.reload()
@@ -139,4 +149,51 @@ test('groups are named, filled and emptied, and a list is pinned', async ({ page
   // A hidden page still opens by its address.
   await page.goto('/#/library')
   await expect(page.locator('main.view-library')).toBeVisible()
+})
+
+test('the phone is arranged apart from the desktop', async ({ page, server }) => {
+  await server.set('home', 'calendar')
+  await page.goto('/#/today')
+  await customize(page)
+  const tabs = page.getByRole('radiogroup', { name: 'Arrange' })
+  const here = isPhone(page) ? 'Phone' : 'Desktop'
+  await expect(tabs.getByRole('radio', { name: here })).toBeChecked()
+  await tabs.getByRole('radio', { name: 'Phone' }).click()
+  await expect(button(page, 'Open Block with Calendar')).toHaveAttribute('aria-pressed', 'true')
+  await button(page, 'Hide Folders').click()
+  await expect.poll(async () => (await stored(server, 'navPhone'))?.hidden).toEqual(['folders'])
+  await button(page, 'Open Block with Budget').click()
+  await server.waitFor('settings', (r) => r.id === 'homePhone' && r.value === 'budget')
+  // The desktop keeps its own.
+  await tabs.getByRole('radio', { name: 'Desktop' }).click()
+  await expect(button(page, 'Hide Folders')).toBeVisible()
+  await expect(button(page, 'Open Block with Calendar')).toHaveAttribute('aria-pressed', 'true')
+  await button(page, 'Done').click()
+  await page.goto('about:blank')
+  await page.goto('/')
+  await expect(page).toHaveURL(isPhone(page) ? /#\/budget/ : /#\/calendar/)
+
+  await customize(page)
+  await tabs.getByRole('radio', { name: 'Phone' }).click()
+  await button(page, 'Same as desktop').click()
+  await expect.poll(async () => (await stored(server, 'navPhone')).hidden).toEqual([])
+  await server.waitFor('settings', (r) => r.id === 'homePhone' && r.value === '')
+})
+
+test('a finger resting on the bar arranges it, as does its button', async ({ page }) => {
+  test.skip(!isPhone(page), 'phones only')
+  await page.goto('/#/today')
+  const plan = (await bar(page).getByRole('button', { name: 'Money' }).boundingBox())!
+  const touch = await page.context().newCDPSession(page)
+  const at = { x: plan.x + plan.width / 2, y: plan.y + plan.height / 2 }
+  await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [at] })
+  const editor = page.getByRole('radiogroup', { name: 'Arrange' })
+  await expect(editor).toBeVisible()
+  await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+  await expect(page).toHaveURL(/#\/today/)
+  await expect(editor).toBeVisible()
+  await button(page, 'Done').click()
+  await expect(editor).toHaveCount(0)
+  await button(page, 'Customize bar').tap()
+  await expect(editor).toBeVisible()
 })
