@@ -1,6 +1,15 @@
 import { describe, expect, it } from 'vitest'
-import cases from '../../../tests/fixtures/meal_types.json'
+import file from '../../../tests/fixtures/meal_types.json?raw'
 import { ingredientOf, mealTypeOf, typeForHour } from './mealTypes'
+
+interface Case {
+  title: string
+  kcal: number | null
+  meal: string | null
+  tags: string[]
+}
+
+const cases = JSON.parse(file) as Case[]
 
 describe('what a meal is', () => {
   // tests/food.rs holds the server and migration 0039 to the same cases

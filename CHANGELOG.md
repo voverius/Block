@@ -15,8 +15,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `sports` - a list of exercises by muscle and equipment, with drawings and a link to a guide
 - `sports` - cardio of any kind added after it is done, and a calendar of all workouts
 - `sports` - a finished workout fills the Gym block of that day
-- `food` - meals, drinks and big days logged with a few taps, with rings for calories, protein, carbs
-  and fat
+- `food` - meals, drinks and big days logged with a few taps, with rings for calories, protein,
+  carbs and fat
 - `food` - half of what a workout burnt is added to the day's calories, with the sum shown on demand
 - `food` - meals sorted by breakfast, lunch, dinner, snacks and dessert, with names of four words at
   most
