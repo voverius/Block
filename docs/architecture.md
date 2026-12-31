@@ -158,7 +158,8 @@ that computer makes every call: it sends the state, and waits in a long request 
 - It is the owner's alone. `/api/desk` and `/api/desk/press` answer anyone else 403
   `{"error": "owner"}`, notifications go to the owner's browsers, and other people's pages never ask
 - An agent is no person and has no session. The routes under `/api/agent/desk` therefore stand
-  beside the login guard and not behind it, closed by `BLOCK_AGENT_TOKEN`, which opens nothing but `/api/agent`
+  beside the login guard and not behind it, closed by `BLOCK_AGENT_TOKEN`, which opens nothing but
+  `/api/agent`
 - The state lives in the server's memory only. It is never in the database, a backup or `/api/sync`,
   and the sender fills it again within seconds of a restart
 - A press waits for the computer's own answer before the page calls it saved. One that nobody took

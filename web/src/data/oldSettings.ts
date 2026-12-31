@@ -1,4 +1,4 @@
-/** The settings as versions before 0.4 keep them: one row, `app`, with every setting in it. */
+/** The settings as versions before 0.6 keep them: one row, `app`, with every setting in it. */
 import type { Transaction } from 'dexie'
 import { normalizeSettings, settingValues, splitSettings } from '../lib/settings'
 import type { SettingRow } from '../lib/types'
