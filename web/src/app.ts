@@ -211,16 +211,15 @@ export function useNow(ms = 1000, active = true): number {
   return now
 }
 
+const PHONE = '(max-width: 767px)'
+export const isMobile = () => window.matchMedia(PHONE).matches
+
 export function useIsMobile(): boolean {
-  const q = '(max-width: 767px)'
-  return useSyncExternalStore(
-    (fn) => {
-      const m = window.matchMedia(q)
-      m.addEventListener('change', fn)
-      return () => m.removeEventListener('change', fn)
-    },
-    () => window.matchMedia(q).matches,
-  )
+  return useSyncExternalStore((fn) => {
+    const m = window.matchMedia(PHONE)
+    m.addEventListener('change', fn)
+    return () => m.removeEventListener('change', fn)
+  }, isMobile)
 }
 
 /** State kept in localStorage; it is read again when `key` changes (per location state). */

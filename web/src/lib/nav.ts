@@ -23,6 +23,7 @@ export interface NavLayout {
 
 /** Nothing arranged yet: the default of this version applies. */
 export const NO_NAV: NavLayout = { groups: [], hidden: [] }
+export const isNoNav = (nav: NavLayout) => !nav.groups.length && !nav.hidden.length
 
 /** How many groups fit in the phone's bar beside the logo. */
 export const BAR_GROUPS = 4
@@ -96,7 +97,7 @@ export function normalizeNav(raw: unknown): NavLayout {
 
 /** What applies: the person's arrangement with the pages it does not know, or the default. */
 export function fullNav(stored: NavLayout, owner: boolean): NavLayout {
-  if (!stored.groups.length && !stored.hidden.length) return defaultNav(owner)
+  if (isNoNav(stored)) return defaultNav(owner)
   const known = new Set([...stored.hidden, ...stored.groups.flatMap((g) => g.items)])
   const parts = LIBRARY_PARTS.some((p) => known.has(p))
   const added = STANDARD.filter(

@@ -3,22 +3,27 @@ import { logOut, useAccount } from '../app'
 import { accountMenu, type AccountEntry } from '../lib/account'
 import { Avatar } from './Avatar'
 import { Menu, type MenuItem } from './controls'
-import { LogOut, UserRound } from './icons'
+import { Settings as Gear, LogOut, UserRound } from './icons'
 
 /** Whose data this is, always in sight: the avatar and its menu. */
 export function AccountButton({
   className,
   onProfile,
+  only,
 }: {
   className: string
   onProfile: () => void
+  /** The phone, where this is the one way to Settings, which the profile is the top of. */
+  only?: boolean
 }) {
   const account = useAccount()
   const btn = useRef<HTMLButtonElement>(null)
   const [open, setOpen] = useState(false)
   const { name, email, entries } = accountMenu(account)
   const items: Record<AccountEntry, MenuItem> = {
-    profile: { label: 'Profile', icon: <UserRound size={16} />, onClick: onProfile },
+    profile: only
+      ? { label: 'Settings', icon: <Gear size={16} />, onClick: onProfile }
+      : { label: 'Profile', icon: <UserRound size={16} />, onClick: onProfile },
     logout: { label: 'Log out', icon: <LogOut size={16} />, onClick: () => void logOut() },
   }
   const label = name ?? 'Account'

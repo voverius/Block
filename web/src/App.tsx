@@ -6,7 +6,8 @@ import { useLiveQuery } from 'dexie-react-hooks'
 import { cachedSettings, useSettings } from './data/settings'
 import { db } from './data/db'
 import { useRoute } from './lib/useRoute'
-import { useContainers, useDataState, useIsMobile, usePersisted } from './app'
+import { homeOn } from './lib/settings'
+import { isMobile, useContainers, useDataState, useIsMobile, usePersisted } from './app'
 import { isOwner } from './lib/person'
 import { askNewSpace } from './lib/newSpace'
 import { Home } from './ui/Home'
@@ -59,7 +60,7 @@ function openAtHome(): string | null {
   const { hash, pathname, search } = window.location
   // An old `?task=` link has its own way in.
   if (hash || new URLSearchParams(search).has('task')) return null
-  const { to } = homeTarget(cachedSettings().home, null, desk.view().on)
+  const { to } = homeTarget(homeOn(cachedSettings(), isMobile()), null, desk.view().on)
   history.replaceState(null, '', pathname + search + formatRoute(to))
   return to.locationId ?? null
 }
@@ -190,7 +191,7 @@ export function App() {
         : 'list',
     })
   }
-  const { home } = useSettings()
+  const home = homeOn(useSettings(), mobile)
   const { on: hasDesk } = useDesk()
   const homeAt = useMemo(
     () => homeTarget(home, containers.length ? containers : null, hasDesk),
@@ -415,6 +416,7 @@ export function App() {
             active={active}
             onGo={goItem}
             onGroup={goGroup}
+            onCustomize={() => setArranging(true)}
             home={{ label: homeLabel, on: atHome, go: goHome }}
             mark={<BlockMark />}
           />
@@ -565,16 +567,7 @@ interface NavMenu {
 }
 
 /** The phone header's menu: every place in the order of the groups, with a line between them. */
-function HeaderMenu({
-  groups,
-  active,
-  away,
-  markDesk,
-  onGo,
-  onCustomize,
-  settingsOpen,
-  onSettings,
-}: NavMenu & { settingsOpen: boolean; onSettings: () => void }) {
+function HeaderMenu({ groups, active, away, markDesk, onGo, onCustomize }: NavMenu) {
   const [open, setOpen] = useState(false)
   const btn = useRef<HTMLButtonElement>(null)
   const places = groups.flatMap((g, i) =>
@@ -609,16 +602,10 @@ function HeaderMenu({
           items={[
             ...places,
             {
-              label: 'Customize',
+              label: 'Customize bar',
               icon: <SlidersHorizontal size={16} />,
               onClick: onCustomize,
               sep: true,
-            },
-            {
-              label: 'Settings',
-              icon: <Gear size={16} />,
-              check: settingsOpen,
-              onClick: onSettings,
             },
           ]}
         />
@@ -629,8 +616,8 @@ function HeaderMenu({
 
 /**
  * The 56px app header right of the rail (design-r8 B): the view title left, search 480×36
- * centred on the window, the timer button right. Phones: the menu, the search field between,
- * Settings and the account; the bottom nav names the view.
+ * centred on the window, the timer button right. Phones: the menu, the search field and
+ * the account, which leads to Settings; the bottom nav names the view.
  */
 function AppHeader({
   mobile,
@@ -650,20 +637,18 @@ function AppHeader({
   onSettings: (at?: SettingsSection) => void
   onOpen: (id: string) => void
 }) {
-  const hint = isTouchDevice((q) => window.matchMedia(q))
-    ? null
-    : /Mac|iPhone|iPad/.test(navigator.platform)
-      ? '⌘ K'
-      : 'Ctrl K'
+  // A phone has no such keys, nor has a window as narrow as one the room to say so.
+  const hint =
+    mobile || isTouchDevice((q) => window.matchMedia(q))
+      ? null
+      : /Mac|iPhone|iPad/.test(navigator.platform)
+        ? '⌘ K'
+        : 'Ctrl K'
   const away = useHeadAway(mobile, place)
   return (
     <header className={`app-head${away ? ' away' : ''}`}>
       <div className="ah-side ah-left">
-        {mobile ? (
-          <HeaderMenu {...menu} settingsOpen={settingsOpen} onSettings={() => onSettings()} />
-        ) : (
-          <div className="ah-title">{title}</div>
-        )}
+        {mobile ? <HeaderMenu {...menu} /> : <div className="ah-title">{title}</div>}
       </div>
       <button className="ah-search" aria-label="Search" onClick={openPalette}>
         <Search size={mobile ? 18 : 14} />
@@ -673,17 +658,11 @@ function AppHeader({
       <div className="ah-side ah-right">
         <SyncIndicator onClick={() => onSettings('sync')} />
         {mobile ? (
-          <>
-            <button
-              className="loc-btn"
-              aria-label="Settings"
-              title="Settings"
-              onClick={() => onSettings()}
-            >
-              <Gear size={18} />
-            </button>
-            <AccountButton className="loc-btn" onProfile={() => onSettings('account')} />
-          </>
+          <AccountButton
+            className={`loc-btn${settingsOpen ? ' on' : ''}`}
+            onProfile={() => onSettings()}
+            only
+          />
         ) : (
           <>
             <TimerControl onOpen={onOpen} />

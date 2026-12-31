@@ -155,13 +155,13 @@ for (const [size, use] of Object.entries(sizes)) {
         })
       try {
         await open(page, 'Sam')
+        const profile = size === 'desktop' ? 'Profile' : 'Settings'
         await account(page, 'Sam').click()
-        await expect(page.getByRole('menu').getByRole('menuitem')).toHaveText([
-          'Profile',
-          'Log out',
-        ])
+        await expect(page.getByRole('menu').getByRole('menuitem')).toHaveText([profile, 'Log out'])
         await expect(page.locator('.cm-who, .ui-sheet').first()).toContainText('Sam')
-        await page.getByRole('menuitem', { name: 'Profile' }).click()
+        await page.getByRole('menuitem', { name: profile }).click()
+        // A phone comes to the list first.
+        if (size === 'phone') await page.locator('.st-link', { hasText: 'Account' }).click()
         const name = page.getByRole('region', { name: 'Account' }).getByLabel('Name')
         await name.fill('alex')
         await name.press('Enter')
@@ -210,7 +210,7 @@ for (const [size, use] of Object.entries(sizes)) {
         expect(await pages(page)).toEqual(
           size === 'desktop'
             ? [...shared, 'Customize', 'Settings']
-            : [...shared, 'Timer', 'Routines', 'Customize', 'Settings'],
+            : [...shared, 'Timer', 'Routines', 'Customize bar'],
         )
         for (const at of ['budget', 'reports', 'library', 'library/read', 'desk/Q-1']) {
           await page.goto(`/#/${at}`)
@@ -235,7 +235,7 @@ for (const [size, use] of Object.entries(sizes)) {
           'Log out',
         ])
         await page.goto('/#/settings/appearance')
-        const home = main(page).getByRole('button', { name: /^Home / })
+        const home = main(page).getByRole('button', { name: /^Home (?!on)/ })
         await expect(home).toContainText('Overview')
         await home.click()
         await expect(page.getByRole('option', { name: 'Calendar' })).toBeVisible()

@@ -2,7 +2,7 @@
 
 import { NO_LAYOUT, normalizeLayout, type ReportLayout } from './reportLayout'
 import { DEFAULT_ACCENT, isAccent, type Accent } from './accent'
-import { NO_NAV, normalizeNav, type NavLayout } from './nav'
+import { isNoNav, NO_NAV, normalizeNav, type NavLayout } from './nav'
 import { PAGES } from './pages'
 import { browserZone, isZone, wall } from './zone'
 import type { SettingsAt } from './route'
@@ -47,8 +47,12 @@ export interface Settings {
   reportLayout: ReportLayout
   /** Where the logo and the bare address lead: the `home` of a page or `loc:<containerId>`. */
   home: string
+  /** Where they lead on a phone; '' for the same place. */
+  homePhone: string
   /** The groups of the navigation, as this person arranged them. */
   nav: NavLayout
+  /** The same on a phone; nothing until it is arranged there, and `nav` applies. */
+  navPhone: NavLayout
   /** The list whose year views are on without being asked for; '' for none. */
   yearList: string
   holidays: Holidays
@@ -77,7 +81,9 @@ export const DEFAULT_SETTINGS: Settings = {
   accent: DEFAULT_ACCENT,
   reportLayout: NO_LAYOUT,
   home: 'overview',
+  homePhone: '',
   nav: NO_NAV,
+  navPhone: NO_NAV,
   yearList: '',
   holidays: 'none',
   dismissedSeries: [],
@@ -118,7 +124,9 @@ export function normalizeSettings(raw: unknown): Settings {
     accent: isAccent(r.accent) ? r.accent : d.accent,
     reportLayout: normalizeLayout(r.reportLayout),
     home: isHome(r.home) ? r.home : d.home,
+    homePhone: isHome(r.homePhone) ? r.homePhone : d.homePhone,
     nav: normalizeNav(r.nav),
+    navPhone: normalizeNav(r.navPhone),
     yearList: typeof r.yearList === 'string' ? r.yearList : d.yearList,
     holidays: r.holidays === 'malaga' ? r.holidays : d.holidays,
     dismissedSeries: Array.isArray(r.dismissedSeries)
@@ -126,6 +134,14 @@ export function normalizeSettings(raw: unknown): Settings {
       : d.dismissedSeries,
   }
 }
+
+/** Where Block opens on this kind of device. */
+export const homeOn = (s: Pick<Settings, 'home' | 'homePhone'>, phone: boolean): string =>
+  (phone && s.homePhone) || s.home
+
+/** The arrangement stored for this kind of device: a phone follows the desktop until it has one. */
+export const navOn = (s: Pick<Settings, 'nav' | 'navPhone'>, phone: boolean): NavLayout =>
+  phone && !isNoNav(s.navPhone) ? s.navPhone : s.nav
 
 /** The settings that stored rows give; a row unknown or unreadable here counts as not there. */
 export function settingsOf(rows: SettingRow[]): Settings {

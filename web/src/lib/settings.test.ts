@@ -7,6 +7,8 @@ import {
   dateText,
   dateTimeText,
   dayText,
+  homeOn,
+  navOn,
   normalizeSettings,
   weekOrder,
 } from './settings'
@@ -39,6 +41,29 @@ describe('settings defaults', () => {
     expect([s.workStart, s.workEnd]).toEqual([480, 1020])
     const bad = normalizeSettings({ weekStart: 7, timeFormat: 'x', workStart: 900, workEnd: 600 })
     expect(bad).toMatchObject({ weekStart: 1, timeFormat: '24h', workStart: 420, workEnd: 1080 })
+  })
+})
+
+describe('the phone', () => {
+  const layout = (id: string) => ({
+    groups: [{ id, name: id, icon: '', items: ['today'] }],
+    hidden: [],
+  })
+  it('follows the desktop until it has its own home and arrangement', () => {
+    const s = normalizeSettings({ home: 'calendar', nav: layout('a') })
+    expect([homeOn(s, false), homeOn(s, true)]).toEqual(['calendar', 'calendar'])
+    expect(navOn(s, true)).toEqual(navOn(s, false))
+    const own = normalizeSettings({
+      home: 'calendar',
+      homePhone: 'budget',
+      nav: layout('a'),
+      navPhone: layout('b'),
+    })
+    expect([homeOn(own, false), homeOn(own, true)]).toEqual(['calendar', 'budget'])
+    expect([navOn(own, false), navOn(own, true)].map((n) => n.groups[0]!.id)).toEqual(['a', 'b'])
+  })
+  it('ignores a stored home that is none', () => {
+    expect(normalizeSettings({ homePhone: 'nowhere' }).homePhone).toBe('')
   })
 })
 

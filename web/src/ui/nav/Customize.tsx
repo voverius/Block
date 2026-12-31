@@ -7,6 +7,7 @@ import {
   fullNav,
   hideItem,
   homeOfItem,
+  isNoNav,
   itemOfHome,
   LIBRARY_PARTS,
   NO_NAV,
@@ -20,6 +21,7 @@ import {
   type NavLayout,
 } from '../../lib/nav'
 import { isOwner } from '../../lib/person'
+import { homeOn } from '../../lib/settings'
 import { DataGate } from '../DataGate'
 import { Button, Dialog, IconButton, Select } from '../controls'
 import { Folder, GripVertical, House, ListChecks, Plus, Trash2, Undo2, X } from '../icons'
@@ -38,7 +40,7 @@ export function Customize({ mobile, onClose }: { mobile: boolean; onClose: () =>
     return (
       <Dialog title="Customize" cancelLabel="Done" onClose={onClose} className="nv-dialog">
         <DataGate full>
-          <Editor />
+          <Editor on />
         </DataGate>
       </Dialog>
     )
@@ -59,21 +61,50 @@ export function Customize({ mobile, onClose }: { mobile: boolean; onClose: () =>
       </header>
       <div className="nv-scroll">
         <DataGate full>
-          <Editor />
+          <Editor on={false} />
         </DataGate>
       </div>
     </section>
   )
 }
 
-function Editor() {
-  const { nav: stored, home } = useSettings()
-  const { places, may, entry } = useNavItems()
+/** Desktop and phone are arranged apart; it opens on the one in use. */
+function Editor({ on }: { on: boolean }) {
+  const [phone, setPhone] = useState(on)
+  return (
+    <>
+      <div className="seg-tabs nv-tabs" role="radiogroup" aria-label="Arrange">
+        {[false, true].map((v) => (
+          <button
+            key={String(v)}
+            type="button"
+            role="radio"
+            aria-checked={phone === v}
+            className={`tbtn${phone === v ? ' on' : ''}`}
+            onClick={() => setPhone(v)}
+          >
+            {v ? 'Phone' : 'Desktop'}
+          </button>
+        ))}
+      </div>
+      <Arrange key={String(phone)} phone={phone} />
+    </>
+  )
+}
+
+function Arrange({ phone }: { phone: boolean }) {
+  const settings = useSettings()
+  const stored = phone ? settings.navPhone : settings.nav
+  const home = homeOn(settings, phone)
+  const { places, may: has, entry } = useNavItems()
+  // What only phones have is kept where it is, but not offered for the desktop.
+  const may = (item: string) => has(item) && (phone || !phoneOnly(item))
   // Ahead of the stored one while a save is on its way.
   const [draft, setDraft] = useState<NavLayout | null>(null)
   useEffect(() => setDraft(null), [stored])
   const now = draft ?? stored
-  const nav = fullNav(now, isOwner)
+  // The phone starts from the desktop's, and follows it until something is moved here.
+  const nav = fullNav(phone && isNoNav(now) ? settings.nav : now, isOwner)
   const [undo, setUndo] = useState<NavLayout[]>([])
   const [picking, setPicking] = useState<string | null>(null)
   const [drop, setDrop] = useState<Drop | null>(null)
@@ -82,7 +113,7 @@ function Editor() {
   const write = (next: NavLayout) => {
     setDraft(next)
     const back = () => setDraft(null)
-    saveSettings({ nav: next }).then((saved) => saved ?? back(), back)
+    saveSettings(phone ? { navPhone: next } : { nav: next }).then((saved) => saved ?? back(), back)
   }
   const save = (next: NavLayout) => {
     if (next === nav) return
@@ -175,10 +206,7 @@ function Editor() {
       <li key={key} className={cls} data-item={key}>
         {grip(`i:${key}`, e.label)}
         <span className="nv-ico">{e.icon(16)}</span>
-        <span className="nv-name">
-          {e.label}
-          {phoneOnly(key) && <small>Phone only</small>}
-        </span>
+        <span className="nv-name">{e.label}</span>
         {zone === HIDDEN ? (
           <IconButton
             label={`Show ${e.label}`}
@@ -193,7 +221,7 @@ function Editor() {
                 icon={<House size={16} />}
                 className={home === opens ? 'nv-on' : undefined}
                 aria-pressed={home === opens}
-                onClick={() => void saveSettings({ home: opens })}
+                onClick={() => void saveSettings(phone ? { homePhone: opens } : { home: opens })}
               />
             )}
             <IconButton
@@ -211,8 +239,8 @@ function Editor() {
   return (
     <div className="nv" ref={root}>
       <p className="nv-hint">
-        Drag to move. The house marks the page Block opens with. This is yours alone, on all your
-        devices.
+        Drag to move. The house marks the page {phone ? 'the phone' : 'the desktop'} opens with.
+        {phone && isNoNav(now) && ' Until you change something here, it follows the desktop.'}
       </p>
       <div className="nv-tools">
         <Button
@@ -228,10 +256,13 @@ function Editor() {
         </Button>
         <Button
           variant="ghost"
-          disabled={!now.groups.length && !now.hidden.length}
-          onClick={() => save(NO_NAV)}
+          disabled={isNoNav(now) && !(phone && settings.homePhone)}
+          onClick={() => {
+            if (!isNoNav(now)) save(NO_NAV)
+            if (phone && settings.homePhone) void saveSettings({ homePhone: '' })
+          }}
         >
-          Start over
+          {phone ? 'Same as desktop' : 'Start over'}
         </Button>
       </div>
       {zones.map((g) => {
@@ -299,7 +330,7 @@ function Editor() {
               <ul>{g.items.map((i, n) => row(i, g.id, n === g.items.length - 1))}</ul>
               {!g.items.length && <p className="nv-none">Drag pages here</p>}
             </section>
-            {g.id === lastInBar && <p className="nv-edge">The phone’s bar ends here</p>}
+            {phone && g.id === lastInBar && <p className="nv-edge">The bar ends here</p>}
           </div>
         )
       })}
