@@ -6,6 +6,7 @@ pub mod db;
 pub mod desk;
 pub mod library;
 pub mod login;
+pub mod password;
 pub mod people;
 pub mod picture;
 pub mod push;

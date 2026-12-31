@@ -29,7 +29,7 @@ The app is then at `http://<machine>:8080`, its database in `data/` and the nigh
 
 **There is no login until you set one up**: whoever reaches the port can read and change
 everything. Keep it on a trusted network, or turn on
-[Google sign-in](docs/hosting.md#google-sign-in) and use one of the overlays for
+[signing in](docs/hosting.md#signing-in) and use one of the overlays for
 [remote access](docs/hosting.md#remote-access).
 Installing the app on a phone and using it offline need HTTPS, which the overlays provide.
 

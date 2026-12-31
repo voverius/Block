@@ -139,7 +139,7 @@ async fn health_fails_when_nothing_listens() {
 }
 
 #[test]
-fn serve_refuses_a_partial_or_missing_required_login_before_opening_the_database() {
+fn serve_refuses_a_partial_login_before_opening_the_database_and_a_missing_required_one() {
     let dir = tempfile::tempdir().unwrap();
     let db = dir.path().join("block.db");
     let run = |vars: &[(&str, &str)]| {
@@ -154,8 +154,8 @@ fn serve_refuses_a_partial_or_missing_required_login_before_opening_the_database
     };
     let partial = run(&[("BLOCK_LOGIN_EMAIL", "owner@example.com")]);
     assert!(partial.contains("BLOCK_PUBLIC_URL"), "{partial}");
-    let required = run(&[("BLOCK_LOGIN_REQUIRED", "true"), ("BLOCK_PUBLIC_URL", "")]);
-    assert!(required.contains("BLOCK_LOGIN_REQUIRED"), "{required}");
+    let mistyped = run(&[("BLOCK_LOGIN_REQUIRED", "yes")]);
+    assert!(mistyped.contains("BLOCK_LOGIN_REQUIRED"), "{mistyped}");
     let open = run(&[
         ("BLOCK_PUBLIC_URL", "https://block.example.com"),
         ("BLOCK_GOOGLE_CLIENT_ID", "fake-client-id"),
@@ -165,4 +165,7 @@ fn serve_refuses_a_partial_or_missing_required_login_before_opening_the_database
     ]);
     assert!(open.contains("BLOCK_OPEN_HOSTS"), "{open}");
     assert!(!db.exists());
+    // Whether the owner has a password is in the database, so this one is only known then.
+    let required = run(&[("BLOCK_LOGIN_REQUIRED", "true"), ("BLOCK_PUBLIC_URL", "")]);
+    assert!(required.contains("BLOCK_LOGIN_REQUIRED"), "{required}");
 }

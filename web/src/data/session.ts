@@ -2,6 +2,7 @@
 import {
   PEOPLE_KEY,
   PERSON_KEY,
+  SIGNED_OUT,
   changedElsewhere,
   getAccount,
   hasChoice,
@@ -36,7 +37,21 @@ interface Answer {
   login?: boolean
   signed_in?: boolean
   email?: unknown
+  password?: unknown
+  google?: unknown
   people?: unknown
+}
+
+/** How whoever is signed in here signs in. */
+function waysIn({ signed_in, email, password, google }: Answer) {
+  if (!signed_in) return SIGNED_OUT
+  const g = google as { url?: unknown; fixed?: unknown } | null | undefined
+  return {
+    signedIn: true,
+    email: typeof email === 'string' ? email : null,
+    password: password === true,
+    google: typeof g?.url === 'string' ? { url: g.url, fixed: g.fixed === true } : null,
+  }
 }
 
 /** The session, asked without a person; null when the server cannot say, or is out of reach. */
@@ -83,8 +98,7 @@ function takeOver(found: Person, people: Person[]): boolean {
 function settle(answer: Answer | null): { verdict: Verdict; people: Person[] } {
   const stay = { verdict: 'stay' as const, people: [] }
   if (!answer) return { verdict: 'unknown', people: [] }
-  const { email } = answer
-  updateAccount({ email: answer.signed_in && typeof email === 'string' ? email : null })
+  updateAccount({ login: answer.login, ...waysIn(answer) })
   // Another tab chose while this was on its way: that choice is newer than the answer.
   if (changedElsewhere()) return stay
   // Signed out says nothing about who this is: keep what the device knows.
@@ -167,7 +181,7 @@ export function keepAsking(): void {
 /** The server wants a sign-in: whoever was signed in no longer is, and is asked for later. */
 export function sessionEnded(): void {
   heard = false
-  updateAccount({ email: null })
+  updateAccount({ login: true, ...SIGNED_OUT })
 }
 
 /** Asks who is here after a sync, on a page that has not been told yet. */

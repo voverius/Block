@@ -34,7 +34,6 @@ fn values() -> Values {
         client_id: Some("fake-client-id".into()),
         client_secret: Some("fake-client-secret".into()),
         email: Some(OWNER.into()),
-        required: None,
         open_hosts: None,
     }
 }
@@ -550,7 +549,8 @@ async fn session_says_whether_login_is_on_and_who_is_signed_in() {
     let inside = get(&app, "/api/auth/session", &cookie).await;
     assert_eq!(
         inside.json(),
-        json!({"login": true, "signed_in": true, "email": OWNER, "person": null, "people": []})
+        json!({"login": true, "signed_in": true, "email": OWNER, "person": null, "people": [],
+            "password": false, "google": {"url": ORIGIN, "fixed": true}})
     );
 }
 
@@ -658,7 +658,6 @@ async fn with_login_off_everything_is_as_before() {
         client_id: Some(String::new()),
         client_secret: None,
         email: Some(String::new()),
-        required: Some(String::new()),
         open_hosts: Some("localhost:8080".into()),
     };
     assert!(env.login(empty).is_none());
@@ -710,29 +709,12 @@ fn a_partial_configuration_names_what_is_missing() {
 }
 
 #[test]
-fn required_login_that_is_off_is_refused() {
-    let required = |value: &str| Values {
-        required: Some(value.into()),
-        ..Values::default()
-    };
-    let error = refusal(required("true"));
+fn a_typing_mistake_in_the_required_login_is_refused() {
+    let required = |value: &str| block::login::is_required(Some(value.into()));
+    let error = required("yes").unwrap_err().to_string();
     assert!(error.contains("BLOCK_LOGIN_REQUIRED"), "{error}");
-    // A typing mistake must not leave a public install open.
-    assert!(refusal(required("yes")).contains("BLOCK_LOGIN_REQUIRED"));
-    for off in ["", "false"] {
-        assert!(
-            Login::configure(required(off), Endpoints::default())
-                .unwrap()
-                .is_none()
-        );
-    }
-    let mut on = values();
-    on.required = Some("true".into());
-    assert!(
-        Login::configure(on, Endpoints::default())
-            .unwrap()
-            .is_some()
-    );
+    assert!(required("true").unwrap());
+    assert!(!required("").unwrap() && !required("false").unwrap());
 }
 
 #[test]

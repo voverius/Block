@@ -14,7 +14,7 @@ use crate::clickup_sync::ClickupSync;
 use crate::desk::{Desk, notify};
 use crate::login::{self, Login};
 use crate::people::{self, People};
-use crate::{backup, db, library, push, server};
+use crate::{backup, db, library, password, push, server};
 
 #[derive(Debug, Parser)]
 #[command(
@@ -158,6 +158,8 @@ pub enum PeopleChange {
     Rename { id: String, name: String },
     /// Change the Google account a person signs in with, or remove it
     Email { id: String, email: Option<String> },
+    /// Give a person a new password, which is printed once, and sign them out everywhere
+    Password { id: String },
 }
 
 #[derive(Debug, Args)]
@@ -239,13 +241,13 @@ pub async fn run(cli: Cli) -> anyhow::Result<()> {
         }
         Command::Serve(args) => {
             // Checked before anything is opened or started.
+            let required = login::is_required(args.login_required)?;
             let login = Login::configure(
                 login::Values {
                     public_url: args.public_url,
                     client_id: args.google_client_id,
                     client_secret: args.google_client_secret,
                     email: args.login_email,
-                    required: args.login_required,
                     open_hosts: args.open_hosts,
                 },
                 login::Endpoints {
@@ -254,7 +256,7 @@ pub async fn run(cli: Cli) -> anyhow::Result<()> {
                 },
             )?;
             let pool = db::open(&args.db).await?;
-            check_emails(&pool, login.as_ref()).await?;
+            check_sign_in(&pool, login.as_ref(), required).await?;
             if let Some(login) = &login {
                 let people = People::new(pool.clone(), login.email());
                 people.end_sessions_of_strangers().await?;
@@ -312,21 +314,33 @@ pub fn desk(on: bool, token: Option<&str>) -> anyhow::Result<Option<Desk>> {
     Ok(desk)
 }
 
-/// Sign-in that is on needs someone with an email, and emails with sign-in off promise a
-/// protection that is not there.
-async fn check_emails(pool: &SqlitePool, login: Option<&Login>) -> anyhow::Result<()> {
+/// Google sign-in needs someone who can use it, a required one has to be on, and emails with
+/// sign-in off promise a protection that is not there.
+async fn check_sign_in(
+    pool: &SqlitePool,
+    login: Option<&Login>,
+    required: bool,
+) -> anyhow::Result<()> {
     let everyone = People::new(pool.clone(), login.and_then(Login::email));
-    let emails = everyone.all().await?.iter().any(|p| p.email.is_some());
+    let everyone = everyone.all().await?;
+    let emails = everyone.iter().any(|p| p.email.is_some());
+    let password = everyone.iter().any(|p| p.owner && p.password);
     match login {
+        _ if password => {}
         Some(_) if !emails => bail!(
-            "Google sign-in is only partly configured: set BLOCK_LOGIN_EMAIL, or an email with \
-             `block people email`"
+            "Google sign-in is only partly configured: set BLOCK_LOGIN_EMAIL, an email with \
+             `block people email`, or a password for the owner with `block people password`"
+        ),
+        Some(_) => {}
+        None if required => bail!(
+            "BLOCK_LOGIN_REQUIRED is true but nobody can sign in: give the owner a password with \
+             `block people password`, or set up Google (docs/hosting.md, Signing in)"
         ),
         None if emails => tracing::warn!(
             "people have emails but sign-in is off: anyone who reaches Block can read and \
              change any person's data"
         ),
-        _ => {}
+        None => {}
     }
     Ok(())
 }
@@ -347,6 +361,12 @@ async fn people(args: PeopleArgs) -> anyhow::Result<()> {
             people.change(&id, Some(&name), None).await?;
         }
         PeopleChange::Email { id, email } => people.set_email(&id, email.as_deref()).await?,
+        PeopleChange::Password { id } => {
+            let password = password::generated()?;
+            let hash = password::hash(password.clone()).await?;
+            people.set_password(&id, &hash, None).await?;
+            println!("New password, to be changed in Settings: {password}");
+        }
     }
     for person in people.all().await? {
         println!(

@@ -19,6 +19,8 @@ pub struct Person {
     pub color: String,
     /// The hash of their picture, which `picture` reads.
     pub picture: Option<String>,
+    /// Whether they can sign in with their name and a password.
+    pub password: bool,
 }
 
 /// What a person can be drawn in, in the order they are given out. The table checks them, and
@@ -81,7 +83,8 @@ impl People {
 
     async fn read(&self, conn: &mut SqliteConnection) -> sqlx::Result<Vec<Person>> {
         let rows = sqlx::query(
-            "SELECT id, name, lower(email) AS email, is_owner, color, picture_hash FROM people
+            "SELECT id, name, lower(email) AS email, is_owner, color, picture_hash,
+                    password_hash IS NOT NULL AS has_password FROM people
              ORDER BY is_owner DESC, created_at, rowid",
         )
         .fetch_all(conn)
@@ -103,6 +106,7 @@ impl People {
                     owner,
                     color: row.get("color"),
                     picture: row.get("picture_hash"),
+                    password: row.get("has_password"),
                 }
             })
             .collect())
@@ -237,6 +241,76 @@ impl People {
         Ok(())
     }
 
+    /// The person of this name with the hash of their password, for signing in.
+    pub async fn by_name(&self, name: &str) -> sqlx::Result<Option<(Person, Option<String>)>> {
+        let mut conn = self.pool.acquire().await?;
+        let name = name.trim().to_lowercase();
+        let everyone = self.read(&mut conn).await?;
+        let person = everyone.into_iter().find(|p| {
+            // The owner has none at first.
+            !name.is_empty() && p.name.to_lowercase() == name
+        });
+        let Some(person) = person else {
+            return Ok(None);
+        };
+        let hash = sqlx::query_scalar("SELECT password_hash FROM people WHERE id = ?")
+            .bind(&person.id)
+            .fetch_one(&mut *conn)
+            .await?;
+        Ok(Some((person, hash)))
+    }
+
+    /// Sets the hash of a person's password and signs them out everywhere, except in the session
+    /// `keep`.
+    pub async fn set_password(
+        &self,
+        id: &str,
+        hash: &str,
+        keep: Option<&[u8]>,
+    ) -> anyhow::Result<()> {
+        let mut tx = self.pool.begin().await?;
+        let everyone = self.read(&mut tx).await?;
+        let person = known(&everyone, id)?;
+        ensure!(
+            !person.name.is_empty(),
+            "they sign in with their name, so set that first: block people rename {id} <name>"
+        );
+        ensure!(
+            person.owner
+                || everyone
+                    .iter()
+                    .any(|p| p.owner && (p.password || p.email.is_some())),
+            "Block asks nobody to sign in until the owner has a password: set that first"
+        );
+        sqlx::query("UPDATE people SET password_hash = ? WHERE id = ?")
+            .bind(hash)
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query(
+            "DELETE FROM login_sessions
+             WHERE (person_id = ?1 OR email = ?2) AND token_hash IS NOT ?3",
+        )
+        .bind(id)
+        .bind(&person.email)
+        .bind(keep)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    /// Takes the Google account off a person who has a password. The session they do it in goes on
+    /// as one of the password.
+    pub async fn unlink(&self, id: &str, session: &[u8]) -> anyhow::Result<()> {
+        sqlx::query("UPDATE login_sessions SET email = NULL, person_id = ? WHERE token_hash = ?")
+            .bind(id)
+            .bind(session)
+            .execute(&self.pool)
+            .await?;
+        self.set_email(id, None).await
+    }
+
     /// Deletes the sessions of an address that changes hands. Those of `BLOCK_LOGIN_EMAIL` stay
     /// the owner's, whoever the table gave it to.
     async fn end_sessions(
@@ -260,7 +334,8 @@ impl People {
         let everyone = self.all().await?;
         let emails: Vec<&str> = everyone.iter().filter_map(|p| p.email.as_deref()).collect();
         sqlx::query(
-            "DELETE FROM login_sessions WHERE email NOT IN (SELECT value FROM json_each(?))",
+            "DELETE FROM login_sessions
+             WHERE email IS NOT NULL AND email NOT IN (SELECT value FROM json_each(?))",
         )
         .bind(serde_json::json!(emails).to_string())
         .execute(&self.pool)

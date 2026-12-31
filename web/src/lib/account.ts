@@ -15,7 +15,7 @@ export function initialOf(name: string): string {
 export type AccountEntry = 'profile' | 'switch' | 'signout'
 
 /** Several people share an address only where nobody signs in. */
-export const canSwitch = ({ people, email }: Account) => people.length > 1 && !email
+export const canSwitch = ({ people, signedIn }: Account) => people.length > 1 && !signedIn
 
 export function accountMenu(account: Account): {
   name: string | null
@@ -28,7 +28,7 @@ export function accountMenu(account: Account): {
     entries: [
       'profile',
       ...(canSwitch(account) ? ['switch' as const] : []),
-      ...(account.email ? ['signout' as const] : []),
+      ...(account.signedIn ? ['signout' as const] : []),
     ],
   }
 }

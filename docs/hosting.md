@@ -2,44 +2,73 @@
 This page is for the person who runs Block: how to reach it from outside, keep its data safe, move
 it and fill it from ClickUp. The [README](../README.md#install) covers the installation itself.
 
-## Google sign-in
-Block has no login until you set one up. With it, one Google account (or one for each of
-[several people](#several-people)) can read and change the data and everyone else gets only the
-empty app. It needs an https address (the Tailscale or tunnel one
-below), and `http://localhost:<port>` works for trying it out.
+## Signing in
+Block asks nobody to sign in until the owner has a password or Google is set up. From then on every
+address asks, also the machine Block runs on, and each person gets only their own data. Someone who
+forgot their password can sign in with Google, and the other way round.
 
-**Sync every device first.** Once sign-in is on, a browser can sign in only at `BLOCK_PUBLIC_URL`.
-At any other address that is not [listed as a home address](#home-addresses), such as
-`http://<machine>:8080`, its queued changes can no longer be sent. Each address also has its own
+### Passwords
+You sign in with your name in Block, in any letter case, and your password. It works at every
+address of Block, with or without https, and needs no other service.
+- **The owner** sets the first one in Settings, under Account, which turns signing in on
+- **Everyone else** gets their first one from the shell, once they are [added](#several-people), and
+  changes it in Settings. This also replaces a forgotten password, and works while Block runs:
+  ```bash
+  docker compose exec block block people password <id>
+  ```
+- A new password signs that person out on their other devices
+- After five wrong ones the name has to wait, from 30 seconds up to 15 minutes. Google still works
+- Over plain `http` the password can be read by whoever listens on that network, so use the https
+  address wherever the network is not yours
+- Whoever changes their name in Settings signs in with the new one
+
+**Agents need the token now.** Once Block asks to sign in, so does `/api/agent`. Set
+[`BLOCK_AGENT_TOKEN`](#library) for the daily run before you set the first password.
+
+### Google
+With it, one Google account for each person signs in beside the password. It needs an https address
+(the Tailscale or tunnel one below), and `http://localhost:<port>` works for trying it out. Google
+comes back only to that address, so everywhere else you use the password.
+
+**Without passwords, sync every device first.** A browser can then sign in only at
+`BLOCK_PUBLIC_URL`. At any other address that is not [listed as a home address](#home-addresses),
+such as `http://<machine>:8080`, its queued changes can no longer be sent. Each address has its own
 browser copy, which starts empty at a new one. So open each device at the address it uses now and
 wait until Settings, under Sync, shows 0 pending changes. Then block notifications for that address
 in the browser, or its reminders keep coming next to those of the new one.
 
 1. In the Google Cloud console create an OAuth client of type "Web application" with the authorized
    redirect address `<BLOCK_PUBLIC_URL>/api/auth/callback`
-2. Set all four in `.env`, then run `docker compose up -d`:
+2. Set these in `.env`, then run `docker compose up -d`:
    ```bash
    BLOCK_PUBLIC_URL=https://block.example.com
    BLOCK_GOOGLE_CLIENT_ID=your-client-id
    BLOCK_GOOGLE_CLIENT_SECRET=your-client-secret
-   BLOCK_LOGIN_EMAIL=owner@example.com
    ```
-3. Open `BLOCK_PUBLIC_URL` and press Sign in
+3. Open `BLOCK_PUBLIC_URL`, sign in with your password and press Link Google in Settings, under
+   Account. Everyone does this for themselves
 
-`BLOCK_LOGIN_EMAIL` is the owner's. [Other people](#several-people) sign in with the email they were
-added with. If the Google consent screen is in testing, add every person's account there as a test
-user.
+Without passwords, set `BLOCK_LOGIN_EMAIL=owner@example.com` too: it is the owner's account, and
+cannot be changed in the app then. [Other people](#several-people) can also sign in with the email
+they were added with. If the Google consent screen is in testing, add every person's account there
+as a test user.
 
-With only some of the four set, the server does not start and names the missing ones. Only
-`BLOCK_LOGIN_EMAIL` may be left out, once someone has an email in `block people`.
-`BLOCK_LOGIN_REQUIRED=true` also stops it when none is set; the tunnel and cloud overlays set it,
-so an install that used one before this existed needs the four values before its next start.
+With only some of them set, the server does not start and names the missing ones. Only
+`BLOCK_LOGIN_EMAIL` may be left out, once the owner has a password or someone has an email in
+`block people`. `BLOCK_LOGIN_REQUIRED=true` also stops it while nobody can sign in; the tunnel and
+cloud overlays set it, so there the owner needs a password, or Google its values, before the start:
+```bash
+docker compose run --rm --no-deps --entrypoint block backup people list
+docker compose run --rm --no-deps --entrypoint block backup people rename <id> Alex
+docker compose run --rm --no-deps --entrypoint block backup people password <id>
+```
 
 A sign-in lasts 400 days and renews itself with use. Sign out is in the menu of the avatar and in
 Settings, under Account.
 Changing or removing an email ends that account's sessions.
 
 ### Home addresses
+With a password you can sign in anywhere, so you hardly need this. It works only with Google set up.
 To never be asked to sign in at home, list the addresses you open Block at there:
 ```bash
 BLOCK_OPEN_HOSTS=localhost:8080,192.168.1.10:8080
@@ -81,11 +110,11 @@ Change an email, or remove it by leaving it out
 docker compose exec block block people email <id> sam@example.com
 ```
 
-- With [Google sign-in](#google-sign-in), each person signs in with their own email and gets only
-  their own data. Without an email, a person can use Block only at a
-  [home address](#home-addresses). The owner's email is `BLOCK_LOGIN_EMAIL` when that is set
-- At a home address a device asks once who is using it. The devices the owner already uses ask too,
-  from the moment there is a second person: choosing the owner keeps their data and unsent changes
+- With [signing in](#signing-in) on, each person signs in with their own password or Google account
+  and gets only their own data. The owner's email is `BLOCK_LOGIN_EMAIL` when that is set
+- Where nobody signs in, a device asks once who is using it. The devices the owner already uses ask
+  too, from the moment there is a second person: choosing the owner keeps their data and unsent
+  changes
 - The avatar under Settings, or in the header of a phone, shows who is using a device and switches
   to someone else. Everyone changes their own name and colour in Settings, under Account
 - There they can also give themselves a picture, by tapping their avatar. Only a small copy without
@@ -120,7 +149,7 @@ Use the name your base file has there (such as `compose.yaml`) and your own zone
 02:30 in `TZ`, now UTC by default. `data/`, `backups/` and `tailscale/` stay as they are.
 
 ### Cloudflare tunnel
-The order matters: turn on [Google sign-in](#google-sign-in) **first**, then add the public
+The order matters: turn on [signing in](#signing-in) **first**, then add the public
 hostname to the tunnel. Cloudflare Access is then not needed in front. `BLOCK_PUBLIC_URL` is that
 hostname. Sync every device at its old address to 0 pending changes before this: the new address
 starts with an empty browser copy, and an old one that is not
@@ -252,7 +281,7 @@ agent what to send.
 
 To let only that agent in, put a long random text in `.env` as `BLOCK_AGENT_TOKEN` (for example from
 `openssl rand -hex 32`), run `docker compose up -d` and give the agent the same text. Without it,
-`/api/agent` is as open as the rest of Block, [sign-in](#google-sign-in) included. The token does
+`/api/agent` is as open as the rest of Block, [sign-in](#signing-in) included. The token does
 not protect the rest: sign-in or the [remote access](#remote-access) you chose does.
 
 ### Import the old Recommendations page
@@ -310,7 +339,7 @@ under Settings, Notifications, App icon badges.
 ### Threads of a Claude project
 
 Threads run in the cloud, so they report to Block themselves. For that Block must be reachable from
-the internet over https, behind a [sign-in](#google-sign-in). The token is all they need there: it
+the internet over https, behind a [sign-in](#signing-in). The token is all they need there: it
 opens `/api/agent`, the Desk's agent side and the [Library](#library)'s, and nothing else.
 
 1. In the settings of the project's cloud environment, allow Block's host under network access and

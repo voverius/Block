@@ -3,6 +3,7 @@ import { leaveAccount, useAccount } from '../app'
 import { saveMe } from '../data/session'
 import { canSwitch } from '../lib/account'
 import { PictureButton } from './PictureButton'
+import { SignInRows } from './SignInRows'
 import { Swatches } from './Swatches'
 import { Button, showToast } from './controls'
 
@@ -19,7 +20,7 @@ async function save(change: Parameters<typeof saveMe>[0]): Promise<boolean> {
  */
 export function AccountSection({ onSwitch }: { onSwitch: () => void }) {
   const account = useAccount()
-  const { person, email } = account
+  const { person, signedIn } = account
   const [busy, setBusy] = useState(false)
   const name = person?.name ?? ''
   const field = useRef<HTMLInputElement>(null)
@@ -27,6 +28,10 @@ export function AccountSection({ onSwitch }: { onSwitch: () => void }) {
     const input = e.target
     const next = input.value.trim()
     if (!next || next === name || !(await save({ name: next }))) input.value = name
+  }
+  const nameFirst = () => {
+    showToast({ text: 'Add your name first' })
+    field.current?.focus()
   }
   const leave = async () => {
     setBusy(true)
@@ -41,13 +46,7 @@ export function AccountSection({ onSwitch }: { onSwitch: () => void }) {
           <span aria-hidden>Name</span>
         </div>
         <div className="st-ctl">
-          <PictureButton
-            person={person}
-            onNameless={() => {
-              showToast({ text: 'Add your name first' })
-              field.current?.focus()
-            }}
-          />
+          <PictureButton person={person} onNameless={nameFirst} />
           <input
             key={name}
             ref={field}
@@ -87,17 +86,10 @@ export function AccountSection({ onSwitch }: { onSwitch: () => void }) {
           </div>
         </div>
       )}
-      {email && (
+      <SignInRows account={account} onNameless={nameFirst} />
+      {signedIn && (
         <>
           <p className="st-hint">Signing out keeps the copy of your data on this device.</p>
-          <div className="st-row">
-            <div className="st-label">
-              <span>Signed in as</span>
-            </div>
-            <div className="st-ctl">
-              <span>{email}</span>
-            </div>
-          </div>
           <div className="st-actions">
             <Button onClick={() => void leave()} pending={busy}>
               Sign out

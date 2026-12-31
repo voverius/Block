@@ -265,12 +265,29 @@ describe('the name and colour of a person', () => {
     p.live.onAccount(heard)
     expect(await p.session.recheck(answers(home([alex, samB])))).toBe('stay')
     expect(p.live.person).toEqual(samB)
-    expect(p.live.getAccount()).toEqual({ person: samB, people: [alex, samB], email: null })
+    expect(p.live.getAccount()).toMatchObject({
+      person: samB,
+      people: [alex, samB],
+      signedIn: false,
+      email: null,
+    })
     expect(kept(p.storage)).toEqual(samB)
     expect(heard).toHaveBeenCalledTimes(1)
     await p.session.recheck(answers(home([alex, samB])))
     expect(heard).toHaveBeenCalledTimes(1)
     expect(p.reload).not.toHaveBeenCalled()
+  })
+
+  it('come with how they sign in, until the session ends', async () => {
+    const p = await page(samB)
+    const google = { url: 'https://block.example.com', fixed: false }
+    const session = { login: true, signed_in: true, people: [samB], password: true, google }
+    await p.session.recheck(answers({ ...session, email: null }))
+    const signedIn = { login: true, signedIn: true, email: null, password: true, google }
+    expect(p.live.getAccount()).toMatchObject(signedIn)
+    p.session.sessionEnded()
+    const out = { login: true, signedIn: false, password: false, google: null }
+    expect(p.live.getAccount()).toMatchObject(out)
   })
 
   it('follow what another tab was told, and only that', async () => {

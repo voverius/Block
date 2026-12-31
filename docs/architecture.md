@@ -208,13 +208,21 @@ and sends them again. `BLOCK_MIN_BUILD` overrides that minimum.
 This number is not the version: two builds of one version differ in it.
 
 ## Login
-Login is off unless the values of [Hosting](hosting.md#google-sign-in) are set, and then nothing
-asks to sign in. An email in the table `people` can stand in for `BLOCK_LOGIN_EMAIL`. With login
-on, a guard denies the whole `/api` router by default: only
+Login is off until the values of [Hosting](hosting.md#signing-in) are set or the owner has a
+password, which is read for every request, and until then nothing asks to sign in. An email in the
+table `people` can stand in for `BLOCK_LOGIN_EMAIL`. With login on, a guard denies the whole `/api`
+router by default: only
 `/api/health` and `/api/auth/*` are open, so a new route is covered without doing anything. Only the
 [agents' routes](#api) are not behind it when they have a token instead. The
-static app stays open, as it holds no data. A state-changing request whose `Origin` is not
-`BLOCK_PUBLIC_URL` is refused (403), because sibling subdomains count as the same site for cookies.
+static app stays open, as it holds no data. A state-changing request whose `Origin` is neither
+`BLOCK_PUBLIC_URL` nor the very address it is sent to is refused (403), because sibling subdomains
+count as the same site for cookies.
+
+`people.password_hash` holds an Argon2id hash. Wrong passwords are counted by name, in memory and
+before they are checked, whoever sends them: an address can be made up. Hashing runs two at a time
+at most. `/api/auth/login` is a page of the server (`src/login/signIn.html`) with a plain form and
+no script, so it works for every build of the app, and redirects to Google while nobody has a
+password.
 
 `BLOCK_OPEN_HOSTS` lists [home addresses](hosting.md#home-addresses) that need no session. A
 request is open only if its one `Host` header (or HTTP/2 authority) equals an entry, port included,
@@ -225,9 +233,12 @@ rebinding. An open request still gets the 426 check, its writes must have no `Or
 `http://<that host>`, and `/api/auth/session` answers as with login off.
 
 Sign-in is the OAuth code flow with state, nonce and PKCE. The redirect address is built from
-`BLOCK_PUBLIC_URL`, never from request headers. A session is 32 random bytes in a `__Host-` cookie;
-`login_sessions` keeps only their SHA-256, is not synced, and expires 400 days after last use.
-The server never holds its single database connection while it waits for Google.
+`BLOCK_PUBLIC_URL`, never from request headers. A session is 32 random bytes in a `__Host-` cookie.
+Browsers take that only over https, so straight at an http address the cookie is
+`block_session_<port>`, which is ignored on any request that came through a proxy.
+`login_sessions` keeps only the SHA-256 and either the Google account or the person it began with,
+is not synced, and expires 400 days after last use. The server never holds its single database
+connection while it waits for Google.
 
 The routes are under `/api/` because the service worker answers
 every other navigation with the app.
@@ -241,13 +252,17 @@ shown, the connection returns or a sync is requested. A network failure remains 
 ## API
 The web app and the owner's agents are the only clients, so the API is small.
 
-- `GET /api/auth/login` and `/api/auth/callback` run the sign-in, `GET /api/auth/session` says
+- `GET /api/auth/login` is the page to sign in on and its form is posted to the same address,
+  `/api/auth/google` and `/api/auth/callback` run Google's, `GET /api/auth/session` says
   whether login is on (never at a home address) and who is signed in, and `POST /api/auth/logout`
   ends the session. The session answer also has `person` (`{id, name, owner, color, picture}` or
   null, `picture` being a hash or null) and
   `people`:
   everyone where no sign-in is needed, else only the signed-in person, none when signed out. While
   the owner has no name they are null and empty
+- `PUT /api/me/password` takes `{"password", "current"}`, the latter from who has one.
+  `POST /api/me/google` gives the `url` at Google that links an account, `DELETE` takes it off. Both
+  need a session, except the owner's first password, and say why not in `error`
 - `PATCH /api/me` takes `{"name", "color"}`, either or both, for the person of the request and
   returns `{"person"}` as they are then. A name of someone else answers 409 `{"error": "name"}`,
   and anything else that cannot be, an email above all, 400

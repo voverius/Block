@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { signOut } from './auth'
+import { linkGoogle, savePassword, signOut, unlinkGoogle } from './auth'
 
 const answer = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status })
 
@@ -62,5 +62,35 @@ describe('signing out', () => {
     const b = browser(new Error('broken'))
     await signOut(b.fetcher(200))
     expect(b.log).toEqual(['/api/push/unsubscribe', ...LEFT])
+  })
+})
+
+describe('changing how one signs in', () => {
+  it('sends the new password with the one it replaces', async () => {
+    const server = vi.fn(async () => answer({ ok: true }))
+    expect(await savePassword('a new long one', 'the old one', server)).toBeNull()
+    const [url, init] = server.mock.calls[0] as unknown as [string, RequestInit]
+    expect([url, init.method]).toEqual(['/api/me/password', 'PUT'])
+    expect(JSON.parse(init.body as string)).toEqual({
+      password: 'a new long one',
+      current: 'the old one',
+    })
+  })
+  it.each([
+    [{ error: 'current' }, 403, 'That is not your current password'],
+    [{ error: 'wait' }, 429, 'Too many wrong passwords. Try again later.'],
+    [{ error: 'something new' }, 500, 'Could not save the change'],
+  ])('says why it was refused: %j', async (body, status, text) => {
+    expect(await savePassword('x', 'y', async () => answer(body, status))).toBe(text)
+    expect(await unlinkGoogle(async () => answer(body, status))).toBe(text)
+  })
+  it('goes to Google at the address the server gives', async () => {
+    const assign = vi.fn()
+    vi.stubGlobal('window', { location: { assign } })
+    expect(await linkGoogle(async () => answer({ url: 'https://google.example/a' }))).toBeNull()
+    expect(assign).toHaveBeenCalledWith('https://google.example/a')
+    expect(await linkGoogle(async () => Promise.reject(new TypeError('offline')))).toBe(
+      'Changing this needs a connection',
+    )
   })
 })
