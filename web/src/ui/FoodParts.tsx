@@ -236,6 +236,13 @@ export function WeekLine({
   const aim = points.at(-1)!.target
   return (
     <div className="fd-week" ref={box}>
+      {/* without the gutter the name would lie on today's column, so it stands above the chart */}
+      {aim !== null && !gutter && (
+        <p className="fd-key">
+          <i />
+          Target
+        </p>
+      )}
       <svg viewBox={`0 0 ${width} ${height}`} aria-hidden>
         {points.map((p, i) => (
           <rect
@@ -258,8 +265,8 @@ export function WeekLine({
           </g>
         ))}
         <path d={target} className="fd-target" />
-        {aim !== null && (
-          <text x={width - 2} y={y(aim) + (gutter ? 4 : -5)} textAnchor="end" className="fd-aim">
+        {aim !== null && gutter > 0 && (
+          <text x={width - 2} y={y(aim) + 4} textAnchor="end" className="fd-aim">
             Target
           </text>
         )}

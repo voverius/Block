@@ -15426,6 +15426,19 @@ body.sp-page .ui-toast-name {
 .fd-week {
   margin-inline: -14px; /* seven days, each a thumb wide on a 390 phone */
 }
+.fd-week .fd-key {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--s-1);
+  margin: 0 14px var(--s-1) 0;
+  color: var(--text-3);
+  font-size: 13px;
+}
+.fd-key i {
+  width: 16px;
+  border-top: 1px dashed var(--text-3);
+}
 .fd-week svg {
   display: block;
   width: 100%;
