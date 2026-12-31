@@ -729,7 +729,7 @@ async fn an_upgrade_gives_everyone_the_catalogue_once() {
     };
     let pool = block::db::open(&path).await.unwrap();
     let first = counts(&pool).await;
-    assert_eq!(first, [132, 2, 12, 135]);
+    assert_eq!(first, [121, 2, 12, 72]);
     sqlx::query(
         "UPDATE workout_plans SET deleted_at = 5, updated_at = 1800000000000
          WHERE person_id = 'sam'",

@@ -16,9 +16,6 @@ const FIRST: &str = "5b0e0001-0000-7000-8000-000000000101";
 /// The drawing's host and folder; every address starts with it.
 const DRAWINGS: &str = "https://cdn.shopify.com/s/files/1/0269/5551/3900/files/";
 
-/// Ids of the retired ones: four without a drawing in the one style, seven duplicates.
-const RETIRED: usize = 11;
-
 type Workout = (&'static str, &'static [(&'static str, i64, i64, i64)]);
 
 /// Workout name and its exercises in order, with sets and the rep range.
@@ -334,13 +331,12 @@ async fn every_exercise_in_use_has_a_listed_drawing() {
     const LISTED: &str = include_str!("../web/src/lib/drawingFiles.json");
     let (pool, _dir) = open().await;
     let rows = sqlx::query(
-        "SELECT substr(id, -2), name, image, guide_url, muscles FROM exercises
-         WHERE deleted_at IS NULL",
+        "SELECT substr(id, -2), name, image, guide_url, muscles FROM exercises",
     )
     .fetch_all(&pool)
     .await
     .unwrap();
-    assert_eq!(rows.len(), 132 - RETIRED);
+    assert_eq!(rows.len(), 121);
     let known = [
         "abs",
         "back",
@@ -371,12 +367,6 @@ async fn every_exercise_in_use_has_a_listed_drawing() {
             "{name}"
         );
     }
-    let retired: i64 =
-        sqlx::query_scalar("SELECT count(*) FROM exercises WHERE deleted_at IS NOT NULL")
-            .fetch_one(&pool)
-            .await
-            .unwrap();
-    assert_eq!(usize::try_from(retired).unwrap(), RETIRED);
 }
 
 #[tokio::test]
