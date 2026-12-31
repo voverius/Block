@@ -113,9 +113,9 @@ pub struct ServeArgs {
     /// Where pictures of Google accounts may come from instead of Google
     #[arg(long, hide = true)]
     pub google_picture_url: Option<String>,
-    /// Garmin database to read every 15 minutes; off when unset or empty
-    #[arg(long, env = "BLOCK_GARMIN_DB")]
-    pub garmin_db: Option<String>,
+    /// Where Garmin answers
+    #[arg(long, default_value = garmin::account::DEFAULT_BASE_URL, hide = true)]
+    pub garmin_url: String,
 }
 
 #[derive(Debug, Args)]
@@ -218,6 +218,9 @@ pub struct GarminArgs {
     /// SQLite database file
     #[arg(long, env = "BLOCK_DB", default_value = "data/block.db")]
     pub db: PathBuf,
+    /// Whose figures they are, by id (block people list); the owner's when not given
+    #[arg(long)]
+    pub person: Option<String>,
     /// Garmin database file, opened read-only
     pub file: PathBuf,
 }
@@ -310,7 +313,17 @@ pub async fn run(cli: Cli) -> anyhow::Result<()> {
             source: Source::Garmin(args),
         } => {
             let pool = db::open(&args.db).await?;
-            let counts = garmin::import(&pool, &args.file, now_ms()?).await?;
+            let person = match args.person {
+                Some(id) => {
+                    let everyone = People::new(pool.clone(), None).all().await?;
+                    if !everyone.iter().any(|person| person.id == id) {
+                        bail!("there is no person with the id {id} (block people list)");
+                    }
+                    id
+                }
+                None => people::owner_id(&pool).await?,
+            };
+            let counts = garmin::import(&pool, &person, &args.file, now_ms()?).await?;
             println!("  garmin_days         {}", counts.days);
             println!("  garmin_activities   {}", counts.activities);
         }
@@ -342,10 +355,8 @@ pub async fn run(cli: Cli) -> anyhow::Result<()> {
             let sender = Arc::new(push::WebPushSender::new(key, args.push_subject));
             let every = std::time::Duration::from_secs(args.push_interval.max(1));
             tokio::spawn(push::run(pool.clone(), sender.clone(), every));
-            if let Some(file) = args.garmin_db.filter(|file| !file.is_empty()) {
-                let every = std::time::Duration::from_secs(15 * 60);
-                tokio::spawn(garmin::run(pool.clone(), file.into(), every));
-            }
+            let garmin = garmin::account::Garmin::new(&args.garmin_url)?;
+            tokio::spawn(garmin.clone().run(pool.clone()));
             let clickup = ClickupSync::new(
                 args.clickup_token,
                 &args.clickup_base_url,
@@ -358,7 +369,14 @@ pub async fn run(cli: Cli) -> anyhow::Result<()> {
             if let Some(desk) = &desk {
                 tokio::spawn(notify::run(desk.clone(), pool.clone(), sender));
             }
-            let app = server::router_serve(pool, Some(args.static_dir), Some(clickup), login, desk);
+            let app = server::router_serve(
+                pool,
+                Some(args.static_dir),
+                Some(clickup),
+                login,
+                desk,
+                Some(garmin),
+            );
             let listener = tokio::net::TcpListener::bind(args.addr).await?;
             tracing::info!("listening on {}", listener.local_addr()?);
             let app = visitor::told_to(app, tunnel);

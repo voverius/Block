@@ -65,6 +65,8 @@ export interface Settings {
   /** Keys of the repeating series that were offered and turned down. */
   dismissedSeries: string[]
   sportsLayout: SportsLayout
+  /** How many workouts a week the person aims for. */
+  workoutsPerWeek: number
 }
 
 // Shape only: whether a location still exists, or a page is for this person, is decided where it
@@ -95,6 +97,7 @@ export const DEFAULT_SETTINGS: Settings = {
   holidays: 'none',
   dismissedSeries: [],
   sportsLayout: NO_SPORTS_LAYOUT,
+  workoutsPerWeek: 3,
   fasting: false,
   eatFrom: 12 * 60,
   eatTo: 22 * 60,
@@ -102,6 +105,10 @@ export const DEFAULT_SETTINGS: Settings = {
 
 const isMin = (v: unknown): v is number =>
   typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= 1440
+
+export const MAX_WEEK_GOAL = 7
+const isWeekGoal = (v: unknown): v is number =>
+  Number.isInteger(v) && (v as number) >= 1 && (v as number) <= MAX_WEEK_GOAL
 
 /** Stored value merged over the defaults; every field that does not validate falls back. */
 export function normalizeSettings(raw: unknown): Settings {
@@ -147,6 +154,7 @@ export function normalizeSettings(raw: unknown): Settings {
       ? [...new Set(r.dismissedSeries.filter((k) => typeof k === 'string'))]
       : d.dismissedSeries,
     sportsLayout: normalizeSportsLayout(r.sportsLayout),
+    workoutsPerWeek: isWeekGoal(r.workoutsPerWeek) ? r.workoutsPerWeek : d.workoutsPerWeek,
   }
 }
 

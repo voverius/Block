@@ -17,6 +17,7 @@ import { Button, IconButton } from './controls'
 import { GripVertical, Plus, SlidersHorizontal, X } from './icons'
 import { useColumns } from './room'
 import { applyDrop, useSortable } from './sortable'
+import { GarminNotice } from './GarminRows'
 import { SportsTabs } from './sportsNav'
 
 export interface HomeCard {
@@ -88,6 +89,7 @@ export function HomeCards({ top, cards }: { top?: ReactNode; cards: HomeCard[] }
   return (
     <div className={`sp sp-main hi-home${arranging ? ' hi-arranging' : ''}`}>
       <SportsTabs current="overview" />
+      <GarminNotice />
       {top}
       <div className="hi-cols" data-columns={count}>
         {columns.map((column, i) => {

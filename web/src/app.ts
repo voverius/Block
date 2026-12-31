@@ -1,3 +1,4 @@
+import { makeGarmin } from './data/garmin'
 import { BUILD_ID } from './lib/build'
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react'
 import { isRead, sharedLive, useShared, useTable, warmTables } from './lib/sharedLive'
@@ -41,6 +42,9 @@ export const syncer = createSync({
     afterFirstSync().catch(() => undefined)
   },
 })
+
+/** This person's Garmin account; what it brings is pulled at once. */
+export const garmin = makeGarmin(() => syncer.schedule(0))
 
 /** Temporary (until ClickUp is retired): the server takes in what is new there, then we pull it. */
 export async function syncClickUp(): Promise<string> {

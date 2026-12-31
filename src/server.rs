@@ -17,6 +17,7 @@ use tower_http::services::{ServeDir, ServeFile};
 
 use crate::clickup_sync::{self, ClickupSync};
 use crate::desk::{self, Desk};
+use crate::garmin::{self, account::Garmin};
 use crate::library;
 use crate::login::{self, Current, Login};
 use crate::people::{People, Refused};
@@ -84,7 +85,7 @@ pub fn min_build(static_dir: Option<&Path>, env: Option<&str>) -> u64 {
 
 /// The JSON API, plus the single-page app from `static_dir` when that directory exists.
 pub fn router(pool: SqlitePool, static_dir: Option<PathBuf>) -> Router {
-    router_serve(pool, static_dir, None, None, None)
+    router_serve(pool, static_dir, None, None, None, None)
 }
 
 /// What `block serve` runs: ClickUp, Google sign-in and the Desk as configured. Without ClickUp
@@ -95,13 +96,18 @@ pub fn router_serve(
     clickup: Option<ClickupSync>,
     login: Option<Login>,
     desk: Option<Desk>,
+    garmin: Option<Garmin>,
 ) -> Router {
     let min = min_build(
         static_dir.as_deref(),
         std::env::var("BLOCK_MIN_BUILD").ok().as_deref(),
     );
     let token = std::env::var("BLOCK_AGENT_TOKEN").ok();
-    router_login(pool, static_dir, min, clickup, login, desk, token)
+    let app = router_login(pool, static_dir, min, clickup, login, desk, token);
+    match garmin {
+        Some(garmin) => app.layer(Extension(garmin)),
+        None => app,
+    }
 }
 
 /// `router` with an explicit minimum web build for writes.
@@ -168,6 +174,7 @@ pub fn router_login(
             "/api/clickup/sync",
             post(clickup_sync::handler).layer(Extension(clickup)),
         )
+        .merge(garmin::account::routes())
         .merge(push::routes())
         .merge(match &desk {
             Some(desk) => desk.page_routes(pool.clone()),
@@ -190,8 +197,8 @@ pub fn router_login(
                 login::drawing_guard,
             )),
         );
-    // The Library's side of `/api/agent`, and the food log: the token alone where there is one, as for the Desk,
-    // else whoever the guard lets in, if that is the owner.
+    // The Library's side of `/api/agent`, and the food log: the token alone where there is one, as
+    // for the Desk, else whoever the guard lets in, if that is the owner.
     let token = agent_token.map(|token| token.trim().to_string());
     let library = library::api::routes().merge(food::routes());
     let library = match token.filter(|token| !token.is_empty()) {

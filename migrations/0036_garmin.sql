@@ -1,6 +1,17 @@
--- Garmin figures, written by the server only from the Garmin database: devices receive them
+-- Garmin figures, written by the server only: devices receive them
 -- through pull and their pushes are refused. Days are local days (YYYY-MM-DD); an empty figure is
 -- NULL, never 0.
+
+-- The key of each person's own Garmin account. A secret: it never syncs and is never answered.
+-- `through` is the last day fetched with it. `error` is why the last run brought nothing.
+CREATE TABLE garmin_accounts (
+    person_id TEXT NOT NULL PRIMARY KEY REFERENCES people (id),
+    api_key   TEXT NOT NULL,
+    added_at  INTEGER NOT NULL,
+    synced_at INTEGER,
+    through   TEXT,
+    error     TEXT
+);
 
 CREATE TABLE garmin_days (
     person_id   TEXT NOT NULL REFERENCES people (id),

@@ -28,8 +28,6 @@ use crate::sync;
 /// The web derives the same ids from the same namespace (web/src/lib/food.ts).
 const NAMESPACE: &str = "b10c4e00-5b0e-5000-8000-0000000000f0";
 const SLOTS: [&str; 3] = ["breakfast", "lunch", "dinner"];
-/// Left out of the suggestions.
-const NOT_SUGGESTED: [&str; 2] = ["instant pot goulash soup", "perfect low-carb taco salad"];
 
 /// One agent request at a time, so two retries cannot both find nothing logged yet.
 static LOGGING: Mutex<()> = Mutex::const_new(());
@@ -691,7 +689,7 @@ fn recipe_row(
         "minutes": minutes, "kcal": per.kcal,
         "protein": per.protein_g, "carbs": per.carbs_g, "fat": per.fat_g, "fibre": per.fibre_g,
         "figures_basis": basis, "favourite": 0, "addon": 0,
-        "suggestable": i64::from(!NOT_SUGGESTED.contains(&normal(title).as_str())),
+        "suggestable": 1,
         "tags": tags,
         "deleted_at": null,
     }))

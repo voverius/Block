@@ -2,7 +2,6 @@
 //! by devices. Every figure here is invented.
 
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 
 use axum::body::Body;
 use axum::http::Request;
@@ -18,6 +17,11 @@ async fn open() -> (SqlitePool, tempfile::TempDir) {
     let dir = tempfile::tempdir().unwrap();
     let pool = block::db::open(&dir.path().join("block.db")).await.unwrap();
     (pool, dir)
+}
+
+async fn import(pool: &SqlitePool, path: &Path, now_ms: i64) -> anyhow::Result<garmin::Counts> {
+    let owner = block::people::owner_id(pool).await?;
+    garmin::import(pool, &owner, path, now_ms).await
 }
 
 async fn connect(path: &Path) -> SqliteConnection {
@@ -152,7 +156,7 @@ const DAY: [&str; 6] = [
 async fn days_and_activities_are_read_and_empty_values_are_left_out() {
     let (pool, dir) = open().await;
     let path = source(dir.path()).await;
-    let counts = garmin::import(&pool, &path, 10).await.unwrap();
+    let counts = import(&pool, &path, 10).await.unwrap();
     assert_eq!((counts.days, counts.activities), (2, 1));
 
     let pulled = changes(&pool, 0).await;
@@ -196,10 +200,10 @@ async fn days_and_activities_are_read_and_empty_values_are_left_out() {
 async fn a_second_run_changes_nothing_and_revised_days_are_updated() {
     let (pool, dir) = open().await;
     let path = source(dir.path()).await;
-    garmin::import(&pool, &path, 10).await.unwrap();
+    import(&pool, &path, 10).await.unwrap();
     let rev = changes(&pool, 0).await["rev"].as_i64().unwrap();
 
-    let again = garmin::import(&pool, &path, 20).await.unwrap();
+    let again = import(&pool, &path, 20).await.unwrap();
     assert_eq!((again.days, again.activities), (0, 0));
     assert_eq!(changes(&pool, 0).await["rev"].as_i64().unwrap(), rev);
 
@@ -211,7 +215,7 @@ async fn a_second_run_changes_nothing_and_revised_days_are_updated() {
         json!({"totalSteps": 9600, "totalKilocalories": 2600.0, "activeKilocalories": null}),
     )
     .await;
-    let third = garmin::import(&pool, &path, 30).await.unwrap();
+    let third = import(&pool, &path, 30).await.unwrap();
     assert_eq!((third.days, third.activities), (1, 0));
     let pulled = changes(&pool, rev).await;
     let day = &pulled["changes"]["garmin_days"][0];
@@ -246,11 +250,11 @@ async fn the_source_is_never_written_and_a_missing_one_is_an_error() {
     let (pool, dir) = open().await;
     let path = source(dir.path()).await;
     let before = std::fs::read(&path).unwrap();
-    garmin::import(&pool, &path, 10).await.unwrap();
+    import(&pool, &path, 10).await.unwrap();
     assert_eq!(std::fs::read(&path).unwrap(), before);
 
     let missing = dir.path().join("nothing.db");
-    assert!(garmin::import(&pool, &missing, 10).await.is_err());
+    assert!(import(&pool, &missing, 10).await.is_err());
     assert!(!missing.exists());
 }
 
@@ -277,35 +281,9 @@ async fn the_cli_command_imports() {
 }
 
 #[tokio::test]
-async fn the_periodic_run_survives_a_missing_file_and_imports_once_it_appears() {
-    let (pool, dir) = open().await;
-    let path = dir.path().join("garmin.db");
-    let task = tokio::spawn(garmin::run(
-        pool.clone(),
-        path.clone(),
-        Duration::from_millis(50),
-    ));
-    tokio::time::sleep(Duration::from_millis(150)).await;
-    source(dir.path()).await;
-    let mut days = 0_i64;
-    for _ in 0..100 {
-        tokio::time::sleep(Duration::from_millis(50)).await;
-        days = sqlx::query_scalar("SELECT COUNT(*) FROM garmin_days")
-            .fetch_one(&pool)
-            .await
-            .unwrap();
-        if days == 2 {
-            break;
-        }
-    }
-    task.abort();
-    assert_eq!(days, 2);
-}
-
-#[tokio::test]
 async fn an_activity_keeps_its_resting_calories() {
     let (pool, dir) = open().await;
-    garmin::import(&pool, &source(dir.path()).await, 1_000)
+    import(&pool, &source(dir.path()).await, 1_000)
         .await
         .unwrap();
     let all = changes(&pool, 0).await;
@@ -336,7 +314,7 @@ async fn an_import_writes_the_owners_rows_alone() {
     .await
     .unwrap();
 
-    garmin::import(&pool, &path, 10).await.unwrap();
+    import(&pool, &path, 10).await.unwrap();
 
     let rows: Vec<(bool, i64)> = sqlx::query_as(
         "SELECT person_id = 'sam', steps FROM garmin_days WHERE id = '2026-03-02'

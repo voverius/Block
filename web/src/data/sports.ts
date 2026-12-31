@@ -7,7 +7,15 @@ import { store as defaultStore, type Store } from './store'
 import { tracking as defaultTracking, type makeTracking } from './tracking'
 import { makeActions } from './actions'
 import { undoStack } from '../lib/undo'
-import { activeWorkout, setsAt, setUuid, snapshotOf, taskUuid, withMarks, workoutUuid } from '../lib/sports'
+import {
+  activeWorkout,
+  setsAt,
+  setUuid,
+  snapshotOf,
+  taskUuid,
+  withMarks,
+  workoutUuid,
+} from '../lib/sports'
 import { dropDownOptions, encodeDropDown, ratingMax, relevantDefs } from '../lib/fields'
 import { containerPath } from '../lib/tree'
 import { isClosed } from '../lib/status'

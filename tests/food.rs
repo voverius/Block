@@ -281,7 +281,7 @@ async fn the_import_is_idempotent_and_goes_out_through_sync() {
     assert_eq!(taco["own"], json!(0));
     assert_eq!(taco["slots"], json!(["lunch"]));
     assert_eq!(taco["phase"], json!("keto"));
-    assert_eq!(taco["suggestable"], json!(0));
+    assert_eq!(taco["suggestable"], json!(1));
     assert_eq!(taco["figures_basis"], json!("stated"));
     let oats = by(&all, "recipe_ingredients", "name", "porridge oats");
     assert_eq!(oats["food_id"], by(&all, "foods", "name", "Oats")["id"]);

@@ -2,6 +2,7 @@ import { useRef, useState, type FocusEvent } from 'react'
 import { leaveAccount, useAccount } from '../app'
 import { saveMe } from '../data/session'
 import { atGoogleAddress, canChoose } from '../lib/account'
+import { GarminRows } from './GarminRows'
 import { PictureButton } from './PictureButton'
 import { SignInRows } from './SignInRows'
 import { Swatches } from './Swatches'
@@ -91,6 +92,7 @@ export function AccountSection({ onSwitch }: { onSwitch: () => void }) {
         </div>
       )}
       <SignInRows account={account} onNameless={nameFirst} />
+      <GarminRows />
       {signedIn && (
         <>
           <p className="st-hint">

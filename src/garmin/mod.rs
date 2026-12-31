@@ -1,17 +1,18 @@
-//! Reads the Garmin database kept by the sync script and copies daily figures and activities into
-//! `garmin_days` and `garmin_activities`. The source is opened read-only. Only figures Garmin
-//! actually has are written, so an empty or zero value never replaces a stored one.
+//! Daily figures and activities of Garmin, written into `garmin_days` and `garmin_activities` of
+//! one person. They come from that person's own account (`account`), or once from the database of
+//! another program, which is opened read-only. Only figures Garmin actually has are written, so an
+//! empty or zero value never replaces a stored one.
+
+pub mod account;
 
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::Duration;
 
 use anyhow::Context;
 use serde_json::Value;
 use sqlx::sqlite::{SqliteConnectOptions, SqliteConnection};
 use sqlx::{AssertSqlSafe, Connection, Row, SqlitePool};
-
-use crate::people;
 
 /// Rows inserted or changed by one import.
 #[derive(Debug, Default)]
@@ -68,11 +69,17 @@ impl Day {
                 self.weight = self.weight.or(weight);
             }
             _ => {
-                let steps = number(&value["totalSteps"]).map(|n| n as i64);
-                self.steps = self.steps.or(steps);
-                self.resting = self.resting.or(number(&value["bmrKilocalories"]));
-                self.active = self.active.or(number(&value["activeKilocalories"]));
-                self.total = self.total.or(number(&value["totalKilocalories"]));
+                // The summaries of many days at once name the same figures differently.
+                let burned = &value["calories"];
+                let either = |flat: &str, nested: &Value| number(&value[flat]).or(number(nested));
+                let steps = either("totalSteps", &value["movement"]["steps"]["value"]);
+                let resting = either("bmrKilocalories", &burned["burnedResting"]);
+                let active = either("activeKilocalories", &burned["burnedActive"]);
+                let total = either("totalKilocalories", &burned["burnedTotal"]);
+                self.steps = self.steps.or(steps.map(|n| n as i64));
+                self.resting = self.resting.or(resting);
+                self.active = self.active.or(active);
+                self.total = self.total.or(total);
             }
         }
     }
@@ -163,13 +170,29 @@ fn upsert(table: &str, columns: &[&str]) -> String {
     )
 }
 
-/// Copies everything in the Garmin database at `path` into the owner's rows, in one transaction.
-pub async fn import(pool: &SqlitePool, path: &Path, now_ms: i64) -> anyhow::Result<Counts> {
+/// Copies everything in the Garmin database at `path` into the rows of `person`.
+pub async fn import(
+    pool: &SqlitePool,
+    person: &str,
+    path: &Path,
+    now_ms: i64,
+) -> anyhow::Result<Counts> {
     let (days, activities) = read(path).await?;
-    let mut counts = Counts::default();
-    let owner = people::owner_id(pool).await?;
     let mut tx = pool.begin().await?;
+    let counts = store(&mut tx, person, &days, &activities, now_ms).await?;
+    tx.commit().await?;
+    Ok(counts)
+}
 
+/// Writes what differs into the rows of one person.
+async fn store(
+    conn: &mut SqliteConnection,
+    person: &str,
+    days: &BTreeMap<String, Day>,
+    activities: &[Activity],
+    now_ms: i64,
+) -> sqlx::Result<Counts> {
+    let mut counts = Counts::default();
     let sql = upsert(
         "garmin_days",
         &[
@@ -181,9 +204,9 @@ pub async fn import(pool: &SqlitePool, path: &Path, now_ms: i64) -> anyhow::Resu
             "weight_kg",
         ],
     );
-    for (date, day) in &days {
+    for (date, day) in days {
         counts.days += sqlx::query(AssertSqlSafe(sql.clone()))
-            .bind(&owner)
+            .bind(person)
             .bind(date)
             .bind(now_ms)
             .bind(now_ms)
@@ -193,7 +216,7 @@ pub async fn import(pool: &SqlitePool, path: &Path, now_ms: i64) -> anyhow::Resu
             .bind(day.active)
             .bind(day.total)
             .bind(day.weight)
-            .execute(&mut *tx)
+            .execute(&mut *conn)
             .await?
             .rows_affected();
     }
@@ -212,10 +235,10 @@ pub async fn import(pool: &SqlitePool, path: &Path, now_ms: i64) -> anyhow::Resu
             "max_hr",
         ],
     );
-    for activity in &activities {
+    for activity in activities {
         let figures = &activity.figures;
         counts.activities += sqlx::query(AssertSqlSafe(sql.clone()))
-            .bind(&owner)
+            .bind(person)
             .bind(activity.id.to_string())
             .bind(now_ms)
             .bind(now_ms)
@@ -228,28 +251,9 @@ pub async fn import(pool: &SqlitePool, path: &Path, now_ms: i64) -> anyhow::Resu
             .bind(number(&figures["distance"]))
             .bind(number(&figures["averageHR"]))
             .bind(number(&figures["maxHR"]))
-            .execute(&mut *tx)
+            .execute(&mut *conn)
             .await?
             .rows_affected();
     }
-    tx.commit().await?;
     Ok(counts)
-}
-
-/// Imports now and then every `every`, for as long as the server runs. A failed run is logged
-/// and tried again at the next one.
-pub async fn run(pool: SqlitePool, path: PathBuf, every: Duration) {
-    let mut timer = tokio::time::interval(every);
-    loop {
-        timer.tick().await;
-        match import(&pool, &path, crate::push::now_ms()).await {
-            Ok(counts) if counts.days + counts.activities > 0 => tracing::info!(
-                "garmin: {} days and {} activities updated",
-                counts.days,
-                counts.activities
-            ),
-            Ok(_) => {}
-            Err(error) => tracing::warn!("garmin import failed: {error:#}"),
-        }
-    }
 }

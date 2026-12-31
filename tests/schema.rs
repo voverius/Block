@@ -103,7 +103,8 @@ async fn every_table_is_a_persons_or_on_the_list_of_the_servers() {
         .filter(|table| !table.common)
         .map(|table| table.name)
         .collect();
-    // Both only the server reads: nothing of them travels to a device.
+    // Only the server reads these: nothing of them travels to a device.
+    synced.push("garmin_accounts");
     synced.push("push_subscriptions");
     synced.push("food_requests");
     synced.sort();
@@ -130,6 +131,9 @@ async fn every_table_is_a_persons_or_on_the_list_of_the_servers() {
         if table == "push_subscriptions" {
             // One browser rings for one person at a time.
             assert_eq!(key, ["endpoint"]);
+        } else if table == "garmin_accounts" {
+            // One account each.
+            assert_eq!(key, ["person_id"]);
         } else {
             assert_eq!(key[0], "person_id", "{table}");
             assert!(key.len() > 1, "{table}");

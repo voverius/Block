@@ -5,17 +5,17 @@ import { dayOfWorkout, shortDay } from '../lib/history'
 import { weekRange } from '../lib/home'
 import { finishedWorkouts, groupOf, weekCount, weekText, workoutName } from '../lib/sports'
 import { zoneDayKey } from '../lib/zone'
-import { useSettings } from '../data/settings'
+import { saveSettings, useSettings } from '../data/settings'
+import { MAX_WEEK_GOAL } from '../lib/settings'
 import { CardHead } from './CardHead'
 import { useToday } from './foodData'
 import { ChevronDown, ChevronUp, Dumbbell } from './icons'
 import type { SportsData } from './sportsData'
+import { Stepper } from './SportsStepper'
 import { WorkoutBadge } from './WorkoutBadge'
 
-const WEEK_GOAL = 3
-
 export function WeekCard({ data, onOpen }: { data: SportsData; onOpen: (id: string) => void }) {
-  const { weekStart } = useSettings()
+  const { weekStart, workoutsPerWeek: goal } = useSettings()
   const today = useToday()
   const [open, setOpen] = usePersisted('sports-week', false)
   const count = weekCount(data.workouts, data.sets, Date.now(), weekStart)
@@ -33,13 +33,13 @@ export function WeekCard({ data, onOpen }: { data: SportsData; onOpen: (id: stri
           tone="var(--sport-weights)"
           right={
             <span className="sp-label">
-              {weekText(count, WEEK_GOAL)}
+              {weekText(count, goal)}
               {open ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
             </span>
           }
         />
         <span className="sp-segments" aria-hidden>
-          {Array.from({ length: WEEK_GOAL }, (_, i) => (
+          {Array.from({ length: goal }, (_, i) => (
             <span key={i} className={i < count ? 'done' : ''} />
           ))}
         </span>
@@ -73,6 +73,15 @@ export function WeekCard({ data, onOpen }: { data: SportsData; onOpen: (id: stri
             </li>
           ))}
         </ul>
+      )}
+      {open && (
+        <Stepper
+          label="Workouts a week"
+          value={goal}
+          step={1}
+          max={MAX_WEEK_GOAL}
+          onChange={(n) => void saveSettings({ workoutsPerWeek: Math.max(1, n) })}
+        />
       )}
     </section>
   )
