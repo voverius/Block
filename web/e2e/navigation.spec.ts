@@ -27,32 +27,42 @@ async function customize(page: Page) {
   if (isPhone(page)) {
     await page.getByRole('banner').getByRole('button', { name: 'Menu' }).tap()
     await page.getByRole('menuitem', { name: 'Customize bar' }).tap()
-  } else await bar(page).getByRole('button', { name: 'Customize' }).click()
+  } else {
+    await page.goto('/#/settings/appearance')
+    await button(page, 'Customize navigation').click()
+  }
 }
 
-test('a group opens while the pointer rests on it, and stays open around you', async ({ page }) => {
+test('every page keeps its place and size in the rail', async ({ page }) => {
   test.skip(isPhone(page), 'the phone has a bar')
   await page.goto('/#/today')
   const plan = bar(page).getByRole('group', { name: 'Plan' })
-  await expect(plan.getByRole('button')).toHaveText(['Plan', 'Overview', 'Calendar', 'Folders'])
+  await expect(plan.getByRole('button')).toHaveText(['Overview', 'Calendar', 'Folders'])
   const money = bar(page).getByRole('group', { name: 'Money' })
-  await expect(money.getByRole('button')).toHaveText(['Money'])
+  await expect(money.getByRole('button')).toHaveText(['Budget', 'Reports'])
+  await expect(bar(page).getByRole('button', { name: 'Customize' })).toHaveCount(0)
 
-  await money.getByRole('button').hover()
-  const beside = page.getByRole('group', { name: 'Pages of Money' })
-  await beside.getByRole('button', { name: 'Reports' }).click()
-  await expect(page).toHaveURL(/#\/reports/)
-  await expect(beside).toHaveCount(0)
-  await expect(money.getByRole('button')).toHaveText(['Money', 'Budget', 'Reports'])
-  await expect(plan.getByRole('button')).toHaveText(['Plan'])
-
-  // One click goes back to where a group was left.
-  await plan.getByRole('button').click()
-  await expect(page).toHaveURL(/#\/today/)
-  await money.getByRole('button').click()
-  await expect(page).toHaveURL(/#\/reports/)
-  await page.mouse.move(700, 400)
-  await expect(beside).toHaveCount(0)
+  const places = () =>
+    bar(page)
+      .locator('.rail-btn')
+      .evaluateAll((all) =>
+        all.map((b) => {
+          const { x, y, width, height } = b.getBoundingClientRect()
+          return [x, y, width, height]
+        }),
+      )
+  const before = await places()
+  for (const [label, dest] of [
+    ['Reports', 'reports'],
+    ['Library', 'library'],
+    ['Calendar', 'calendar'],
+  ] as const) {
+    const go = bar(page).getByRole('button', { name: label, exact: true })
+    await go.click()
+    await expect(page).toHaveURL(new RegExp(`#/${dest}`))
+    await expect(go).toHaveAttribute('aria-current', 'page')
+    expect(await places()).toEqual(before)
+  }
 })
 
 test('a tap on a group of the phone goes back to where it was left', async ({ page }) => {
