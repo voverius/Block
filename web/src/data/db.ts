@@ -49,6 +49,21 @@ export class BlockDB extends Dexie {
   declare titles: Tables['titles']
   declare title_marks: Tables['title_marks']
   declare library_state: Tables['library_state']
+  declare exercises: Tables['exercises']
+  declare workout_plans: Tables['workout_plans']
+  declare workout_templates: Tables['workout_templates']
+  declare template_exercises: Tables['template_exercises']
+  declare workouts: Tables['workouts']
+  declare workout_sets: Tables['workout_sets']
+  declare foods: Tables['foods']
+  declare recipes: Tables['recipes']
+  declare recipe_ingredients: Tables['recipe_ingredients']
+  declare food_phases: Tables['food_phases']
+  declare food_entries: Tables['food_entries']
+  declare food_days: Tables['food_days']
+  declare garmin_days: Tables['garmin_days']
+  declare garmin_activities: Tables['garmin_activities']
+  declare weigh_ins: Tables['weigh_ins']
 
   constructor(name = dbName) {
     super(name)
@@ -98,6 +113,31 @@ export class BlockDB extends Dexie {
       .stores({ titles: 'id, kind', title_marks: 'title_id', library_state: 'id' })
       .upgrade((tx) => tx.table('meta').put({ key: 'rev', value: 0 }))
     this.version(26).stores({ settings: 'id' }).upgrade(splitAppRow)
+    // Sports and Food (server migrations 0034 to 0039).
+    this.version(27)
+      .stores({
+        exercises: 'id',
+        workout_plans: 'id',
+        workout_templates: 'id',
+        template_exercises: 'id, template_id',
+        workouts: 'id, task_id',
+        workout_sets: 'id, workout_id, exercise_id',
+        foods: 'id',
+        recipes: 'id',
+        recipe_ingredients: 'id, recipe_id',
+        food_phases: 'id',
+        food_entries: 'id, date',
+        food_days: 'id, date',
+        garmin_days: 'id',
+        garmin_activities: 'id',
+        weigh_ins: 'id',
+      })
+      // What an older version pulled left these tables out: pull everything again, and nothing
+      // is taken as known until that is done.
+      .upgrade(async (tx) => {
+        await tx.table('meta').delete('pulledRev')
+        await tx.table('meta').put({ key: 'rev', value: 0 })
+      })
   }
 
   tbl<T extends TableName>(name: T): Table<TableMap[T]> {

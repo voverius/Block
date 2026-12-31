@@ -14,6 +14,16 @@ describe('undo stack', () => {
     expect((await u.undo())?.label).toBe('Moved A')
     expect(await u.undo()).toBeNull()
   })
+  it('forgets an entry and says so', async () => {
+    const u = createUndo()
+    const gone: number[] = []
+    u.onRemove((id) => gone.push(id))
+    const id = u.push('x', async () => {})
+    u.remove(id)
+    u.remove(id)
+    expect(gone).toEqual([id])
+    expect(await u.undo()).toBeNull()
+  })
   it('keeps only the newest entries', async () => {
     const u = createUndo(2)
     for (const n of ['1', '2', '3']) u.push(n, async () => {})

@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { WorkoutSummary } from './WorkoutSummary'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db } from '../data/db'
 import { store } from '../data/store'
@@ -558,6 +559,7 @@ export function TaskPanel({ itemId, onClose, onOpen, onNavigate }: Props) {
         </div>
 
         <div className="tp-main">
+          <WorkoutSummary itemId={itemId} />
           <section className="tp-desc-sec" aria-label="Description">
             <h3 className="tp-desc-label">Description</h3>
             {preview ? (

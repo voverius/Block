@@ -358,7 +358,8 @@ under Settings, Notifications, App icon badges.
 
 Threads run in the cloud, so they report to Block themselves. For that Block must be reachable from
 the internet over https, behind a [sign-in](#signing-in). The token is all they need there: it
-opens `/api/agent`, the Desk's agent side and the [Library](#library)'s, and nothing else.
+opens `/api/agent`, the Desk's agent side, the [Library](#library)'s and `/api/food`, and nothing
+else.
 
 1. In the settings of the project's cloud environment, allow Block's host under network access and
    set `BLOCK_URL` and `BLOCK_AGENT_TOKEN`. Every session in that environment can read the token

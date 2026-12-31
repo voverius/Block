@@ -55,6 +55,8 @@ services:
       BLOCK_OPEN_HOSTS: ${BLOCK_OPEN_HOSTS:-}
       # Where the Cloudflare tunnel connects from (docs/hosting.md)
       BLOCK_TUNNEL_FROM: ${BLOCK_TUNNEL_FROM:-}
+      # Path inside the container to the Garmin database; empty leaves the Garmin import off
+      BLOCK_GARMIN_DB: ${BLOCK_GARMIN_DB:-}
     volumes:
       - ${BLOCK_DATA_DIR:-./data}:/data
     ports:

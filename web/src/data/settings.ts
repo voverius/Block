@@ -27,13 +27,17 @@ export function makeSettings(store: Store = defaultStore, now: () => number = Da
       const t = now()
       const changed = Object.entries(settingValues(next))
         .filter(([id, value]) => JSON.stringify(value) !== JSON.stringify(before[id]))
-        .map(([id, value]) => ({
-          id,
-          value,
-          created_at: rows.find((r) => r.id === id)?.created_at ?? t,
-          updated_at: t,
-          deleted_at: null,
-        }))
+        .map(([id, value]) => {
+          const row = rows.find((r) => r.id === id)
+          return {
+            id,
+            // A cleared setting is a deleted row: the server takes no null value.
+            value: value ?? row?.value,
+            created_at: row?.created_at ?? t,
+            updated_at: t,
+            deleted_at: value === null ? t : null,
+          }
+        })
       await store.put('settings', changed)
       return next
     })

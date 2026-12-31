@@ -38,11 +38,28 @@ export {
   Lock,
   Maximize2,
   Download,
+  Dumbbell,
+  Beef,
+  CakeSlice,
+  Drumstick,
+  EggFried,
+  Fish,
+  Soup,
+  Wheat,
+  Footprints,
+  Beer,
+  CookingPot,
+  Flame,
+  Martini,
+  Utensils,
+  Wine,
+  TrendingUp,
   Minimize2,
   Mic,
   PanelRightOpen,
   Pause,
   Pencil,
+  Snowflake,
   Wallet,
   SlidersHorizontal,
   Play,
@@ -105,9 +122,56 @@ export {
   GripVertical,
   LogOut,
   UserRound,
+  Activity,
+  ArrowDownToLine,
+  ArrowUpFromLine,
+  Bike,
+  Mountain,
+  Volleyball,
+  Waves,
 } from 'lucide-react'
 
 type P = SVGProps<SVGSVGElement> & { size?: number }
+
+/** Sports: a plain barbell, the two plates at each end of a slanted bar. */
+export function Barbell({ size = 24, ...rest }: P) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={2}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden
+      {...rest}
+    >
+      <path d="m6.5 6.5 11 11M21 21l-1-1M3 3l1 1M18 22l4-4M2 6l4-4M3 10l7-7M14 21l7-7" />
+    </svg>
+  )
+}
+
+/** Sports: a bent leg with its foot, for leg day (footprints mean walking and running). */
+export function Leg({ size = 24, ...rest }: P) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={2}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden
+      {...rest}
+    >
+      <path d="M5 3c0 5 3 8 8 9l-2 9h9v-2l-5-1 3-7c-2-3-5-5-6-8" />
+    </svg>
+  )
+}
 
 /** ClickUp's filled triangle caret; points right, rotate for open. */
 export function Caret({ size = 10, open, ...rest }: P & { open?: boolean }) {

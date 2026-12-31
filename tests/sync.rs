@@ -252,7 +252,8 @@ async fn a_failing_row_rolls_back_the_whole_push() {
         .push(json!({"containers": [container("a", "A", 1)], "items": [bad]}))
         .await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
-    assert!(app.pull(0).await["changes"].as_object().unwrap().is_empty());
+    let changes = app.pull(0).await["changes"].clone();
+    assert!(changes["containers"].is_null() && changes["items"].is_null());
 }
 
 #[tokio::test]
@@ -529,7 +530,7 @@ async fn pushes_from_a_build_older_than_the_minimum_are_refused() {
     let bytes = pulled.into_body().collect().await.unwrap().to_bytes();
     let pulled: Value = serde_json::from_slice(&bytes).unwrap();
     assert!(
-        pulled["changes"].as_object().unwrap().is_empty(),
+        pulled["changes"]["containers"].is_null(),
         "nothing was written"
     );
 }

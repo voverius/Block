@@ -6,7 +6,8 @@ import { cachedSettings, useSettings } from './data/settings'
 import { db } from './data/db'
 import { useRoute } from './lib/useRoute'
 import { focusSection } from './lib/settings'
-import { useContainers, useDataState, useIsMobile, usePersisted } from './app'
+import { useContainers, useDataState, useIsMobile, usePersisted, useSyncStatus } from './app'
+import { matchNewActivities } from './data/garminMatch'
 import { isOwner } from './lib/person'
 import { askNewSpace } from './lib/newSpace'
 import { Home } from './ui/Home'
@@ -23,6 +24,8 @@ import { keepNotices } from './lib/deskNotices'
 import { useDesk } from './data/useDesk'
 import { usePages } from './ui/usePages'
 import { DataGate } from './ui/DataGate'
+import { Food } from './ui/Food'
+import { Sports } from './ui/Sports'
 import { Settings } from './ui/Settings'
 import { AccountButton } from './ui/AccountButton'
 import { SwitchPerson } from './ui/Chooser'
@@ -50,6 +53,7 @@ import { useFieldAutomation } from './data/fieldAuto'
 import type { SettingsSection } from './ui/Settings'
 import {
   CalendarDays,
+  Barbell,
   Folder,
   FolderTree,
   ListChecks,
@@ -57,7 +61,6 @@ import {
   Repeat,
   Search,
   Settings as Gear,
-  Wallet,
 } from './ui/icons'
 
 /** What the header calls a page, where that is not its name in the navigation. */
@@ -91,6 +94,15 @@ function openAtHome(): string | null {
   return to.locationId ?? null
 }
 const launchedAt = openAtHome()
+
+/** Takes Garmin's new activities into the workouts after each sync. */
+function GarminMatch() {
+  const { state, lastSync } = useSyncStatus()
+  useEffect(() => {
+    if (state === 'synced') void matchNewActivities()
+  }, [state, lastSync])
+  return null
+}
 
 export function App() {
   const mobile = useIsMobile()
@@ -294,6 +306,17 @@ export function App() {
     if (v === 'reports') return <Reports />
     if (v === 'budget') return <Budget />
     if (v === 'library') return <Library page={route.libraryAt ?? 'home'} />
+    if (v === 'sports') {
+      if (route.dest === 'food') return <Food page={route.foodPage} id={route.foodId} />
+      return (
+        <Sports
+          page={route.sportsPage}
+          workoutId={route.workoutId}
+          templateId={route.templateId}
+          exerciseId={route.exerciseId}
+        />
+      )
+    }
     if (v === 'timer') return <TrackTimePanel page onOpen={setOpenId} />
     if (holding) return null
     if (treePage)
@@ -325,6 +348,9 @@ export function App() {
       />
     )
   }
+  /** A phone's training pages fill the screen: no header, no bottom bar. */
+  const fullScreen =
+    mobile && view === 'sports' && (route.sportsPage === 'log' || route.sportsPage === 'done')
   const body = (
     <div className="shell">
       {showPanel && (
@@ -350,7 +376,7 @@ export function App() {
           ) : v === 'desk' ? (
             <Desk linked={route.deskAt} titled={mobile} />
           ) : (
-            <DataGate full={v === 'budget'}>{page(v)}</DataGate>
+            <DataGate full={v === 'budget' || v === 'sports'}>{page(v)}</DataGate>
           )}
         </ViewFrame>
       ))}
@@ -395,14 +421,13 @@ export function App() {
         </nav>
       )}
       <div className="app-col">
-        {header}
+        {!fullScreen && header}
         {body}
-        {mobile && (
+        {mobile && !fullScreen && (
           <BottomNav
             view={view}
             onView={setView}
             onFolders={toggleExplorer}
-            onRoutines={() => setRoutines(true)}
             home={{ label: homeLabel, on: atHome, go: goHome }}
           />
         )}
@@ -431,6 +456,7 @@ export function App() {
       {routines && <RoutineDialogs onClose={() => setRoutines(false)} onOpenTask={setOpenId} />}
       {switching && <SwitchPerson onClose={() => setSwitching(false)} />}
       <ReminderHost />
+      <GarminMatch />
       <ToastHost />
       <Tooltips />
     </div>
@@ -539,25 +565,20 @@ function Crumbs({
   )
 }
 
-/**
- * Phone navigation: five places with the logo, which opens Home, in the middle. Without a Budget
- * the routines take its place, so the logo stays there.
- */
+/** Phone navigation: five places with the logo, which opens Home, in the middle. */
 function BottomNav({
   view,
   onView,
   onFolders,
-  onRoutines,
   home,
 }: {
   view: View
   onView: (v: View) => void
   onFolders: () => void
-  onRoutines: () => void
   home: { label: string; on: boolean; go: () => void }
 }) {
   // A home that has its own place in the bar is lit there, never twice.
-  const homeOn = home.on && !['list', 'calendar', 'timer', 'budget'].includes(view)
+  const homeOn = home.on && !['list', 'calendar', 'timer', 'sports'].includes(view)
   const item = (v: View, label: string, Icon: Page['Icon'], go = () => onView(v)) => (
     <button
       className={`bn-btn${view === v ? ' on' : ''}`}
@@ -581,14 +602,7 @@ function BottomNav({
         <BlockMark />
       </button>
       <TimerBarItem on={view === 'timer'} onClick={() => onView('timer')} />
-      {mayOpen('budget') ? (
-        item('budget', 'Budget', Wallet)
-      ) : (
-        <button className="bn-btn" aria-haspopup="dialog" onClick={onRoutines}>
-          <Repeat size={20} />
-          <span>Routines</span>
-        </button>
-      )}
+      {item('sports', 'Sports', Barbell)}
     </nav>
   )
 }
@@ -625,7 +639,7 @@ function HeaderMenu({
     <>
       <button
         ref={btn}
-        className={`loc-btn${['reports', 'library', 'desk'].includes(view) || overviewAway ? ' on' : ''}`}
+        className={`loc-btn${['budget', 'reports', 'library', 'desk'].includes(view) || overviewAway ? ' on' : ''}`}
         aria-label="Menu"
         title="Menu"
         aria-haspopup="menu"

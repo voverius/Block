@@ -5,6 +5,7 @@
  */
 import type { ComponentType } from 'react'
 import {
+  Barbell,
   CalendarDays,
   ChartColumn,
   FolderTree,
@@ -28,8 +29,11 @@ interface PageInfo {
   owner?: true
   /** How the `home` setting writes it, for a page that can be home. */
   home?: string
-  /** `phone`: a popover on the desktop. `foot`: at the foot of the rail, not among the others. */
-  place?: 'phone' | 'foot'
+  /**
+   * `phone`: a popover on the desktop. `foot`: at the foot of the rail, not among the others.
+   * `none`: an address under another page, with no entry of its own anywhere.
+   */
+  place?: 'phone' | 'foot' | 'none'
   /** The key that opens it. */
   hint?: string
 }
@@ -46,6 +50,8 @@ const ALL = [
   },
   { dest: 'folders', view: 'list', label: 'Folders', Icon: FolderTree, hint: 'L' },
   { dest: 'timer', view: 'timer', label: 'Timer', Icon: Timer, place: 'phone' },
+  { dest: 'sports', view: 'sports', label: 'Sports', Icon: Barbell },
+  { dest: 'food', view: 'sports', label: 'Food', Icon: Barbell, place: 'none' },
   { dest: 'budget', view: 'budget', label: 'Budget', Icon: Wallet, home: 'budget', owner: true },
   {
     dest: 'reports',

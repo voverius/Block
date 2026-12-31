@@ -87,7 +87,23 @@ mod routes {
             let people = People::new(self.pool.clone(), None);
             for (at, (id, email)) in members.iter().enumerate() {
                 if at == 0 {
-                    sqlx::query("UPDATE people SET id = ?1, name = ?1")
+                    // The shipped catalogue is the owner's, so it moves to the new id with them.
+                    let moved: String = [
+                        "exercises",
+                        "workout_plans",
+                        "workout_templates",
+                        "template_exercises",
+                    ]
+                    .map(|table| format!("UPDATE {table} SET person_id = '{id}';"))
+                    .concat();
+                    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+                        "PRAGMA foreign_keys = OFF; {moved} UPDATE people SET id = '{id}';
+                         PRAGMA foreign_keys = ON"
+                    )))
+                    .execute(&self.pool)
+                    .await
+                    .unwrap();
+                    sqlx::query("UPDATE people SET name = ?1")
                         .bind(id)
                         .execute(&self.pool)
                         .await
@@ -872,7 +888,10 @@ mod routes {
         // The owner's devices never named anyone, so they have to ask who is there.
         assert_person_refused(&write(&app, &[], "b").await, "unnamed");
         let after = send(&app, Method::GET, "/api/sync?since=0", &[ALEX], "").await;
-        assert_eq!(after.body, before.body);
+        // The revision counter is everyone's, and Sam's catalogue moved it.
+        for part in ["changes", "db_id"] {
+            assert_eq!(after.body[part], before.body[part], "{part}");
+        }
         assert_eq!(tags(&app, &[SAM]).await, [""; 0]);
     }
 
@@ -919,15 +938,45 @@ mod routes {
         Value::Object(row)
     }
 
+    async fn insert(env: &Env, table: &str, person: &str, row: &Value) {
+        let row = row.as_object().unwrap();
+        let columns = row.keys().cloned().collect::<Vec<_>>().join(", ");
+        let marks = vec!["?"; row.len()].join(", ");
+        let sql = format!("INSERT INTO {table} (person_id, {columns}) VALUES (?, {marks})");
+        let mut query = sqlx::query(sqlx::AssertSqlSafe(sql)).bind(person);
+        for value in row.values() {
+            query = match value {
+                Value::String(text) => query.bind(text.clone()),
+                other => query.bind(other.as_f64()),
+            };
+        }
+        query.execute(&env.pool).await.unwrap();
+    }
+
     /// Two people write the same ids with different texts, in every synced table.
     #[tokio::test]
     async fn no_synced_table_shows_or_changes_another_persons_rows() {
         let env = env(TWO).await;
         let app = env.app();
+        // Without the shipped catalogue, so that every row here is one of the test's.
+        sqlx::raw_sql(
+            "DELETE FROM template_exercises; DELETE FROM workout_templates;
+             DELETE FROM workout_plans; DELETE FROM exercises",
+        )
+        .execute(&env.pool)
+        .await
+        .unwrap();
         let mut changes = serde_json::Map::new();
+        let mut from_the_server = Vec::new();
         for table in &TABLES {
             let row = full_row(&env, table, "one").await;
-            changes.insert(table.name.into(), json!([row]));
+            // Garmin's tables refuse a push: their rows go in as the import writes them.
+            if table.name.starts_with("garmin_") {
+                insert(&env, table.name, "alex", &row).await;
+                from_the_server.push((table.name, row));
+            } else {
+                changes.insert(table.name.into(), json!([row]));
+            }
         }
         let push =
             |changes: &serde_json::Map<String, Value>| json!({ "changes": changes }).to_string();
@@ -948,6 +997,10 @@ mod routes {
             rows[0]["updated_at"] = json!(9);
             rows[0]["person_id"] = json!("alex");
         }
+        for (table, mut row) in from_the_server {
+            row["updated_at"] = json!(9);
+            insert(&env, table, "sam", &row).await;
+        }
         let reply = send(&app, Method::POST, url, &[SAM], &push(&changes)).await;
         assert_eq!(reply.status, StatusCode::OK, "{}", reply.body);
         let after = send(&app, Method::GET, pull, &[ALEX], "").await;
@@ -959,6 +1012,92 @@ mod routes {
             assert_eq!(rows[0]["updated_at"], 9, "{}", table.name);
             assert_eq!(rows[0].get("person_id"), None, "{}", table.name);
         }
+    }
+
+    /// The shipped catalogue has the same ids for everybody: changing one's own copy, sports or
+    /// food, never shows with the other.
+    #[tokio::test]
+    async fn two_people_with_the_same_sports_ids_stay_apart() {
+        let env = env(TWO).await;
+        let app = env.app();
+        let pull = "/api/sync?since=0";
+        let before = send(&app, Method::GET, pull, &[ALEX], "").await;
+        let sam = send(&app, Method::GET, pull, &[SAM], "").await;
+        let ids = |reply: &Reply| -> Vec<String> {
+            let rows = reply.body["changes"]["exercises"].as_array().unwrap();
+            let mut ids: Vec<String> = rows.iter().map(|row| row["id"].to_string()).collect();
+            ids.sort();
+            ids
+        };
+        assert!(!ids(&before).is_empty());
+        assert_eq!(ids(&before), ids(&sam));
+
+        let mut exercise = sam.body["changes"]["exercises"][0].clone();
+        exercise.as_object_mut().unwrap().remove("rev");
+        exercise["name"] = json!("Sam's own name");
+        exercise["deleted_at"] = json!(exercise["updated_at"].as_i64().unwrap() + 1);
+        exercise["updated_at"] = json!(exercise["updated_at"].as_i64().unwrap() + 1);
+        let id = exercise["id"].clone();
+        let food = |name: &str| json!({"id": "f1", "name": name, "aliases": [], "updated_at": 1});
+        let body = json!({"changes": {"exercises": [exercise], "foods": [food("Oats")]}});
+        let reply = send(&app, Method::POST, "/api/sync", &[SAM], &body.to_string()).await;
+        assert_eq!(reply.status, StatusCode::OK, "{}", reply.body);
+
+        let after = send(&app, Method::GET, pull, &[ALEX], "").await;
+        assert_eq!(after.body["changes"], before.body["changes"]);
+
+        let body = json!({"changes": {"foods": [food("Rice")]}}).to_string();
+        let reply = send(&app, Method::POST, "/api/sync", &[ALEX], &body).await;
+        assert_eq!(reply.status, StatusCode::OK, "{}", reply.body);
+        for (who, name) in [(ALEX, "Rice"), (SAM, "Oats")] {
+            let reply = send(&app, Method::GET, pull, &[who], "").await;
+            let foods = reply.body["changes"]["foods"].as_array().unwrap();
+            assert_eq!(foods.len(), 1, "{who:?}");
+            assert_eq!(foods[0]["name"], name, "{who:?}");
+        }
+        let sam = send(&app, Method::GET, pull, &[SAM], "").await;
+        let rows = sam.body["changes"]["exercises"].as_array().unwrap();
+        let mine = rows.iter().find(|row| row["id"] == id).unwrap();
+        assert_eq!(mine["name"], "Sam's own name");
+        assert!(mine["deleted_at"].is_i64());
+    }
+
+    /// An `<img>` cannot name the person, so the drawings ask for the sign-in alone.
+    #[tokio::test]
+    async fn a_drawing_needs_a_sign_in_but_no_name() {
+        let env = env(TWO).await;
+        // An unknown picture, so nothing is fetched: 404 says the guard let the request through.
+        let uri = "/api/drawings/1/violet/m/nothing";
+        let open = send(&env.app(), Method::GET, uri, &[], "").await;
+        assert_eq!(open.status, StatusCode::NOT_FOUND);
+        let app = env.login_app(None);
+        let nobody = send(&app, Method::GET, uri, &[], "").await;
+        assert_eq!(nobody.status, StatusCode::UNAUTHORIZED);
+        let cookie = env.sign_in(&app, "sam@example.com").await;
+        let sam = send(&app, Method::GET, uri, &[("cookie", &cookie)], "").await;
+        assert_eq!(sam.status, StatusCode::NOT_FOUND);
+    }
+
+    /// The food log is the owner's, as the Library is.
+    #[tokio::test]
+    async fn an_agent_logs_food_for_the_owner_alone() {
+        let env = env(TWO).await;
+        let app = env.app();
+        let body = json!({"request_id": "r", "date": "2026-03-10", "name": "Soup", "kcal": 300});
+        let body = body.to_string();
+        let uri = "/api/food/log";
+        let sam = send(&app, Method::POST, uri, &[SAM], &body).await;
+        assert_eq!(sam.status, StatusCode::FORBIDDEN);
+        let unnamed = send(&app, Method::POST, uri, &[], &body).await;
+        assert_eq!(unnamed.status, StatusCode::OK, "{}", unnamed.body);
+        let whose: Vec<String> = sqlx::query_scalar("SELECT person_id FROM food_entries")
+            .fetch_all(&env.pool)
+            .await
+            .unwrap();
+        assert_eq!(whose, ["alex"]);
+        let token = env.agent_app(true, Some("made-up-token"));
+        let without = send(&token, Method::POST, uri, &[], &body).await;
+        assert_eq!(without.status, StatusCode::UNAUTHORIZED);
     }
 
     #[tokio::test]

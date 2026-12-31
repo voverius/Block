@@ -1,0 +1,76 @@
+button.why {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-md);
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: inherit;
+  cursor: pointer;
+}
+@media (hover: hover) {
+  button.why:hover {
+    background: rgb(255 255 255 / 0.06);
+  }
+}
+button.why[aria-expanded='true'] {
+  background: rgb(255 255 255 / 0.08);
+}
+button.why:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.pop.why-pop {
+  width: max-content;
+  max-width: min(300px, calc(100vw - 16px));
+  padding: 0;
+}
+.why-box {
+  padding: 10px 14px 12px;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+.why-box p {
+  margin: 0;
+}
+.why-box .why-title {
+  margin-bottom: 4px;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text-3);
+}
+.why-box .why-line {
+  display: flex;
+  justify-content: space-between;
+  gap: 20px;
+  padding: 2px 0;
+}
+.why-line > span:first-child {
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+.why-line > span:last-child {
+  white-space: nowrap;
+}
+.why-box .why-result {
+  margin-top: 4px;
+  padding-top: 6px;
+  border-top: 1px solid var(--line-strong);
+  font-weight: 700;
+}
+/* With nothing above it there is nothing to rule off. */
+.why-box .why-title + .why-result {
+  margin-top: 0;
+  padding-top: 2px;
+  border-top: 0;
+}
+.why-result > span:first-child {
+  color: inherit;
+}
+.why-box .why-note {
+  max-width: 240px;
+  margin-top: 8px;
+  font-size: 13px;
+  color: var(--text-3);
+}

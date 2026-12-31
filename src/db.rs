@@ -34,7 +34,21 @@ pub async fn open(path: &Path) -> anyhow::Result<SqlitePool> {
         copy_before(&pool, folder, to).await?;
     }
     MIGRATIONS.run(&pool).await?;
+    let mut tx = pool.begin().await?;
+    seed_catalogue(&mut tx)
+        .await
+        .context("adding the shipped catalogue")?;
+    tx.commit().await?;
     Ok(pool)
+}
+
+/// Gives every person the shipped exercises and plans they do not have yet. A row somebody changed
+/// or deleted stays as it is: deleting is soft, so its id is still taken.
+pub(crate) async fn seed_catalogue(conn: &mut SqliteConnection) -> sqlx::Result<()> {
+    sqlx::raw_sql(include_str!("catalogue.sql"))
+        .execute(conn)
+        .await?;
+    Ok(())
 }
 
 /// Opens a database to read its people, without creating, upgrading or changing anything.

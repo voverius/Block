@@ -15,7 +15,7 @@ use crate::desk::{Desk, notify};
 use crate::login::visitor::{self, Tunnel};
 use crate::login::{self, Login};
 use crate::people::{self, People};
-use crate::{backup, db, library, password, push, server};
+use crate::{backup, db, drawings, food, garmin, library, password, push, server};
 
 #[derive(Debug, Parser)]
 #[command(
@@ -45,6 +45,8 @@ pub enum Command {
     People(PeopleArgs),
     /// Exit 0 when the server answers, for the container health check
     Health(HealthArgs),
+    /// Fetch and recolour every exercise drawing into the folder beside the database
+    Drawings(DrawingsArgs),
 }
 
 #[derive(Debug, Args)]
@@ -111,6 +113,9 @@ pub struct ServeArgs {
     /// Where pictures of Google accounts may come from instead of Google
     #[arg(long, hide = true)]
     pub google_picture_url: Option<String>,
+    /// Garmin database to read every 15 minutes; off when unset or empty
+    #[arg(long, env = "BLOCK_GARMIN_DB")]
+    pub garmin_db: Option<String>,
 }
 
 #[derive(Debug, Args)]
@@ -177,12 +182,26 @@ pub struct HealthArgs {
     pub url: String,
 }
 
+#[derive(Debug, Args)]
+pub struct DrawingsArgs {
+    /// SQLite database file
+    #[arg(long, env = "BLOCK_DB", default_value = "data/block.db")]
+    pub db: PathBuf,
+    /// Accent to recolour for; the one chosen in Settings when not given
+    #[arg(long, value_parser = ["blue", "violet", "teal", "rose", "orange", "graphite"])]
+    pub accent: Option<String>,
+}
+
 #[derive(Debug, Subcommand)]
 pub enum Source {
     /// Mirror a ClickUp workspace into the database; safe to re-run
     Clickup(ClickupArgs),
     /// Take over the Recommendations page: books, films, marks and settings; safe to re-run
     Reading(ReadingArgs),
+    /// Import foods and recipes from JSON files; safe to re-run, keeps what was edited
+    Food(FoodArgs),
+    /// Read daily figures and activities from a Garmin database; safe to re-run
+    Garmin(GarminArgs),
 }
 
 #[derive(Debug, Args)]
@@ -192,6 +211,31 @@ pub struct ReadingArgs {
     pub db: PathBuf,
     /// Bundle to import (JSON), or - to read it from standard input
     pub file: PathBuf,
+}
+
+#[derive(Debug, Args)]
+pub struct GarminArgs {
+    /// SQLite database file
+    #[arg(long, env = "BLOCK_DB", default_value = "data/block.db")]
+    pub db: PathBuf,
+    /// Garmin database file, opened read-only
+    pub file: PathBuf,
+}
+
+#[derive(Debug, Args)]
+pub struct FoodArgs {
+    /// SQLite database file
+    #[arg(long, env = "BLOCK_DB", default_value = "data/block.db")]
+    pub db: PathBuf,
+    /// Found recipes (recipes.json)
+    #[arg(long)]
+    pub recipes: Option<PathBuf>,
+    /// Your own recipes (own-recipes-structured.json)
+    #[arg(long)]
+    pub own: Option<PathBuf>,
+    /// Foods with their figures per 100 g (foods.json)
+    #[arg(long)]
+    pub foods: Option<PathBuf>,
 }
 
 #[derive(Debug, Args)]
@@ -247,6 +291,29 @@ pub async fn run(cli: Cli) -> anyhow::Result<()> {
             let summary = import_reading(args).await?;
             println!("{}", serde_json::to_string_pretty(&summary)?);
         }
+        Command::Import {
+            source: Source::Food(args),
+        } => {
+            let pool = db::open(&args.db).await?;
+            let files = food::Files {
+                recipes: args.recipes,
+                own: args.own,
+                foods: args.foods,
+            };
+            let counts = food::import(&pool, &files, now_ms()?).await?;
+            for (table, count) in &counts.written {
+                println!("  {table:<20}{count}");
+            }
+            println!("Left as you edited them: {}", counts.kept);
+        }
+        Command::Import {
+            source: Source::Garmin(args),
+        } => {
+            let pool = db::open(&args.db).await?;
+            let counts = garmin::import(&pool, &args.file, now_ms()?).await?;
+            println!("  garmin_days         {}", counts.days);
+            println!("  garmin_activities   {}", counts.activities);
+        }
         Command::Serve(args) => {
             // Checked before anything is opened or started.
             let required = login::is_required(args.login_required)?;
@@ -275,6 +342,10 @@ pub async fn run(cli: Cli) -> anyhow::Result<()> {
             let sender = Arc::new(push::WebPushSender::new(key, args.push_subject));
             let every = std::time::Duration::from_secs(args.push_interval.max(1));
             tokio::spawn(push::run(pool.clone(), sender.clone(), every));
+            if let Some(file) = args.garmin_db.filter(|file| !file.is_empty()) {
+                let every = std::time::Duration::from_secs(15 * 60);
+                tokio::spawn(garmin::run(pool.clone(), file.into(), every));
+            }
             let clickup = ClickupSync::new(
                 args.clickup_token,
                 &args.clickup_base_url,
@@ -293,6 +364,19 @@ pub async fn run(cli: Cli) -> anyhow::Result<()> {
             let app = visitor::told_to(app, tunnel);
             let app = app.into_make_service_with_connect_info::<SocketAddr>();
             axum::serve(listener, app).await?;
+        }
+        Command::Drawings(args) => {
+            let pool = db::open(&args.db).await?;
+            let accent = match args.accent {
+                Some(accent) => accent,
+                None => drawings::chosen_accent(&pool).await,
+            };
+            let store = drawings::Drawings::beside(&args.db);
+            let (made, failed) = drawings::warm(store, &accent).await;
+            println!("{made} pictures ready in {accent}");
+            if !failed.is_empty() {
+                bail!("{} failed:\n{}", failed.len(), failed.join("\n"));
+            }
         }
         Command::Backup(args) => {
             let pool = db::open(&args.db).await?;

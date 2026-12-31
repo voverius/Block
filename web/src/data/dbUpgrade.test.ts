@@ -174,7 +174,7 @@ describe('the settings that were one row', () => {
     await db.titles.put({ id: 't', kind: 'book' } as never)
     await db.title_marks.put({ title_id: 't' } as never)
     await db.library_state.put({ id: 'run' } as never)
-    expect(db.verno).toBe(26)
+    expect(db.verno).toBe(27)
     db.close()
   })
 
@@ -196,4 +196,49 @@ describe('the settings that were one row', () => {
     expect((await db.outbox.toArray()).map((e) => e.k)).toEqual(['settings|yearList'])
     db.close()
   })
+})
+
+it('from schema 26 gets the sports tables, keeps what it had and pulls everything again', async () => {
+  const name = `up${Math.random()}`
+  const old = new Dexie(name)
+  old.version(26).stores({ meta: 'key', outbox: 'k', settings: 'id' })
+  await old.open()
+  await old.table('meta').bulkPut([
+    { key: 'rev', value: 500 },
+    { key: 'pulledRev', value: 500 },
+    { key: 'pulledDb', value: 'a' },
+    { key: 'lastSync', value: 9 },
+  ])
+  await old.table('settings').put({ id: 'weekStart', value: 0 })
+  await old.table('outbox').put({ k: 'settings|weekStart', table: 'settings', key: 'weekStart' })
+  old.close()
+  const db = new BlockDB(name)
+  await db.open()
+  expect(db.verno).toBe(27)
+  // Unknown again until the server has sent the new tables, so nothing plans on empty ones.
+  expect(await db.getMeta('pulledRev')).toBeUndefined()
+  expect(await db.getMeta('rev')).toBe(0)
+  expect(await db.getMeta('pulledDb')).toBe('a')
+  expect(await db.getMeta('lastSync')).toBe(9)
+  expect(await db.settings.count()).toBe(1)
+  expect(await db.outbox.count()).toBe(1)
+  for (const t of [
+    db.exercises,
+    db.workout_plans,
+    db.workout_templates,
+    db.template_exercises,
+    db.workouts,
+    db.workout_sets,
+    db.foods,
+    db.recipes,
+    db.recipe_ingredients,
+    db.food_phases,
+    db.food_entries,
+    db.food_days,
+    db.garmin_days,
+    db.garmin_activities,
+    db.weigh_ins,
+  ])
+    expect(await t.count()).toBe(0)
+  db.close()
 })

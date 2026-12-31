@@ -43,6 +43,23 @@ describe('settings defaults', () => {
   })
 })
 
+describe('the diet settings', () => {
+  it('are a new person with the starting diets and no goal', () => {
+    const s = normalizeSettings({})
+    expect(s.diets.map((d) => d.name)).toEqual(['High protein', 'Keto', 'Free days'])
+    expect([s.goal, s.burn.source, s.eatFrom, s.eatTo]).toEqual([null, 'garmin', 720, 1320])
+  })
+
+  it('keep what can be trusted', () => {
+    const goal = { mode: 'lose', kg: 80, by: null, band: 1, start: 85 }
+    expect(normalizeSettings({ goal, eatTo: 0 })).toMatchObject({ goal, eatTo: 0 })
+    expect(normalizeSettings({ goal: { kg: 80 }, eatTo: 1440, diets: 7 })).toMatchObject({
+      goal: null,
+      eatTo: 1320,
+    })
+  })
+})
+
 describe('working hours', () => {
   it('feeds FullCalendar businessHours', () => {
     expect(businessHours(DEFAULT_SETTINGS)).toEqual({

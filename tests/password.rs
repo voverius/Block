@@ -38,7 +38,24 @@ struct Env {
 async fn env() -> Env {
     let dir = tempfile::tempdir().unwrap();
     let pool = block::db::open(&dir.path().join("block.db")).await.unwrap();
-    sqlx::query("UPDATE people SET id = 'alex', name = 'Alex'")
+    let alex = "alex";
+    // The shipped catalogue is the owner's, so it moves to the new id with them.
+    let moved: String = [
+        "exercises",
+        "workout_plans",
+        "workout_templates",
+        "template_exercises",
+    ]
+    .map(|table| format!("UPDATE {table} SET person_id = '{alex}';"))
+    .concat();
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+        "PRAGMA foreign_keys = OFF; {moved} UPDATE people SET id = '{alex}';
+         PRAGMA foreign_keys = ON"
+    )))
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query("UPDATE people SET name = 'Alex'")
         .execute(&pool)
         .await
         .unwrap();

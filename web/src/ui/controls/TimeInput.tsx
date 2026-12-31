@@ -14,6 +14,8 @@ export interface TimeInputProps {
   /** Optional fields may be emptied. */
   optional?: boolean
   error?: string | null
+  /** With this, text that is no time stays in the field, and the form is told while it does. */
+  onInvalid?: (invalid: boolean) => void
   disabled?: boolean
   className?: string
 }
@@ -31,6 +33,7 @@ export function TimeInput({
   onChange,
   optional = false,
   error,
+  onInvalid,
   disabled,
   className,
 }: TimeInputProps) {
@@ -67,6 +70,7 @@ export function TimeInput({
   }, [open, active, listId])
 
   const choose = (min: number | null) => {
+    onInvalid?.(false)
     setDraft(null)
     setBad(false)
     setOpen(false)
@@ -81,7 +85,7 @@ export function TimeInput({
     }
     const min = parseTimeInput(draft)
     if (min === null) {
-      setDraft(null)
+      if (!onInvalid) setDraft(null)
       setBad(true)
     } else choose(min)
   }
@@ -110,8 +114,10 @@ export function TimeInput({
             disabled={disabled}
             value={draft ?? (value === null ? '' : timeText(value, timeFormat))}
             onChange={(e) => {
-              setDraft(e.target.value)
+              const text = e.target.value
+              setDraft(text)
               setBad(false)
+              onInvalid?.(!!text.trim() && parseTimeInput(text) === null)
             }}
             onClick={() => setOpen(true)}
             onBlur={(e) => {
@@ -133,6 +139,7 @@ export function TimeInput({
                 e.preventDefault()
                 setDraft(null)
                 setBad(false)
+                onInvalid?.(false)
               } else if (e.key === 'Tab') setOpen(false)
             }}
           />

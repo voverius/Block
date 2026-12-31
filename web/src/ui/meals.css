@@ -1,0 +1,128 @@
+/* Meals, + Food and the meal form: what a meal's type adds. */
+.ml-glyph {
+  flex: none;
+  color: var(--mt);
+}
+
+/* a card: the name on one line, its calories the one loud figure */
+.fd .fd-mcard-text > strong {
+  display: block;
+  height: auto;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.fd .fd-mcard-figures b {
+  color: var(--text);
+  font-weight: 700;
+}
+.fd .fd-mcard-text {
+  flex: 1;
+}
+
+.ml-types {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--s-2);
+}
+.sp .ml-type {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  min-height: 56px;
+  padding: var(--s-1);
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: none;
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+}
+.sp .ml-type[aria-pressed='true'] {
+  border-color: var(--mt);
+  background: color-mix(in srgb, var(--mt) 18%, transparent);
+  font-weight: 600;
+}
+
+/* a row in + Food */
+.fd-add .ml-row {
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+  width: 100%;
+  min-height: 52px;
+  padding: var(--s-1) 0;
+  border: 0;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.ml-row > span:nth-child(2) {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.ml-row > b {
+  flex: none;
+}
+.ml-list {
+  display: flex;
+  flex-direction: column;
+}
+.fd-add .ml-list .sc {
+  gap: var(--s-4);
+}
+.fd-add .ml-list .sc-group,
+.fd-add .ml-list .sc-items {
+  gap: 0;
+}
+.fd-add .ml-list .sc-head h2 {
+  font-size: 17px;
+}
+
+/* the meal form's two choices */
+.ml-choice {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+}
+.ml-refused {
+  margin: 0;
+  color: var(--danger);
+}
+.ml-what {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  margin: 0;
+}
+
+/* names stay whole on three columns */
+.fd .fd-mcard {
+  gap: var(--s-1);
+  padding-right: var(--s-1);
+}
+.fd .fd-mcard .fd-mcard-open {
+  gap: var(--s-2);
+}
+
+/* narrower than the full toolbar: the search and a square + share the first row */
+@media (max-width: 819.98px) {
+  .sp .fd-tools > .fd-search {
+    flex: 1 1 0;
+  }
+  .sp .fd-tools > .btn.ml-new {
+    flex: none;
+    width: 44px;
+    height: 44px;
+    min-height: 44px;
+    padding: 0;
+    justify-content: center;
+  }
+}

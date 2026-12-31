@@ -24,7 +24,7 @@ const fn table(
 
 /// Synced tables in foreign-key order, each keyed by `person_id` and then `key`. `clickup_raw`
 /// is deliberately absent.
-pub const TABLES: [Table; 29] = [
+pub const TABLES: [Table; 44] = [
     table("containers", &["id"], &[]),
     table("items", &["id"], &[]),
     table("time_entries", &["id"], &[]),
@@ -54,7 +54,25 @@ pub const TABLES: [Table; 29] = [
     table("titles", &["id"], &["creators", "genres", "facts"]),
     table("title_marks", &["title_id"], &["taste_off"]),
     table("library_state", &["id"], &["value"]),
+    table("exercises", &["id"], &["muscles"]),
+    table("workout_plans", &["id"], &[]),
+    table("workout_templates", &["id"], &[]),
+    table("template_exercises", &["id"], &[]),
+    table("workouts", &["id"], &["variants", "settings", "snapshot"]),
+    table("workout_sets", &["id"], &[]),
+    table("foods", &["id"], &["aliases"]),
+    table("recipes", &["id"], &["slots", "tags"]),
+    table("recipe_ingredients", &["id"], &[]),
+    table("food_phases", &["id"], &["rule"]),
+    table("food_entries", &["id"], &[]),
+    table("food_days", &["id"], &[]),
+    table("garmin_days", &["id"], &[]),
+    table("garmin_activities", &["id"], &[]),
+    table("weigh_ins", &["id"], &[]),
 ];
+
+/// Tables only the server writes: devices receive them through pull, pushes of them are refused.
+const SERVER_ONLY: [&str; 2] = ["garmin_days", "garmin_activities"];
 
 /// Columns a client never writes: ClickUp identity and the server-assigned revision.
 const READ_ONLY: [&str; 2] = ["clickup_id", "rev"];
@@ -198,6 +216,9 @@ pub async fn push(
     for name in changes.keys() {
         if !TABLES.iter().any(|table| table.name == name) {
             return bad(format!("table {name:?} is not syncable"));
+        }
+        if SERVER_ONLY.contains(&name.as_str()) {
+            return bad(format!("table {name:?} is written by the server only"));
         }
     }
     let mut tx = pool.begin().await?;

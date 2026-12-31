@@ -78,6 +78,8 @@ import { calendarBus, type Action } from '../lib/shortcuts'
 import { runningEntries } from '../lib/timer'
 import { archivedIds, liveContainerIds, spaceOf } from '../lib/tree'
 import { isTouchDevice } from '../lib/touch'
+import { useTable } from '../lib/sharedLive'
+import { workoutNames } from '../lib/sports'
 import { wall, wallToMs, zoneAddDays, zoneDayKey, zoneDayStart, zoneOffset } from '../lib/zone'
 import { useRoute } from '../lib/useRoute'
 import type { Item, Status } from '../lib/types'
@@ -269,6 +271,12 @@ export function CalendarView({ onOpen, onNotice, embed }: Props) {
   const containers = useContainers()
   const items = useItems()
   const statusColors = useStatusColors()
+  const workoutRows = useTable('workouts')
+  const templateRows = useTable('workout_templates')
+  const workouts = useMemo(
+    () => workoutNames(workoutRows, templateRows),
+    [workoutRows, templateRows],
+  )
   const entries = useEntries()
   const cfg = useSettings()
   const h24 = cfg.timeFormat === '24h'
@@ -402,7 +410,7 @@ export function CalendarView({ onOpen, onNotice, embed }: Props) {
       }
       out.push({
         id: i.id,
-        title: i.name,
+        title: workouts.has(i.id) ? `${i.name} · ${workouts.get(i.id)}` : i.name,
         start: new Date(span.start),
         end: new Date(end),
         allDay: span.allDay,
@@ -499,6 +507,7 @@ export function CalendarView({ onOpen, onNotice, embed }: Props) {
   }, [
     ghosts,
     items,
+    workouts,
     statusColors,
     byId,
     colors,

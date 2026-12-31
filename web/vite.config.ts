@@ -3,6 +3,7 @@ import { defineConfig } from 'vitest/config'
 import type { Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
 import { VitePWA } from 'vite-plugin-pwa'
+import { DRAWING_PATTERN } from './src/lib/drawingUrls'
 
 /** Unix seconds of this build: sent with every sync, and the minimum the server then demands. */
 const BUILD_ID = Math.floor(Date.now() / 1000)
@@ -59,6 +60,7 @@ export default defineConfig({
         // Answered by the server or by what stands in front of it. Cloudflare Access ends a sign-in
         // under /cdn-cgi/: a stored page there would lose it, and with it every later update.
         navigateFallbackDenylist: [/^\/api\//, /^\/cdn-cgi\//],
+        globPatterns: ['**/*.{js,css,html,svg,png,webmanifest}'],
         // The address of a picture has its hash, so what was seen once is right for good.
         runtimeCaching: [
           {
@@ -70,8 +72,17 @@ export default defineConfig({
               expiration: { maxEntries: 20 },
             },
           },
+          // the exercise drawings, kept once shown; nothing else from outside
+          {
+            urlPattern: DRAWING_PATTERN,
+            handler: 'CacheFirst',
+            options: {
+              cacheName: 'sports-drawings',
+              cacheableResponse: { statuses: [200] },
+              matchOptions: { ignoreVary: true },
+            },
+          },
         ],
-        globPatterns: ['**/*.{js,css,html,svg,png,webmanifest}'],
       },
     }),
   ],

@@ -17,6 +17,9 @@ why the app works without a connection.
 | Backup | `src/backup.rs` | consistent copy with `VACUUM INTO`, which copies to keep, and restore |
 | ClickUp | `src/clickup/`, `src/clickup_sync.rs` | the importer and the Sync button |
 | Library | `src/library/` | what agents write and read, and the import of the old page |
+| Food | `src/food.rs`, `src/diet.rs` | meals an agent logs, the diet of a day and the food import |
+| Garmin | `src/garmin.rs` | takes in another program's Garmin database |
+| Drawings | `src/drawings.rs` | exercise pictures, fetched once, recoloured and kept |
 | Desk | `src/desk/`, `deploy/desk-sender.py` | what the owner's coding agents do and ask |
 | Commands | `src/cli.rs` | `block serve`, `backup`, `restore`, `people` and both imports |
 | Web data | `web/src/data/` | the browser's database (Dexie), local writes and the sync client |
@@ -114,6 +117,9 @@ The guard of `src/login.rs` picks the person of every data route:
   With one person it may be left out
 - An `<img>` cannot send that header, so for a picture alone the address names the person. A session
   still opens only its own
+- The drawings under `/api/drawings` load the same way and are nobody's, so they need the sign-in
+  and no person. The address names their colour; the server only makes those of the owner's accent
+  ahead of time
 
 So a session can never read or write another person, while at a home address the header is only a
 choice, not a protection.
@@ -154,6 +160,16 @@ So a run can never undo a choice, and a choice never waits for a run. A run send
 the server writes only the rows that differ, so a device pulls only those. Ranking is computed in
 the browser (`web/src/lib/library/`), which is why a changed setting shows at once and offline.
 
+### Sports and food
+The sports and food tables sync and are keyed by person like every other one. The exercises, workout
+plans and templates that ship with Block (`src/catalogue.sql`) are rows of each person, with the
+same ids for everybody. `db::open` adds the missing ones for everyone and `People::add` for a
+newcomer. A row that is there is left alone, a deleted one included, so a later change to the file
+reaches only rows that are new.
+
+Food that comes from outside is the owner's: the agent's food routes, `block import food` and the
+Garmin import (`BLOCK_GARMIN_DB`, without which Block starts all the same).
+
 ### Desk
 The Desk shows agents that run on the owner's computer, which Block cannot reach. So the sender on
 that computer makes every call: it sends the state, and waits in a long request for presses.
@@ -162,7 +178,7 @@ that computer makes every call: it sends the state, and waits in a long request 
   `{"error": "owner"}`, notifications go to the owner's browsers, and other people's pages never ask
 - An agent is no person and has no session. The routes under `/api/agent/desk` therefore stand
   beside the login guard and not behind it, closed by `BLOCK_AGENT_TOKEN`, which opens nothing but
-  `/api/agent`
+  `/api/agent` and `/api/food`
 - The state lives in the server's memory only. It is never in the database, a backup or `/api/sync`,
   and the sender fills it again within seconds of a restart
 - A press waits for the computer's own answer before the page calls it saved. One that nobody took
@@ -298,6 +314,8 @@ The web app and the owner's agents are the only clients, so the API is small.
 - `/api/agent` is for agents; [Block for agents](agents.md) describes it. With `BLOCK_AGENT_TOKEN`
   set, it needs that token and is not behind the login guard. Without it, it is behind the guard
   like the rest of the API, and someone who is not the owner gets 403 `{"error": "owner"}`
+- `POST /api/food/log` logs a meal once per `request_id` and `GET /api/food/day` tells how a day
+  stands. Both follow the rules of `/api/agent`: its token, and the owner's rows alone
 - `GET /api/desk` returns the Desk's state, `POST /api/desk/press` takes an answer, both for the
   owner only. Without
   `BLOCK_DESK` the first says `{"on": false}` and the app shows no Desk

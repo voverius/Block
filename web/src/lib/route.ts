@@ -6,6 +6,11 @@
  *   #/library[/<page>]
  *   #/desk[/<questionId>]
  *   #/folders[/<kind>/<containerId>[/view/<viewId>]]
+ *   #/sports[/workouts[/new|/<templateId>[/edit]]|/history|/log/<workoutId>|/done/<workoutId>]
+ *   #/sports/exercises[/<exerciseId>]
+ *   #/food[/day/<date>|/recipes|/new|/plan|/library|/dishes|
+ *        /yolo/<date>|/new/<date>]
+ *   #/food/recipe|edit|cook|entry/<id>
  *   any of them followed by /task/<itemId> for the task panel opened over it
  */
 import { mayOpen, PAGES, type Dest } from './pages'
@@ -28,6 +33,22 @@ export const LIBRARY_PAGES = [
   'ranking',
 ] as const
 export type LibraryPage = (typeof LIBRARY_PAGES)[number]
+/** The full-screen pages of Sports; null is the Sports screen itself. */
+export type SportsPage =
+  'workouts' | 'new' | 'view' | 'edit' | 'history' | 'log' | 'done' | 'exercises' | 'exercise'
+/** The pages under the Food screen; `day`, `yolo`: a past day and its yolo figure. */
+export type FoodPage =
+  | 'day'
+  | 'recipes'
+  | 'new'
+  | 'recipe'
+  | 'edit'
+  | 'cook'
+  | 'entry'
+  | 'yolo'
+  | 'plan'
+  | 'library'
+  | 'dishes'
 
 export interface Route {
   dest: Dest
@@ -41,6 +62,14 @@ export interface Route {
   /** The question a link to the Desk names. */
   deskAt: string | null
   taskId: string | null
+  sportsPage: SportsPage | null
+  workoutId: string | null
+  /** The workout template of `view` and `edit`. */
+  templateId: string | null
+  exerciseId: string | null
+  foodPage: FoodPage | null
+  /** The recipe, meal, entry or date of the Food page. */
+  foodId: string | null
 }
 
 /** The sections of Settings that have an address, and the page that one belongs to. */
@@ -51,6 +80,8 @@ const SECTIONS: { at: SettingsAt; page: Dest }[] = [
   { at: 'account', page: 'settings' },
 ]
 const KINDS = ['space', 'folder', 'list']
+const FOOD_ALONE: FoodPage[] = ['recipes', 'new', 'plan', 'library', 'dishes']
+const FOOD_WITH_ID: FoodPage[] = ['day', 'new', 'recipe', 'edit', 'cook', 'entry', 'yolo']
 
 export const ROOT: Route = {
   dest: 'today',
@@ -61,6 +92,12 @@ export const ROOT: Route = {
   libraryAt: null,
   deskAt: null,
   taskId: null,
+  sportsPage: null,
+  workoutId: null,
+  templateId: null,
+  exerciseId: null,
+  foodPage: null,
+  foodId: null,
 }
 
 const dec = (s: string) => {
@@ -99,6 +136,36 @@ export function parseRoute(hash: string, owner = isOwner): Route {
   }
   if (dest === 'library') r.libraryAt = LIBRARY_PAGES.find((p) => p === parts[1]) ?? null
   if (dest === 'desk') r.deskAt = parts[1] ?? null
+  if (dest === 'sports') {
+    // `choose` is the old address of the Workouts page.
+    if (parts[1] === 'choose') r.sportsPage = 'workouts'
+    if (parts[1] === 'history') r.sportsPage = 'history'
+    if (parts[1] === 'workouts') {
+      r.sportsPage = 'workouts'
+      if (parts[2] === 'new') r.sportsPage = 'new'
+      else if (parts[2]) {
+        r.sportsPage = parts[3] === 'edit' ? 'edit' : 'view'
+        r.templateId = parts[2]
+      }
+    }
+    if (parts[1] === 'exercises') {
+      r.sportsPage = parts[2] ? 'exercise' : 'exercises'
+      r.exerciseId = parts[2] ?? null
+    }
+    if ((parts[1] === 'log' || parts[1] === 'done') && parts[2]) {
+      r.sportsPage = parts[1]
+      r.workoutId = parts[2]
+    }
+  }
+  if (dest === 'food') {
+    const alone = FOOD_ALONE.find((p) => p === parts[1])
+    const withId = FOOD_WITH_ID.find((p) => p === parts[1])
+    if (alone) r.foodPage = alone
+    if (withId && parts[2]) {
+      r.foodPage = withId
+      r.foodId = parts[2]
+    }
+  }
   if (dest === 'folders') {
     let i = 1
     if (KINDS.includes(parts[i] ?? '')) r.kind = parts[i++]!
@@ -115,6 +182,25 @@ export function formatRoute(r: Partial<Route> & { dest: Dest }): string {
   if (r.dest === 'settings' && r.settingsAt) path += `/${r.settingsAt}`
   if (r.dest === 'library' && r.libraryAt && r.libraryAt !== 'home') path += `/${r.libraryAt}`
   if (r.dest === 'desk' && r.deskAt) path += `/${e(r.deskAt)}`
+  if (r.dest === 'sports' && r.sportsPage) {
+    const page = r.sportsPage
+    if (page === 'log' || page === 'done' || page === 'history') {
+      path += `/${page}`
+      if (r.workoutId) path += `/${e(r.workoutId)}`
+    } else if (page === 'exercises' || page === 'exercise') {
+      path += '/exercises'
+      if (page === 'exercise' && r.exerciseId) path += `/${e(r.exerciseId)}`
+    } else {
+      path += '/workouts'
+      if (page === 'new') path += '/new'
+      if ((page === 'view' || page === 'edit') && r.templateId) path += `/${e(r.templateId)}`
+      if (page === 'edit') path += '/edit'
+    }
+  }
+  if (r.dest === 'food' && r.foodPage) {
+    path += `/${r.foodPage}`
+    if (r.foodId) path += `/${e(r.foodId)}`
+  }
   if (r.dest === 'folders' && r.locationId) {
     path += `/${r.kind ?? 'list'}/${e(r.locationId)}`
     if (r.viewId) path += `/view/${e(r.viewId)}`
@@ -184,15 +270,40 @@ export function makeRouter(env: Env) {
     else env.history.pushState(state, '', base() + hash)
     env.dispatchEvent(new Event(ROUTE_EVENT))
   }
+  /** What an entry remembers: the address it was pushed from, if it was pushed here. */
+  const entry = () =>
+    env.history.state as {
+      task?: boolean
+      depth?: number
+      from?: string
+      blockLayer?: number
+    } | null
+  const origin = (from: string | undefined) => (from === undefined ? null : { from })
   /** Goes to a place; the open task is closed. */
   function go(to: Partial<Route> & { dest: Dest }, replace = false) {
     const hash = formatRoute(to)
     if (hash === env.location.hash) return
-    write(hash, replace, null)
+    write(hash, replace, origin(replace ? entry()?.from : env.location.hash))
+  }
+  /** Leaves a pop-up that is closing for a place: the place takes over the pop-up's entry. */
+  function goFromPopup(to: Partial<Route> & { dest: Dest }) {
+    if (entry()?.blockLayer === undefined) go(to)
+    else write(formatRoute(to), true, origin(env.location.hash))
+  }
+  /** Returns to a place after finishing on a page: back if it lies behind, else in place. */
+  function backTo(to: Partial<Route> & { dest: Dest }) {
+    if (entry()?.from === formatRoute(to)) env.history.back()
+    else go(to, true)
+  }
+  /** A page's back arrow: where this page was opened from, else `fallback`. */
+  function back(fallback: () => void) {
+    const from = entry()?.from
+    if (from !== undefined && from !== env.location.hash) env.history.back()
+    else fallback()
   }
   /** Task entries stacked over the place: 1 for a pushed task, more for opened subtasks. */
   const depth = () => {
-    const st = env.history.state as { task?: boolean; depth?: number } | null
+    const st = entry()
     return st?.task === true ? (st.depth ?? 1) : 0
   }
   /**
@@ -207,10 +318,11 @@ export function makeRouter(env: Env) {
     const stack = cur.taskId === null || (nested && d > 0)
     // A task opened by a link has no entry of its own to go back over (depth 0).
     const next = cur.taskId === null ? 1 : stack ? d + 1 : d
+    const from = origin(stack ? env.location.hash : entry()?.from)
     write(
       formatRoute({ ...cur, taskId: id }),
       !stack,
-      next > 0 ? { task: true, depth: next } : null,
+      next > 0 ? { task: true, depth: next, ...from } : from,
     )
   }
   /** Closes the task panel: steps Back over every task entry pushed, else drops it in place. */
@@ -219,13 +331,13 @@ export function makeRouter(env: Env) {
     if (cur.taskId === null) return
     const d = depth()
     if (d > 0) env.history.go(-d)
-    else write(formatRoute({ ...cur, taskId: null }), true, null)
+    else write(formatRoute({ ...cur, taskId: null }), true, origin(entry()?.from))
   }
   /** Swaps the shown location or view without adding history (a remembered choice). */
   function patch(p: Partial<Route>) {
     write(formatRoute({ ...current(), ...p }), true, env.history.state)
   }
-  return { go, openTask, closeTask, patch, current }
+  return { go, goFromPopup, backTo, back, openTask, closeTask, patch, current }
 }
 
 export const router =

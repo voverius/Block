@@ -453,6 +453,12 @@ pub async fn agent_guard(State(state): State<Guarded>, request: Request, next: N
     admit(state, For::Agent, request, next).await
 }
 
+/// The guard of the exercise drawings, which are the same for everyone: they ask for a session
+/// where the other routes do, but an `<img>` cannot send the person header, so they ask for no name.
+pub async fn drawing_guard(State(state): State<Guarded>, request: Request, next: Next) -> Response {
+    admit(state, For::Agent, request, next).await
+}
+
 /// Who a request can be for.
 enum For<'a> {
     /// The person the address names, else the one of its header.
