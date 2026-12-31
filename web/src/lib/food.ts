@@ -6,7 +6,16 @@ import { dayBudget } from './dayBudget'
 import { MEAL_TYPES, ingredientOf, ingredientsFor, mealTypeOf, type MealType } from './mealTypes'
 import { finds } from './search'
 import { uuidv5 } from './uuid5'
-import type { Figures, Food, FoodDay, FoodEntry, MealSlot, Recipe, RecipeIngredient } from './types'
+import type {
+  Figures,
+  Food,
+  FoodDay,
+  FoodEntry,
+  MealSlot,
+  Recipe,
+  RecipeIngredient,
+  RecipeMark,
+} from './types'
 
 // The server derives the same ids (src/food.rs).
 const NAMESPACE = 'b10c4e00-5b0e-5000-8000-0000000000f0'
@@ -402,6 +411,31 @@ const eatenTimes = (entries: FoodEntry[]) => {
     times.set(e.recipe_id, (times.get(e.recipe_id) ?? 0) + 1)
   }
   return times
+}
+
+/**
+ * The recipes as one person has them. They are everyone's, so deleting one only marks it hidden
+ * for whoever did, and it then reads as deleted.
+ */
+export function withRecipeMarks(recipes: Recipe[], marks: RecipeMark[]): Recipe[] {
+  const mine = new Map(live(marks).map((m) => [m.recipe_id, m]))
+  if (!mine.size || !recipes.length) return recipes
+  return recipes.map((r) => {
+    const mark = mine.get(r.id)
+    if (!mark) return r
+    const deleted_at = r.deleted_at ?? (mark.hidden ? mark.updated_at : null)
+    return { ...r, favourite: mark.favourite, deleted_at }
+  })
+}
+
+/** Who added a home-made meal; null for one of this person's own or a found one. */
+export function creatorOf(
+  r: Pick<Recipe, 'own' | 'created_by'>,
+  me: string | undefined,
+  names: Record<string, string>,
+): { id: string; name: string } | null {
+  const name = r.own && r.created_by && r.created_by !== me ? names[r.created_by] : undefined
+  return name === undefined ? null : { id: r.created_by!, name }
 }
 
 /** Every meal there is to pick: one's own (made, marked or eaten) first, then the suggestable. */

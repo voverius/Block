@@ -371,7 +371,7 @@ async fn typed_weights_and_the_recipe_extras_round_trip() {
         "weigh_ins": [{"id": "2026-01-02", "date": "2026-01-02", "kg": 81.4,
             "created_at": 5, "updated_at": 5, "deleted_at": null}],
         "recipes": [{"id": "r1", "title": "Invented stew", "own": 1, "figures_basis": "unknown",
-            "favourite": 0, "suggestable": 1, "addon": 0, "tags": ["Main"],
+            "suggestable": 1, "addon": 0, "tags": ["Main"],
             "created_at": 5, "updated_at": 5, "deleted_at": null}],
     }});
     let request = Request::post("/api/sync")

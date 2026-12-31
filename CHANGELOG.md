@@ -21,6 +21,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `food` - half of what a workout burnt is added to the day's calories, with the sum shown on demand
 - `food` - meals sorted by breakfast, lunch, dinner, snacks and dessert, with names of four words at
   most
+- `food` - recipes are shared by everyone and say who added them, while each person's food log stays
+  their own
 - `food` - a goal to lose, maintain or build, own diets, and a plan for the next 14 days
 - `food` - weigh-ins with the expected weight and a forecast of two weeks
 - `garmin` - each person enters their own Garmin key in Settings, and Block fetches their days,

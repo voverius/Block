@@ -560,12 +560,23 @@ export interface Recipe extends Stamped, Figures {
   portions: number | null
   minutes: number | null
   figures_basis: FiguresBasis
-  favourite: Flag
+  /** Who added it, as the server says. */
+  created_by?: string | null
+  /** This person's own mark, from `recipe_marks`. */
+  favourite?: Flag
   suggestable: Flag
   imported_at: number | null
   /** A protein add-on to a day, not a meal of its own. */
   addon: Flag
   tags: MealTag[]
+}
+
+/** What one person thinks of a recipe, as the recipes themselves are everyone's. */
+export interface RecipeMark extends Stamped {
+  recipe_id: string
+  favourite: Flag
+  /** Deleted from this person's meals. */
+  hidden: Flag
 }
 
 export interface RecipeIngredient extends Stamped {
@@ -690,6 +701,7 @@ export interface TableMap {
   workout_sets: WorkoutSet
   foods: Food
   recipes: Recipe
+  recipe_marks: RecipeMark
   recipe_ingredients: RecipeIngredient
   food_phases: FoodPhase
   food_entries: FoodEntry
@@ -739,6 +751,7 @@ export const TABLES: TableName[] = [
   'workout_sets',
   'foods',
   'recipes',
+  'recipe_marks',
   'recipe_ingredients',
   'food_phases',
   'food_entries',
@@ -788,6 +801,7 @@ export const KEY_COLUMNS: Record<TableName, string[]> = {
   workout_sets: ['id'],
   foods: ['id'],
   recipes: ['id'],
+  recipe_marks: ['recipe_id'],
   recipe_ingredients: ['id'],
   food_phases: ['id'],
   food_entries: ['id'],
@@ -857,6 +871,7 @@ export const PARENTS: Partial<Record<TableName, [string, TableName][]>> = {
     ['workout_id', 'workouts'],
     ['exercise_id', 'exercises'],
   ],
+  recipe_marks: [['recipe_id', 'recipes']],
   recipe_ingredients: [
     ['recipe_id', 'recipes'],
     ['food_id', 'foods'],

@@ -7,6 +7,7 @@ use block::people::People;
 use sqlx::Connection;
 
 mod routes {
+    use std::collections::BTreeSet;
     use std::sync::{Arc, Mutex};
     use std::time::Duration;
 
@@ -992,8 +993,13 @@ mod routes {
             .filter(|table| table.common)
             .map(|table| table.name)
             .collect();
-        let seen: Vec<&String> = sam.body["changes"].as_object().unwrap().keys().collect();
-        assert_eq!(seen, common);
+        let seen: BTreeSet<&str> = sam.body["changes"]
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        assert_eq!(seen, common.iter().copied().collect());
         for table in common {
             assert_eq!(sam.body["changes"][table], alex.body["changes"][table]);
             changes.remove(table);
@@ -1021,9 +1027,9 @@ mod routes {
         }
     }
 
-    /// The exercises are common to both, while hiding one, the plans and food are each person's.
+    /// The exercises are common to both, while hiding one, the plans and weights are each person's.
     #[tokio::test]
-    async fn two_people_share_the_exercises_and_nothing_else() {
+    async fn two_people_share_the_exercises_and_not_their_plans() {
         let env = env(TWO).await;
         let app = env.app();
         let pull = "/api/sync?since=0";
@@ -1044,9 +1050,10 @@ mod routes {
         plan.as_object_mut().unwrap().remove("rev");
         plan["name"] = json!("Sam's plan");
         plan["updated_at"] = later;
-        let food = |name: &str| json!({"id": "f1", "name": name, "aliases": [], "updated_at": 1});
+        let weight =
+            |kg: f64| json!({"id": "2026-01-02", "date": "2026-01-02", "kg": kg, "updated_at": 1});
         let body = json!({"changes": {"exercises": [exercise], "exercise_marks": [mark],
-            "workout_plans": [plan], "foods": [food("Oats")]}});
+            "workout_plans": [plan], "weigh_ins": [weight(80.5)]}});
         let reply = send(&app, Method::POST, "/api/sync", &[SAM], &body.to_string()).await;
         assert_eq!(reply.status, StatusCode::OK, "{}", reply.body);
 
@@ -1058,18 +1065,57 @@ mod routes {
         assert_eq!(changes["exercises"].as_array().unwrap().len(), 1);
         assert_eq!(changes["exercises"][0]["name"], "A better name");
 
-        let body = json!({"changes": {"foods": [food("Rice")]}}).to_string();
+        let body = json!({"changes": {"weigh_ins": [weight(70.5)]}}).to_string();
         let reply = send(&app, Method::POST, "/api/sync", &[ALEX], &body).await;
         assert_eq!(reply.status, StatusCode::OK, "{}", reply.body);
-        for (who, name, marks) in [(ALEX, "Rice", 0), (SAM, "Oats", 1)] {
+        for (who, kg, marks) in [(ALEX, 70.5, 0), (SAM, 80.5, 1)] {
             let reply = send(&app, Method::GET, pull, &[who], "").await;
             let changes = &reply.body["changes"];
-            let foods = changes["foods"].as_array().unwrap();
-            assert_eq!(foods.len(), 1, "{who:?}");
-            assert_eq!(foods[0]["name"], name, "{who:?}");
+            let weights = changes["weigh_ins"].as_array().unwrap();
+            assert_eq!(weights.len(), 1, "{who:?}");
+            assert_eq!(weights[0]["kg"], kg, "{who:?}");
             let hidden = changes["exercise_marks"].as_array().map_or(0, Vec::len);
             assert_eq!(hidden, marks, "{who:?}");
         }
+    }
+
+    /// A recipe is everyone's and says who added it. What was eaten of it is each person's own.
+    #[tokio::test]
+    async fn recipes_are_shared_with_their_creator_and_the_food_log_is_not() {
+        let env = env(TWO).await;
+        let app = env.app();
+        let recipe = |title: &str, at: i64| json!({"id": "r1", "title": title, "own": 1, "created_by": "alex", "updated_at": at});
+        let eaten = json!({"id": "e1", "date": "2026-03-10", "name": "Soup", "kcal": 300,
+            "recipe_id": "r1", "updated_at": 1});
+        let mark = json!({"recipe_id": "r1", "hidden": 1, "updated_at": 1});
+        // Whatever a row claims, whoever sent it first is its creator.
+        for (who, changes) in [
+            (
+                SAM,
+                json!({"recipes": [recipe("Soup", 1)], "food_entries": [eaten]}),
+            ),
+            (
+                ALEX,
+                json!({"recipes": [recipe("Leek soup", 2)], "recipe_marks": [mark]}),
+            ),
+        ] {
+            let body = json!({ "changes": changes }).to_string();
+            let reply = send(&app, Method::POST, "/api/sync", &[who], &body).await;
+            assert_eq!(reply.status, StatusCode::OK, "{}", reply.body);
+        }
+        for (who, entries, marks) in [(ALEX, 0, 1), (SAM, 1, 0)] {
+            let reply = send(&app, Method::GET, "/api/sync?since=0", &[who], "").await;
+            let changes = &reply.body["changes"];
+            assert_eq!(changes["recipes"][0]["title"], "Leek soup", "{who:?}");
+            assert_eq!(changes["recipes"][0]["created_by"], "sam", "{who:?}");
+            let count = |table: &str| changes[table].as_array().map_or(0, Vec::len);
+            assert_eq!(count("food_entries"), entries, "{who:?}");
+            assert_eq!(count("recipe_marks"), marks, "{who:?}");
+        }
+        // The owner deleted it from their meals, so their agent is not offered it.
+        let uri = "/api/food/day?date=2026-03-10";
+        let day = send(&app, Method::GET, uri, &[ALEX], "").await;
+        assert_eq!(day.body["recipes"], json!([]));
     }
 
     /// An `<img>` cannot name the person, so the drawings ask for the sign-in alone.
@@ -1200,6 +1246,7 @@ mod routes {
             session.body,
             json!({"login": true, "signed_in": true, "email": "sam@example.com",
                    "person": me, "people": [me], "password": false,
+                   "names": {"alex": "alex", "sam": "sam"},
                    "google": {"url": ORIGIN, "fixed": false}})
         );
         let spoofed = [("cookie", sam.as_str()), ALEX];

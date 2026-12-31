@@ -13,10 +13,10 @@ ALTER TABLE exercises ADD COLUMN top INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE recipes ADD COLUMN tags TEXT NOT NULL DEFAULT '[]';
 -- `imported_at` moves with `updated_at`, or the next import would take this for the owner's edit.
 WITH named AS (
-    SELECT person_id, id, ' ' || lower(title) || ' ' AS n, kcal, coalesce(slots, '') AS slots FROM recipes
+    SELECT id, ' ' || lower(title) || ' ' AS n, kcal, coalesce(slots, '') AS slots FROM recipes
 ),
 read AS (
-    SELECT person_id, id, n, kcal, slots,
+    SELECT id, n, kcal, slots,
         CASE
             WHEN n LIKE '%soup%'
             OR n LIKE '%salad%'
@@ -95,7 +95,7 @@ read AS (
     FROM named
 ),
 typed AS (
-    SELECT person_id, id, main, morning,
+    SELECT id, main, morning,
         CASE
             WHEN n LIKE '% cake%'
             OR n LIKE '%cheesecake%'
@@ -143,7 +143,7 @@ typed AS (
     FROM read
 ),
 judged AS (
-    SELECT person_id, id, type, CASE type WHEN 'Breakfast' THEN morning ELSE main END AS ingredient
+    SELECT id, type, CASE type WHEN 'Breakfast' THEN morning ELSE main END AS ingredient
     FROM typed
 )
 UPDATE recipes
@@ -155,7 +155,7 @@ SET tags = CASE
     imported_at = CASE WHEN imported_at = updated_at THEN imported_at + 1 ELSE imported_at END,
     updated_at = updated_at + 1
 FROM judged
-WHERE recipes.person_id = judged.person_id AND recipes.id = judged.id;
+WHERE recipes.id = judged.id;
 
 -- 1 while the figures are still a guess.
 ALTER TABLE food_entries ADD COLUMN estimated INTEGER NOT NULL DEFAULT 0;

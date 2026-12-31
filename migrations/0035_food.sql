@@ -1,10 +1,11 @@
 -- Food: what was eaten, recipes, plans and phases.
--- All six food tables sync like the rest; food_requests stays on the server. Few constraints on
+-- The food tables sync like the rest; food_requests stays on the server. Foods, recipes and their
+-- ingredients are common to everyone, and what one person thinks of a recipe is in recipe_marks.
+-- What was eaten and planned is each person's own. Few constraints on
 -- purpose: changing one later would rebuild the table. Dates are local days (YYYY-MM-DD).
 
 CREATE TABLE foods (
-    person_id   TEXT NOT NULL REFERENCES people (id),
-    id          TEXT NOT NULL,
+    id          TEXT NOT NULL PRIMARY KEY,
     name        TEXT NOT NULL,
     aliases     TEXT,
     aisle       TEXT,
@@ -20,13 +21,13 @@ CREATE TABLE foods (
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL,
     deleted_at INTEGER,
-    rev        INTEGER NOT NULL DEFAULT 1,
-    PRIMARY KEY (person_id, id)
+    rev        INTEGER NOT NULL DEFAULT 1
 );
 
+-- created_by: who added it, which the server says and nobody changes.
 CREATE TABLE recipes (
-    person_id     TEXT NOT NULL REFERENCES people (id),
-    id            TEXT NOT NULL,
+    id            TEXT NOT NULL PRIMARY KEY,
+    created_by    TEXT REFERENCES people (id),
     title         TEXT NOT NULL,
     url           TEXT,
     own           INTEGER NOT NULL DEFAULT 0,
@@ -40,22 +41,32 @@ CREATE TABLE recipes (
     fat           REAL,
     fibre         REAL,
     figures_basis TEXT NOT NULL DEFAULT 'unknown',
-    favourite     INTEGER NOT NULL DEFAULT 0,
     suggestable   INTEGER NOT NULL DEFAULT 1,
     imported_at   INTEGER,
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL,
     deleted_at INTEGER,
+    rev        INTEGER NOT NULL DEFAULT 1
+);
+
+-- hidden: this person deleted it from their meals. The others keep it.
+CREATE TABLE recipe_marks (
+    person_id  TEXT NOT NULL REFERENCES people (id),
+    recipe_id  TEXT NOT NULL REFERENCES recipes (id),
+    favourite  INTEGER NOT NULL DEFAULT 0,
+    hidden     INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    deleted_at INTEGER,
     rev        INTEGER NOT NULL DEFAULT 1,
-    PRIMARY KEY (person_id, id)
+    PRIMARY KEY (person_id, recipe_id)
 );
 
 CREATE TABLE recipe_ingredients (
-    person_id TEXT NOT NULL REFERENCES people (id),
-    id        TEXT NOT NULL,
-    recipe_id TEXT NOT NULL,
+    id        TEXT NOT NULL PRIMARY KEY,
+    recipe_id TEXT NOT NULL REFERENCES recipes (id),
     position  INTEGER NOT NULL,
-    food_id   TEXT,
+    food_id   TEXT REFERENCES foods (id),
     name      TEXT NOT NULL,
     amount    REAL,
     unit      TEXT,
@@ -66,12 +77,9 @@ CREATE TABLE recipe_ingredients (
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL,
     deleted_at INTEGER,
-    rev        INTEGER NOT NULL DEFAULT 1,
-    PRIMARY KEY (person_id, id),
-    FOREIGN KEY (person_id, recipe_id) REFERENCES recipes (person_id, id),
-    FOREIGN KEY (person_id, food_id) REFERENCES foods (person_id, id)
+    rev        INTEGER NOT NULL DEFAULT 1
 );
-CREATE INDEX recipe_ingredients_recipe ON recipe_ingredients (person_id, recipe_id);
+CREATE INDEX recipe_ingredients_recipe ON recipe_ingredients (recipe_id);
 
 CREATE TABLE food_phases (
     person_id  TEXT NOT NULL REFERENCES people (id),
@@ -114,7 +122,7 @@ CREATE TABLE food_entries (
     deleted_at INTEGER,
     rev        INTEGER NOT NULL DEFAULT 1,
     PRIMARY KEY (person_id, id),
-    FOREIGN KEY (person_id, recipe_id) REFERENCES recipes (person_id, id)
+    FOREIGN KEY (recipe_id) REFERENCES recipes (id)
 );
 CREATE INDEX food_entries_date ON food_entries (person_id, date);
 
@@ -144,7 +152,7 @@ CREATE TABLE food_requests (
     PRIMARY KEY (person_id, request_id)
 );
 
-CREATE INDEX foods_rev ON foods (person_id, rev);
+CREATE INDEX foods_rev ON foods (rev);
 CREATE TRIGGER foods_rev_ins AFTER INSERT ON foods BEGIN
     UPDATE rev_counter SET value = value + 1;
     UPDATE foods
@@ -159,7 +167,7 @@ BEGIN
     WHERE rowid = NEW.rowid;
 END;
 
-CREATE INDEX recipes_rev ON recipes (person_id, rev);
+CREATE INDEX recipes_rev ON recipes (rev);
 CREATE TRIGGER recipes_rev_ins AFTER INSERT ON recipes BEGIN
     UPDATE rev_counter SET value = value + 1;
     UPDATE recipes
@@ -174,7 +182,7 @@ BEGIN
     WHERE rowid = NEW.rowid;
 END;
 
-CREATE INDEX recipe_ingredients_rev ON recipe_ingredients (person_id, rev);
+CREATE INDEX recipe_ingredients_rev ON recipe_ingredients (rev);
 CREATE TRIGGER recipe_ingredients_rev_ins AFTER INSERT ON recipe_ingredients BEGIN
     UPDATE rev_counter SET value = value + 1;
     UPDATE recipe_ingredients
@@ -185,6 +193,21 @@ CREATE TRIGGER recipe_ingredients_rev_upd AFTER UPDATE ON recipe_ingredients WHE
 BEGIN
     UPDATE rev_counter SET value = value + 1;
     UPDATE recipe_ingredients
+    SET rev = (SELECT value FROM rev_counter)
+    WHERE rowid = NEW.rowid;
+END;
+
+CREATE INDEX recipe_marks_rev ON recipe_marks (person_id, rev);
+CREATE TRIGGER recipe_marks_rev_ins AFTER INSERT ON recipe_marks BEGIN
+    UPDATE rev_counter SET value = value + 1;
+    UPDATE recipe_marks
+    SET rev = (SELECT value FROM rev_counter)
+    WHERE rowid = NEW.rowid;
+END;
+CREATE TRIGGER recipe_marks_rev_upd AFTER UPDATE ON recipe_marks WHEN NEW.rev = OLD.rev
+BEGIN
+    UPDATE rev_counter SET value = value + 1;
+    UPDATE recipe_marks
     SET rev = (SELECT value FROM rev_counter)
     WHERE rowid = NEW.rowid;
 END;

@@ -255,6 +255,10 @@ fn invented(dir: &std::path::Path, kcal: f64) -> block::food::Files {
     }
 }
 
+fn text<'a>(row: &'a Value, key: &str) -> &'a str {
+    row[key].as_str().unwrap()
+}
+
 fn by<'a>(all: &'a Value, table: &str, key: &str, value: &str) -> &'a Value {
     all["changes"][table]
         .as_array()
@@ -271,7 +275,8 @@ async fn the_import_is_idempotent_and_goes_out_through_sync() {
     let all = changes(&pool, 0).await;
     let porridge = by(&all, "recipes", "title", "Invented porridge");
     assert_eq!(porridge["own"], json!(1));
-    assert_eq!(porridge["favourite"], json!(1));
+    let mark = by(&all, "recipe_marks", "recipe_id", text(porridge, "id"));
+    assert_eq!(mark["favourite"], json!(1));
     assert_eq!(porridge["slots"], json!([]));
     assert_eq!(porridge["kcal"], json!(350.0));
     assert_eq!(porridge["suggestable"], json!(1));

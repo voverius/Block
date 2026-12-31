@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  creatorOf,
   addDays,
   dayTotals,
   drink,
@@ -405,4 +406,12 @@ describe('meals on their shelves', () => {
   it('shows two rows of snacks and desserts, however many', () => {
     expect(shape(typeShelf(many(15, 'Dessert'), 'Dessert'))).toEqual([2, [['', 15]]])
   })
+})
+
+it('names who added a home-made meal, when that was someone else', () => {
+  const names = { a: 'Alex', s: 'Sam' }
+  expect(creatorOf({ own: 1, created_by: 's' }, 'a', names)).toEqual({ id: 's', name: 'Sam' })
+  expect(creatorOf({ own: 1, created_by: 'a' }, 'a', names)).toBeNull()
+  expect(creatorOf({ own: 0, created_by: 's' }, 'a', names)).toBeNull()
+  expect(creatorOf({ own: 1, created_by: 'gone' }, 'a', names)).toBeNull()
 })

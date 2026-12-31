@@ -256,7 +256,7 @@ export function withMarks(exercises: Exercise[], marks: ExerciseMark[]): Exercis
   const hidden = new Map(
     live(marks).flatMap((m) => (m.hidden ? [[m.exercise_id, m.updated_at] as const] : [])),
   )
-  if (!hidden.size) return exercises
+  if (!hidden.size || !exercises.length) return exercises
   return exercises.map((e) =>
     hidden.has(e.id) ? { ...e, deleted_at: e.deleted_at ?? hidden.get(e.id)! } : e,
   )

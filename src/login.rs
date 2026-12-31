@@ -360,6 +360,15 @@ pub fn shown(person: &Person) -> Value {
     }
 }
 
+/// The name of each person by id: whoever is signed in sees who added what they share.
+fn names(everyone: &[Person]) -> Value {
+    let named = everyone.iter().filter(|person| !person.name.is_empty());
+    named
+        .map(|person| (person.id.clone(), json!(person.name)))
+        .collect::<serde_json::Map<_, _>>()
+        .into()
+}
+
 /// What the session route says where nothing needs a sign-in: everyone, and the one named.
 fn no_login(everyone: &[Person], headers: &HeaderMap) -> Response {
     let person = named(headers)
@@ -1024,7 +1033,7 @@ async fn session(
             });
             let body = json!({"login": true, "signed_in": true, "email": session.person.email,
                 "password": session.person.password, "google": google,
-                "person": person, "people": own});
+                "person": person, "people": own, "names": names(&everyone)});
             let mut response = Json(body).into_response();
             let renewed = session.renewal.is_some();
             let (name, id) = (&session.cookie_name, &session.person.id);

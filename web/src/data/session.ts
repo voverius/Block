@@ -1,5 +1,6 @@
 /** Asks the server who may use Block here, and moves this device to that person. */
 import {
+  NAMES_KEY,
   PEOPLE_KEY,
   PERSON_KEY,
   SIGNED_OUT,
@@ -9,6 +10,7 @@ import {
   isPerson,
   isSamePerson,
   isServed,
+  namesIn,
   person,
   personHeaders,
   setServed,
@@ -45,6 +47,7 @@ interface Answer {
   password?: unknown
   google?: unknown
   people?: unknown
+  names?: unknown
 }
 
 /** How whoever is signed in here signs in. */
@@ -96,9 +99,11 @@ function keep(key: string, value: unknown): boolean {
 }
 
 /** Keeps what the server says about the person of this page and the others, and shows it. */
-function takeOver(found: Person, people: Person[]): boolean {
+function takeOver(found: Person, people: Person[], others = getAccount().names): boolean {
+  const names = { ...others, ...Object.fromEntries(people.map((p) => [p.id, p.name])) }
   keep(PEOPLE_KEY, people)
-  updateAccount({ person: found, people })
+  keep(NAMES_KEY, names)
+  updateAccount({ person: found, people, names })
   return keep(PERSON_KEY, found)
 }
 
@@ -122,7 +127,7 @@ function settle(answer: Answer | null): { verdict: Verdict; people: Person[] } {
   const found = people.length === 1 ? people[0] : people.find((p) => p.id === person?.id)
   if (!found) return { verdict: 'choose', people }
   if (isSamePerson(found)) {
-    takeOver(found, people)
+    takeOver(found, people, namesIn(answer.names))
     return stay
   }
   return keep(PERSON_KEY, found) ? { verdict: 'reload', people } : stay

@@ -18,8 +18,10 @@ import {
   type Usual,
 } from '../lib/food'
 import { getZone, zoneDayKey, zoneMinuteOfDay } from '../lib/zone'
+import { person } from '../lib/person'
 import type {
   Figures,
+  Flag,
   Food,
   FoodDay,
   FoodEntry,
@@ -91,7 +93,6 @@ export function makeFood(store: Store, undo: Undo = undoStack, newId: () => stri
     fibre: null,
     figures_basis: 'unknown',
     tags: [],
-    favourite: 0,
     suggestable: 1,
     imported_at: null,
     addon: 0,
@@ -101,6 +102,8 @@ export function makeFood(store: Store, undo: Undo = undoStack, newId: () => stri
     created_at: old?.created_at ?? t,
     updated_at: t,
     deleted_at: null,
+    // the server has the last word on who it was
+    created_by: old ? old.created_by : (person?.id ?? null),
   })
 
   const clockOn = (date: string) => {
@@ -241,6 +244,8 @@ export function makeFood(store: Store, undo: Undo = undoStack, newId: () => stri
         const figures = { kcal, protein, figures_basis: 'stated' } as const
         await store.update('recipes', known.id, figures)
       }
+      // One deleted here, or there from someone else, is wanted again.
+      if (known && (await db.recipe_marks.get(known.id))?.hidden) await hide(known.id, 0)
       // The rest is only known where what was typed is what the dish says.
       const rest = known?.kcal === kcal ? known : null
       const id = await write({
@@ -362,18 +367,28 @@ export function makeFood(store: Store, undo: Undo = undoStack, newId: () => stri
       return id
     })
 
-  /** Deletes a meal; what was eaten of it stays. */
+  async function hide(id: string, hidden: Flag) {
+    const t = now()
+    const old = await db.recipe_marks.get(id)
+    await store.put('recipe_marks', [
+      {
+        recipe_id: id,
+        favourite: old?.favourite ?? 0,
+        hidden,
+        created_at: old?.created_at ?? t,
+        updated_at: t,
+        deleted_at: null,
+      },
+    ])
+  }
+
+  /** Takes a meal out of this person's list; what was eaten of it stays, and others keep it. */
   const deleteRecipe = (id: string) =>
     serial(async () => {
       const r = await db.recipes.get(id)
       if (!r) return
-      const t = now()
-      await store.put('recipes', [{ ...r, deleted_at: t, updated_at: t }])
-      undo.push(
-        `${r.title} deleted`,
-        () => serial(() => store.put('recipes', [{ ...r, updated_at: now() }])),
-        true,
-      )
+      await hide(id, 1)
+      undo.push(`${r.title} deleted`, () => serial(() => hide(id, 0)), true)
     })
 
   /** A food typed in by hand, figures per 100 g, kept for next time. */

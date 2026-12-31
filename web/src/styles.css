@@ -17043,6 +17043,7 @@ body.sp-page .ui-toast-name {
   background: var(--surface-1);
 }
 .sp .fd-mcard-open {
+  position: relative;
   display: flex;
   flex: 1;
   align-items: center;
@@ -17079,6 +17080,14 @@ body.sp-page .ui-toast-name {
   white-space: nowrap;
   align-items: baseline;
   column-gap: var(--s-2);
+}
+/* who added a meal, on the corner of its icon: beside it, it would cut the figures short */
+.fd-mcard-open .fd-by {
+  position: absolute;
+  top: calc(50% + 6px);
+  left: 27px;
+  border-radius: 50%;
+  box-shadow: 0 0 0 2px var(--surface-1);
 }
 .fd-mcard-figures b {
   color: var(--block-yellow);

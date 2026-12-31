@@ -4,7 +4,7 @@ import { BlockDB } from './db'
 import { makeStore, type Store } from './store'
 import { makeFood } from './food'
 import { createUndo } from '../lib/undo'
-import { dayTotals } from '../lib/food'
+import { dayTotals, withRecipeMarks } from '../lib/food'
 import type { Food } from '../lib/types'
 
 ;(globalThis as unknown as { process: { env: Record<string, string> } }).process.env.TZ =
@@ -147,10 +147,21 @@ describe('dishes', () => {
     const id = await stew()
     await food.logRecipe(id, TODAY)
     await food.deleteRecipe(id)
-    expect((await store.db.recipes.get(id))!.deleted_at).not.toBeNull()
+    const shown = async () =>
+      withRecipeMarks(
+        await store.db.recipes.toArray(),
+        await store.db.recipe_marks.toArray(),
+      ).filter((r) => r.deleted_at === null).length
+    expect(await shown()).toBe(0)
+    // The recipe itself stays, for whoever else has it.
+    expect((await store.db.recipes.get(id))!.deleted_at).toBeNull()
     expect(await total()).toBe(450)
     await undo.undo()
-    expect((await store.db.recipes.get(id))!.deleted_at).toBeNull()
+    expect(await shown()).toBe(1)
+    await food.deleteRecipe(id)
+    await food.addDish('test stew', 450, 40, TODAY)
+    expect(await shown()).toBe(1)
+    expect(await store.db.recipes.count()).toBe(1)
   })
 
   it('takes a yolo day off with Undo', async () => {

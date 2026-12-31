@@ -53,7 +53,7 @@ const SERVER_ONLY: [&str; 10] = [
 ];
 
 /// Tables whose rows are everyone's, which only a deliberate choice makes them.
-const COMMON: [&str; 1] = ["exercises"];
+const COMMON: [&str; 4] = ["exercises", "foods", "recipes", "recipe_ingredients"];
 
 #[tokio::test]
 async fn a_common_table_has_no_person_and_is_marked_so_for_the_sync() {

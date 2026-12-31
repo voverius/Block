@@ -18,6 +18,7 @@ export interface Person {
 /** Kept for the device, never per person. `"single"`: the server serves one person. */
 export const PERSON_KEY = 'block.person'
 export const PEOPLE_KEY = 'block.people'
+export const NAMES_KEY = 'block.names'
 
 function parsed(key: string): unknown {
   try {
@@ -44,12 +45,21 @@ function storedPeople(): Person[] {
   return Array.isArray(v) ? v.filter(isPerson) : []
 }
 
+export const namesIn = (v: unknown): Record<string, string> =>
+  Object.fromEntries(
+    Object.entries((v ?? {}) as object).filter(
+      (pair): pair is [string, string] => typeof pair[1] === 'string',
+    ),
+  )
+
 /** The person this page was loaded for; null while an install has one person without a name. */
 export let person: Person | null = stored()
 
 export interface Account {
   person: Person | null
   people: Person[]
+  /** The name of everyone here by id, also of those this browser cannot be. */
+  names: Record<string, string>
   /** Whether this browser is signed in: never where Block asks nobody to. */
   signedIn: boolean
   /** Whether Block asks to sign in here, as last heard. */
@@ -63,7 +73,13 @@ export interface Account {
 }
 /** What is known of the account while nobody is signed in. */
 export const SIGNED_OUT = { signedIn: false, email: null, password: false, google: null } as const
-let account: Account = { person, people: storedPeople(), login: false, ...SIGNED_OUT }
+let account: Account = {
+  person,
+  people: storedPeople(),
+  names: namesIn(parsed(NAMES_KEY)),
+  login: false,
+  ...SIGNED_OUT,
+}
 const listeners = new Set<() => void>()
 
 export const getAccount = () => account
@@ -110,7 +126,7 @@ export const personHeaders = (id: string | undefined = person?.id): Record<strin
 export function changedElsewhere(): boolean {
   const now = stored()
   if (now && isSamePerson(now)) {
-    updateAccount({ person: now, people: storedPeople() })
+    updateAccount({ person: now, people: storedPeople(), names: namesIn(parsed(NAMES_KEY)) })
     return false
   }
   return now?.id !== person?.id

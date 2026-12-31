@@ -573,7 +573,7 @@ async fn session_says_whether_login_is_on_and_who_is_signed_in() {
     assert_eq!(
         inside.json(),
         json!({"login": true, "signed_in": true, "email": OWNER, "person": null, "people": [],
-            "password": false, "google": {"url": ORIGIN, "fixed": true}})
+            "names": {}, "password": false, "google": {"url": ORIGIN, "fixed": true}})
     );
 }
 

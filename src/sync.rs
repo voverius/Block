@@ -47,7 +47,7 @@ const fn common(
 
 /// Synced tables in foreign-key order, each keyed by `person_id` and then `key`, or by `key` alone
 /// when it is common. `clickup_raw` is deliberately absent.
-pub const TABLES: [Table; 45] = [
+pub const TABLES: [Table; 46] = [
     table("containers", &["id"], &[]),
     table("items", &["id"], &[]),
     table("time_entries", &["id"], &[]),
@@ -84,9 +84,10 @@ pub const TABLES: [Table; 45] = [
     table("template_exercises", &["id"], &[]),
     table("workouts", &["id"], &["variants", "settings", "snapshot"]),
     table("workout_sets", &["id"], &[]),
-    table("foods", &["id"], &["aliases"]),
-    table("recipes", &["id"], &["slots", "tags"]),
-    table("recipe_ingredients", &["id"], &[]),
+    common("foods", &["id"], &["aliases"]),
+    common("recipes", &["id"], &["slots", "tags"]),
+    table("recipe_marks", &["recipe_id"], &[]),
+    common("recipe_ingredients", &["id"], &[]),
     table("food_phases", &["id"], &["rule"]),
     table("food_entries", &["id"], &[]),
     table("food_days", &["id"], &[]),
@@ -100,6 +101,9 @@ const SERVER_ONLY: [&str; 2] = ["garmin_days", "garmin_activities"];
 
 /// Columns a client never writes: ClickUp identity and the server-assigned revision.
 const READ_ONLY: [&str; 2] = ["clickup_id", "rev"];
+
+/// Who added a common row: whoever sends it first, whatever the row says.
+const CREATOR: &str = "created_by";
 
 #[derive(Debug, thiserror::Error)]
 pub enum SyncError {
@@ -408,6 +412,9 @@ async fn upsert(
     if !row.contains_key("created_at") && known.iter().any(|c| c.name == "created_at") {
         row.insert("created_at".into(), row["updated_at"].clone());
     }
+    if known.iter().any(|c| c.name == CREATOR) {
+        row.insert(CREATOR.into(), person.into());
+    }
     let present: Vec<&Column> = known
         .iter()
         .filter(|c| !READ_ONLY.contains(&c.name.as_str()) && row.contains_key(&c.name))
@@ -415,7 +422,7 @@ async fn upsert(
     let names: Vec<String> = present.iter().map(|c| format!("\"{}\"", c.name)).collect();
     let updates: Vec<String> = present
         .iter()
-        .filter(|c| !table.key.contains(&c.name.as_str()))
+        .filter(|c| !table.key.contains(&c.name.as_str()) && c.name != CREATOR)
         .map(|c| format!("\"{0}\" = excluded.\"{0}\"", c.name))
         .collect();
     let (whose, stamp) = if table.common {

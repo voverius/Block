@@ -20,6 +20,7 @@ import { useSettings } from '../data/settings'
 import { dayRing } from '../lib/dayRing'
 import { food } from '../data/food'
 import type { Recipe } from '../lib/types'
+import { Avatar } from './Avatar'
 import { Button, Dialog, IconButton } from './controls'
 import { Plus } from './icons'
 import { ToggleChips } from './chips'
@@ -30,7 +31,7 @@ import { Sections, type SectionGroup } from './Sections'
 import { SportsTabs } from './sportsNav'
 import { useGarmin } from './garminData'
 import { useRows } from './rows'
-import { useToday, type FoodData } from './foodData'
+import { useCreator, useToday, type FoodData } from './foodData'
 import { Macros, OpenRecipe } from './FoodParts'
 import { openFood } from './foodNav'
 import './meals.css'
@@ -193,6 +194,7 @@ export function MealCard({
   onOpen: () => void
   onAdd: () => void
 }) {
+  const creator = useCreator(meal)
   return (
     <div className="fd-mcard">
       <button type="button" className="fd-mcard-open" onClick={onOpen}>
@@ -204,6 +206,11 @@ export function MealCard({
             {meal.protein !== null && <span>{fmt(meal.protein)} g protein</span>}
           </span>
         </span>
+        {creator && (
+          <span className="fd-by" role="img" aria-label={`By ${creator.name}`} title={creator.name}>
+            <Avatar person={creator} size={18} />
+          </span>
+        )}
       </button>
       {meal.kcal !== null && (
         <IconButton label={`Add ${meal.title}`} icon={<Plus size={22} />} onClick={onAdd} />
@@ -225,6 +232,7 @@ export function DishView({
   const lines = data.ingredients
     .filter((i) => i.recipe_id === dish.id && i.deleted_at === null)
     .sort((a, b) => a.position - b.position)
+  const creator = useCreator(dish)
   const type = mealTypeOf(dish)
   const ingredient = ingredientOf(dish)
   return (
@@ -241,7 +249,7 @@ export function DishView({
       <div className="sp fd-add">
         <p className="ml-what">
           <MealIcon meal={dish} size={32} />
-          {ingredient ? `${type} · ${ingredient}` : type}
+          {[type, ingredient, creator && `by ${creator.name}`].filter(Boolean).join(' · ')}
         </p>
         <p className="fd-kcal">
           <strong>

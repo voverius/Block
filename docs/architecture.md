@@ -162,16 +162,22 @@ the server writes only the rows that differ, so a device pulls only those. Ranki
 the browser (`web/src/lib/library/`), which is why a changed setting shows at once and offline.
 
 ### Sports and food
-The exercises are common: one row each, which everyone sees and may change. What a person hides is a
-row of theirs in `exercise_marks`, so deleting an exercise takes it from their lists alone. Every
-other sports and food table is keyed by person.
+The exercises, foods and recipes with their ingredients are common: one row each, which everyone
+sees and may change. What a person hides is a row of theirs in `exercise_marks` or `recipe_marks`,
+so deleting one takes it from their lists alone. Every other sports and food table is keyed by
+person, what was eaten first of all.
+
+`recipes.created_by` is whoever sent the recipe first. The server sets it and ignores what a row
+claims. The app names them on a home-made meal of someone else, and the session answer carries
+`names` for that, as someone signed in is told of no other person in `people`.
 
 The workout plans and templates that ship with Block (`src/catalogue.sql`) are rows of each person,
 with the same ids for everybody. `db::open` adds the missing ones for everyone and `People::add` for
 a newcomer. A row that is there is left alone, a deleted one included, so a later change to the file
 reaches only rows that are new.
 
-Food that comes from outside is the owner's: the agent's food routes and `block import food`.
+Food that comes from outside is the owner's: the agent's food routes, and the recipes of `block
+import food`, which are shared and say so.
 
 ### Garmin
 Each person enters the key of their own Garmin account in Settings. It lies in `garmin_accounts`,

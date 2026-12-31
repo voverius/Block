@@ -1,6 +1,6 @@
 //! Food on the server: the agent's way to log a meal and the import of foods and recipes.
 //! Everything written here goes through `sync::push`, so it reaches devices like any change.
-//! All of it is the owner's: the agent's routes and the import are.
+//! The agent's routes are the owner's. Foods and recipes are everyone's, added by the owner here.
 //! The rules match web/src/lib/food.ts.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -404,9 +404,15 @@ async fn day(
         .collect();
 
     let recipes = all(&pool, &person, "recipes").await?;
+    let marks = all(&pool, &person, "recipe_marks").await?;
+    let hidden: HashSet<&str> = marks
+        .iter()
+        .filter(|mark| live(mark) && mark["hidden"] == 1)
+        .map(|mark| text(mark, "recipe_id"))
+        .collect();
     let names: Vec<Value> = recipes
         .iter()
-        .filter(|recipe| live(recipe))
+        .filter(|recipe| live(recipe) && !hidden.contains(text(recipe, "id")))
         .map(|recipe| json!({"id": recipe["id"], "title": recipe["title"]}))
         .collect();
     Ok(Json(json!({
@@ -528,6 +534,7 @@ struct OwnIn {
 
 struct RecipeIn {
     row: Map<String, Value>,
+    favourite: bool,
     ingredients: Vec<IngredientIn>,
 }
 
@@ -688,7 +695,7 @@ fn recipe_row(
         "own": i64::from(own), "slots": slots, "phase": null, "portions": portions,
         "minutes": minutes, "kcal": per.kcal,
         "protein": per.protein_g, "carbs": per.carbs_g, "fat": per.fat_g, "fibre": per.fibre_g,
-        "figures_basis": basis, "favourite": 0, "addon": 0,
+        "figures_basis": basis, "addon": 0,
         "suggestable": 1,
         "tags": tags,
         "deleted_at": null,
@@ -701,7 +708,7 @@ fn recipes_in(files: &Files) -> anyhow::Result<Vec<RecipeIn>> {
     if let Some(path) = &files.own {
         for r in read::<Vec<OwnIn>>(path)? {
             let basis = r.figures_basis.as_deref().unwrap_or("unknown");
-            let mut row = recipe_row(
+            let row = recipe_row(
                 &r.title,
                 r.source_url,
                 true,
@@ -711,9 +718,9 @@ fn recipes_in(files: &Files) -> anyhow::Result<Vec<RecipeIn>> {
                 &r.per_portion,
                 basis,
             );
-            row.insert("favourite".into(), json!(i64::from(r.favourite)));
             out.push(RecipeIn {
                 row,
+                favourite: r.favourite,
                 ingredients: r.ingredients,
             });
         }
@@ -744,6 +751,7 @@ fn recipes_in(files: &Files) -> anyhow::Result<Vec<RecipeIn>> {
             row.insert("phase".into(), json!(phase));
             out.push(RecipeIn {
                 row,
+                favourite: false,
                 ingredients: r.ingredients,
             });
         }
@@ -768,6 +776,7 @@ fn recipes_in(files: &Files) -> anyhow::Result<Vec<RecipeIn>> {
             };
             out.push(RecipeIn {
                 row,
+                favourite: false,
                 ingredients: vec![ingredient],
             });
         }
@@ -864,10 +873,21 @@ pub async fn import(pool: &SqlitePool, files: &Files, now: i64) -> anyhow::Resul
         names.entry(alias).or_insert(found);
     }
 
+    let stored_marks = sync::table_rows(pool, &person, "recipe_marks").await?;
+    let marked: HashSet<&str> = stored_marks
+        .iter()
+        .map(|mark| text(mark, "recipe_id"))
+        .collect();
     let mut recipes = Vec::new();
+    let mut marks = Vec::new();
     let mut ingredients = Vec::new();
     for recipe in recipes_in(files)? {
         let id = text(&Value::Object(recipe.row.clone()), "id").to_string();
+        // Once: whatever the owner says of a recipe later stays.
+        if recipe.favourite && !marked.contains(id.as_str()) {
+            marks.push(json!({"recipe_id": id, "favourite": 1, "hidden": 0,
+                "created_at": now, "updated_at": now}));
+        }
         let old = old_recipes.get(&id);
         if edited(old) {
             counts.kept += 1;
@@ -916,6 +936,7 @@ pub async fn import(pool: &SqlitePool, files: &Files, now: i64) -> anyhow::Resul
     for (table, rows) in [
         ("foods", foods),
         ("recipes", recipes),
+        ("recipe_marks", marks),
         ("recipe_ingredients", ingredients),
     ] {
         if !rows.is_empty() {

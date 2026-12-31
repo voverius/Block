@@ -58,6 +58,7 @@ export class BlockDB extends Dexie {
   declare workout_sets: Tables['workout_sets']
   declare foods: Tables['foods']
   declare recipes: Tables['recipes']
+  declare recipe_marks: Tables['recipe_marks']
   declare recipe_ingredients: Tables['recipe_ingredients']
   declare food_phases: Tables['food_phases']
   declare food_entries: Tables['food_entries']
@@ -126,6 +127,7 @@ export class BlockDB extends Dexie {
         workout_sets: 'id, workout_id, exercise_id',
         foods: 'id',
         recipes: 'id',
+        recipe_marks: 'recipe_id',
         recipe_ingredients: 'id, recipe_id',
         food_phases: 'id',
         food_entries: 'id, date',
