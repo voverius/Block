@@ -320,3 +320,21 @@ async fn removing_the_key_stops_the_fetching_and_leaves_the_other_person_connect
     assert!(env.changes("sam").await["garmin_days"].is_array());
     assert_eq!(env.settled(&owner).await["connected"], true);
 }
+
+#[tokio::test]
+async fn one_refused_question_does_not_make_a_working_key_an_expired_one() {
+    let env = env().await;
+    Mock::given(path_regex(WEIGHT))
+        .respond_with(ResponseTemplate::new(403))
+        .with_priority(1)
+        .mount(&env.server)
+        .await;
+    env.account(KEY, 8000).await;
+    env.connect("sam", KEY).await;
+    assert_eq!(env.settled("sam").await["error"], json!(null));
+    let day = &env.changes("sam").await["garmin_days"][0];
+    assert_eq!(
+        (&day["steps"], &day["weight_kg"]),
+        (&json!(8000), &json!(null))
+    );
+}

@@ -192,7 +192,7 @@ impl Garmin {
                 }
                 // The token may have ended early: a new one is asked for once.
                 401 | 403 if attempt == 0 => self.forget(person),
-                401 | 403 => return Err(Trouble::Refused),
+                401 => return Err(Trouble::Refused),
                 408 | 429 => return Err(Trouble::Busy),
                 400..=499 => {
                     tracing::warn!("garmin: {status} for {path}");
@@ -371,7 +371,11 @@ impl Garmin {
         .await?;
         for person in people {
             if let Some(_running) = self.begin(&person) {
-                while self.fetch(pool, &person).await? {}
+                // One person's trouble does not keep the others waiting.
+                while self.fetch(pool, &person).await.unwrap_or_else(|error| {
+                    tracing::error!("garmin: {error}");
+                    false
+                }) {}
             }
         }
         Ok(())

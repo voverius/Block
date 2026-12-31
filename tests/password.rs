@@ -40,14 +40,9 @@ async fn env() -> Env {
     let pool = block::db::open(&dir.path().join("block.db")).await.unwrap();
     let alex = "alex";
     // The shipped catalogue is the owner's, so it moves to the new id with them.
-    let moved: String = [
-        "exercises",
-        "workout_plans",
-        "workout_templates",
-        "template_exercises",
-    ]
-    .map(|table| format!("UPDATE {table} SET person_id = '{alex}';"))
-    .concat();
+    let moved: String = ["workout_plans", "workout_templates", "template_exercises"]
+        .map(|table| format!("UPDATE {table} SET person_id = '{alex}';"))
+        .concat();
     sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
         "PRAGMA foreign_keys = OFF; {moved} UPDATE people SET id = '{alex}';
          PRAGMA foreign_keys = ON"

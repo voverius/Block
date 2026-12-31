@@ -18,7 +18,7 @@ why the app works without a connection.
 | ClickUp | `src/clickup/`, `src/clickup_sync.rs` | the importer and the Sync button |
 | Library | `src/library/` | what agents write and read, and the import of the old page |
 | Food | `src/food.rs`, `src/diet.rs` | meals an agent logs, the diet of a day and the food import |
-| Garmin | `src/garmin.rs` | takes in another program's Garmin database |
+| Garmin | `src/garmin/` | fetches the Garmin data of each person, and imports older days |
 | Drawings | `src/drawings.rs` | exercise pictures, fetched once, recoloured and kept |
 | Desk | `src/desk/`, `deploy/desk-sender.py` | what the owner's coding agents do and ask |
 | Commands | `src/cli.rs` | `block serve`, `backup`, `restore`, `people` and both imports |
@@ -43,8 +43,9 @@ is never edited: a change is a new file. When a database that is in use needs on
 copies it to `before-<version>.db` beside it, and stops when that fails.
 
 A new synced table needs a `person_id`, a `rev` column with the triggers of migration 0030 and an
-entry in `sync::TABLES`. `tests/schema.rs` fails for a table that is neither somebody's nor on its
-list of the server's own.
+entry in `sync::TABLES`. A table that everyone shares has no `person_id` and is entered there as
+`common`. `tests/schema.rs` fails for a table that is neither somebody's, nor on its short list of
+common ones, nor on its list of the server's own.
 
 ### Pages
 `web/src/lib/pages.ts` lists every page and says which are the owner's alone: Budget, Reports, the
@@ -161,14 +162,28 @@ the server writes only the rows that differ, so a device pulls only those. Ranki
 the browser (`web/src/lib/library/`), which is why a changed setting shows at once and offline.
 
 ### Sports and food
-The sports and food tables sync and are keyed by person like every other one. The exercises, workout
-plans and templates that ship with Block (`src/catalogue.sql`) are rows of each person, with the
-same ids for everybody. `db::open` adds the missing ones for everyone and `People::add` for a
-newcomer. A row that is there is left alone, a deleted one included, so a later change to the file
+The exercises are common: one row each, which everyone sees and may change. What a person hides is a
+row of theirs in `exercise_marks`, so deleting an exercise takes it from their lists alone. Every
+other sports and food table is keyed by person.
+
+The workout plans and templates that ship with Block (`src/catalogue.sql`) are rows of each person,
+with the same ids for everybody. `db::open` adds the missing ones for everyone and `People::add` for
+a newcomer. A row that is there is left alone, a deleted one included, so a later change to the file
 reaches only rows that are new.
 
-Food that comes from outside is the owner's: the agent's food routes, `block import food` and the
-Garmin import (`BLOCK_GARMIN_DB`, without which Block starts all the same).
+Food that comes from outside is the owner's: the agent's food routes and `block import food`.
+
+### Garmin
+Each person enters the key of their own Garmin account in Settings. It lies in `garmin_accounts`,
+which never syncs, and no answer contains it.
+
+- A new key brings the last 365 days, in windows of 180. After that the server fetches the last 7
+  days every hour, one person at a time
+- Garmin refusing the key stops the fetching until a new one is entered, and Settings and Sports say
+  so. Any other failure is tried again the next hour
+- Disconnecting deletes the key and keeps what was fetched
+- `block import garmin [--person <id>] <file>` takes older days from another program's database, for
+  the owner unless told otherwise
 
 ### Desk
 The Desk shows agents that run on the owner's computer, which Block cannot reach. So the sender on
@@ -304,6 +319,8 @@ The web app and the owner's agents are the only clients, so the API is small.
 - `PUT /api/me/picture` takes a PNG, JPEG or WebP of at most 200 KB, told by its first bytes, and
   `DELETE` removes it. Both answer like `PATCH /api/me`. `GET /api/people/<id>/picture?v=<hash>`
   gives it, and 404 for any other hash
+- `GET /api/me/garmin` tells how the person's Garmin account stands, never the key. `PUT` with
+  `{"key"}` connects it, `DELETE` disconnects it and `POST /api/me/garmin/sync` fetches now
 - `GET /api/health` returns `ok`, the `version` and `min_build`, the oldest build allowed to write
 - `GET /api/sync?since=<rev>` returns `{"rev", "db_id", "changes": {table: [rows]}}` with deleted
   rows included
@@ -315,7 +332,8 @@ The web app and the owner's agents are the only clients, so the API is small.
   set, it needs that token and is not behind the login guard. Without it, it is behind the guard
   like the rest of the API, and someone who is not the owner gets 403 `{"error": "owner"}`
 - `POST /api/food/log` logs a meal once per `request_id` and `GET /api/food/day` tells how a day
-  stands. Both follow the rules of `/api/agent`: its token, and the owner's rows alone
+  stands, as [Block for agents](agents.md#food) describes. Both follow the rules of `/api/agent`:
+  its token, and the owner's rows alone
 - `GET /api/desk` returns the Desk's state, `POST /api/desk/press` takes an answer, both for the
   owner only. Without
   `BLOCK_DESK` the first says `{"on": false}` and the app shows no Desk

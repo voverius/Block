@@ -12,7 +12,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   an order you choose
 - `sports` - push, pull and legs workouts that rotate, and own ones built from the exercises
 - `sports` - logging one exercise at a time, with a swap for a machine that is taken
-- `sports` - a list of exercises by muscle and equipment, with drawings and a link to a guide
+- `sports` - a list of exercises by muscle and equipment, with drawings and a link to a guide,
+  shared by everyone, where deleting one hides it for you alone
 - `sports` - cardio of any kind added after it is done, and a calendar of all workouts
 - `sports` - a finished workout fills the Gym block of that day
 - `food` - meals, drinks and big days logged with a few taps, with rings for calories, protein,
@@ -22,7 +23,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   most
 - `food` - a goal to lose, maintain or build, own diets, and a plan for the next 14 days
 - `food` - weigh-ins with the expected weight and a forecast of two weeks
-- `garmin` - `BLOCK_GARMIN_DB` reads days, activities and weight of the owner from a Garmin database
+- `garmin` - each person enters their own Garmin key in Settings, and Block fetches their days,
+  activities and weight every hour
+- `garmin` - `block import garmin` takes older days from another program's Garmin database
 - `import` - `block import food` loads the owner's own recipes, and `block drawings` fetches the
   exercise pictures ahead
 

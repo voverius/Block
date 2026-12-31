@@ -116,3 +116,44 @@ keeps ratings, dates and prices of the owner's notes, never their text.
 
 `{"message": "..."}` is shown in the app until the next `books.json` arrives. The titles stay
 as they are.
+
+## Food
+
+The routes under `/api/food` follow the same rules: the token, the owner's rows and the errors.
+
+### `POST /api/food/log`
+
+Logs one thing eaten or drunk. Only `request_id`, `date`, `name` and `kcal` are required, and an
+unknown field is refused.
+
+| Field | Meaning |
+|---|---|
+| `request_id` | A text of your own for this meal. Sent again, it logs nothing twice |
+| `date`, `time` | `YYYY-MM-DD` and `HH:MM`, in the owner's time zone |
+| `slot` | `breakfast`, `lunch` or `dinner`; leave it out for anything else |
+| `name`, `note` | What it was, and up to 2000 characters more |
+| `kcal`, `protein`, `carbs`, `fat`, `fibre`, `alcohol` | Totals eaten, grams except `kcal` |
+| `portions` | How many portions the totals are, 1 by default |
+| `recipe_id` | The recipe it was, an id from the day's `recipes` |
+
+Leave out a figure you do not know; 0 says there is none. The answer is `{"created", "entry"}`, with
+`created` false for a `request_id` that was logged before. Beer, wine and spirits get the app's own
+name and size, but their figures are the ones you send, so take them from `drinks`.
+
+```sh
+curl -sS --fail-with-body -H "$auth" "$BLOCK/api/food/log" --json \
+  '{"request_id": "note-1", "date": "2026-12-31", "slot": "lunch", "name": "Soup", "kcal": 300}'
+```
+
+### `GET /api/food/day?date=YYYY-MM-DD`
+
+| Field | Meaning |
+|---|---|
+| `targets` | The day's goals for calories, protein, carbs, fat and fibre |
+| `budget` | Calories for the day: `base`, `sport` that a workout added, and their `total` |
+| `logged`, `unknown` | Sums so far, and the figures that some entries came without |
+| `total_kcal`, `yolo_kcal` | Calories that count, and the ones of a day marked as Yolo |
+| `entries` | What was logged that day |
+| `drinks` | One serving of each drink, with the figures to log |
+| `recipes` | `id` and `title` of the owner's recipes |
+| `phase` | The diet stretch the day is in: `kind`, `day` and `days` |

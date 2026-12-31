@@ -37,7 +37,7 @@ export function GarminRows() {
   const refusedKey = account?.error === 'refused'
   return (
     <>
-      <div className="st-row">
+      <div className={account?.connected ? 'st-row stack' : 'st-row'}>
         <div className="st-label">
           <span>Garmin</span>
           <span className="st-sub" role="status">

@@ -189,7 +189,7 @@ BLOCK_TUNNEL_FROM=192.168.1.5
 ## Backups
 Every night the `backup` service writes `backups/block-YYYYMMDD-HHMMSS.db` (UTC), which holds
 everyone's data. It keeps the newest one of each of the last 30 days and the first of every month.
-Make one now:
+A Garmin key that someone entered is in it too. Make one now:
 ```bash
 docker compose exec backup block backup --dir /backups
 ```

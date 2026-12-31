@@ -173,11 +173,7 @@ async fn exercises_carry_how_they_are_measured_and_a_guide() {
     .await
     .unwrap();
     let odd: Vec<(String, String)> = rows.iter().map(|r| (r.get(0), r.get(1))).collect();
-    let want = [
-        ("Plank", "seconds"),
-        ("Pull-up", "reps"),
-        ("Single-leg calf raise", "reps"),
-    ];
+    let want = [("Plank", "seconds"), ("Pull-up", "reps")];
     assert_eq!(
         odd,
         want.map(|(n, m)| (n.to_string(), m.to_string())).to_vec()
@@ -264,7 +260,7 @@ async fn a_fresh_client_pulls_the_seeds_and_a_logged_workout_round_trips() {
     let (pool, _dir) = open().await;
     let first = pull(&pool, 0).await;
     let count = |body: &Value, table: &str| body["changes"][table].as_array().map(Vec::len);
-    assert_eq!(count(&first, "exercises"), Some(132));
+    assert_eq!(count(&first, "exercises"), Some(121));
     assert_eq!(count(&first, "workout_plans"), Some(2));
     assert_eq!(count(&first, "workout_templates"), Some(12));
     let slots: usize = WORKOUTS.iter().map(|(_, e)| e.len()).sum();
