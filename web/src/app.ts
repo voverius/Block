@@ -32,7 +32,7 @@ export const syncer = createSync({
     if (s.state === 'gated' && !toldGated) {
       toldGated = true
       showToast({
-        text: 'Your sign-in has expired. Until you sign in, nothing syncs and Block stays on this version.',
+        text: 'Your sign-in has expired.',
         tone: 'error',
         action: { label: 'Sign in', run: signIn },
       })

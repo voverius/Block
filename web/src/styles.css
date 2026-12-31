@@ -3033,6 +3033,9 @@ table.report tfoot td {
   color: var(--danger);
 }
 .st-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-2);
   margin-top: var(--s-3);
 }
 .st-trouble {
