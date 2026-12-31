@@ -7,7 +7,6 @@ import { db } from './data/db'
 import { store } from './data/store'
 import { pulledRev } from './data/pulled'
 import { signOut } from './data/auth'
-import { desk } from './data/desk'
 import { showToast } from './ui/controls/toastStore'
 import { createSync, type SyncStatus } from './data/sync'
 import { readStored, writeStored } from './lib/persist'
@@ -31,9 +30,11 @@ export const syncer = createSync({
   onWrongPerson: () => void recheck(),
   confirm: isOwner ? undefined : () => confirmPerson(),
   onStatus: (s) => {
+    const before = status.state
     status = s
     listeners.forEach((l) => l())
-    if (s.state === 'signed-out') sessionEnded()
+    const refused = s.state === 'signed-out' || s.state === 'gated'
+    if (refused && s.state !== before) void sessionEnded()
     if (s.state !== 'synced') return
     catchUp()
     // One that fails is made up for after the next sync.
@@ -108,16 +109,23 @@ export async function leaveFor(next: Person, waitMs = LEAVE_MS): Promise<void> {
   switchTo(next)
 }
 
-/** Ends the Google session; the data here stays. */
-export async function leaveAccount(): Promise<void> {
+/**
+ * Sign out, which is also how one changes person where people sign in: what was not sent goes first, as far as
+ * it can within `waitMs`, then Block closes and asks who is next. The copy of the data stays on
+ * the device for whoever it belongs to.
+ */
+export async function leaveAccount(waitMs = LEAVE_MS): Promise<void> {
+  const send = async () => {
+    if (await db.outbox.count()) await syncer.sync()
+  }
+  await Promise.race([send().catch(() => undefined), new Promise((r) => setTimeout(r, waitMs))])
   try {
     await signOut()
-    // The next requests are refused: that takes the Desk away and shows the Sign in control.
-    if (desk.view().on) void desk.poll()
-    await syncer.sync()
   } catch {
     showToast({ text: 'Could not sign out. Check the connection.', tone: 'error' })
+    return
   }
+  await sessionEnded()
 }
 
 /** The person of this page, the people here and the account signed in, as last heard. */

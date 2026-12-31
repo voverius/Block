@@ -17,19 +17,37 @@ async function app(delay: number, onLine = true) {
   const order: string[] = []
   vi.stubGlobal('location', { reload: () => order.push('reload') })
   vi.stubGlobal('navigator', { onLine })
-  vi.stubGlobal('fetch', async (_: unknown, init?: RequestInit) => {
+  let signedIn = true
+  vi.stubGlobal('fetch', async (url: unknown, init?: RequestInit) => {
     await new Promise((r) => setTimeout(r, delay))
+    if (String(url) === '/api/auth/session') {
+      return new Response(JSON.stringify({ login: true, signed_in: signedIn, people: [alex] }))
+    }
+    if (String(url) === '/api/auth/logout') {
+      signedIn = false
+      order.push('signed out')
+      return new Response('{}')
+    }
     if (init?.method === 'POST') order.push('sent')
     return new Response(JSON.stringify({ rev: 1, db_id: 'a', changes: {} }))
   })
   vi.resetModules()
-  const { leaveFor, LEAVE_MS } = await import('../app')
+  const { leaveAccount, leaveFor, LEAVE_MS } = await import('../app')
+  const { onSession } = await import('./session')
+  onSession({ stop: vi.fn(), choose: vi.fn(), lock: () => order.push('locked') })
   const { store } = await import('./store')
   const { db } = await import('./db')
   await db.delete()
   await db.open()
   await store.createContainer({ name: 'Unsent', parent_id: null })
-  return { leaveFor, LEAVE_MS, db, order, person: () => JSON.parse(kept.get('block.person')!) }
+  return {
+    leaveAccount,
+    leaveFor,
+    LEAVE_MS,
+    db,
+    order,
+    person: () => JSON.parse(kept.get('block.person')!),
+  }
 }
 afterEach(() => vi.unstubAllGlobals())
 
@@ -38,6 +56,14 @@ it('sends what was not sent before it switches', async () => {
   await a.leaveFor(sam)
   expect(a.order).toEqual(['sent', 'reload'])
   expect(a.person()).toEqual(sam)
+  a.db.close()
+})
+
+it('sends what was not sent before it signs out and closes', async () => {
+  const a = await app(20)
+  await a.leaveAccount()
+  expect(a.order).toEqual(['sent', 'signed out', 'locked'])
+  expect(await a.db.outbox.where('k').startsWith('containers').count()).toBe(0)
   a.db.close()
 })
 

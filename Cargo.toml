@@ -1,11 +1,12 @@
 [package]
 name = "block"
-version = "0.6.0"
+version = "0.7.0"
 edition = "2024"
 description = "Self-hosted calendar time blocking and time tracking"
 
 [dependencies]
 anyhow = "1.0.105"
+argon2 = "0.6.0"
 axum = "0.8"
 base64ct = { version = "1.8.3", features = ["alloc"] }
 clap = { version = "4.6.10", features = ["derive", "env"] }
@@ -37,3 +38,9 @@ http-body-util = "0.1"
 tower = { version = "0.5", features = ["util"] }
 tempfile = "3.27.0"
 wiremock = "0.6.5"
+
+# Unoptimised, one password takes seconds.
+[profile.dev.package.argon2]
+opt-level = 3
+[profile.dev.package.blake2]
+opt-level = 3

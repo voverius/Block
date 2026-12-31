@@ -2,6 +2,7 @@
 import {
   PEOPLE_KEY,
   PERSON_KEY,
+  SIGNED_OUT,
   changedElsewhere,
   getAccount,
   hasChoice,
@@ -14,45 +15,66 @@ import {
   updateAccount,
 } from '../lib/person'
 import type { Person } from '../lib/person'
-import { loginUrlOf, type Hold } from './sync'
+import { isLocked, setLocked } from '../lib/lock'
+import { LOGIN_URL, isGated, webUrl, type Hold } from './sync'
 
 interface Hooks {
   /** Stop syncing: nothing more leaves this page. */
   stop: () => void
   /** Show the choice of person; nobody has a name yet when the list is empty. */
   choose: (people: Person[]) => void
+  /** Take everything off the screen and go to sign in, at `url` or in front of the server. */
+  lock: (url: string | 'gate') => void
 }
 
-let hooks: Hooks = { stop: () => undefined, choose: () => undefined }
+let hooks: Hooks = { stop: () => undefined, choose: () => undefined, lock: () => undefined }
 export const onSession = (h: Hooks) => (hooks = h)
 
 /**
  * `stay`: nothing to do; `reload`: a person was stored that this page was not loaded for;
- * `unknown`: the server could not say; `signed-out`: nobody is signed in and none is stored.
+ * `unknown`: the server could not say; `locked`: somebody has to sign in first.
  */
-export type Verdict = 'stay' | 'reload' | 'choose' | 'unknown' | 'signed-out'
+export type Verdict = 'stay' | 'reload' | 'choose' | 'unknown' | 'locked'
 
 interface Answer {
   login?: boolean
   signed_in?: boolean
+  /** Where to sign in, while nobody is. */
+  login_url?: unknown
   email?: unknown
+  password?: unknown
+  google?: unknown
   people?: unknown
 }
 
-/** The session, asked without a person; null when the server cannot say, or is out of reach. */
+/** How whoever is signed in here signs in. */
+function waysIn({ signed_in, email, password, google }: Answer) {
+  if (!signed_in) return SIGNED_OUT
+  const g = google as { url?: unknown; fixed?: unknown } | null | undefined
+  return {
+    signedIn: true,
+    email: typeof email === 'string' ? email : null,
+    password: password === true,
+    google: typeof g?.url === 'string' ? { url: g.url, fixed: g.fixed === true } : null,
+  }
+}
+
+/** The session, asked without a person; null when the server cannot say. */
 async function ask(
   fetcher: typeof fetch,
   timeoutMs: number,
-): Promise<Answer | null | 'unreachable'> {
+): Promise<Answer | null | 'unreachable' | 'gated'> {
   let res: Response
   try {
     res = await fetcher('/api/auth/session', {
       cache: 'no-store',
+      redirect: 'manual',
       signal: AbortSignal.timeout(timeoutMs),
     })
   } catch {
     return 'unreachable'
   }
+  if (isGated(res)) return 'gated'
   if (!res.ok) return null
   try {
     const body = (await res.json()) as Answer | null
@@ -83,14 +105,11 @@ function takeOver(found: Person, people: Person[]): boolean {
 function settle(answer: Answer | null): { verdict: Verdict; people: Person[] } {
   const stay = { verdict: 'stay' as const, people: [] }
   if (!answer) return { verdict: 'unknown', people: [] }
-  const { email } = answer
-  updateAccount({ email: answer.signed_in && typeof email === 'string' ? email : null })
+  updateAccount({ login: answer.login, ...waysIn(answer) })
   // Another tab chose while this was on its way: that choice is newer than the answer.
   if (changedElsewhere()) return stay
   // Signed out says nothing about who this is: keep what the device knows.
-  if (answer.login && !answer.signed_in) {
-    return hasChoice() ? stay : { verdict: 'signed-out', people: [] }
-  }
+  if (answer.login && !answer.signed_in) return { verdict: 'locked', people: [] }
   const people = Array.isArray(answer.people) ? answer.people.filter(isPerson) : []
   keep(PEOPLE_KEY, people)
   // Someone taken off the server keeps this device's copy: whoever is left is asked for, never
@@ -123,9 +142,13 @@ async function check(fetcher: typeof fetch, timeoutMs: number) {
     at = changes
     asked = await ask(fetcher, timeoutMs)
   }
-  const answer = asked === 'unreachable' ? null : asked
+  const answer = typeof asked === 'string' ? null : asked
   heard = !!answer
-  const { verdict, people } = settle(answer)
+  const settled = settle(answer)
+  const { people } = settled
+  const verdict: Verdict = asked === 'gated' ? 'locked' : settled.verdict
+  if (verdict === 'locked') lock(answer ? webUrl(answer.login_url) : 'gate')
+  else if (answer && !signedOut(answer)) unlock()
   setServed(verdict === 'stay' && lists(answer))
   if (verdict === 'reload' || verdict === 'choose') {
     hooks.stop()
@@ -133,6 +156,24 @@ async function check(fetcher: typeof fetch, timeoutMs: number) {
     else hooks.choose(people)
   }
   return { asked, verdict }
+}
+
+const signedOut = (answer: Answer) => !!answer.login && !answer.signed_in
+
+/** Whether this page knows that Block is closed: only one that does not has to leave. */
+let closed = isLocked()
+
+function unlock(): void {
+  setLocked(false)
+  closed = false
+}
+
+/** Closes Block on this device, in every tab. What was not sent stays in its owner's copy. */
+function lock(url: string): void {
+  closed = true
+  setLocked(true)
+  hooks.stop()
+  hooks.lock(url)
 }
 
 /** Whether an answer names the person of this page. */
@@ -148,7 +189,7 @@ export const recheck = async (
 /** Whether the server knows people, and with them the table of settings: older ones do not. */
 export async function listsPeople(fetcher: typeof fetch = fetch): Promise<boolean> {
   const answer = await ask(fetcher, 10_000)
-  return answer !== 'unreachable' && Array.isArray(answer?.people)
+  return typeof answer !== 'string' && Array.isArray(answer?.people)
 }
 
 const CALM_MS = 5 * 60_000
@@ -164,10 +205,18 @@ export function keepAsking(): void {
   setInterval(look, CALM_MS)
 }
 
-/** The server wants a sign-in: whoever was signed in no longer is, and is asked for later. */
-export function sessionEnded(): void {
-  heard = false
-  updateAccount({ email: null })
+let ending = false
+/**
+ * A request was refused for want of a sign-in, or this browser has just signed out: asks who is
+ * signed in and closes Block unless somebody is. Without an answer the refusal counts.
+ */
+export async function sessionEnded(fetcher: typeof fetch = fetch): Promise<void> {
+  if (ending) return
+  ending = true
+  updateAccount({ login: true, ...SIGNED_OUT })
+  const verdict = await recheck(fetcher, 4000)
+  if (verdict === 'unknown') lock(LOGIN_URL)
+  ending = false
 }
 
 /** Asks who is here after a sync, on a page that has not been told yet. */
@@ -182,45 +231,36 @@ export async function confirmPerson(fetcher: typeof fetch = fetch): Promise<Hold
   const { asked } = await check(fetcher, 10_000)
   if (isServed()) return null
   if (asked === 'unreachable') return { state: 'offline', error: 'No connection' }
-  if (asked?.login && !asked.signed_in) {
-    return { state: 'signed-out', loginUrl: await loginUrl(fetcher) }
+  if (asked === 'gated') return { state: 'gated', error: 'Sign-in needed' }
+  if (asked && signedOut(asked)) {
+    return { state: 'signed-out', loginUrl: webUrl(asked.login_url) }
   }
   return { state: 'error', error: `This server has no data of ${person?.name}` }
 }
 
 /**
- * The first open of a device with no stored choice. `wait`: it holds no data either and nobody
- * can say whose it is, so nothing may be written yet; `signin`: the same, until someone signs
- * in; `done`: the answer already acted.
+ * Asks who is here before a page shows anything. Without an answer a device that knows its person
+ * opens with its own copy, unless it is `locked`. `wait`: it holds no data and nobody can say
+ * whose it is, so nothing may be written yet; `done`: the answer already acted. `synced`: whether
+ * a device that knows nobody holds data all the same, from before there were people.
  */
 export async function firstOpen(
   synced: boolean,
   fetcher: typeof fetch = fetch,
-): Promise<'start' | 'wait' | 'signin' | 'done'> {
-  const verdict = await recheck(fetcher, 4000)
-  if (verdict === 'reload' || verdict === 'choose') return 'done'
+): Promise<'start' | 'wait' | 'locked' | 'done'> {
+  const known = hasChoice()
+  if (known && navigator.onLine === false) return isLocked() ? 'locked' : 'start'
+  const verdict = await recheck(fetcher, known ? 3000 : 4000)
+  if (verdict === 'reload' || verdict === 'choose' || verdict === 'locked') return 'done'
   // The other tab chose: load again as that person, not as the owner this page was loaded for.
   if (changedElsewhere()) {
     hooks.stop()
     location.reload()
     return 'done'
   }
-  if (synced) return 'start'
-  if (verdict === 'signed-out') return 'signin'
+  if (verdict === 'unknown' && isLocked()) return 'locked'
+  if (known || synced) return 'start'
   return verdict === 'unknown' ? 'wait' : 'start'
-}
-
-/**
- * Where signing in starts. Only a refused request names it, and it may be on another host; none
- * when the server cannot say, leaving the address of this one.
- */
-export async function loginUrl(fetcher: typeof fetch = fetch): Promise<string | undefined> {
-  try {
-    const res = await fetcher('/api/sync?since=0', { signal: AbortSignal.timeout(4000) })
-    return res.status === 401 ? await loginUrlOf(res) : undefined
-  } catch {
-    return undefined
-  }
 }
 
 /** Changes the name or colour of the person of this page. */
@@ -277,10 +317,13 @@ export function switchTo(next: Person | 'single'): void {
   location.reload()
 }
 
-/** Reloads this tab once another one has switched; a frozen tab hears of it when shown. */
+/**
+ * Reloads this tab once another one has switched or signed out, before anything more shows; a
+ * frozen tab, or a page the Back button brings back, hears of it when shown.
+ */
 export function watchOtherTabs(): void {
   const look = () => {
-    if (!changedElsewhere()) return
+    if (!changedElsewhere() && (closed || !isLocked())) return
     hooks.stop()
     location.reload()
   }

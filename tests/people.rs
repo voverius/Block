@@ -139,7 +139,7 @@ mod routes {
 
         /// Signs in as `email` and gives the session cookie.
         async fn sign_in(&self, app: &Router, email: &str) -> String {
-            let reply = send(app, Method::GET, "/api/auth/login", &[], "").await;
+            let reply = send(app, Method::GET, "/api/auth/google", &[], "").await;
             let location = reply.location;
             let flow = reply.cookie.unwrap();
             let url = reqwest::Url::parse(&location).unwrap();
@@ -1049,7 +1049,8 @@ mod routes {
         assert_eq!(
             session.body,
             json!({"login": true, "signed_in": true, "email": "sam@example.com",
-                   "person": me, "people": [me]})
+                   "person": me, "people": [me], "password": false,
+                   "google": {"url": ORIGIN, "fixed": false}})
         );
         let spoofed = [("cookie", sam.as_str()), ALEX];
         let session = send(&app, Method::GET, "/api/auth/session", &spoofed, "").await;
@@ -1085,7 +1086,8 @@ mod routes {
         let session = send(&app, Method::GET, "/api/auth/session", &[ALEX], "").await;
         assert_eq!(
             session.body,
-            json!({"login": true, "signed_in": false, "person": null, "people": []})
+            json!({"login": true, "signed_in": false, "person": null, "people": [],
+                "login_url": format!("{ORIGIN}/api/auth/login")})
         );
         for (verb, uri) in DATA {
             let reply = send(&app, verb.clone(), uri, &[ALEX], "{}").await;
@@ -1560,4 +1562,30 @@ fn serve_needs_someone_who_can_sign_in() {
     assert!(!output.status.success());
     let error = String::from_utf8_lossy(&output.stderr);
     assert!(error.contains("BLOCK_LOGIN_EMAIL"), "{error}");
+}
+
+#[test]
+fn a_password_comes_from_the_shell_and_stands_in_for_google() {
+    let dir = tempfile::tempdir().unwrap();
+    new_database(dir.path());
+    let env = [("BLOCK_DB", "block.db")];
+    let run = |args: &[&str]| block(dir.path(), &[&["people"], args].concat(), &env);
+    let out = |output: &std::process::Output| String::from_utf8_lossy(&output.stdout).into_owned();
+    let refused = |args: &[&str], why: &str| {
+        let output = run(args);
+        assert!(!output.status.success());
+        let error = String::from_utf8_lossy(&output.stderr).into_owned();
+        assert!(error.contains(why), "{error}");
+    };
+    let list = out(&run(&["list"]));
+    let owner = list.split_whitespace().next().unwrap();
+    refused(&["password", owner], "set that first");
+    run(&["rename", owner, "Alex"]);
+    run(&["add", "Sam", "--id", "sam"]);
+    refused(&["password", "sam"], "the owner has a password");
+    let made = out(&run(&["password", owner]));
+    let line = made.lines().next().unwrap();
+    let password = line.strip_prefix("New password, to be changed in Settings: ");
+    assert_eq!(password.unwrap().len(), 19);
+    assert!(run(&["password", "sam"]).status.success());
 }

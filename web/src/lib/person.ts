@@ -50,10 +50,20 @@ export let person: Person | null = stored()
 export interface Account {
   person: Person | null
   people: Person[]
-  /** The Google account signed in here; null at a home address, or while nobody is. */
+  /** Whether this browser is signed in: never where Block asks nobody to. */
+  signedIn: boolean
+  /** Whether Block asks to sign in here, as last heard. */
+  login: boolean
+  /** The Google account linked to the person signed in here. */
   email: string | null
+  /** Whether they have a password. */
+  password: boolean
+  /** Where a Google account can be linked, and whether the server fixes it; null without Google. */
+  google: { url: string; fixed: boolean } | null
 }
-let account: Account = { person, people: storedPeople(), email: null }
+/** What is known of the account while nobody is signed in. */
+export const SIGNED_OUT = { signedIn: false, email: null, password: false, google: null } as const
+let account: Account = { person, people: storedPeople(), login: false, ...SIGNED_OUT }
 const listeners = new Set<() => void>()
 
 export const getAccount = () => account

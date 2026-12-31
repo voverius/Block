@@ -6,6 +6,29 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 
+## [v0.7.0] - 2026-12-31
+### Added
+- `sign-in` - everyone can sign in with their name and a password, at any address of Block
+- `sign-in` - a password is set and changed in Settings, and the owner's first one turns signing in
+  on for everyone
+- `sign-in` - a Google account is linked to your account in Settings, and either one signs you in
+- `sign-in` - `block people password` gives someone a new password when theirs is forgotten
+- `sign-in` - wrong passwords make the next try wait, longer every time
+- `sign-in` - Sign out asks who is next to sign in, and takes the place of Switch user
+
+### Changed
+- `sign-in` - signed out, or with an expired sign-in, a device shows only the page to sign in on
+- `sign-in` - that page always shows first, also when Google is the only way in
+- `hosting` - the tunnel and cloud overlays start once the owner has a password, also without Google
+
+### Fixed
+- `hosting` - the copy made before an upgrade can be read only by its owner
+- `sign-in` - behind Cloudflare Access, a sign-in that ran out can be renewed: the app on the device
+  caught the last step of it, so it stayed signed out, on its old version and without syncing
+- `sync` - when the sign-in has run out, Block asks to sign in instead of saying "Offline"
+- `reminders` - devices signed out by a new password get no more reminders
+- `search` - the Ctrl K hint no longer wraps in a narrow window
+
 ## [v0.6.0] - 2026-12-31
 ### Added
 - `sign-in` - optional Google sign-in, which stays signed in while the app is used

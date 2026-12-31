@@ -1,8 +1,8 @@
 # The whole app: `docker compose up -d --build` serves it on port 8080. Everything it stores sits
 # in folders beside this file, so moving to another server means copying the folder.
-# Block has no login until Google sign-in is set up (docs/hosting.md): keep this port inside a
-# trusted network, or select an overlay with COMPOSE_FILE in .env (docker-compose.tailscale.yml,
-# .cloud.yml for public servers, .tunnel.yml).
+# Block has no login until the owner sets a password in Settings (docs/hosting.md): keep this port
+# inside a trusted network, or select an overlay with COMPOSE_FILE in .env
+# (docker-compose.tailscale.yml, .cloud.yml for public servers, .tunnel.yml).
 services:
   # Runs once before the others. Docker creates missing bind mounts as root, so this hands them to
   # the user the app runs as. It changes nothing when that user can already write there.

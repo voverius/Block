@@ -1,0 +1,299 @@
+//! Signing in with a name and a password, and the changes to how one signs in: the password and
+//! the linked Google account.
+
+use anyhow::Error;
+use axum::extract::{Form, State};
+use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
+use axum::response::{Html, IntoResponse, Redirect, Response};
+use axum::{Extension, Json};
+use serde::Deserialize;
+use serde_json::json;
+
+use super::{
+    Began, Current, Door, GOOGLE_PATH, LOGIN_PATH, SignedIn, authenticate, begin_flow,
+    begin_session, cookie_here, has_password, internal, is_on, missing, session_cookie,
+};
+use crate::password::{self, MIN_CHARS};
+use crate::people::{People, Person};
+use crate::push::now_ms;
+
+/// Nobody has signed in yet when a password arrives, so its body is kept small.
+pub const MAX_BODY: usize = 16 * 1024;
+/// Nothing on the page may come from elsewhere or run.
+const POLICY: &str = "default-src 'none'; style-src 'unsafe-inline'; img-src 'self'; \
+                      form-action 'self'; base-uri 'none'; frame-ancestors 'none'";
+
+const PAGE: &str = include_str!("signIn.html");
+const FORM: &str = include_str!("signInForm.html");
+
+fn escaped(text: &str) -> String {
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+        .replace('\'', "&#39;")
+}
+
+/// What the page offers.
+struct Ways {
+    password: bool,
+    /// The address where Google sign-in starts.
+    google: Option<String>,
+}
+
+/// The page to sign in on. `name` is what was typed before `error` was found.
+fn render(status: StatusCode, ways: &Ways, name: &str, error: Option<&str>) -> Response {
+    let form = if ways.password { FORM } else { "" };
+    let or = if ways.password {
+        "<p class=\"or\">or</p>"
+    } else {
+        ""
+    };
+    let google = ways.google.as_ref().map_or(String::new(), |origin| {
+        let origin = escaped(origin);
+        format!("{or}<a class=\"google\" href=\"{origin}{GOOGLE_PATH}\">Continue with Google</a>")
+    });
+    let error = error.map_or(String::new(), |error| {
+        format!("<p class=\"error\" role=\"alert\">{}</p>", escaped(error))
+    });
+    // The name goes in last: what someone typed is never read as a place to fill.
+    let page = PAGE
+        .replace("{form}", form)
+        .replace("{path}", LOGIN_PATH)
+        .replace("{google}", &google)
+        .replace("{error}", &error)
+        .replace("{name}", &escaped(name));
+    let policy = (
+        header::CONTENT_SECURITY_POLICY,
+        HeaderValue::from_static(POLICY),
+    );
+    (status, [policy], Html(page)).into_response()
+}
+
+/// Google is a way in once someone has an account linked: before, it lets nobody in.
+fn ways(door: &Door, everyone: &[Person]) -> Ways {
+    let linked = everyone.iter().any(|person| person.email.is_some());
+    let google = door.login.as_ref().filter(|_| linked);
+    Ways {
+        password: has_password(everyone),
+        google: google.map(|login| login.0.origin.clone()),
+    }
+}
+
+/// `GET /api/auth/login`: the page, or Block itself for who is signed in already.
+pub async fn page(
+    Extension(door): Extension<Door>,
+    State(people): State<People>,
+    headers: HeaderMap,
+) -> Response {
+    let everyone = match people.all().await {
+        Ok(everyone) => everyone,
+        Err(error) => return internal(error),
+    };
+    if !is_on(door.login.as_ref(), &everyone) {
+        return missing();
+    }
+    match authenticate(&people.pool, &everyone, &headers).await {
+        Ok(Some(_)) => Redirect::to("/").into_response(),
+        Ok(None) => render(StatusCode::OK, &ways(&door, &everyone), "", None),
+        Err(error) => internal(error),
+    }
+}
+
+#[derive(Deserialize)]
+pub struct Typed {
+    #[serde(default)]
+    name: String,
+    #[serde(default)]
+    password: String,
+}
+
+/// `POST /api/auth/login`, sent by the form of the page.
+pub async fn sign_in(
+    Extension(door): Extension<Door>,
+    State(people): State<People>,
+    headers: HeaderMap,
+    Form(typed): Form<Typed>,
+) -> Response {
+    let everyone = match people.all().await {
+        Ok(everyone) => everyone,
+        Err(error) => return internal(error),
+    };
+    if !has_password(&everyone) || !is_on(door.login.as_ref(), &everyone) {
+        return missing();
+    }
+    let again = |status, error: &str| {
+        let ways = ways(&door, &everyone);
+        render(status, &ways, typed.name.trim(), Some(error))
+    };
+    let Some(cookie_name) = cookie_here(&headers) else {
+        return again(
+            StatusCode::FORBIDDEN,
+            "Open Block at its https address to sign in.",
+        );
+    };
+    if let Err(wait) = door.brake.take(&typed.name, now_ms()) {
+        return again(StatusCode::TOO_MANY_REQUESTS, &slow_down(wait));
+    }
+    let found = match people.by_name(&typed.name).await {
+        Ok(found) => found,
+        Err(error) => return internal(error),
+    };
+    let (person, hash) = found.map_or((None, None), |(person, hash)| (Some(person), hash));
+    let right = match password::matches(typed.password.clone(), hash).await {
+        Ok(right) => right,
+        Err(error) => return broken(&error),
+    };
+    let Some(person) = person.filter(|_| right) else {
+        return again(StatusCode::FORBIDDEN, "Wrong name or password.");
+    };
+    door.brake.release(&typed.name);
+    match begin_session(&people.pool, Began::Password(&person.id)).await {
+        Ok(token) => (
+            [(header::SET_COOKIE, session_cookie(&cookie_name, &token))],
+            Redirect::to("/"),
+        )
+            .into_response(),
+        Err(refusal) => refusal.into_response(),
+    }
+}
+
+fn slow_down(wait_ms: i64) -> String {
+    let minutes = (wait_ms + 59_999) / 60_000;
+    let unit = if minutes == 1 { "minute" } else { "minutes" };
+    format!("Too many wrong passwords. Try again in {minutes} {unit}.")
+}
+
+fn broken(error: &Error) -> Response {
+    tracing::error!("password: {error:#}");
+    no(StatusCode::INTERNAL_SERVER_ERROR, "internal error")
+}
+
+fn no(status: StatusCode, error: &str) -> Response {
+    (status, Json(json!({"error": error}))).into_response()
+}
+
+#[derive(Deserialize)]
+pub struct NewPassword {
+    /// The one they have, if any.
+    current: Option<String>,
+    password: String,
+}
+
+/// `PUT /api/me/password`. The owner's first one turns sign-in on. Everywhere else they are signed
+/// out by it, but not here.
+pub async fn change_password(
+    Extension(door): Extension<Door>,
+    Extension(Current { person, .. }): Extension<Current>,
+    State(people): State<People>,
+    signed_in: Option<Extension<SignedIn>>,
+    headers: HeaderMap,
+    Json(new): Json<NewPassword>,
+) -> Response {
+    let everyone = match people.all().await {
+        Ok(everyone) => everyone,
+        Err(error) => return internal(error),
+    };
+    let on = is_on(door.login.as_ref(), &everyone);
+    // Where nobody signs in anyone can pick any person, and must not get in as them elsewhere.
+    if on && signed_in.is_none() {
+        return no(StatusCode::FORBIDDEN, "sign in");
+    }
+    if !on && !person.owner {
+        return no(StatusCode::FORBIDDEN, "owner");
+    }
+    if person.name.is_empty() {
+        return no(StatusCode::BAD_REQUEST, "name");
+    }
+    if !password::long_enough(&new.password) {
+        let body = json!({"error": "length", "min": MIN_CHARS});
+        return (StatusCode::BAD_REQUEST, Json(body)).into_response();
+    }
+    let Some(cookie_name) = cookie_here(&headers) else {
+        return no(StatusCode::FORBIDDEN, "https");
+    };
+    if person.password {
+        if door.brake.take(&person.name, now_ms()).is_err() {
+            return no(StatusCode::TOO_MANY_REQUESTS, "wait");
+        }
+        let hash = match people.by_name(&person.name).await {
+            Ok(found) => found.and_then(|(_, hash)| hash),
+            Err(error) => return internal(error),
+        };
+        match password::matches(new.current.unwrap_or_default(), hash).await {
+            Ok(true) => door.brake.release(&person.name),
+            Ok(false) => return no(StatusCode::FORBIDDEN, "current"),
+            Err(error) => return broken(&error),
+        }
+    }
+    let keep = signed_in.as_ref().map(|s| s.token_hash.as_slice());
+    let stored = async {
+        let hash = password::hash(new.password).await?;
+        people.set_password(&person.id, &hash, keep).await
+    };
+    if let Err(error) = stored.await {
+        return broken(&error);
+    }
+    let done = Json(json!({"ok": true}));
+    if signed_in.is_some() {
+        return done.into_response();
+    }
+    match begin_session(&people.pool, Began::Password(&person.id)).await {
+        Ok(token) => {
+            let cookie = session_cookie(&cookie_name, &token);
+            ([(header::SET_COOKIE, cookie)], done).into_response()
+        }
+        Err(refusal) => refusal.into_response(),
+    }
+}
+
+/// `POST /api/me/google`: where to go to link a Google account to whoever is signed in. Google
+/// comes back to the public address, so only a page there can start it.
+pub async fn link(
+    Extension(door): Extension<Door>,
+    Extension(Current { person, .. }): Extension<Current>,
+    signed_in: Option<Extension<SignedIn>>,
+    headers: HeaderMap,
+) -> Response {
+    let Some(login) = &door.login else {
+        return missing();
+    };
+    if signed_in.is_none() {
+        return no(StatusCode::FORBIDDEN, "sign in");
+    }
+    if person.email.is_some() {
+        return no(StatusCode::CONFLICT, "linked");
+    }
+    let origin = headers.get(header::ORIGIN).map(HeaderValue::as_bytes);
+    if origin != Some(login.0.origin.as_bytes()) {
+        return no(StatusCode::CONFLICT, "address");
+    }
+    match begin_flow(login, Some(&person.id)) {
+        Ok((url, flow)) => {
+            ([(header::SET_COOKIE, flow)], Json(json!({"url": url}))).into_response()
+        }
+        Err(refusal) => refusal.into_response(),
+    }
+}
+
+/// `DELETE /api/me/google`: only for someone who can still get in with a password.
+pub async fn unlink(
+    Extension(door): Extension<Door>,
+    Extension(Current { person, .. }): Extension<Current>,
+    State(people): State<People>,
+    signed_in: Option<Extension<SignedIn>>,
+) -> Response {
+    let Some(Extension(session)) = signed_in else {
+        return no(StatusCode::FORBIDDEN, "sign in");
+    };
+    if !person.password {
+        return no(StatusCode::CONFLICT, "password");
+    }
+    if person.owner && door.login.as_ref().is_some_and(|l| l.email().is_some()) {
+        return no(StatusCode::CONFLICT, "server");
+    }
+    match people.unlink(&person.id, &session.token_hash).await {
+        Ok(()) => Json(json!({"ok": true})).into_response(),
+        Err(error) => broken(&error),
+    }
+}

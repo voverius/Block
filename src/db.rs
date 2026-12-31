@@ -132,6 +132,7 @@ async fn copy_before(pool: &SqlitePool, folder: &Path, to: i64) -> anyhow::Resul
 async fn copy(pool: &SqlitePool, path: &Path) -> anyhow::Result<()> {
     let part = beside(path, ".part");
     vacuum_into(&mut *pool.acquire().await?, &part).await?;
+    keep_private(&part)?;
     check(&part).await?;
     std::fs::File::open(&part)?.sync_all()?;
     std::fs::rename(&part, path)?;
@@ -146,6 +147,17 @@ async fn vacuum_into(conn: &mut SqliteConnection, path: &Path) -> anyhow::Result
         .bind(path.to_string_lossy().into_owned())
         .execute(conn)
         .await?;
+    Ok(())
+}
+
+/// Lets only its owner read a file that holds everyone's data. SQLite makes them readable by all.
+fn keep_private(path: &Path) -> anyhow::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))
+            .with_context(|| format!("making {} private", path.display()))?;
+    }
     Ok(())
 }
 

@@ -1,5 +1,5 @@
 # Added on top of docker-compose.yml to reach the app only through a Cloudflare tunnel, without
-# Tailscale. Nothing is published on the server. The app refuses to start here until Google
+# Tailscale. Nothing is published on the server. The app refuses to start here until
 # sign-in is set up (docs/hosting.md); then point the tunnel at http://block:8080.
 services:
   block:

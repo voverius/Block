@@ -10,6 +10,7 @@ function memory() {
     map,
     getItem: (k: string) => map.get(k) ?? null,
     setItem: (k: string, v: string) => void map.set(k, v),
+    removeItem: (k: string) => void map.delete(k),
   }
 }
 
@@ -61,7 +62,11 @@ it('keeps the data and unsent edits of the owner when a second person is added',
   const { id } = await before.store.createContainer({ name: 'Unsent', parent_id: null })
   people = [alex, sam]
   const asked: unknown[] = []
-  before.session.onSession({ stop: vi.fn(), choose: (all) => asked.push(all) })
+  before.session.onSession({
+    stop: vi.fn(),
+    choose: (all) => asked.push(all),
+    lock: vi.fn(),
+  })
   const refused = before.createSync({
     db: before.db,
     fetch: server,
@@ -114,7 +119,7 @@ describe('who is using this', () => {
   it.each([
     ['offline', offline, 'unknown'],
     ['a server error', answers({}, 502), 'unknown'],
-    ['signed out', signedOut, 'stay'],
+    ['signed out', signedOut, 'locked'],
   ])('changes nothing when %s', async (_, fetcher, verdict) => {
     const p = await page(sam)
     expect(await p.session.recheck(fetcher as typeof fetch)).toBe(verdict)
@@ -129,7 +134,7 @@ describe('who is using this', () => {
   it('asks the server once before showing the choice', async () => {
     const p = await page()
     const choose = vi.fn()
-    p.session.onSession({ stop: vi.fn(), choose })
+    p.session.onSession({ stop: vi.fn(), choose, lock: vi.fn() })
     const once = vi
       .fn()
       .mockResolvedValueOnce(new Response(JSON.stringify(home([alex, sam]))))
@@ -142,7 +147,7 @@ describe('who is using this', () => {
   it('never opens the data of whoever is left for someone who is gone', async () => {
     for (const left of [[alex], []]) {
       const p = await page(sam)
-      const hooks = { stop: vi.fn(), choose: vi.fn() }
+      const hooks = { stop: vi.fn(), choose: vi.fn(), lock: vi.fn() }
       p.session.onSession(hooks)
       expect(await p.session.recheck(answers(home(left)))).toBe('choose')
       expect(hooks.choose).toHaveBeenCalledWith(left)
@@ -206,24 +211,67 @@ describe('who is using this', () => {
     expect(kept(p.storage)).toEqual(sam)
   })
 
-  it('shows only the sign-in to a signed-out device that holds nothing', async () => {
-    const p = await page()
-    expect(await p.session.firstOpen(false, signedOut)).toBe('signin')
-    expect(await p.session.firstOpen(true, signedOut)).toBe('start')
-    expect(p.storage.map.size).toBe(0)
+  it.each([undefined, 'single', alex, sam])(
+    'opens nothing to a signed-out device, whatever it holds (%o)',
+    async (stored) => {
+      const p = await page(stored)
+      const hooks = { stop: vi.fn(), choose: vi.fn(), lock: vi.fn() }
+      p.session.onSession(hooks)
+      expect(await p.session.firstOpen(true, signedOut)).toBe('done')
+      expect(hooks.lock).toHaveBeenCalledWith('/api/auth/login')
+      expect(hooks.stop).toHaveBeenCalled()
+      // Nor later without a connection, until someone signs in.
+      expect(await p.session.firstOpen(true, offline as typeof fetch)).toBe('locked')
+      const alexIn = answers({ login: true, signed_in: true, people: [alex] })
+      await p.session.firstOpen(true, alexIn)
+      expect(p.storage.map.has('block.locked')).toBe(false)
+    },
+  )
+
+  it('goes to the sign-in page the server names, which may be on another host', async () => {
+    const p = await page(alex)
+    const lock = vi.fn()
+    p.session.onSession({ stop: vi.fn(), choose: vi.fn(), lock })
+    const login_url = 'https://block.example.com/api/auth/login'
+    await p.session.firstOpen(true, answers({ login: true, signed_in: false, login_url }))
+    expect(lock).toHaveBeenLastCalledWith(login_url)
+    const odd = answers({ login: true, signed_in: false, login_url: 'javascript:alert(1)' })
+    await p.session.firstOpen(true, odd)
+    expect(lock).toHaveBeenLastCalledWith('/api/auth/login')
   })
 
-  it('takes the sign-in address from the server, which may be another host', async () => {
-    const p = await page()
-    const url = 'https://block.example.com/api/auth/login'
-    expect(await p.session.loginUrl(answers({ login_url: url }, 401))).toBe(url)
-    expect(await p.session.loginUrl(offline as typeof fetch)).toBeUndefined()
+  it('closes behind a sign-in page in front of the server', async () => {
+    const p = await page(alex)
+    const lock = vi.fn()
+    p.session.onSession({ stop: vi.fn(), choose: vi.fn(), lock })
+    const gate = vi.fn(async () => ({ type: 'opaqueredirect' }) as Response)
+    expect(await p.session.firstOpen(true, gate)).toBe('done')
+    expect(lock).toHaveBeenCalledWith('gate')
+  })
+
+  it('opens the copy of a known person without a connection', async () => {
+    const p = await page(sam)
+    expect(await p.session.firstOpen(true, offline as typeof fetch)).toBe('start')
+    vi.stubGlobal('navigator', { onLine: false })
+    const asked = vi.fn()
+    expect(await p.session.firstOpen(true, asked)).toBe('start')
+    expect(asked).not.toHaveBeenCalled()
+  })
+
+  it('closes after a refusal, unless the server says that someone is signed in', async () => {
+    const p = await page(alex)
+    const lock = vi.fn()
+    p.session.onSession({ stop: vi.fn(), choose: vi.fn(), lock })
+    await p.session.sessionEnded(answers({ login: true, signed_in: true, people: [alex] }))
+    expect(lock).not.toHaveBeenCalled()
+    await p.session.sessionEnded(offline as typeof fetch)
+    expect(lock).toHaveBeenCalledTimes(1)
   })
 
   it('stops, stores and reloads on a switch', async () => {
     const p = await page(alex)
     const stop = vi.fn()
-    p.session.onSession({ stop, choose: vi.fn() })
+    p.session.onSession({ stop, choose: vi.fn(), lock: vi.fn() })
     p.session.switchTo(sam)
     expect(stop).toHaveBeenCalled()
     expect(kept(p.storage)).toEqual(sam)
@@ -232,7 +280,7 @@ describe('who is using this', () => {
 
   it('asks after a refused person', async () => {
     const p = await page(sam)
-    const hooks = { stop: vi.fn(), choose: vi.fn() }
+    const hooks = { stop: vi.fn(), choose: vi.fn(), lock: vi.fn() }
     p.session.onSession(hooks)
     await p.session.recheck(answers(home([alex, sam])))
     expect(p.reload).not.toHaveBeenCalled()
@@ -241,7 +289,21 @@ describe('who is using this', () => {
     expect(hooks.choose).toHaveBeenCalledWith([alex, { ...sam, id: 'kim' }])
   })
 
-  it('reloads a tab that another tab switched', async () => {
+  it('does not reload a page that opened closed, however often it is shown', async () => {
+    const p = await page(alex)
+    p.storage.setItem('block.locked', 'true')
+    vi.resetModules()
+    const { watchOtherTabs } = await import('./session')
+    const listeners: Record<string, () => void> = {}
+    vi.stubGlobal('window', { addEventListener: (t: string, f: () => void) => (listeners[t] = f) })
+    vi.stubGlobal('document', { addEventListener: () => undefined })
+    watchOtherTabs()
+    listeners.pageshow!()
+    listeners.storage!()
+    expect(p.reload).not.toHaveBeenCalled()
+  })
+
+  it('reloads a tab that another tab switched or signed out', async () => {
     const p = await page(alex)
     const listeners: Record<string, () => void> = {}
     vi.stubGlobal('window', { addEventListener: (t: string, f: () => void) => (listeners[t] = f) })
@@ -249,9 +311,15 @@ describe('who is using this', () => {
     p.session.watchOtherTabs()
     listeners.storage!()
     expect(p.reload).not.toHaveBeenCalled()
+    p.storage.setItem('block.locked', 'true')
+    listeners.storage!()
+    expect(p.reload).toHaveBeenCalledTimes(1)
+    p.storage.map.delete('block.locked')
+    listeners.pageshow!()
+    expect(p.reload).toHaveBeenCalledTimes(1)
     p.storage.setItem('block.person', JSON.stringify(sam))
     listeners.storage!()
-    expect(p.reload).toHaveBeenCalled()
+    expect(p.reload).toHaveBeenCalledTimes(2)
   })
 })
 
@@ -265,12 +333,29 @@ describe('the name and colour of a person', () => {
     p.live.onAccount(heard)
     expect(await p.session.recheck(answers(home([alex, samB])))).toBe('stay')
     expect(p.live.person).toEqual(samB)
-    expect(p.live.getAccount()).toEqual({ person: samB, people: [alex, samB], email: null })
+    expect(p.live.getAccount()).toMatchObject({
+      person: samB,
+      people: [alex, samB],
+      signedIn: false,
+      email: null,
+    })
     expect(kept(p.storage)).toEqual(samB)
     expect(heard).toHaveBeenCalledTimes(1)
     await p.session.recheck(answers(home([alex, samB])))
     expect(heard).toHaveBeenCalledTimes(1)
     expect(p.reload).not.toHaveBeenCalled()
+  })
+
+  it('come with how they sign in, until the session ends', async () => {
+    const p = await page(samB)
+    const google = { url: 'https://block.example.com', fixed: false }
+    const session = { login: true, signed_in: true, people: [samB], password: true, google }
+    await p.session.recheck(answers({ ...session, email: null }))
+    const signedIn = { login: true, signedIn: true, email: null, password: true, google }
+    expect(p.live.getAccount()).toMatchObject(signedIn)
+    p.session.sessionEnded()
+    const out = { login: true, signedIn: false, password: false, google: null }
+    expect(p.live.getAccount()).toMatchObject(out)
   })
 
   it('follow what another tab was told, and only that', async () => {
@@ -375,7 +460,7 @@ describe('the name and colour of a person', () => {
 })
 
 describe('the account signed in', () => {
-  it('is asked for after opening offline, and again after the session ended', async () => {
+  it('is asked for after opening offline, and Block closes once the session ended', async () => {
     const p = await page(alex)
     const { syncer } = await import('../app')
     const { db } = await import('./db')
@@ -397,17 +482,21 @@ describe('the account signed in', () => {
     vi.stubGlobal('fetch', fetcher)
     const shown = () => p.live.getAccount().email
     await p.session.recheck()
-    for (const state of ['up', 'ended', 'up'] as const) {
-      server = state
-      await syncer.sync()
-      await vi.waitFor(() => expect(shown()).toBe(state === 'up' ? email : null))
-    }
+    server = 'up'
+    await syncer.sync()
+    await vi.waitFor(() => expect(shown()).toBe(email))
     // The zone of this browser is stored once, after one more question.
     await vi.waitFor(async () => expect(await db.settings.get('timeZone')).toBeDefined())
     const asked = () => fetcher.mock.calls.filter(([u]) => String(u).includes('session')).length
     const before = asked()
     await syncer.sync()
     expect(asked()).toBe(before)
+    const lock = vi.fn()
+    p.session.onSession({ stop: vi.fn(), choose: vi.fn(), lock })
+    server = 'ended'
+    await syncer.sync()
+    await vi.waitFor(() => expect(lock).toHaveBeenCalled())
+    expect(shown()).toBeNull()
     db.close()
   })
 })
@@ -477,6 +566,7 @@ describe('a server that does not know the person of this device', () => {
     ['one from before people', () => json({ error: 'not found' }, 404), 'error'],
     ['a web page in its place', () => new Response('<html></html>'), 'error'],
     ['one that lists others', () => json(home([alex, { ...sam, id: 'kim' }])), 'error'],
+    ['a sign-in page in front', () => ({ type: 'opaqueredirect' }) as Response, 'gated'],
     ['none in reach', () => Promise.reject(new TypeError('offline')) as never, 'offline'],
   ])('gets nothing and gives nothing: %s', async (_, answer, state) => {
     const p = await page(sam)
@@ -514,8 +604,8 @@ describe('a server that does not know the person of this device', () => {
     const url = 'https://block.example.com/api/auth/login'
     const fetcher = vi.fn(async (to: unknown) =>
       String(to) === '/api/auth/session'
-        ? json({ login: true, signed_in: false })
-        : json({ login_url: url }, 401),
+        ? json({ login: true, signed_in: false, login_url: url })
+        : json({}, 401),
     ) as unknown as typeof fetch
     const sync = createSync({
       db,

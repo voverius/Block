@@ -6,10 +6,9 @@ import { READY_KEY, setOnStale, startSync, stopSync } from './app'
 import { readStored } from './lib/persist'
 import { SignInScreen } from './ui/SignInScreen'
 import { Unreachable } from './ui/Unreachable'
-import { signIn } from './data/auth'
-import { firstOpen, keepAsking, loginUrl, onSession } from './data/session'
-import { recheck, watchOtherTabs } from './data/session'
-import { hasChoice, isOwner, type Person } from './lib/person'
+import { firstOpen, keepAsking, onSession, watchOtherTabs } from './data/session'
+import { passGate } from './lib/gate'
+import { isOwner, type Person } from './lib/person'
 import { Chooser } from './ui/Chooser'
 import { liveUpdater, watchForUpdates } from './lib/pwaUpdate'
 import { showToast } from './ui/controls'
@@ -35,35 +34,50 @@ registerSW({
 const root = createRoot(document.getElementById('root')!)
 const show = (page: ReactNode) => root.render(<StrictMode>{page}</StrictMode>)
 const choose = (people: Person[]) => show(<Chooser people={people} />)
-onSession({ stop: stopSync, choose })
+/** Long enough for a text that was being typed to be kept in its owner's copy. */
+const KEEP_MS = 150
+let locking = false
+function lock(url: string) {
+  if (locking) return
+  locking = true
+  if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
+  // Nothing may be left for the Back button to bring back either.
+  show(null)
+  setTimeout(() => {
+    if (url !== 'gate') location.replace(url)
+    else if (!passGate(true)) show(<SignInScreen offline={false} onSignIn={() => passGate()} />)
+  }, KEEP_MS)
+}
+window.addEventListener('pageshow', (e) => e.persisted && locking && location.reload())
+onSession({ stop: stopSync, choose, lock })
 watchOtherTabs()
 
 /**
- * A device that knows its person opens at once, offline too, and asks the server alongside; for
- * anyone but the owner every sync asks first, and nothing leaves until the server knows them. One
- * that does not yet asks first, so nobody's data loads before it is clear whose it should be.
+ * Asks the server first, so nobody's data shows before it is clear whose it should be. Out of
+ * reach, a device that knows its person opens with its own copy; for anyone but the owner every
+ * sync asks again, and nothing leaves until the server knows them.
  */
 async function open() {
   clearTimeout(retry)
   if (opening) return
   opening = true
-  const known = hasChoice()
-  if (!known) {
-    const next = await firstOpen(readStored(READY_KEY, false), fetch)
-    if (next === 'done') return
-    // No app and no sync: nothing may be written until it is known whose this device is.
-    if (next === 'signin') {
-      return show(<SignInScreen onSignIn={() => void loginUrl().then(signIn)} />)
-    }
-    if (next === 'wait') {
-      opening = false
-      retry = window.setTimeout(() => void open(), 8000)
-      return show(<Unreachable onRetry={() => void open()} />)
-    }
+  const next = await firstOpen(readStored(READY_KEY, false), fetch)
+  if (next === 'done') return
+  // No app and no sync: nothing may be read or written until it is known whose this device is.
+  if (next !== 'start') {
+    opening = false
+    retry = window.setTimeout(() => void open(), 8000)
+    const again = () => void open()
+    return show(
+      next === 'locked' ? (
+        <SignInScreen offline onSignIn={again} />
+      ) : (
+        <Unreachable onRetry={again} />
+      ),
+    )
   }
   startSync()
   show(<App />)
-  if (known && isOwner) void recheck()
   if (isOwner) keepAsking()
 }
 let opening = false

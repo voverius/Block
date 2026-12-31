@@ -277,6 +277,8 @@ test('Profile goes to the account again after scrolling away from it', async ({
   await page.goto('/#/settings/account')
   const section = page.getByRole('region', { name: 'Account' })
   await expect(section).toBeInViewport()
+  // The page goes there once more when the sections below are in.
+  await expect(page.getByRole('region', { name: 'Budget' })).toBeAttached()
   await page.getByRole('button', { name: 'Sync now' }).scrollIntoViewIfNeeded()
   await expect(section).not.toBeInViewport()
   await account(page).click()

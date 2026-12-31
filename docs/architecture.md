@@ -208,13 +208,21 @@ and sends them again. `BLOCK_MIN_BUILD` overrides that minimum.
 This number is not the version: two builds of one version differ in it.
 
 ## Login
-Login is off unless the values of [Hosting](hosting.md#google-sign-in) are set, and then nothing
-asks to sign in. An email in the table `people` can stand in for `BLOCK_LOGIN_EMAIL`. With login
-on, a guard denies the whole `/api` router by default: only
+Login is off until the values of [Hosting](hosting.md#signing-in) are set or the owner has a
+password, which is read for every request, and until then nothing asks to sign in. An email in the
+table `people` can stand in for `BLOCK_LOGIN_EMAIL`. With login on, a guard denies the whole `/api`
+router by default: only
 `/api/health` and `/api/auth/*` are open, so a new route is covered without doing anything. Only the
 [agents' routes](#api) are not behind it when they have a token instead. The
-static app stays open, as it holds no data. A state-changing request whose `Origin` is not
-`BLOCK_PUBLIC_URL` is refused (403), because sibling subdomains count as the same site for cookies.
+static app stays open, as it holds no data. A state-changing request whose `Origin` is neither
+`BLOCK_PUBLIC_URL` nor the very address it is sent to is refused (403), because sibling subdomains
+count as the same site for cookies.
+
+`people.password_hash` holds an Argon2id hash. Wrong passwords are counted by name, in memory and
+before they are checked, whoever sends them: an address can be made up. Hashing runs two at a time
+at most. `/api/auth/login` is a page of the server (`src/login/signIn.html`) with a plain form and
+no script, so it works for every build of the app. It offers the form once someone has a password,
+Google once an account is linked, and leads who is signed in already to Block.
 
 `BLOCK_OPEN_HOSTS` lists [home addresses](hosting.md#home-addresses) that need no session. A
 request is open only if its one `Host` header (or HTTP/2 authority) equals an entry, port included,
@@ -225,29 +233,46 @@ rebinding. An open request still gets the 426 check, its writes must have no `Or
 `http://<that host>`, and `/api/auth/session` answers as with login off.
 
 Sign-in is the OAuth code flow with state, nonce and PKCE. The redirect address is built from
-`BLOCK_PUBLIC_URL`, never from request headers. A session is 32 random bytes in a `__Host-` cookie;
-`login_sessions` keeps only their SHA-256, is not synced, and expires 400 days after last use.
-The server never holds its single database connection while it waits for Google.
+`BLOCK_PUBLIC_URL`, never from request headers. A session is 32 random bytes in a `__Host-` cookie.
+Browsers take that only over https, so straight at an http address the cookie is
+`block_session_<port>`, which is ignored on any request that came through a proxy.
+`login_sessions` keeps only the SHA-256 and either the Google account or the person it began with,
+is not synced, and expires 400 days after last use. The server never holds its single database
+connection while it waits for Google.
 
 The routes are under `/api/` because the service worker answers
 every other navigation with the app.
 
 ### 401 and 426
-An outdated client gets 426 before the guard can answer 401, so it updates first. On a 401 the app
-enters its "signed out" state: local data and the outbox stay, nothing is retried on a timer, and a
-Sign in control takes the page to the `login_url` of the answer. It asks again when the page is
-shown, the connection returns or a sync is requested. A network failure remains "offline".
+An outdated client gets 426 before the guard can answer 401, so it updates first.
+
+A page asks `/api/auth/session` before it shows anything. When nobody is signed in it goes to the
+`login_url` of the answer, and so does a running page after a 401 (`sessionEnded`, which asks
+first) or after signing out. Block is then locked on the device (`lib/lock.ts`): every tab leaves,
+and without a connection only a screen that says to sign in shows, until an answer names who is
+signed in. The local copies and their outboxes stay, each opened only by the person it belongs to.
+A server out of reach is no reason to lock: a device that knows its person opens its copy, after
+3 seconds at most.
+
+A sign-in page in front of the server, such as Cloudflare Access, shows as a redirect that `fetch`
+is told not to follow. It locks the same way, and the page goes to `/api/open?at=<hash>`, which
+only the server answers and which leads back to where it was. The service worker leaves
+`/cdn-cgi/`, where such a sign-in ends, to the server.
 
 ## API
 The web app and the owner's agents are the only clients, so the API is small.
 
-- `GET /api/auth/login` and `/api/auth/callback` run the sign-in, `GET /api/auth/session` says
-  whether login is on (never at a home address) and who is signed in, and `POST /api/auth/logout`
+- `GET /api/auth/login` is the page to sign in on and its form is posted to the same address,
+  `/api/auth/google` and `/api/auth/callback` run Google's, `GET /api/auth/session` says
+  whether login is on (never at a home address), who is signed in or else the `login_url`, and `POST /api/auth/logout`
   ends the session. The session answer also has `person` (`{id, name, owner, color, picture}` or
   null, `picture` being a hash or null) and
   `people`:
   everyone where no sign-in is needed, else only the signed-in person, none when signed out. While
   the owner has no name they are null and empty
+- `PUT /api/me/password` takes `{"password", "current"}`, the latter from who has one.
+  `POST /api/me/google` gives the `url` at Google that links an account, `DELETE` takes it off. Both
+  need a session, except the owner's first password, and say why not in `error`
 - `PATCH /api/me` takes `{"name", "color"}`, either or both, for the person of the request and
   returns `{"person"}` as they are then. A name of someone else answers 409 `{"error": "name"}`,
   and anything else that cannot be, an email above all, 400

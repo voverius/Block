@@ -57,6 +57,7 @@ test('arrow keys on a fresh list keep every step and the focus', async ({ page, 
   const header = main(page).locator('.lv th.lv-name')
   const width = async () => Math.round((await header.boundingBox())!.width)
   await expect(titles(page)).toHaveCount(1)
+  await expect(header).toBeVisible()
   const before = await width()
   const grip = main(page).getByRole('separator', { name: 'Resize Name' })
   await grip.focus()
@@ -66,6 +67,7 @@ test('arrow keys on a fresh list keep every step and the focus', async ({ page, 
   await page.waitForTimeout(1500)
   expect(await viewsOf(server, list)).toHaveLength(1)
   await page.reload()
+  await expect(titles(page)).toHaveCount(1)
   await expect(header).toBeVisible()
   await expect.poll(width).toBe(before + 40)
 })
@@ -148,6 +150,8 @@ test('the Name column keeps the width it was given', async ({ page, server }) =>
   await server.task(list, 'A task')
   await page.goto(`/${hash}`)
   const header = main(page).locator('.lv th.lv-name')
+  await expect(titles(page)).toHaveCount(1)
+  await expect(header).toBeVisible()
   const width = async () => Math.round((await header.boundingBox())!.width)
   const before = await width()
   const grip = (await main(page).getByRole('separator', { name: 'Resize Name' }).boundingBox())!
@@ -172,6 +176,7 @@ test('the Name column keeps the width it was given', async ({ page, server }) =>
     (row) => row.location_id === list && JSON.stringify(row.settings).includes('"name"'),
   )
   await page.reload()
+  await expect(titles(page)).toHaveCount(1)
   await expect(header).toBeVisible()
   await expect.poll(width).toBe(given)
 })
