@@ -89,3 +89,23 @@ async fn hashed_assets_are_cached_for_a_year() {
         Some("public, max-age=31536000, immutable")
     );
 }
+
+#[tokio::test]
+async fn the_sign_in_address_leads_back_into_the_app_only() {
+    for (at, to) in [
+        ("?at=%23%2Flibrary%2Ftv", "/#/library/tv"),
+        ("", "/"),
+        ("?at=%2F%2Fevil.example", "/"),
+        ("?at=%23%2Fa%0D%0Ab", "/"),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let pool = block::db::open(&dir.path().join("block.db")).await.unwrap();
+        let request = Request::get(format!("/api/open{at}")).body(Body::empty());
+        let response = block::server::router(pool, None)
+            .oneshot(request.unwrap())
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::SEE_OTHER);
+        assert_eq!(response.headers()["location"], to);
+    }
+}

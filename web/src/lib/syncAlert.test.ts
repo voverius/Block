@@ -9,6 +9,7 @@ describe('syncAlert', () => {
   })
   it('labels what needs attention', () => {
     expect(syncAlert({ state: 'offline', pending: 3 })).toEqual({ text: 'Offline', kind: 'bad' })
+    expect(syncAlert({ state: 'gated', pending: 3 })).toEqual({ text: 'Sign in', kind: 'bad' })
     expect(syncAlert({ state: 'error', pending: 0 })).toEqual({ text: 'Sync failed', kind: 'bad' })
     expect(syncAlert({ state: 'synced', pending: 3 })).toEqual({ text: '3 pending', kind: 'wait' })
   })

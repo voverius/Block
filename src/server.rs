@@ -5,7 +5,7 @@ use axum::body::Bytes;
 use axum::extract::{DefaultBodyLimit, Query, Request, State};
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::middleware::{self, Next};
-use axum::response::{IntoResponse, Response};
+use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::{any, get, patch, post, put};
 use axum::{Extension, Json, Router};
 use serde::Deserialize;
@@ -152,6 +152,7 @@ pub fn router_login(
                 Json(json!({"ok": true, "min_build": min_build, "version": version}))
             }),
         )
+        .route("/api/open", get(open))
         .route("/api/sync", get(pull).post(push))
         .route("/api/me", patch(change_me))
         .route(
@@ -259,6 +260,19 @@ async fn cache_headers(request: Request, next: Next) -> Response {
             .insert(header::CACHE_CONTROL, HeaderValue::from_static(value));
     }
     response
+}
+
+#[derive(Deserialize)]
+struct Open {
+    #[serde(default)]
+    at: String,
+}
+
+/// Leads back into the app, to the page `at` names. The app's own copy on the device never asks
+/// the server for a page, so a sign-in in front of Block only shows for an address like this.
+async fn open(Query(Open { at }): Query<Open>) -> Redirect {
+    let safe = at.starts_with("#/") && at.chars().all(|c| c.is_ascii_graphic());
+    Redirect::to(&format!("/{}", if safe { at.as_str() } else { "" }))
 }
 
 async fn not_found() -> ApiError {

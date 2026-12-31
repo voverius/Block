@@ -2,6 +2,7 @@ import type { ReactNode } from 'react'
 import { syncer, useDataState, useSyncStatus } from '../app'
 import { signIn } from '../data/auth'
 import { Button } from './controls'
+import { passGate } from '../lib/gate'
 import { SignInScreen } from './SignInScreen'
 
 /**
@@ -16,6 +17,15 @@ export function DataGate({ full, children }: { full?: boolean; children: ReactNo
   if (state === 'ready') return <>{children}</>
   if (state === 'failed' && sync.state === 'signed-out') {
     return <SignInScreen onSignIn={() => signIn(sync.loginUrl)} />
+  }
+  if (state === 'failed' && sync.state === 'gated') {
+    return (
+      <div className="dg" role="alert">
+        <p className="dg-title">Sign in to load your data</p>
+        <p className="dg-sub">Your sign-in to this address has expired.</p>
+        <Button onClick={passGate}>Sign in</Button>
+      </div>
+    )
   }
   if (state === 'failed') {
     return (

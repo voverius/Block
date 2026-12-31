@@ -242,6 +242,9 @@ async fn every_data_route_needs_a_session() {
         }
     }
     assert_eq!(get(&app, "/api/health", "").await.status, StatusCode::OK);
+    // It only leads into the app, which asks for the sign-in itself.
+    let open = get(&app, "/api/open", "").await.status;
+    assert_eq!(open, StatusCode::SEE_OTHER);
     let page = get(&app, "/", "").await;
     assert_eq!(page.status, StatusCode::OK);
     assert!(page.body.contains("root"));

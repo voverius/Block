@@ -20,6 +20,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - `hosting` - the copy made before an upgrade can be read only by its owner
+- `sign-in` - behind Cloudflare Access, a sign-in that ran out can be renewed: the app on the device
+  caught the last step of it, so it stayed signed out, on its old version and without syncing
+- `sync` - when the sign-in has run out, Block says so with a Sign in button instead of "Offline"
+- `search` - the Ctrl K hint no longer wraps in a narrow window
 
 ## [v0.6.0] - 2026-12-31
 ### Added

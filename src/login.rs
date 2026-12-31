@@ -463,7 +463,7 @@ async fn admit(
     next: Next,
 ) -> Response {
     let path = request.uri().path();
-    let public = path == "/api/health" || path.starts_with("/api/auth/");
+    let public = ["/api/health", "/api/open"].contains(&path) || path.starts_with("/api/auth/");
     let mut everyone = Vec::new();
     if path != "/api/health" {
         everyone = match people.all().await {

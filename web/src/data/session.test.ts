@@ -494,6 +494,7 @@ describe('a server that does not know the person of this device', () => {
     ['one from before people', () => json({ error: 'not found' }, 404), 'error'],
     ['a web page in its place', () => new Response('<html></html>'), 'error'],
     ['one that lists others', () => json(home([alex, { ...sam, id: 'kim' }])), 'error'],
+    ['a sign-in page in front', () => ({ type: 'opaqueredirect' }) as Response, 'gated'],
     ['none in reach', () => Promise.reject(new TypeError('offline')) as never, 'offline'],
   ])('gets nothing and gives nothing: %s', async (_, answer, state) => {
     const p = await page(sam)

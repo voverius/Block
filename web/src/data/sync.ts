@@ -8,13 +8,17 @@ import { personHeaders } from '../lib/person'
 import { KEY_COLUMNS, PARENTS, TABLES, type TableName } from '../lib/types'
 
 export interface SyncStatus {
-  state: 'idle' | 'syncing' | 'synced' | 'offline' | 'error' | 'signed-out'
+  /** `gated`: a sign-in page stands in front of the server, and this device's visit ran out. */
+  state: 'idle' | 'syncing' | 'synced' | 'offline' | 'error' | 'signed-out' | 'gated'
   pending: number
   lastSync: number | null
   error?: string
   /** Where to sign in, while the state is 'signed-out'. */
   loginUrl?: string
 }
+
+/** A redirect left unfollowed. Block itself never sends one: a sign-in page took the request. */
+export const isGated = (res: Response) => res.type === 'opaqueredirect'
 
 /** The sign-in address of a 401 answer; anything that is not a web address is ignored. */
 export async function loginUrlOf(res: Response): Promise<string> {
@@ -25,7 +29,7 @@ export async function loginUrlOf(res: Response): Promise<string> {
 
 /** Why nothing syncs for now, as the status to show. */
 export type Hold = Pick<SyncStatus, 'error' | 'loginUrl'> & {
-  state: 'offline' | 'error' | 'signed-out'
+  state: 'offline' | 'error' | 'signed-out' | 'gated'
 }
 
 interface Opts {
@@ -103,6 +107,9 @@ export function createSync({
     }
   }
 
+  /** See `isGated`. */
+  class GatedError extends Error {}
+
   /**
    * A push that wrote nothing and that sending again will not mend: meant for another database,
    * or holding a row the server cannot take or whose name is taken. The pull must still run.
@@ -131,7 +138,10 @@ export function createSync({
         ...init,
         headers: withBuild(init?.headers as Record<string, string> | undefined),
         signal: ctl.signal,
+        // Followed, it would only fail like a lost connection, and the old app would stay for good.
+        redirect: 'manual',
       })
+      if (isGated(res)) throw new GatedError('Sign-in needed')
       if (res.status === 426) onStale?.()
       if (res.status === 401) locked = await loginUrlOf(res)
       if (!res.ok) {
@@ -397,13 +407,11 @@ export function createSync({
     if (e instanceof HttpError && e.status === 401) return signedOut()
     // Any other failure is retried as usual; a further 401 locks again.
     locked = null
-    return e instanceof HttpError
-      ? set({ state: 'error', error: e.message, loginUrl: undefined })
-      : set({
-          state: 'offline',
-          error: e instanceof Error ? e.message : String(e),
-          loginUrl: undefined,
-        })
+    return set({
+      state: e instanceof GatedError ? 'gated' : e instanceof HttpError ? 'error' : 'offline',
+      error: e instanceof Error ? e.message : String(e),
+      loginUrl: undefined,
+    })
   }
 
   /** A call made outside this engine was answered 401. */

@@ -493,6 +493,17 @@ describe('build id and the update-required refusal', () => {
     expect(seen.length).toBeGreaterThan(1)
     expect(seen.every((c) => c.build === '1234')).toBe(true)
   })
+  it('tells an expired sign-in in front of the server from a lost connection', async () => {
+    const modes: unknown[] = []
+    const gate = async (_u: string | URL | Request, init?: RequestInit) => {
+      modes.push(init?.redirect)
+      return { type: 'opaqueredirect', status: 0, ok: false } as Response
+    }
+    const s = createSync({ db, fetch: gate as typeof fetch, now: () => clock })
+    await space()
+    expect(await s.sync()).toMatchObject({ state: 'gated', pending: 1 })
+    expect(modes).toEqual(['manual'])
+  })
   it('on 426 keeps every queued edit, reports it once per run and asks for an update', async () => {
     const stale: string[] = []
     const refuse = async (_u: string | URL | Request, init?: RequestInit) =>

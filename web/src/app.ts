@@ -13,6 +13,7 @@ import { createSync, type SyncStatus } from './data/sync'
 import { readStored, writeStored } from './lib/persist'
 import { PENDING_QUIET_MS, shownState } from './lib/syncAlert'
 import { dataState, type DataState } from './lib/dataLoad'
+import { passGate } from './lib/gate'
 import { makeStatusColors } from './lib/statusColors'
 import { leavePush, setOnPushSignedOut } from './lib/push'
 import { getAccount, isOwner, isServed, onAccount, personHeaders, type Person } from './lib/person'
@@ -20,6 +21,9 @@ import { catchUp, confirmPerson, recheck, sessionEnded, switchTo } from './data/
 
 let status: SyncStatus = { state: 'idle', pending: 0, lastSync: null }
 const listeners = new Set<() => void>()
+
+/** Said once for each time the sign-in runs out; the header shows it as long as it lasts. */
+let toldGated = false
 
 let onStale: (() => void) | undefined
 /** What to do when the server refuses this build (set once by main.tsx). */
@@ -34,7 +38,16 @@ export const syncer = createSync({
     status = s
     listeners.forEach((l) => l())
     if (s.state === 'signed-out') sessionEnded()
+    if (s.state === 'gated' && !toldGated) {
+      toldGated = true
+      showToast({
+        text: 'Your sign-in has expired.',
+        tone: 'error',
+        action: { label: 'Sign in', run: passGate },
+      })
+    }
     if (s.state !== 'synced') return
+    toldGated = false
     catchUp()
     // One that fails is made up for after the next sync.
     afterFirstSync().catch(() => undefined)

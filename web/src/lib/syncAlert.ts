@@ -12,6 +12,7 @@ export function syncAlert(s: {
 }): { text: string; kind: 'wait' | 'bad' } | null {
   if (s.state === 'signed-out') return { text: 'Sign in', kind: 'wait' }
   if (s.state === 'offline') return { text: 'Offline', kind: 'bad' }
+  if (s.state === 'gated') return { text: 'Sign in', kind: 'bad' }
   if (s.state === 'error') return { text: 'Sync failed', kind: 'bad' }
   const waited = s.pendingFor === undefined || s.pendingFor >= PENDING_QUIET_MS
   if (s.pending > 0 && waited) return { text: `${s.pending} pending`, kind: 'wait' }

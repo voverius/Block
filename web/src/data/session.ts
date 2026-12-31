@@ -15,7 +15,7 @@ import {
   updateAccount,
 } from '../lib/person'
 import type { Person } from '../lib/person'
-import { loginUrlOf, type Hold } from './sync'
+import { isGated, loginUrlOf, type Hold } from './sync'
 
 interface Hooks {
   /** Stop syncing: nothing more leaves this page. */
@@ -54,20 +54,22 @@ function waysIn({ signed_in, email, password, google }: Answer) {
   }
 }
 
-/** The session, asked without a person; null when the server cannot say, or is out of reach. */
+/** The session, asked without a person; null when the server cannot say. */
 async function ask(
   fetcher: typeof fetch,
   timeoutMs: number,
-): Promise<Answer | null | 'unreachable'> {
+): Promise<Answer | null | 'unreachable' | 'gated'> {
   let res: Response
   try {
     res = await fetcher('/api/auth/session', {
       cache: 'no-store',
+      redirect: 'manual',
       signal: AbortSignal.timeout(timeoutMs),
     })
   } catch {
     return 'unreachable'
   }
+  if (isGated(res)) return 'gated'
   if (!res.ok) return null
   try {
     const body = (await res.json()) as Answer | null
@@ -137,7 +139,7 @@ async function check(fetcher: typeof fetch, timeoutMs: number) {
     at = changes
     asked = await ask(fetcher, timeoutMs)
   }
-  const answer = asked === 'unreachable' ? null : asked
+  const answer = typeof asked === 'string' ? null : asked
   heard = !!answer
   const { verdict, people } = settle(answer)
   setServed(verdict === 'stay' && lists(answer))
@@ -162,7 +164,7 @@ export const recheck = async (
 /** Whether the server knows people, and with them the table of settings: older ones do not. */
 export async function listsPeople(fetcher: typeof fetch = fetch): Promise<boolean> {
   const answer = await ask(fetcher, 10_000)
-  return answer !== 'unreachable' && Array.isArray(answer?.people)
+  return typeof answer !== 'string' && Array.isArray(answer?.people)
 }
 
 const CALM_MS = 5 * 60_000
@@ -196,6 +198,7 @@ export async function confirmPerson(fetcher: typeof fetch = fetch): Promise<Hold
   const { asked } = await check(fetcher, 10_000)
   if (isServed()) return null
   if (asked === 'unreachable') return { state: 'offline', error: 'No connection' }
+  if (asked === 'gated') return { state: 'gated', error: 'Sign-in needed' }
   if (asked?.login && !asked.signed_in) {
     return { state: 'signed-out', loginUrl: await loginUrl(fetcher) }
   }
