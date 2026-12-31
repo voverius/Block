@@ -224,8 +224,7 @@ test('the phone bottom bar and menu reach every page', async ({ page }) => {
   const banner = page.getByRole('banner')
   await expect(banner.getByRole('button')).toHaveCount(3)
   await expect(banner).not.toContainText('Ctrl')
-  await banner.getByRole('button', { name: /^Account/ }).tap()
-  await page.getByRole('menuitem', { name: 'Settings' }).tap()
+  await banner.getByRole('button', { name: /^Settings/ }).tap()
   await expect(page).toHaveURL(/#\/settings/)
 })
 

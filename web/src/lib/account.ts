@@ -1,4 +1,4 @@
-/** How a person shows on screen: the avatar and what its menu offers. */
+/** How a person shows on screen: the avatar, and the ways out. */
 import { ACCENTS } from './accent'
 import type { Account } from './person'
 
@@ -12,8 +12,6 @@ export function initialOf(name: string): string {
   return first.done ? '' : first.value.segment.toLocaleUpperCase()
 }
 
-export type AccountEntry = 'profile' | 'logout'
-
 /** Whether one picks who is using Block, which is only where nobody signs in. */
 export const canChoose = ({ people, signedIn }: Account) => people.length > 1 && !signedIn
 
@@ -22,15 +20,3 @@ export const canLeave = (account: Account) => account.signedIn || canChoose(acco
 
 /** Google comes back to one address only, so what it is asked for starts there. */
 export const atGoogleAddress = ({ google }: Account) => google?.url === window.location.origin
-
-export function accountMenu(account: Account): {
-  name: string | null
-  email: string | null
-  entries: AccountEntry[]
-} {
-  return {
-    name: account.person?.name ?? null,
-    email: account.email,
-    entries: ['profile', ...(canLeave(account) ? ['logout' as const] : [])],
-  }
-}

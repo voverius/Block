@@ -1257,7 +1257,7 @@ textarea,
   gap: 3px;
   padding: 0 2px;
 }
-/* the groups scroll when the window is low; logo, Settings and account stay */
+/* the groups scroll when the window is low; the logo and Settings stay */
 .rail-list {
   flex: 1;
   min-height: 0;
@@ -1271,6 +1271,9 @@ textarea,
 }
 .rail-list .rail-btn {
   height: 50px;
+}
+.rail-me {
+  height: 56px;
 }
 .rail-name {
   max-width: 100%;
@@ -5203,24 +5206,6 @@ mark.hl {
   color: var(--text-2);
   font-size: var(--fs-secondary);
   font-weight: var(--fw-medium);
-}
-/* who the account menu is about */
-.cm-who {
-  display: flex;
-  align-items: center;
-  gap: var(--s-2);
-  max-width: 280px;
-}
-.cm-who > span:last-child {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-.cm-who strong {
-  color: var(--text);
-  font-size: var(--fs-body);
-  font-weight: var(--fw-bold);
 }
 .cm.pop {
   width: 280px;

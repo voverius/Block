@@ -1,64 +1,31 @@
-import { useRef, useState } from 'react'
-import { logOut, useAccount } from '../app'
-import { accountMenu, type AccountEntry } from '../lib/account'
+import { useAccount } from '../app'
 import { Avatar } from './Avatar'
-import { Menu, type MenuItem } from './controls'
-import { Settings as Gear, LogOut, UserRound } from './icons'
 
-/** Whose data this is, always in sight: the avatar and its menu. */
+/** Whose data this is, always in sight, and the one way to Settings, where one also logs out. */
 export function AccountButton({
   className,
-  onProfile,
-  only,
+  current,
+  onOpen,
+  named,
 }: {
   className: string
-  onProfile: () => void
-  /** The phone, where this is the one way to Settings, which the profile is the top of. */
-  only?: boolean
+  /** Settings is what is shown. */
+  current: boolean
+  onOpen: () => void
+  /** Says where it leads under the avatar. */
+  named?: boolean
 }) {
-  const account = useAccount()
-  const btn = useRef<HTMLButtonElement>(null)
-  const [open, setOpen] = useState(false)
-  const { name, email, entries } = accountMenu(account)
-  const items: Record<AccountEntry, MenuItem> = {
-    profile: only
-      ? { label: 'Settings', icon: <Gear size={16} />, onClick: onProfile }
-      : { label: 'Profile', icon: <UserRound size={16} />, onClick: onProfile },
-    logout: { label: 'Log out', icon: <LogOut size={16} />, onClick: () => void logOut() },
-  }
-  const label = name ?? 'Account'
+  const { person } = useAccount()
   return (
-    <>
-      <button
-        ref={btn}
-        className={className}
-        aria-label={name ? `Account of ${name}` : label}
-        title={label}
-        aria-haspopup="menu"
-        aria-expanded={open}
-        onClick={() => setOpen(true)}
-      >
-        <Avatar person={account.person} />
-      </button>
-      {open && (
-        <Menu
-          label="Account"
-          anchor={btn}
-          onClose={() => setOpen(false)}
-          items={entries.map((e) => items[e])}
-          header={
-            (name || email) && (
-              <div className="cm-title cm-who">
-                <Avatar person={account.person} size={32} />
-                <span>
-                  {name && <strong>{name}</strong>}
-                  {email && <span>{email}</span>}
-                </span>
-              </div>
-            )
-          }
-        />
-      )}
-    </>
+    <button
+      className={`${className}${current ? ' on' : ''}`}
+      aria-label={person?.name ? `Settings of ${person.name}` : 'Settings'}
+      title="Settings"
+      aria-current={current ? 'page' : undefined}
+      onClick={onOpen}
+    >
+      <Avatar person={person} />
+      {named && <span className="rail-name">Settings</span>}
+    </button>
   )
 }

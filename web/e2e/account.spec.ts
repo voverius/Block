@@ -3,11 +3,9 @@ import { randomUUID } from 'node:crypto'
 import { expect, test, unique, watch } from './block'
 
 const main = (page: Page) => page.locator('main.content:visible')
-const account = (page: Page) => page.locator('button[aria-label^="Account"]')
+const account = (page: Page) => page.locator('button[aria-label^="Settings"]')
 const entries = (page: Page) => page.getByRole('menu').getByRole('menuitem')
 const isPhone = (page: Page) => page.viewportSize()!.width < 768
-/** What leads to the settings: on a phone the menu is the one way to all of them. */
-const profile = (page: Page) => (isPhone(page) ? 'Settings' : 'Profile')
 /** Marks the page, so that a reload would show. */
 const mark = (page: Page) => page.evaluate(() => void Object.assign(window, { marked: true }))
 const marked = (page: Page) => page.evaluate(() => 'marked' in window)
@@ -21,13 +19,11 @@ test('the only person gives themselves a name and a colour from the avatar', asy
   const { people } = session as { people: { name: string }[] }
   await page.goto('/')
   await expect(account(page)).toHaveAccessibleName(
-    people.length ? `Account of ${people[0]!.name}` : 'Account',
+    people.length ? `Settings of ${people[0]!.name}` : 'Settings',
   )
   await mark(page)
   await account(page).click()
-  await expect(entries(page)).toHaveText([profile(page)])
-  await entries(page).click()
-  await expect(page).toHaveURL(isPhone(page) ? /#\/settings$/ : /#\/settings\/account/)
+  await expect(page).toHaveURL(/#\/settings$/)
 
   // A phone comes to the list first.
   if (isPhone(page)) await page.locator('.st-link', { hasText: 'Account' }).click()
@@ -39,8 +35,8 @@ test('the only person gives themselves a name and a colour from the avatar', asy
   for (const next of ['alexandra', 'Alex']) {
     await name.fill(next)
     await name.press('Enter')
-    await expect(account(page)).toHaveAccessibleName(`Account of ${next}`)
-    await expect(account(page)).toHaveText('A')
+    await expect(account(page)).toHaveAccessibleName(`Settings of ${next}`)
+    await expect(account(page).locator('.who-av')).toHaveText('A')
   }
   const fill = () =>
     account(page)
@@ -86,9 +82,7 @@ test('the only person gives themselves a name and a colour from the avatar', asy
     await server.waitFor('settings', (row) => row.id === 'timeFormat' && row.value === value)
   }
   await page.reload()
-  await expect(account(page)).toHaveAccessibleName('Account of Alex')
-  await account(page).click()
-  await expect(entries(page)).toHaveText([profile(page)])
+  await expect(account(page)).toHaveAccessibleName('Settings of Alex')
 })
 
 /** A JPEG of 400 × 300, red on the left and blue on the right, as a phone held upright saves it:
@@ -232,10 +226,10 @@ test('a picture is chosen from the avatar, shown everywhere and removed', async 
     await entries(page).filter({ hasText: 'Remove' }).click()
     await expect(choose).toBeVisible()
     await expect(shown).toHaveCount(0)
-    await expect(account(page)).toHaveText('A')
+    await expect(account(page).locator('.who-av')).toHaveText('A')
     await other.page.evaluate(() => void document.dispatchEvent(new Event('visibilitychange')))
     await expect(account(other.page).locator('img')).toHaveCount(0)
-    await expect(account(other.page)).toHaveText('A')
+    await expect(account(other.page).locator('.who-av')).toHaveText('A')
     expect(other.errors.filter((e) => !e.includes('ERR_INTERNET'))).toEqual([])
     await other.page.context().close()
     expect(await marked(page)).toBe(true)
@@ -257,23 +251,6 @@ test('without a connection a name stays as it is and says why', async ({ page, e
   await page.context().setOffline(false)
   // The browser logs the failed requests itself.
   errors.splice(0, errors.length, ...errors.filter((e) => !e.includes('ERR_INTERNET')))
-})
-
-test('the menu works by keyboard', async ({ page, isMobile }) => {
-  test.skip(isMobile, 'a phone has none')
-  // At once: Overview is still scrolling its calendar to now, which is no reason to close.
-  await page.goto('/')
-  await account(page).focus()
-  await page.keyboard.press('Enter')
-  await expect(page.getByRole('menu')).toBeFocused()
-  await page.keyboard.press('Escape')
-  await expect(page.getByRole('menu')).toHaveCount(0)
-  await expect(account(page)).toBeFocused()
-  await page.keyboard.press('Enter')
-  await expect(page.getByRole('menu')).toBeFocused()
-  await page.keyboard.press('ArrowDown')
-  await page.keyboard.press('Enter')
-  await expect(page).toHaveURL(isPhone(page) ? /#\/settings$/ : /#\/settings\/account/)
 })
 
 test('Settings shows one page at a time, each from its top', async ({ page, isMobile }) => {
@@ -314,7 +291,6 @@ test('Settings shows one page at a time, each from its top', async ({ page, isMo
     await expect(list).toBeVisible()
   } else {
     await account(page).click()
-    await entries(page).filter({ hasText: 'Profile' }).click()
     await expect(region('Account')).toBeVisible()
     await expect(list.locator('[aria-current=page]')).toHaveText(/^Account/)
   }
@@ -502,10 +478,10 @@ test('the phone header fits a narrow screen, also while offline', async ({
   for (const width of [375, 320]) {
     await page.setViewportSize({ width, height: 700 })
     await expect(header.getByRole('button', { name: /^Offline/ })).toHaveCount(0)
-    await fits(['Menu', 'Search', /^Account/], width)
+    await fits(['Menu', 'Search', /^Settings/], width)
     await page.context().setOffline(true)
     await expect(header.getByRole('button', { name: /^Offline/ })).toBeVisible()
-    await fits(['Menu', 'Search', /^Offline/, /^Account/], width)
+    await fits(['Menu', 'Search', /^Offline/, /^Settings/], width)
     await page.context().setOffline(false)
   }
   errors.splice(0, errors.length, ...errors.filter((e) => !e.includes('ERR_INTERNET')))

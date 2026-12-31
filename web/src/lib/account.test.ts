@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { ACCENTS } from './accent'
 import type { Account } from './person'
 import { SIGNED_OUT } from './person'
-import { accountMenu, colorOf, initialOf } from './account'
+import { canLeave, colorOf, initialOf } from './account'
 import { contrastRatio } from '../ui/controls/contrast'
 
 const alex = { id: 'alex', name: 'Alex', owner: true, color: 'blue' }
@@ -11,41 +11,14 @@ const sam = { id: 'sam', name: 'Sam', owner: false, color: 'violet' }
 const home = { login: false, ...SIGNED_OUT }
 const signedIn = { ...home, login: true, signedIn: true, password: true }
 
-describe('the menu of the account', () => {
+describe('logging out', () => {
   it.each([
-    ['one person without a name', { ...home, person: null, people: [] }, null, ['profile']],
-    ['one person', { ...home, person: alex, people: [alex] }, 'Alex', ['profile']],
-    [
-      'several at home',
-      { ...home, person: sam, people: [alex, sam] },
-      'Sam',
-      ['profile', 'logout'],
-    ],
-    [
-      'someone signed in',
-      { ...signedIn, person: sam, people: [sam], email: 'sam@example.com' },
-      'Sam',
-      ['profile', 'logout'],
-    ],
-    [
-      'someone signed in without Google',
-      { ...signedIn, person: sam, people: [sam] },
-      'Sam',
-      ['profile', 'logout'],
-    ],
-    // What this device heard before the sign-in was set up.
-    [
-      'someone signed in where several were',
-      { ...signedIn, person: sam, people: [alex, sam], email: 'sam@example.com' },
-      'Sam',
-      ['profile', 'logout'],
-    ],
-  ] as [string, Account, string | null, string[]][])(
-    'has what applies to %s',
-    (_, account, name, entries) => {
-      expect(accountMenu(account)).toEqual({ name, email: account.email, entries })
-    },
-  )
+    ['one person', { ...home, person: alex, people: [alex] }, false],
+    ['several at home', { ...home, person: sam, people: [alex, sam] }, true],
+    ['someone signed in', { ...signedIn, person: sam, people: [sam] }, true],
+  ] as [string, Account, boolean][])('is offered as it applies to %s', (_, account, may) => {
+    expect(canLeave(account)).toBe(may)
+  })
 })
 
 describe('an avatar', () => {

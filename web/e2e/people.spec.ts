@@ -29,11 +29,11 @@ test('each person has data of their own, chosen on the device', async ({ page, s
   }
   const switchTo = async (from: string, to: string) => {
     await page.goto('/#/settings')
-    await expect(page.getByRole('button', { name: `Account of ${from}` })).toBeVisible()
+    await expect(page.getByRole('button', { name: `Settings of ${from}` })).toBeVisible()
     await page.getByRole('button', { name: 'Log out' }).click()
     await expect(choice).toBeVisible()
     await page.getByRole('button', { name: to, exact: true }).click()
-    await expect(page.getByRole('button', { name: `Account of ${to}` })).toBeVisible()
+    await expect(page.getByRole('button', { name: `Settings of ${to}` })).toBeVisible()
   }
 
   await page.goto('/')
@@ -96,7 +96,7 @@ for (const [size, use] of Object.entries(sizes)) {
   test.describe(`the account on a ${size}`, () => {
     test.use(use)
     const account = (page: Page, name: string) =>
-      page.getByRole('button', { name: `Account of ${name}` })
+      page.getByRole('button', { name: `Settings of ${name}` })
     const choice = (page: Page) => page.getByRole('main').filter({ hasText: 'Who is using Block?' })
     const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true })
 
@@ -110,10 +110,11 @@ for (const [size, use] of Object.entries(sizes)) {
       await button(page, name).click()
       await expect(account(page, name)).toBeVisible()
     }
-    /** Logs out from the menu, which asks who is next. */
+    /** Logs out in Settings, which asks who is next. */
     async function ask(page: Page, name: string) {
-      await account(page, name).click()
-      await page.getByRole('menuitem', { name: 'Log out' }).click()
+      const out = button(page, 'Log out')
+      if (!(await out.isVisible())) await account(page, name).click()
+      await out.click()
       await expect(choice(page)).toBeVisible()
     }
 
@@ -129,7 +130,7 @@ for (const [size, use] of Object.entries(sizes)) {
       // The same person may come back.
       await button(page, 'Alex').click()
       await expect(account(page, 'Alex')).toBeVisible()
-      await expect(page.getByText('Hourly rate', { exact: true })).toBeVisible()
+      await expect(button(page, 'Log out')).toBeVisible()
     })
 
     test('logging out sends what was not sent', async ({ page, server }) => {
@@ -146,7 +147,10 @@ for (const [size, use] of Object.entries(sizes)) {
       await sam.set('weekStart', 1)
     })
 
-    test('the menu says who, and a name is one person’s only', async ({ page, errors }) => {
+    test('one button leads to Settings, and a name is one person’s only', async ({
+      page,
+      errors,
+    }) => {
       const id = await ids(page.request)
       const rename = (name: string) =>
         page.request.patch('/api/me', {
@@ -155,11 +159,10 @@ for (const [size, use] of Object.entries(sizes)) {
         })
       try {
         await open(page, 'Sam')
-        const profile = size === 'desktop' ? 'Profile' : 'Settings'
+        await expect(page.getByRole('button', { name: /^(Settings|Account)/ })).toHaveCount(1)
         await account(page, 'Sam').click()
-        await expect(page.getByRole('menu').getByRole('menuitem')).toHaveText([profile, 'Log out'])
-        await expect(page.locator('.cm-who, .ui-sheet').first()).toContainText('Sam')
-        await page.getByRole('menuitem', { name: profile }).click()
+        await expect(page.getByRole('menu')).toHaveCount(0)
+        await expect(button(page, 'Log out')).toBeVisible()
         // A phone comes to the list first.
         if (size === 'phone') await page.locator('.st-link', { hasText: 'Account' }).click()
         const name = page.getByRole('region', { name: 'Account' }).getByLabel('Name')
@@ -208,9 +211,7 @@ for (const [size, use] of Object.entries(sizes)) {
         await expect(main(page)).toHaveClass(/view-home/)
         const shared = ['Overview', 'Calendar', 'Folders']
         expect(await pages(page)).toEqual(
-          size === 'desktop'
-            ? [...shared, 'Settings']
-            : [...shared, 'Timer', 'Routines', 'Customize bar'],
+          size === 'desktop' ? shared : [...shared, 'Timer', 'Routines', 'Customize bar'],
         )
         for (const at of ['budget', 'reports', 'library', 'library/read', 'desk/Q-1']) {
           await page.goto(`/#/${at}`)
@@ -312,6 +313,7 @@ for (const [size, use] of Object.entries(sizes)) {
       await choice(page).getByRole('button', { name: 'Sam' }).click()
       await expect(account(page, 'Sam')).toBeVisible()
       asked.length = 0
+      await page.goto('/#/desk')
       await expect(page).toHaveURL(/#\/today$/)
       expect(await pages(page)).not.toContain('My Desk')
       await expect(page.locator('.dk-mark')).toHaveCount(0)

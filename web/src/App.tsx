@@ -45,7 +45,7 @@ import { Menu as ActionMenu, ToastHost, showToast } from './ui/controls'
 import { containerKind, containerPath } from './lib/tree'
 import { useFieldAutomation } from './data/fieldAuto'
 import type { SettingsSection } from './ui/Settings'
-import { Folder, ListChecks, Menu, Search, Settings as Gear, SlidersHorizontal } from './ui/icons'
+import { Folder, ListChecks, Menu, Search, SlidersHorizontal } from './ui/icons'
 
 /** What the header calls a page, where that is not its name in the navigation. */
 const TITLES: Partial<Record<View, string | null>> = { timer: 'Track time', list: null }
@@ -386,16 +386,12 @@ export function App() {
             <BlockMark />
           </button>
           <Rail groups={groups} active={active} onGo={goItem} />
-          <button
-            className={`rail-btn${view === 'settings' ? ' on' : ''}`}
-            aria-label="Settings"
-            title="Settings"
-            aria-current={view === 'settings' ? 'page' : undefined}
-            onClick={() => openSettings()}
-          >
-            <Gear size={18} />
-          </button>
-          <AccountButton className="rail-btn" onProfile={() => openSettings('account')} />
+          <AccountButton
+            className="rail-btn rail-me"
+            current={view === 'settings'}
+            onOpen={() => openSettings()}
+            named
+          />
         </nav>
       )}
       <div className="app-col">
@@ -649,11 +645,7 @@ function AppHeader({
       <div className="ah-side ah-right">
         <SyncIndicator onClick={() => onSettings('sync')} />
         {mobile ? (
-          <AccountButton
-            className={`loc-btn${settingsOpen ? ' on' : ''}`}
-            onProfile={() => onSettings()}
-            only
-          />
+          <AccountButton className="loc-btn" current={settingsOpen} onOpen={() => onSettings()} />
         ) : (
           <>
             <TimerControl onOpen={onOpen} />
