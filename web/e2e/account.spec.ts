@@ -143,6 +143,8 @@ test('a picture is chosen from the avatar, shown everywhere and removed', async 
   isMobile,
   hasTouch,
 }) => {
+  // Listened to from the start: a chooser that opens just as the listening begins is missed.
+  page.on('filechooser', () => undefined)
   expect((await page.request.patch('/api/me', { data: { name: 'Alex' } })).status()).toBe(200)
   await page.goto('/#/settings/account')
   await mark(page)
