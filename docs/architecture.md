@@ -71,6 +71,13 @@ from the search.
 The rail shows every page, with a line between the groups, and nothing in it opens or moves.
 The phone's bar has room for the first four groups beside the logo, and its menu has them all.
 
+### Tasks and Recurring
+Every space has the lists `Tasks` and `Recurring` directly in it, and the calendar shows an all-day
+task only from them (`web/src/lib/fixedLists.ts`). They are told by name and place, so one that was
+imported counts as it is, a folder with all below it. They cannot be renamed, moved, archived or
+deleted. The app adds one that is missing, with an id made from the space's so that two devices add
+the same, and as old as the space so that it never wins over a change. Archived spaces get none.
+
 ### Settings
 
 What a person chose in the app is a row of the synced table `settings` for each choice, so two

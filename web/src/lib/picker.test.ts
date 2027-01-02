@@ -93,7 +93,7 @@ describe('locationRows', () => {
     const rows = locationRows(tree, 'f', new Set())
     expect(rows.filter((r) => r.target).map((r) => r.container.id)).toEqual(['s-fn', 's-ft'])
     expect(bestTarget(locationRows(tree, 'ti', new Set()))?.container.id).toBe('w-tb')
-    expect(bestTarget(locationRows(tree, 'work', new Set()))?.container.id).toBe('w-tb')
+    expect(bestTarget(locationRows(tree, 'work', new Set()))?.container.id).toBe('w-rec')
   })
   it('colours list icons with their space colour', () => {
     const rows = locationRows(tree, 'ti', new Set())

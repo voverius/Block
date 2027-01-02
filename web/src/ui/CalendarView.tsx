@@ -76,7 +76,7 @@ import { businessHours, minutesToClock, type ColorBy } from '../lib/settings'
 import { saveSettings, useSettings } from '../data/settings'
 import { calendarBus, type Action } from '../lib/shortcuts'
 import { runningEntries } from '../lib/timer'
-import { archivedIds, liveContainerIds, spaceOf } from '../lib/tree'
+import { allDayLists, archivedIds, liveContainerIds, spaceOf } from '../lib/tree'
 import { isTouchDevice } from '../lib/touch'
 import { wall, wallToMs, zoneAddDays, zoneDayKey, zoneDayStart, zoneOffset } from '../lib/zone'
 import { useRoute } from '../lib/useRoute'
@@ -327,6 +327,21 @@ export function CalendarView({ onOpen, onNotice, embed }: Props) {
     return m
   }, [containers])
 
+  const allDay = useMemo(() => allDayLists(containers), [containers])
+  /** The block in hand is over the All day row, where its list's tasks may not go. */
+  const refused = useRef(false)
+  const mayDrop = (at: { start: Date; end: Date; allDay: boolean }, e: EventApi | null) => {
+    const item = byIdRef.current.get((e?.extendedProps as Partial<Ext> | undefined)?.itemId ?? '')
+    const long = at.allDay || addDays(at.start.getTime(), 1) <= at.end.getTime()
+    refused.current = !!item && long && !allDay.has(item.container_id)
+    return !refused.current
+  }
+  const dropped = () => {
+    setDragging(false)
+    if (refused.current) onNotice('Only tasks in Tasks or Recurring can be all day')
+    refused.current = false
+  }
+
   // One uniform hour height. Fit (B.1): the standard day fills the grid exactly; under 20px
   // an hour the grid scrolls and opens at the window. The other levels are percentages of it,
   // or the whole day. The Overview keeps its own level.
@@ -369,6 +384,7 @@ export function CalendarView({ onOpen, onNotice, embed }: Props) {
       if (i.deleted_at !== null || i.archived || !colors.has(i.container_id)) continue
       if (keeps && !keeps(i.container_id)) continue
       const span = itemSpan(i)
+      if (span?.allDay && !allDay.has(i.container_id)) continue
       // A marker has no length: its own moment decides, not an exclusive end.
       if (!span || (span.point ? span.start < lo : span.end <= lo) || span.start >= hi) continue
       const timed = !span.allDay
@@ -416,14 +432,15 @@ export function CalendarView({ onOpen, onNotice, embed }: Props) {
       const span = itemSpan(g)
       if (!head || !span || span.end < today || !colors.has(head.container_id)) continue
       if (keeps && !keeps(head.container_id)) continue
-      const { start, allDay } = span
+      const { start, allDay: flat } = span
+      if (flat && !allDay.has(head.container_id)) continue
       const end = span.point ? markerEnd(start) : span.end
       const ext: Ext = {
         itemId: head.id,
         status: 'todo',
-        mode: allDay ? 'tiny' : blockLayout(px(start, end), mins(span)),
+        mode: flat ? 'tiny' : blockLayout(px(start, end), mins(span)),
         running: false,
-        flat: allDay,
+        flat,
         hue: blockHue(base(head.container_id, 'todo')),
         stripe: '#6E6E6E',
         look: blockState({
@@ -434,8 +451,8 @@ export function CalendarView({ onOpen, onNotice, embed }: Props) {
           now: false,
           past: cfg.fadePast && end < now,
         }),
-        startText: allDay ? '' : fmtTime(start, h24),
-        range: allDay
+        startText: flat ? '' : fmtTime(start, h24),
+        range: flat
           ? ''
           : span.point
             ? markerTimes(start, span.point, h24).full
@@ -448,7 +465,7 @@ export function CalendarView({ onOpen, onNotice, embed }: Props) {
         title: g.name,
         start: new Date(start),
         end: new Date(end),
-        allDay,
+        allDay: flat,
         classNames: ['blk-ev', 'is-ghost'],
         // A preview cannot be dragged or resized; clicking it opens the real task.
         editable: false,
@@ -502,6 +519,7 @@ export function CalendarView({ onOpen, onNotice, embed }: Props) {
     statusColors,
     byId,
     colors,
+    allDay,
     range,
     cfg,
     h24,
@@ -1373,7 +1391,7 @@ export function CalendarView({ onOpen, onNotice, embed }: Props) {
                   title={hol?.label}
                 >
                   <span className="dow">{dow}</span>
-                  {/* Today: the day number in the accent pill (design-r8 C4). */}
+                  {/* Today: the day number in an accent outline (design-r8 C4). */}
                   <span className="dnum">
                     <span className="dday">{w.d}</span>
                     {!narrow && shortDay(a.date.getTime()).replace(/^\w+ \d+/, '')}
@@ -1454,10 +1472,11 @@ export function CalendarView({ onOpen, onNotice, embed }: Props) {
               if (c.event.id === PENDING_ID) reshape(c)
               else moved(c, 'Resized task')
             }}
+            eventAllow={mayDrop}
             eventDragStart={() => setDragging(true)}
-            eventDragStop={() => setDragging(false)}
+            eventDragStop={dropped}
             eventResizeStart={() => setDragging(true)}
-            eventResizeStop={() => setDragging(false)}
+            eventResizeStop={dropped}
           />
           {view !== 'dayGridMonth' && folds.length > 0 && (
             <div className="cal-folds">

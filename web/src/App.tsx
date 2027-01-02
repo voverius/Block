@@ -5,10 +5,20 @@ import { destOf, mayOpen, PAGES, viewOf, type Dest, type View } from './lib/page
 import { useLiveQuery } from 'dexie-react-hooks'
 import { cachedSettings, useSettings } from './data/settings'
 import { db } from './data/db'
+import { store } from './data/store'
 import { useRoute } from './lib/useRoute'
 import { homeOn } from './lib/settings'
-import { isMobile, useContainers, useDataState, useIsMobile, usePersisted } from './app'
+import {
+  isMobile,
+  useContainers,
+  useDataState,
+  useIsMobile,
+  useKnownContainers,
+  usePersisted,
+} from './app'
 import { isOwner } from './lib/person'
+import { makeActions } from './data/actions'
+import { missingFixed } from './lib/fixedLists'
 import { askNewSpace } from './lib/newSpace'
 import { Home } from './ui/Home'
 import { CalendarView } from './ui/CalendarView'
@@ -65,6 +75,7 @@ function openAtHome(): string | null {
   return to.locationId ?? null
 }
 const launchedAt = openAtHome()
+const actions = makeActions(store)
 
 export function App() {
   const mobile = useIsMobile()
@@ -75,6 +86,12 @@ export function App() {
     void keepNotices([])
   }, [])
   const containers = useContainers()
+  // Every space has its compulsory lists, one that came from elsewhere too.
+  const known = useKnownContainers()
+  const lacking = useMemo(() => !!known && missingFixed(known, 0).length > 0, [known])
+  useEffect(() => {
+    if (lacking) void actions.addFixedLists()
+  }, [lacking])
   // The address says where we are; Home is where the app opens.
   const route = useRoute()
   // A link to a page that this person does not have opens Overview, and the address says so.

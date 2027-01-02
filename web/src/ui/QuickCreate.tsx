@@ -6,7 +6,7 @@ import { useSettings } from '../data/settings'
 import { fmtRange, shortDay } from '../lib/calendar'
 import { formatDuration } from '../lib/format'
 import { blockHue } from '../lib/colors'
-import { containerLabel, listColor } from '../lib/tree'
+import { allDayLists, containerLabel, listColor } from '../lib/tree'
 import { listMatches, pickableContainers } from '../lib/picker'
 import { useEscape } from './ContextMenu'
 import { PendingChips, usePending } from './PendingChips'
@@ -82,7 +82,9 @@ export function QuickCreate({
   // The shared picker rules: no archived or hidden locations, nor anything below one.
   const live = useMemo(() => pickableContainers(containers), [containers])
   const [chosen, setTarget] = useState(() => selected ?? '')
-  const target = live.some((c) => c.id === chosen) ? chosen : ''
+  // An all-day task goes to a list whose tasks may be all day.
+  const only = useMemo(() => (range?.allDay ? allDayLists(live) : undefined), [live, range?.allDay])
+  const target = live.some((c) => c.id === chosen) && (!only || only.has(chosen)) ? chosen : ''
   /** The list the picker is looking at, before it is picked. */
   const [peek, setPeek] = useState<string | null>(null)
   /** Create was pressed with no list: picking one creates the task. */
@@ -177,7 +179,14 @@ export function QuickCreate({
             }}
             submitOnCtrlEnter
             slash={{
-              ids: ['move', 'status', 'due', 'start', 'today', 'closed'],
+              ids: [
+                ...(only ? [] : (['move'] as const)),
+                'status',
+                'due',
+                'start',
+                'today',
+                'closed',
+              ],
               dates: {
                 start_at: pending.start_at ?? range?.start ?? null,
                 due_at: pending.due_at ?? range?.end ?? null,
@@ -226,6 +235,7 @@ export function QuickCreate({
             {listOpen && (
               <ListPick
                 label="Choose list"
+                only={only}
                 anchor={listBtn}
                 placement="under"
                 current={target || undefined}

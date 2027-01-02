@@ -35,6 +35,7 @@ import {
   type ContainerNode,
   type DropPlace,
 } from '../lib/tree'
+import { FIXED_NAMES, fixedRanks } from '../lib/fixedLists'
 import { store } from '../data/store'
 import { makeActions } from '../data/actions'
 import { usePersisted, useContainers, useItems, useKnownContainers } from '../app'
@@ -45,7 +46,7 @@ import { pillColors } from './controls/contrast'
 import { Button, ConfirmDialog } from './controls'
 import { isTouch } from '../lib/touch'
 import { StatusEditor } from './StatusEditor'
-import { Caret, Ellipsis, Folder, ListChecks, PanelLeftClose, Plus } from './icons'
+import { Caret, Ellipsis, Folder, ListChecks, Lock, PanelLeftClose, Plus } from './icons'
 
 interface Props {
   selected: string | null
@@ -142,6 +143,8 @@ type Drop = { id: string; place: DropPlace } | null
 
 type Deleting = { id: string; name: string; folders: number; lists: number; tasks: number }
 
+const FIXED_NOTE = `Every space has ${FIXED_NAMES.join(' and ')}`
+
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
 
 /** "2 folders, 5 lists and 130 tasks", leaving out what is zero. */
@@ -196,6 +199,8 @@ export function Sidebar({ selected, onSelect, onCollapse }: Props) {
     return containers.filter((c) => ok.has(c.id))
   }, [containers])
 
+  const fixed = useMemo(() => fixedRanks(live), [live])
+
   const setOpen = (id: string, open: boolean) => {
     const has = expanded.includes(id)
     if (!open && has) setExpanded(expanded.filter((c) => c !== id))
@@ -220,12 +225,9 @@ export function Sidebar({ selected, onSelect, onCollapse }: Props) {
     const n = name.trim()
     if (!a || !n) return
     if (a.kind === 'space') {
-      const c = await store.createContainer({
-        name: n,
-        parent_id: null,
-        color: PALETTE[live.filter((x) => !x.parent_id).length % PALETTE.length],
-      })
-      await store.seedStatuses(c.id)
+      const spaces = live.filter((x) => !x.parent_id).length
+      const c = await actions.createSpace(n, PALETTE[spaces % PALETTE.length])
+      setOpen(c.id, true)
       onSelect(c.id)
     } else {
       const c = await actions.createChild(a.parentId!, n, a.kind)
@@ -269,7 +271,7 @@ export function Sidebar({ selected, onSelect, onCollapse }: Props) {
           }))),
     ]
     return [
-      { label: 'Rename', onClick: () => setRenaming(c.id) },
+      ...(fixed.has(c.id) ? [] : [{ label: 'Rename', onClick: () => setRenaming(c.id) }]),
       { label: 'Colour & icon', children: look },
       { label: 'Statuses…', onClick: () => setStatusesOf(c.id) },
       ...(canCreate(kind, 'list')
@@ -282,16 +284,20 @@ export function Sidebar({ selected, onSelect, onCollapse }: Props) {
         label: c.favorite ? 'Remove from favourites' : 'Add to favourites',
         onClick: () => void actions.setFavorite(c.id, !c.favorite),
       },
-      {
-        label: 'Archive',
-        sep: true,
-        onClick: () => void actions.setArchived(c.id, true),
-      },
-      {
-        label: hasKids ? 'Delete with contents' : 'Delete',
-        danger: true,
-        onClick: () => askDelete(c),
-      },
+      ...(fixed.has(c.id)
+        ? []
+        : [
+            {
+              label: 'Archive',
+              sep: true,
+              onClick: () => void actions.setArchived(c.id, true),
+            },
+            {
+              label: hasKids ? 'Delete with contents' : 'Delete',
+              danger: true,
+              onClick: () => askDelete(c),
+            },
+          ]),
     ]
   }
 
@@ -379,7 +385,7 @@ export function Sidebar({ selected, onSelect, onCollapse }: Props) {
       <div
         className={cls}
         style={{ '--depth': depth } as CSSProperties}
-        draggable={!fav && renaming !== c.id}
+        draggable={!fav && renaming !== c.id && !fixed.has(c.id)}
         onDragStart={(e) => {
           setDragId(c.id)
           e.dataTransfer.effectAllowed = 'move'
@@ -432,6 +438,12 @@ export function Sidebar({ selected, onSelect, onCollapse }: Props) {
         ) : (
           <button className="row-main" onClick={() => activate(c, kids)}>
             <span className="name">{c.name}</span>
+            {fixed.has(c.id) && (
+              <span className="row-fixed" title={FIXED_NOTE}>
+                <Lock size={12} aria-hidden />
+                <span className="sr-only">, {FIXED_NOTE}</span>
+              </span>
+            )}
           </button>
         )}
         <span className="row-actions">

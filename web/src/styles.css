@@ -2013,7 +2013,7 @@ textarea,
 .fc .day-holiday:not(.fc-day-today) .fc-daygrid-day-number {
   color: var(--sunday);
 }
-/* today (design-r8 C4): the date number in an accent pill; the weekday keeps its colour */
+/* today (design-r8 C4): the date number in an accent outline; the weekday keeps its colour */
 .dh .dday {
   display: inline-flex;
   align-items: center;
@@ -2024,8 +2024,8 @@ textarea,
   border-radius: 999px;
 }
 .dh.today .dday {
-  background: var(--accent);
-  color: var(--on-accent);
+  box-shadow: inset 0 0 0 1.5px var(--accent-text);
+  color: var(--accent-text);
   font-weight: var(--fw-bold);
 }
 .fc .fc-day-today .fc-daygrid-day-number {
@@ -2034,8 +2034,8 @@ textarea,
   margin: 2px;
   padding: 0 6px;
   border-radius: 999px;
-  background: var(--accent);
-  color: var(--on-accent);
+  box-shadow: inset 0 0 0 1.5px var(--accent-text);
+  color: var(--accent-text);
   font-weight: var(--fw-bold);
   text-align: center;
   line-height: 22px;
@@ -5434,6 +5434,11 @@ mark.hl {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.row-fixed {
+  display: inline-flex;
+  flex: none;
+  color: var(--muted);
 }
 .row-actions {
   display: none;

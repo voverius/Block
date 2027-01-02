@@ -1,3 +1,4 @@
+import { fixedRanks } from './fixedLists'
 import type { Container } from './types'
 
 const live = (c: Container) => c.deleted_at === null
@@ -73,6 +74,16 @@ export function descendantIds(containers: Container[], id: string): Set<string> 
   return out
 }
 
+/** The lists whose tasks may be all day: the compulsory ones and, for a folder, all below it. */
+export function allDayLists(containers: Container[]): Set<string> {
+  const out = new Set<string>()
+  for (const id of fixedRanks(containers).keys()) {
+    out.add(id)
+    descendantIds(containers, id).forEach((d) => out.add(d))
+  }
+  return out
+}
+
 /** Whether the person has a space at all, an archived one too. */
 export function hasSpaces(containers: Container[]): boolean {
   return containers.some((c) => c.parent_id === null && live(c))
@@ -114,7 +125,7 @@ const byOrder = (a: Container, b: Container) =>
   a.position - b.position || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
 
 /**
- * The explorer tree. Deleted, archived and ClickUp-hidden containers never appear, nor
+ * The explorer tree, with the compulsory lists first in their space. Deleted, archived and ClickUp-hidden containers never appear, nor
  * anything below them.
  */
 export function buildContainerTree(containers: Container[]): ContainerNode[] {
@@ -126,11 +137,18 @@ export function buildContainerTree(containers: Container[]): ContainerNode[] {
     list.push(c)
     kids.set(c.parent_id, list)
   }
+  const ranks = fixedRanks(visible)
+  const rank = (c: Container) => ranks.get(c.id) ?? Infinity
   const isFolder = (c: Container) =>
     c.parent_id !== null && (c.source_kind === 'folder' || (kids.get(c.id)?.length ?? 0) > 0)
   const build = (parent: string | null): ContainerNode[] =>
     (kids.get(parent) ?? [])
-      .sort((a, b) => Number(isFolder(b)) - Number(isFolder(a)) || byOrder(a, b))
+      .sort(
+        (a, b) =>
+          (rank(a) === rank(b) ? 0 : rank(a) - rank(b)) ||
+          Number(isFolder(b)) - Number(isFolder(a)) ||
+          byOrder(a, b),
+      )
       .map((container) => ({ container, children: build(container.id) }))
   return build(null)
 }
@@ -179,7 +197,7 @@ export interface Reposition {
 
 /**
  * Changes needed to drop `dragId` next to or into `targetId`: the dragged container plus any
- * sibling whose position shifts. Null when the drop is not allowed; empty when nothing changes.
+ * sibling whose position shifts. Null when the drop is not allowed, as for a compulsory list; empty when nothing changes.
  */
 export function planMove(
   containers: Container[],
@@ -191,7 +209,7 @@ export function planMove(
   const drag = live_.find((c) => c.id === dragId)
   const target = live_.find((c) => c.id === targetId)
   if (!drag || !target || dragId === targetId) return null
-  if (descendantIds(live_, dragId).has(targetId)) return null
+  if (descendantIds(live_, dragId).has(targetId) || fixedRanks(live_).has(dragId)) return null
   const parent = place === 'inside' ? target.id : target.parent_id
   const dragIsSpace = drag.parent_id === null
   if ((parent === null) !== dragIsSpace) return null
