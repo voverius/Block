@@ -14,7 +14,7 @@ export const Mark = ({ entries }: { entries: NavEntry[] }) =>
   entries.some((e) => e.key === 'desk') ? <DeskMark /> : null
 
 /**
- * The desktop rail: every page under the name of its group. Nothing opens or closes, so each page
+ * The desktop rail: every page, with a line between the groups. Nothing opens or closes, so each page
  * keeps its place and its size wherever you are.
  */
 export function Rail({ groups, active, onGo }: Props) {
@@ -47,9 +47,6 @@ export function Rail({ groups, active, onGo }: Props) {
               item({ key: g.entries[0]!.key, label: g.label, icon: g.icon })
             ) : (
               <div className="rail-group" role="group" aria-label={g.label}>
-                <span className="rail-title" title={g.label} aria-hidden>
-                  {g.label}
-                </span>
                 {g.entries.map(item)}
               </div>
             )}

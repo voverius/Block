@@ -1272,9 +1272,6 @@ textarea,
 .rail-list .rail-btn {
   height: 50px;
 }
-.rail-me {
-  height: 56px;
-}
 .rail-name {
   max-width: 100%;
   overflow: hidden;
@@ -1289,15 +1286,6 @@ textarea,
   flex-direction: column;
   align-items: center;
   gap: var(--s-1);
-}
-.rail-title {
-  max-width: 64px;
-  overflow: hidden;
-  color: var(--text-3);
-  font-size: var(--fs-caption);
-  line-height: var(--lh-caption);
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 .rail-line {
   flex: none;

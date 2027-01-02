@@ -42,6 +42,9 @@ test('every page keeps its place and size in the rail', async ({ page }) => {
   await expect(money.getByRole('button')).toHaveText(['Budget', 'Reports'])
   await expect(bar(page).getByRole('button', { name: 'Customize' })).toHaveCount(0)
 
+  // The pages are all the words there are: no group names, and the avatar stands alone.
+  await expect(bar(page)).not.toContainText(/Plan|Money|Settings/)
+
   const places = () =>
     bar(page)
       .locator('.rail-btn')

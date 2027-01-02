@@ -387,10 +387,9 @@ export function App() {
           </button>
           <Rail groups={groups} active={active} onGo={goItem} />
           <AccountButton
-            className="rail-btn rail-me"
+            className="rail-btn"
             current={view === 'settings'}
             onOpen={() => openSettings()}
-            named
           />
         </nav>
       )}

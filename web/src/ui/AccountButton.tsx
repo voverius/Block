@@ -6,14 +6,11 @@ export function AccountButton({
   className,
   current,
   onOpen,
-  named,
 }: {
   className: string
   /** Settings is what is shown. */
   current: boolean
   onOpen: () => void
-  /** Says where it leads under the avatar. */
-  named?: boolean
 }) {
   const { person } = useAccount()
   return (
@@ -25,7 +22,6 @@ export function AccountButton({
       onClick={onOpen}
     >
       <Avatar person={person} />
-      {named && <span className="rail-name">Settings</span>}
     </button>
   )
 }

@@ -13,7 +13,7 @@ interface Tip {
  * has a place in the rail whose name fits.
  */
 const saysItAll = (t: HTMLElement) => {
-  const inRail = t.matches('.rail-title') ? t : t.querySelector<HTMLElement>('.rail-name')
+  const inRail = t.querySelector<HTMLElement>('.rail-name')
   if (inRail) return inRail.scrollWidth <= inRail.clientWidth
   if (!t.matches('.blk.mode-two')) return false
   const name = t.querySelector<HTMLElement>('.blk-label')

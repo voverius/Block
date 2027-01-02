@@ -68,7 +68,7 @@ and the default of the version applies. A page that a stored arrangement does no
 it shows at the end; one that was taken out is listed as hidden and still opens by its address and
 from the search.
 
-The rail shows every page under the name of its group, and nothing in it opens, closes or moves.
+The rail shows every page, with a line between the groups, and nothing in it opens or moves.
 The phone's bar has room for the first four groups beside the logo, and its menu has them all.
 
 ### Settings
