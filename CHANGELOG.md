@@ -6,6 +6,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 
+## [Unreleased]
+### Added
+- `library` - the filter narrows your books by length and by year of release
+
+### Changed
+- `library` - in the Library the search bar at the top searches your books, or your movies and shows,
+  and the lists have no search field of their own; Ctrl K still searches everything
+
+### Removed
+- `library` - the line with the number of books or titles above a list
+
 ## [v0.8.0] - 2026-12-31
 ### Added
 - `account` - your Google picture shows in Block once you link or sign in with Google, unless you

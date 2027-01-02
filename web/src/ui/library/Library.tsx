@@ -6,10 +6,11 @@ import { NO_FILTER, type BookFilter, type Format } from '../../lib/library/books
 import { count } from '../../lib/library/text'
 import { router, type LibraryPage } from '../../lib/route'
 import { dateTimeText } from '../../lib/settings'
+import { usePageSearch } from '../../lib/pageSearch'
 import { IconButton } from '../controls'
 import { House, SlidersHorizontal } from '../icons'
 import { PageHeader } from '../PageHeader'
-import { BOOKS_FILTER, BooksHome, BookShelves, BooksWorth } from './BookPages'
+import { BOOKS_FILTER, BookSearch, BooksHome, BookShelves, BooksWorth } from './BookPages'
 import { BooksRead } from './BooksRead'
 import { useTasteOff } from './BookTools'
 import { FilmList } from './FilmPages'
@@ -43,14 +44,27 @@ export function Library({ page }: { page: LibraryPage }) {
   const [format, setFormat] = usePersisted<Format>('block.library.format', 'all')
   const [, setFilter] = usePersisted<BookFilter>(BOOKS_FILTER, NO_FILTER)
   const open = (to: LibraryPage) => router.go({ dest: 'library', libraryAt: to })
+  const shelf = (filter: BookFilter) => {
+    setQuery('')
+    setFormat('all')
+    setFilter(filter)
+    open('books')
+  }
+  const onTag = (tag: string) => shelf({ ...NO_FILTER, tag })
   const part = partOf(page)
+  const [query, setQuery] = usePageSearch(
+    page,
+    part && !data.empty ? (part === 'tv' ? 'Search movies and shows' : 'Search books') : null,
+  )
+  const words = query.trim()
+  const searching = part === 'books' && page !== 'read' && words.length >= 2
   const { run } = data
   const at = part === 'tv' ? run.films_at : run.books_at
   // Every page starts at its top, also when the last one was scrolled.
   const root = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
     if (root.current?.parentElement) root.current.parentElement.scrollTop = 0
-  }, [page])
+  }, [page, searching])
   return (
     <div className="lb-page" ref={root}>
       <PageHeader
@@ -101,6 +115,8 @@ export function Library({ page }: { page: LibraryPage }) {
       )}
       {data.empty ? (
         <p className="lb-empty">Your books, movies and shows appear here after the first run.</p>
+      ) : searching ? (
+        <BookSearch data={data} query={words} onTag={onTag} onFilter={shelf} />
       ) : page === 'home' ? (
         <BooksHome
           data={data}
@@ -108,22 +124,18 @@ export function Library({ page }: { page: LibraryPage }) {
             setFormat(f)
             open('books')
           }}
-          onTag={(tag) => {
-            setFormat('all')
-            setFilter({ ...NO_FILTER, tag })
-            open('books')
-          }}
+          onTag={onTag}
         />
       ) : page === 'books' ? (
         <BookShelves data={data} format={format} onFormat={setFormat} />
       ) : page === 'get' ? (
         <BooksWorth data={data} />
       ) : page === 'read' ? (
-        <BooksRead data={data} />
+        <BooksRead data={data} query={query} onQuery={setQuery} />
       ) : page === 'ranking' ? (
         <Ranking data={data} />
       ) : (
-        <FilmList key={page} page={page} data={data} />
+        <FilmList key={page} page={page} data={data} query={query} onQuery={setQuery} />
       )}
       {at !== null && (
         <p className="lb-updated muted">

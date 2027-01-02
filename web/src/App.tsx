@@ -22,7 +22,8 @@ import { missingFixed } from './lib/fixedLists'
 import { askNewSpace } from './lib/newSpace'
 import { Home } from './ui/Home'
 import { CalendarView } from './ui/CalendarView'
-import { Globals, openPalette } from './ui/Globals'
+import { Globals } from './ui/Globals'
+import { HeaderSearch } from './ui/HeaderSearch'
 import { LocationView } from './ui/LocationView'
 import { Reports } from './ui/Reports'
 import { Budget } from './ui/Budget'
@@ -55,7 +56,7 @@ import { Menu as ActionMenu, ToastHost, showToast } from './ui/controls'
 import { containerKind, containerPath } from './lib/tree'
 import { useFieldAutomation } from './data/fieldAuto'
 import type { SettingsSection } from './ui/Settings'
-import { Folder, ListChecks, Menu, Search, SlidersHorizontal } from './ui/icons'
+import { Folder, ListChecks, Menu, SlidersHorizontal } from './ui/icons'
 
 /** What the header calls a page, where that is not its name in the navigation. */
 const TITLES: Partial<Record<View, string | null>> = { timer: 'Track time', list: null }
@@ -653,11 +654,7 @@ function AppHeader({
       <div className="ah-side ah-left">
         {mobile ? <HeaderMenu {...menu} /> : <div className="ah-title">{title}</div>}
       </div>
-      <button className="ah-search" aria-label="Search" onClick={openPalette}>
-        <Search size={mobile ? 18 : 14} />
-        <span className="ah-label">Search</span>
-        {hint && <kbd>{hint}</kbd>}
-      </button>
+      <HeaderSearch mobile={mobile} hint={hint} />
       <div className="ah-side ah-right">
         <SyncIndicator onClick={() => onSettings('sync')} />
         {mobile ? (

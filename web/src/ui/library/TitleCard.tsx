@@ -198,12 +198,15 @@ export function Line({ name, children }: { name: GlyphName; children: ReactNode 
   )
 }
 
-/** Back to the start of the list: its search field, or the page's top without one. */
+/** Back to the start of the list: its toolbar, or the page's top without one. */
 function toListTop(page: HTMLElement | null) {
   const view = page?.parentElement
   if (!page || !view) return
-  const field = page.querySelector('.lb-search')
-  const above = field ? field.getBoundingClientRect().top - page.getBoundingClientRect().top : 0
+  // On a phone the toolbar is no box of its own; its first part is.
+  const bar = [...page.querySelectorAll('.lb-toolbar, .lb-top')].find(
+    (e) => e.getClientRects().length,
+  )
+  const above = bar ? bar.getBoundingClientRect().top - page.getBoundingClientRect().top : 0
   view.scrollTop = Math.max(0, above - 16)
 }
 

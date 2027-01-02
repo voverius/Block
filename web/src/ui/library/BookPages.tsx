@@ -3,16 +3,16 @@ import { usePersisted } from '../../app'
 import { library, withUndo, type LibraryData } from '../../data/library'
 import { NO_FILTER, type BookFilter, type BookSort, type Format } from '../../lib/library/books'
 import { searchQueued } from '../../lib/library/settings'
-import { count, daysFrom, NEW_DAYS, shortName } from '../../lib/library/text'
+import { daysFrom, NEW_DAYS, shortName } from '../../lib/library/text'
 import { dateText } from '../../lib/settings'
 import { useSettings } from '../../data/settings'
 import type { Title } from '../../lib/types'
 import { Button, Popover } from '../controls'
 import { ChevronRight, GripVertical, Telescope } from '../icons'
 import { BookCard, type BookCardProps } from './BookCard'
-import { Check, FilterButton, KindSegments, useGenres } from './BookTools'
+import { Check, FactFilters, FilterButton, KindSegments, useGenres } from './BookTools'
 import { GenreHits, GenrePicker } from './GenrePicker'
-import { Fold, Paged, SearchField, Segments, SortButton, Toolbar } from './ListTools'
+import { Fold, Paged, Segments, SortButton, Toolbar } from './ListTools'
 import { NumberRow } from './Ranking'
 import { useReorder } from './useReorder'
 
@@ -129,6 +129,36 @@ function Queue({ data, card }: { data: LibraryData; card: ReturnType<typeof useO
   )
 }
 
+/** What the words in the header find among all books, whatever their state. */
+export function BookSearch({
+  data,
+  query,
+  onTag,
+  onFilter,
+}: {
+  data: LibraryData
+  query: string
+  onTag: (tag: string) => void
+  onFilter: (f: BookFilter) => void
+}) {
+  const { books } = data
+  const card = useOpen(data, onTag)
+  const pool = useMemo(() => books.shelved('all', NO_FILTER), [books])
+  const { genres, filterOf } = useGenres(pool, data, NO_FILTER)
+  return (
+    <>
+      <GenreHits genres={genres} query={query} onPick={(v) => onFilter(filterOf(v))} />
+      <Paged
+        key={query}
+        rows={books.search(query)}
+        first={40}
+        empty="No book matches that title or author."
+        render={(b) => <li key={b.id}>{card(b, { showState: true })}</li>}
+      />
+    </>
+  )
+}
+
 export function BookShelves({
   data,
   format,
@@ -143,39 +173,15 @@ export function BookShelves({
   const [sort, setSort] = usePersisted<BookSort>('block.library.books.sort', 'sum')
   const [reversed, setReversed] = usePersisted('block.library.books.reversed', false)
   const [nextOnly, setNextOnly] = usePersisted('block.library.books.nextOnly', true)
-  const [query, setQuery] = useState('')
-  const search = query.trim()
-  const card = useOpen(data, (tag) => {
-    setQuery('')
-    setFilter({ ...NO_FILTER, tag })
-  })
-  const pool = useMemo(() => books.shelved(format, NO_FILTER).list, [books, format])
+  const card = useOpen(data, (tag) => setFilter({ ...NO_FILTER, tag }))
+  const everything = useMemo(() => books.shelved(format, NO_FILTER), [books, format])
+  const { length, released } = filter
+  const pool = useMemo(
+    () => everything.filter(books.passes({ ...NO_FILTER, length, released })),
+    [books, everything, length, released],
+  )
   const { genres, value, filterOf } = useGenres(pool, data, filter)
-  const field = <SearchField label="Title, author or genre" value={query} onChange={setQuery} />
-
-  if (search.length >= 2) {
-    return (
-      <>
-        <Toolbar top={field} />
-        <GenreHits
-          genres={genres}
-          query={search}
-          onPick={(v) => {
-            setQuery('')
-            setFilter(filterOf(v))
-          }}
-        />
-        <Paged
-          rows={books.search(search)}
-          first={40}
-          empty="No book matches that title or author."
-          render={(b) => <li key={b.id}>{card(b, { showState: true })}</li>}
-        />
-      </>
-    )
-  }
-
-  const { list: all, later } = books.shelved(format, filter)
+  const all = books.shelved(format, filter)
   const list = nextOnly ? all.filter((b) => !books.isLater(b)) : all
   // Recommended in one format starts with the numbered picks of the first page.
   const picks = sort === 'queue' && format !== 'all' ? books[format] : []
@@ -201,23 +207,24 @@ export function BookShelves({
       </Fragment>
     )
   }
-  const facts = [
-    count(list.length, 'book'),
-    nextOnly && later ? `${count(later, 'later volume')} hidden` : '',
-  ]
   return (
     <>
       <Toolbar
         top={
           <>
-            {field}
             <Segments label="Format" options={FORMATS} value={format} onChange={onFormat} />
             <KindSegments value={filter} onChange={setFilter} />
           </>
         }
       >
         <GenrePicker genres={genres} value={value} onChange={(v) => setFilter(filterOf(v))} />
-        <FilterButton>
+        <FilterButton on={!!length || !!released}>
+          <FactFilters
+            pool={everything}
+            year={Number(today.slice(0, 4))}
+            value={filter}
+            onChange={setFilter}
+          />
           <Check name="Next in series only" on={nextOnly} onChange={setNextOnly} />
         </FilterButton>
         <SortButton
@@ -230,9 +237,8 @@ export function BookShelves({
           }}
         />
       </Toolbar>
-      <p className="lb-count muted">{facts.filter(Boolean).join(' · ')}</p>
       <Paged
-        key={`${format}/${filter.kind}/${filter.shelf}/${filter.tag}/${sort}`}
+        key={`${format}/${filter.kind}/${filter.shelf}/${filter.tag}/${length}/${released}/${sort}`}
         rows={[...next, ...rest]}
         first={settings.queueSize}
         empty="No unread book matches."
