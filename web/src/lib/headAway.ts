@@ -18,6 +18,8 @@ const HEADER = 52
 /** In use: focused by keys or typing, an open menu or sheet, or a search with text. */
 const HELD =
   ':has(:focus-visible, [aria-expanded="true"], input[placeholder]:not(:placeholder-shown))'
+/** A page's search in the header that is being typed in, or narrows what the page shows. */
+const SEARCHING = '.app-head .ah-field:has(:focus, input:not(:placeholder-shown))'
 
 /**
  * `gives` is the height handed to the page when the header leaves: a page that would then
@@ -67,6 +69,10 @@ export function useHeadAway(on: boolean, place: string): boolean {
       const max = el.scrollHeight - el.clientHeight
       const was = seen.get(el) ?? { top: 0, turn: 0, away: false }
       if (top === was.top) return
+      if (shown && document.querySelector(SEARCHING)) {
+        seen.set(el, { top, turn: top, away: false })
+        return
+      }
       if (performance.now() - input > MOMENTUM) {
         seen.set(el, { top, turn: top, away: !shown })
         return

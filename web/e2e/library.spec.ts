@@ -218,3 +218,39 @@ test('the filter narrows the books by length and year', async ({ page, request }
   await expect(cards).toHaveCount(1)
   await expect(cards).toContainText(long)
 })
+
+test('the phone header stays while its search is in use', async ({ page, request, isMobile }) => {
+  test.skip(!isMobile, 'only a phone’s header leaves')
+  const name = unique('Many')
+  const books = Array.from({ length: 30 }, (_, i) => `${name} ${i}`).map((t) => ({
+    ...{ id: t, t, a: 'Ann' },
+    ...{ st: 'owned', gr: 4, n: 9 },
+  }))
+  await request.put('/api/agent/library/books?allow_shrink=true', {
+    data: { catalogue: { a: { books } } },
+  })
+  await page.goto('/#/library/books')
+  const header = page.getByRole('banner')
+  const field = page.getByPlaceholder('Search books')
+  await expect(main(page).locator('.lb-card').nth(5)).toBeVisible()
+  await field.tap()
+  await field.fill(name)
+  await page.mouse.move(180, 500)
+  const scrolled = () =>
+    main(page)
+      .locator('.view')
+      .evaluate((view) => view.scrollTop)
+  await page.mouse.wheel(0, 600)
+  await expect.poll(scrolled).toBeGreaterThan(300)
+  await expect(header).not.toHaveClass(/away/)
+  await field.press('End')
+  await field.pressSequentially(' 1')
+  await expect(field).toHaveValue(`${name} 1`)
+  await expect(field).toBeInViewport()
+  // Empty and left alone, it goes with the header again.
+  await page.getByRole('button', { name: 'Clear search' }).click()
+  await field.blur()
+  await page.mouse.move(180, 500)
+  await page.mouse.wheel(0, 900)
+  await expect(header).toHaveClass(/away/)
+})
