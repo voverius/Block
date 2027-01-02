@@ -54,6 +54,13 @@ field.
 Hiding Budget, Reports and the Library protects nothing, as each person has rows of their own. The
 Desk is different: the server refuses it.
 
+### Tasks and Recurring
+Every space has the lists `Tasks` and `Recurring` directly in it, and the calendar shows an all-day
+task only from them (`web/src/lib/fixedLists.ts`). They are told by name and place, so one that was
+imported counts as it is, a folder with all below it. They cannot be renamed, moved, archived or
+deleted. The app adds one that is missing, with an id made from the space's so that two devices add
+the same, and as old as the space so that it never wins over a change. Archived spaces get none.
+
 ### Settings
 What a person chose in the app is a row of the synced table `settings` for each choice, so two
 devices can change different ones without undoing each other. The id is the name of a field of

@@ -117,9 +117,12 @@ export function ListPick({
   onBack,
   onHighlight,
   placement,
+  only,
 }: {
   onPick: (id: string) => void
   onClose: () => void
+  /** Offers these lists alone, in one flat list. */
+  only?: ReadonlySet<string>
   /** The list the user moves to (arrows or pointer), before picking it; not the first row. */
   onHighlight?: (id: string | null) => void
   /** The trigger: the picker opens beside it (a sheet on phones); in place without one. */
@@ -141,11 +144,11 @@ export function ListPick({
   // Spaces and folders the user opened in Browse; all start collapsed.
   const [opened, setOpened] = useState<Set<string>>(new Set())
   const live = useMemo(() => pickableContainers(containers), [containers])
-  const searching = q.trim() !== ''
-  const found = useMemo(
-    () => (searching ? listMatches(live, q, recents) : []),
-    [live, q, recents, searching],
-  )
+  const searching = q.trim() !== '' || !!only
+  const found = useMemo(() => {
+    const all = searching ? listMatches(live, q, recents) : []
+    return only ? all.filter((m) => only.has(m.container.id)) : all
+  }, [live, q, recents, searching, only])
   const rows = useMemo(() => locationRows(containers, '', opened), [containers, opened])
   const recent = useMemo(() => recentLists(live, recents, 3), [live, recents])
   const options = searching

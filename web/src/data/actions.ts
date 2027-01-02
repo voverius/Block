@@ -2,6 +2,7 @@ import type { Store } from './store'
 import { undoStack, type createUndo } from '../lib/undo'
 import { containerPath, descendantIds, planMove, type DropPlace } from '../lib/tree'
 import { dateToToday } from '../lib/home'
+import { fixedRanks, missingFixed } from '../lib/fixedLists'
 import { formatDayHeader } from '../lib/format'
 import { wouldCycle } from '../lib/subtasks'
 import {
@@ -775,10 +776,27 @@ export function makeActions(store: Store, undo: Undo = undoStack) {
     return out ?? c
   }
 
+  const isFixed = async (id: string) => fixedRanks(await live()).has(id)
+
+  /** Gives every space the compulsory lists it lacks. Nobody did it, so there is no undo. */
+  async function addFixedLists() {
+    await store.batch(async () => {
+      const rows = missingFixed(await db.containers.toArray(), store.now())
+      if (rows.length) await store.put('containers', rows)
+    })
+  }
+
+  async function createSpace(name: string, color?: string): Promise<Container> {
+    const c = await store.createContainer({ name, parent_id: null, color })
+    await store.seedStatuses(c.id)
+    await addFixedLists()
+    return c
+  }
+
   async function renameContainer(id: string, name: string) {
     const n = name.trim()
     const old = await db.containers.get(id)
-    if (!n || !old || old.name === n) return
+    if (!n || !old || old.name === n || (await isFixed(id))) return
     await store.update('containers', id, { name: n })
     undo.push('Renamed', async () => {
       await store.update('containers', id, { name: old.name })
@@ -813,6 +831,7 @@ export function makeActions(store: Store, undo: Undo = undoStack) {
   }
 
   async function setArchived(id: string, archived: boolean) {
+    if (archived && (await isFixed(id))) return
     await store.update('containers', id, { archived: archived ? 1 : 0 })
     undo.push(
       archived ? 'Archived' : 'Unarchived',
@@ -846,6 +865,7 @@ export function makeActions(store: Store, undo: Undo = undoStack) {
    */
   async function deleteContainer(id: string) {
     const all = await live()
+    if (fixedRanks(all).has(id)) return
     const ids = new Set([id, ...descendantIds(all, id)])
     const containers = all.filter((c) => ids.has(c.id))
     const items = (
@@ -994,6 +1014,8 @@ export function makeActions(store: Store, undo: Undo = undoStack) {
     setParent,
     duplicateItem,
     createChild,
+    createSpace,
+    addFixedLists,
     renameContainer,
     recolor,
     setIcon,

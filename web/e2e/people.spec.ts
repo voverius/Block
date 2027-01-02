@@ -69,12 +69,10 @@ test('a new person gets from nothing to a first task', async ({ page, server }) 
     .click()
   await tree.getByLabel('New space name').fill('Home')
   await tree.getByLabel('New space name').press('Enter')
-  await expect(page.getByText('No lists yet')).toBeVisible()
-  await page.getByRole('button', { name: 'New list' }).click()
-  await page.getByLabel('List name').fill('Errands')
-  await page.getByLabel('List name').press('Enter')
-  // Wait for the new list's page: the space page shows a table for a moment before it.
-  const list = await kim.waitFor('containers', (row) => row.name === 'Errands')
+  // The space comes with its two lists.
+  await kim.waitFor('containers', (row) => row.name === 'Recurring')
+  const list = await kim.waitFor('containers', (row) => row.name === 'Tasks')
+  await tree.getByRole('button', { name: /^Tasks/ }).click()
   await expect(page).toHaveURL(new RegExp(list.id as string))
   await page
     .locator('main.content:visible')

@@ -1033,3 +1033,32 @@ describe('completing a parent completes its subtasks', () => {
     expect(saved).toEqual([])
   })
 })
+
+describe('compulsory lists of a space', () => {
+  const inSpace = async (id: string) =>
+    (await store.db.containers.toArray()).filter((c) => c.parent_id === id && !c.deleted_at)
+
+  it('come with a new space and cannot be renamed, archived or deleted', async () => {
+    const s = await act.createSpace('Home')
+    const made = await inSpace(s.id)
+    expect(made.map((c) => c.name).sort()).toEqual(['Recurring', 'Tasks'])
+    const id = made[0]!.id
+    await act.renameContainer(id, 'Other')
+    await act.setArchived(id, true)
+    await act.deleteContainer(id)
+    expect(await store.db.containers.get(id)).toMatchObject({
+      name: made[0]!.name,
+      archived: 0,
+      deleted_at: null,
+    })
+  })
+  it('are added once to a space that lacks them, and go with their space', async () => {
+    const s = await store.createContainer({ name: 'Old', parent_id: null })
+    await act.addFixedLists()
+    await act.addFixedLists()
+    expect(await inSpace(s.id)).toHaveLength(2)
+    await act.deleteContainer(s.id)
+    await act.addFixedLists()
+    expect(await inSpace(s.id)).toHaveLength(0)
+  })
+})
