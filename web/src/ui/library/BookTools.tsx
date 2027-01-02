@@ -1,11 +1,11 @@
 import { useMemo, useRef, useState, type ReactNode } from 'react'
 import { useIsMobile, usePersisted } from '../../app'
 import type { LibraryData } from '../../data/library'
-import type { BookFilter } from '../../lib/library/books'
+import { ages, LENGTHS, type BookFilter } from '../../lib/library/books'
 import type { Parts } from '../../lib/library/taste'
-import { genreColor, publicGenres, shelfText } from '../../lib/library/text'
+import { count, genreColor, publicGenres, shelfText } from '../../lib/library/text'
 import type { Title } from '../../lib/types'
-import { IconButton, Popover } from '../controls'
+import { IconButton, Popover, Select } from '../controls'
 import { Filter } from '../icons'
 import type { Genres } from './GenrePicker'
 import { Segments } from './ListTools'
@@ -42,7 +42,7 @@ export function KindSegments({
       label="Fiction or non-fiction"
       options={KINDS}
       value={value.kind}
-      onChange={(kind) => onChange({ kind, shelf: null })}
+      onChange={(kind) => onChange({ ...value, kind, shelf: null, tag: undefined })}
     />
   )
 }
@@ -93,12 +93,13 @@ export function useGenres(pool: Title[], { books }: LibraryData, filter: BookFil
         ? ''
         : filter.kind
   /** The filter a value stands for. */
-  const filterOf = (v: string): BookFilter =>
-    v === '' || v === 'f' || v === 'n'
-      ? { kind: v || kind, shelf: null }
-      : v.startsWith(TAG)
-        ? { kind, shelf: null, tag: v.slice(TAG.length) }
-        : { kind, shelf: Number(v) }
+  const filterOf = (v: string): BookFilter => {
+    const rest = { length: filter.length, released: filter.released }
+    if (v === '' || v === 'f' || v === 'n') return { ...rest, kind: v || kind, shelf: null }
+    return v.startsWith(TAG)
+      ? { ...rest, kind, shelf: null, tag: v.slice(TAG.length) }
+      : { ...rest, kind, shelf: Number(v) }
+  }
   return { genres, value, filterOf }
 }
 
@@ -109,8 +110,46 @@ export const Check = (p: { name: string; on: boolean; onChange: (on: boolean) =>
   </label>
 )
 
-/** What taste counts, with the page's own switches above it. */
-export function FilterButton({ children }: { children?: ReactNode }) {
+/** How long and how old a book may be, and how many of `pool` cannot say. */
+export function FactFilters({
+  pool,
+  year,
+  value,
+  onChange,
+}: {
+  pool: Title[]
+  year: number
+  value: BookFilter
+  onChange: (f: BookFilter) => void
+}) {
+  const noLength = value.length ? pool.filter((b) => !b.facts.pages).length : 0
+  const noYear = value.released ? pool.filter((b) => b.year === null).length : 0
+  const options = <T extends string>(any: string, list: readonly (readonly [T, string])[]) => [
+    { value: '' as T | '', label: any },
+    ...list.map(([v, label]) => ({ value: v, label })),
+  ]
+  return (
+    <div className="lb-narrow">
+      <Select
+        label="Length"
+        value={value.length ?? ''}
+        options={options('Any length', LENGTHS)}
+        onChange={(v) => onChange({ ...value, length: v || undefined })}
+      />
+      {noLength > 0 && <p className="muted">{count(noLength, 'book')} left out: no known length</p>}
+      <Select
+        label="Released"
+        value={value.released ?? ''}
+        options={options('Any year', ages(year))}
+        onChange={(v) => onChange({ ...value, released: v || undefined })}
+      />
+      {noYear > 0 && <p className="muted">{count(noYear, 'book')} left out: no known year</p>}
+    </div>
+  )
+}
+
+/** What taste counts, with the page's own switches above it. `on`: one of those narrows the list. */
+export function FilterButton({ on = false, children }: { on?: boolean; children?: ReactNode }) {
   const [off, setOff] = useTasteOff()
   const [open, setOpen] = useState(false)
   const btn = useRef<HTMLButtonElement>(null)
@@ -120,7 +159,7 @@ export function FilterButton({ children }: { children?: ReactNode }) {
         ref={btn}
         label="Filter"
         icon={<Filter size={16} />}
-        className={`lb-tool${off.length ? ' lb-on' : ''}`}
+        className={`lb-tool${on || off.length ? ' lb-on' : ''}`}
         aria-haspopup="dialog"
         aria-expanded={open}
         onClick={() => setOpen(!open)}

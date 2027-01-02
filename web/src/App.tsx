@@ -11,7 +11,8 @@ import { isOwner } from './lib/person'
 import { askNewSpace } from './lib/newSpace'
 import { Home } from './ui/Home'
 import { CalendarView } from './ui/CalendarView'
-import { Globals, openPalette } from './ui/Globals'
+import { Globals } from './ui/Globals'
+import { HeaderSearch } from './ui/HeaderSearch'
 import { LocationView } from './ui/LocationView'
 import { Reports } from './ui/Reports'
 import { Budget } from './ui/Budget'
@@ -55,7 +56,6 @@ import {
   ListChecks,
   Menu,
   Repeat,
-  Search,
   Settings as Gear,
   Wallet,
 } from './ui/icons'
@@ -704,11 +704,7 @@ function AppHeader({
           <div className="ah-title">{title}</div>
         )}
       </div>
-      <button className="ah-search" aria-label="Search" onClick={openPalette}>
-        <Search size={mobile ? 18 : 14} />
-        <span className="ah-label">Search</span>
-        {hint && <kbd>{hint}</kbd>}
-      </button>
+      <HeaderSearch mobile={mobile} hint={hint} />
       <div className="ah-side ah-right">
         <SyncIndicator onClick={() => onSettings('sync')} />
         {mobile ? (

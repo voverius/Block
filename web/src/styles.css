@@ -1209,6 +1209,46 @@ textarea,
   font: inherit;
   font-size: var(--fs-caption);
 }
+.ah-field {
+  cursor: text;
+}
+.ah-field:focus-within {
+  border-color: var(--accent);
+}
+.ah-field > svg {
+  flex: none;
+}
+.ah-field input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  outline: none;
+  background: none;
+  color: var(--text);
+  font: inherit;
+}
+.ah-field input::placeholder {
+  color: var(--text-2);
+  opacity: 1;
+}
+.ah-field input::-webkit-search-cancel-button {
+  display: none;
+}
+.ah-field button {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 32px;
+  height: 100%;
+  margin-right: calc(-1 * var(--s-2));
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-2);
+  cursor: pointer;
+}
 @media (max-width: 1099px) {
   .app {
     --ah-search-w: 280px;
@@ -12247,9 +12287,6 @@ body.dnd-active * {
 .lb-list > .lb-divider:first-child {
   margin-top: 0;
 }
-.lb-count {
-  margin: 0 0 var(--s-2);
-}
 
 /* one card: the genre's colour on its edge, words left, score right, then a column of buttons */
 .lb-card {
@@ -12693,11 +12730,6 @@ body.dnd-active * {
 .lb-row {
   display: contents;
 }
-.lb-search {
-  flex: 1 1 0;
-  min-width: 0;
-  max-width: 320px;
-}
 .lb-genre {
   flex: 0 0 176px;
 }
@@ -12782,7 +12814,16 @@ body.dnd-active * {
 .lb-checks p {
   margin: var(--s-2) 0 0;
 }
-.lb-checks label {
+.lb-narrow {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+  margin-bottom: var(--s-2);
+}
+.lb-narrow p {
+  margin: 0;
+}
+.lb-checks > label {
   display: flex;
   align-items: center;
   gap: var(--s-2);
@@ -12893,7 +12934,7 @@ body.dnd-active * {
   .lb-page {
     padding-bottom: calc(var(--bottom-bar-h) + var(--s-5));
   }
-  /* the search over the segments, then a row with genre, filter and sort that stays */
+  /* the segments, then a row with genre, filter and sort that stays */
   .lb-toolbar {
     display: contents;
   }
@@ -12902,10 +12943,6 @@ body.dnd-active * {
     flex-wrap: wrap;
     gap: var(--s-2);
     margin-bottom: var(--s-2);
-  }
-  .lb-search {
-    flex: 0 0 100%;
-    max-width: none;
   }
   .lb-top > :is(.seg-tabs, .lb-find) {
     flex: 0 1 calc(50% - var(--s-1));

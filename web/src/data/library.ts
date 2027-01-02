@@ -121,7 +121,11 @@ export function useLibrary(off: readonly (keyof Parts)[]) {
       ),
     [live, marks, settings],
   )
-  const books = useMemo(() => planBooks(model, marks, settings, off), [model, marks, settings, off])
+  const year = Number(today.slice(0, 4))
+  const books = useMemo(
+    () => planBooks(model, marks, settings, off, year),
+    [model, marks, settings, off, year],
+  )
   const films = useMemo(
     () =>
       planFilms(

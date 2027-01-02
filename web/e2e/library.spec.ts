@@ -89,7 +89,7 @@ test('Read keeps the card and adds the stars, the date and the overview', async 
     .click()
   await main(page).getByRole('button', { name: '2021', exact: true }).click()
   await expect(main(page).getByText('Your best')).toBeVisible()
-  await main(page).getByPlaceholder('Title, author or genre').fill(liked)
+  await page.getByPlaceholder('Search books').fill(liked)
   await expect(main(page).locator('.lb-card')).toHaveCount(1)
 })
 
@@ -151,9 +151,70 @@ test('a genre narrows the list from a card, the search and the picker', async ({
   await page.getByRole('option', { name: /^War/ }).click()
   await expect(cards.filter({ hasText: war })).toHaveCount(1)
   await expect(cards).toHaveCount(1)
-  await main(page).getByPlaceholder('Title, author or genre').fill('ment')
+  await page.getByPlaceholder('Search books').fill('ment')
   await main(page)
     .getByRole('button', { name: /^Mental Health/ })
     .click()
   await expect(cards.filter({ hasText: mind })).toHaveCount(1)
+})
+
+test('in the Library the search of the header finds books, and everything elsewhere', async ({
+  page,
+  request,
+}) => {
+  const [here, film] = [unique('Here'), unique('Film')]
+  const book = { id: here, t: here, a: 'Ann', st: 'read', my: 4 }
+  await request.put('/api/agent/library/books?allow_shrink=true', {
+    data: { catalogue: { a: { books: [book] } } },
+  })
+  const films = [{ id: film, t: film, ty: 'm', gr: 8.1, n: 9000, wl: 1 }]
+  await request.put('/api/agent/library/films?allow_shrink=true', { data: films })
+  await page.goto('/#/library')
+  const field = page.getByPlaceholder('Search books')
+  await field.fill(here)
+  await expect(main(page).locator('.lb-card')).toHaveCount(1)
+  await page.getByRole('button', { name: 'Clear search' }).click()
+  await expect(main(page).getByText('Reading now')).toBeVisible()
+  await field.fill(here)
+  await main(page).getByRole('button', { name: 'TV', exact: true }).click()
+  await expect(page.getByPlaceholder('Search movies and shows')).toHaveValue('')
+  await page.getByPlaceholder('Search movies and shows').fill(film)
+  await expect(main(page).locator('.lb-card')).toHaveCount(1)
+  await page.goto('/#/calendar')
+  await expect(page.getByRole('button', { name: 'Search', exact: true })).toBeVisible()
+  await expect(page.getByPlaceholder('Search movies and shows')).toHaveCount(0)
+})
+
+test('the filter narrows the books by length and year', async ({ page, request }) => {
+  const [short, long, plain] = [unique('Short'), unique('Long'), unique('Plain')]
+  const book = (t: string, more: object) => ({ id: t, t, a: 'Ann', st: 'owned', gr: 4, ...more })
+  await request.put('/api/agent/library/books?allow_shrink=true', {
+    data: {
+      catalogue: {
+        a: {
+          books: [
+            book(short, { pg: 120, yr: new Date().getFullYear() }),
+            book(long, { pg: 800, yr: 1990 }),
+            book(plain, {}),
+          ],
+        },
+      },
+    },
+  })
+  await page.goto('/#/library/books')
+  const cards = main(page).locator('.lb-card')
+  await expect(cards).toHaveCount(3)
+  const choose = async (label: string, option: string | RegExp) => {
+    await page.getByRole('button', { name: 'Filter', exact: true }).click()
+    await page.getByLabel(label).click()
+    await page.getByRole('option', { name: option }).click()
+    await page.keyboard.press('Escape')
+  }
+  await choose('Length', 'Under 300 pages')
+  await expect(cards).toHaveCount(1)
+  await expect(cards).toContainText(short)
+  await choose('Length', 'Any length')
+  await choose('Released', /^Before/)
+  await expect(cards).toHaveCount(1)
+  await expect(cards).toContainText(long)
 })

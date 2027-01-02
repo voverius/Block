@@ -2,29 +2,8 @@ import { useRef, useState, type ReactNode } from 'react'
 import { Button, Menu } from '../controls'
 import { ArrowDown, ArrowUp, ArrowUpDown } from '../icons'
 
-export function SearchField({
-  label,
-  value,
-  onChange,
-}: {
-  label: string
-  value: string
-  onChange: (q: string) => void
-}) {
-  return (
-    <input
-      type="search"
-      className="ui-input lb-search"
-      placeholder={label}
-      aria-label={label}
-      value={value}
-      onChange={(e) => onChange(e.target.value)}
-    />
-  )
-}
-
 /**
- * What stands above a list. A wide page has it all in one row. On a phone the search and the
+ * What stands above a list. A wide page has it all in one row. On a phone the
  * segments stand on top, and the genre, filter and sort are a row that stays while scrolling.
  */
 export function Toolbar({ top, children }: { top?: ReactNode; children?: ReactNode }) {

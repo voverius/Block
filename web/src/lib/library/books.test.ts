@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Title } from '../types'
-import { NO_FILTER, planBooks } from './books'
+import { NO_FILTER, planBooks, type BookFilter } from './books'
 import { marksOf, READS, title, volume } from './fixture'
 import { normalizeLibrary, type LibrarySettings } from './settings'
 import { myStars, tasteModel, tasteOf, type Marks } from './taste'
@@ -127,17 +127,17 @@ describe('picks', () => {
 describe('the shelves', () => {
   it('can be narrowed to a genre from Goodreads', () => {
     const p = plan([title('a', { genres: ['Health', 'Science'] }), title('b')])
-    expect(ids(p.shelved('all', { kind: '', shelf: null, tag: 'Science' }).list)).toEqual(['a'])
+    expect(ids(p.shelved('all', { kind: '', shelf: null, tag: 'Science' }))).toEqual(['a'])
   })
 
-  it('count waiting volumes and place each after the one it waits for', () => {
+  it('know waiting volumes and place each after the one it waits for', () => {
     const p = plan([
       volume('two', 2, { rating: 5 }),
       volume('one', 1, { rating: 3 }),
       title('top', { rating: 4 }),
     ])
-    const { list, later } = p.shelved('all', NO_FILTER)
-    expect(later).toBe(1)
+    const list = p.shelved('all', NO_FILTER)
+    expect(ids(list.filter(p.isLater))).toEqual(['two'])
     expect(ids(p.recommended(list))).toEqual(['top', 'one', 'two'])
     expect(ids(p.recommended([list.find((b) => b.id === 'two')!]))).toEqual(['two'])
   })
@@ -150,8 +150,28 @@ describe('the shelves', () => {
     const guessed = title('g', { genres: ['War'] })
     const p = plan([...wars, guessed])
     expect(p.shelfOf(guessed)).toBe(102)
-    expect(p.shelved('all', { kind: 'n', shelf: null }).list).toHaveLength(5)
-    expect(p.shelved('all', { kind: '', shelf: 201 }).list).toHaveLength(4)
+    expect(p.shelved('all', { kind: 'n', shelf: null })).toHaveLength(5)
+    expect(p.shelved('all', { kind: '', shelf: 201 })).toHaveLength(4)
+  })
+
+  it('can be narrowed by length and year, without the books that lack them', () => {
+    const now = new Date().getFullYear()
+    const pages = (id: string, n: number, year: number) => title(id, { year, facts: { pages: n } })
+    const p = plan([
+      pages('a', 299, now),
+      pages('b', 300, now - 9),
+      pages('c', 600, now - 10),
+      title('d'),
+    ])
+    const by = (f: Partial<BookFilter>) =>
+      ids(p.shelved('all', { ...NO_FILTER, ...f })).sort((x, y) => x.localeCompare(y))
+    expect(by({ length: 'short' })).toEqual(['a'])
+    expect(by({ length: 'medium' })).toEqual(['b'])
+    expect(by({ length: 'huge' })).toEqual(['c'])
+    expect(by({ released: 'new' })).toEqual(['a'])
+    expect(by({ released: 'decade' })).toEqual(['a', 'b'])
+    expect(by({ released: 'older' })).toEqual(['c'])
+    expect(by({ length: 'huge', released: 'new' })).toEqual([])
   })
 
   it('sort by what the card shows', () => {

@@ -10,12 +10,47 @@ export type BookSort = 'queue' | 'rating' | 'sum' | 'taste' | 'votes' | 'added' 
 /** The sorts of the books read; `read` is newest first. */
 export type ReadSort = 'read' | 'mine' | 'rating' | 'votes'
 
+/** By the pages, which nearly every book has; the hours of an audiobook often are not known. */
+export type BookLength = 'short' | 'medium' | 'long' | 'huge'
+const PAGES: Record<BookLength, readonly [number, number]> = {
+  short: [1, 299],
+  medium: [300, 399],
+  long: [400, 599],
+  huge: [600, Infinity],
+}
+export const LENGTHS: readonly (readonly [BookLength, string])[] = [
+  ['short', 'Under 300 pages'],
+  ['medium', '300 to 399 pages'],
+  ['long', '400 to 599 pages'],
+  ['huge', '600 pages or more'],
+]
+
+/** By the first and last year of release, seen from `now`. */
+export type BookAge = 'new' | 'recent' | 'decade' | 'older'
+const yearsOf = (age: BookAge, now: number): readonly [number, number] =>
+  ({
+    new: [now - 1, Infinity],
+    recent: [now - 4, Infinity],
+    decade: [now - 9, Infinity],
+    older: [-Infinity, now - 10],
+  })[age] as [number, number]
+export const ages = (now: number): (readonly [BookAge, string])[] => [
+  ['new', `Since ${now - 1}`],
+  ['recent', `Since ${now - 4}`],
+  ['decade', `Since ${now - 9}`],
+  ['older', `Before ${now - 9}`],
+]
+const isIn = (n: number | null | undefined, [low, high]: readonly [number, number]) =>
+  n != null && n >= low && n <= high
+
 export interface BookFilter {
   /** 'f' fiction, 'n' non-fiction. */
   kind: '' | 'f' | 'n'
   shelf: number | null
   /** A genre from Goodreads. */
   tag?: string
+  length?: BookLength
+  released?: BookAge
 }
 export const NO_FILTER: BookFilter = { kind: '', shelf: null }
 
@@ -70,6 +105,7 @@ export function planBooks(
   marks: Marks,
   s: LibrarySettings,
   off: readonly (keyof Parts)[] = [],
+  year = new Date().getFullYear(),
 ) {
   const all = model.books
   const mark = (b: Title) => marks.get(b.id)
@@ -129,7 +165,9 @@ export function planBooks(
   const passes = (f: BookFilter) => (b: Title) =>
     (!f.kind || isFiction(b) === (f.kind === 'f')) &&
     (f.shelf === null || shelfOf(b) === f.shelf) &&
-    (!f.tag || b.genres.includes(f.tag))
+    (!f.tag || b.genres.includes(f.tag)) &&
+    (!f.length || isIn(b.facts.pages, PAGES[f.length])) &&
+    (!f.released || isIn(b.year, yearsOf(f.released, year)))
 
   const queuePos = (b: Title) => mark(b)?.queue_pos ?? null
 
@@ -177,13 +215,11 @@ export function planBooks(
   const isLater = (b: Title) => isFiction(b) && !!waitsFor(b) && queuePos(b) === null
   const inFormat = (format: Format) => (b: Title) =>
     format === 'all' || !!(format === 'audio' ? b.facts.audio : b.facts.ebook)
-  const shelved = (format: Format, filter: BookFilter) => {
-    const pool = unread.filter(inFormat(format)).filter(passes(filter))
-    return {
-      list: pool.sort((a, b) => rank(b) - rank(a)),
-      later: pool.filter(isLater).length,
-    }
-  }
+  const shelved = (format: Format, filter: BookFilter) =>
+    unread
+      .filter(inFormat(format))
+      .filter(passes(filter))
+      .sort((a, b) => rank(b) - rank(a))
 
   // Worth getting: only found books, not another edition of one the library has.
   const key = (b: Title) =>

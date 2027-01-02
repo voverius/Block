@@ -10,7 +10,7 @@ import { BookCard } from './BookCard'
 import { KindSegments, useGenres } from './BookTools'
 import { GenreHits, GenrePicker } from './GenrePicker'
 import { Overview } from './Overview'
-import { Paged, SearchField, SortButton, Toolbar } from './ListTools'
+import { Paged, SortButton, Toolbar } from './ListTools'
 
 const SORTS: readonly (readonly [ReadSort, string])[] = [
   ['read', 'Recently read'],
@@ -23,12 +23,19 @@ const shelfColor = (name: string) =>
 const yearOf = (b: Title) => b.finished_on?.slice(0, 4) ?? 'No date'
 
 /** The books the owner finished, by year. */
-export function BooksRead({ data }: { data: LibraryData }) {
+export function BooksRead({
+  data,
+  query,
+  onQuery: setQuery,
+}: {
+  data: LibraryData
+  query: string
+  onQuery: (q: string) => void
+}) {
   const { books } = data
   const [filter, setFilter] = usePersisted<BookFilter>('block.library.read.filter', NO_FILTER)
   const [sort, setSort] = usePersisted<ReadSort>('block.library.read.sort', 'read')
   const [reversed, setReversed] = usePersisted('block.library.read.reversed', false)
-  const [query, setQuery] = useState('')
   const [open, setOpen] = useState<string | null>(null)
   const pool = useMemo(() => books.read(NO_FILTER, '', 'read'), [books])
   const look = useMemo<Look>(
@@ -49,14 +56,7 @@ export function BooksRead({ data }: { data: LibraryData }) {
   return (
     <>
       <Overview name="books" rows={pool} look={look} color={shelfColor} today={data.today} />
-      <Toolbar
-        top={
-          <>
-            <SearchField label="Title, author or genre" value={query} onChange={setQuery} />
-            <KindSegments value={filter} onChange={setFilter} />
-          </>
-        }
-      >
+      <Toolbar top={<KindSegments value={filter} onChange={setFilter} />}>
         <GenrePicker genres={genres} value={value} onChange={(v) => setFilter(filterOf(v))} />
         <SortButton
           options={SORTS}

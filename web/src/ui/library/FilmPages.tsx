@@ -2,13 +2,13 @@ import { useMemo, useState } from 'react'
 import { usePersisted } from '../../app'
 import type { LibraryData } from '../../data/library'
 import { FILM_SORTS, type FilmKind, type FilmPage, type FilmSort } from '../../lib/library/films'
-import { count, filmGenre, genreColor, matches, votesText } from '../../lib/library/text'
+import { filmGenre, genreColor, matches, votesText } from '../../lib/library/text'
 import type { Look } from '../../lib/library/years'
 import type { Title } from '../../lib/types'
 import { FilmCard } from './FilmCard'
 import { GenreHits, GenrePicker, type Genres } from './GenrePicker'
 import { Overview } from './Overview'
-import { Fold, Paged, SearchField, Segments, SortButton, Toolbar } from './ListTools'
+import { Fold, Paged, Segments, SortButton, Toolbar } from './ListTools'
 
 const KINDS = [
   ['all', 'All'],
@@ -37,15 +37,24 @@ const EMPTY: Record<FilmPage, string> = {
   watched: 'Nothing rated on IMDb yet.',
 }
 
-export function FilmList({ page, data }: { page: FilmPage; data: LibraryData }) {
+export function FilmList({
+  page,
+  data,
+  query,
+  onQuery: setQuery,
+}: {
+  page: FilmPage
+  data: LibraryData
+  query: string
+  onQuery: (q: string) => void
+}) {
   const { films, settings } = data
   const [kind, setKind] = usePersisted<FilmKind>(`block.library.${page}.kind`, 'all')
   const [genre, setGenre] = usePersisted(`block.library.${page}.genre`, '')
   const [sort, setSort] = usePersisted<FilmSort>(`block.library.${page}.sort`, FILM_SORTS[page][0]!)
   const [reversed, setReversed] = usePersisted(`block.library.${page}.reversed`, false)
-  const [query, setQuery] = useState('')
   const [open, setOpen] = useState<string | null>(null)
-  const search = page === 'tv' ? query.trim() : ''
+  const search = page === 'watched' ? '' : query.trim()
   const words = page === 'watched' ? query.trim() : ''
 
   const pool = useMemo(() => films.list(page, kind), [films, page, kind])
@@ -76,13 +85,9 @@ export function FilmList({ page, data }: { page: FilmPage; data: LibraryData }) 
       />
     </li>
   )
-  const field = (page === 'tv' || page === 'watched') && (
-    <SearchField label="Title, director or genre" value={query} onChange={setQuery} />
-  )
   if (search.length >= 2)
     return (
       <>
-        <Toolbar top={field} />
         {hits}
         <Paged
           rows={films.search(search)}
@@ -116,12 +121,7 @@ export function FilmList({ page, data }: { page: FilmPage; data: LibraryData }) 
         />
       )}
       <Toolbar
-        top={
-          <>
-            {field}
-            <Segments label="Movies or shows" options={KINDS} value={kind} onChange={setKind} />
-          </>
-        }
+        top={<Segments label="Movies or shows" options={KINDS} value={kind} onChange={setKind} />}
       >
         <GenrePicker genres={genres} value={genre} onChange={setGenre} />
         <SortButton
@@ -136,7 +136,6 @@ export function FilmList({ page, data }: { page: FilmPage; data: LibraryData }) 
         />
       </Toolbar>
       {hits}
-      <p className="lb-count muted">{count(top.length, 'title')}</p>
       <Paged
         key={`${kind}/${genre}/${sort}`}
         rows={top}
