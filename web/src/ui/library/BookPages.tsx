@@ -152,7 +152,7 @@ export function BookSearch({
         key={query}
         rows={books.search(query)}
         first={40}
-        empty="No book matches that title, author or genre."
+        empty="No book matches that title or author."
         render={(b) => <li key={b.id}>{card(b, { showState: true })}</li>}
       />
     </>
